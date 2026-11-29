@@ -33,7 +33,8 @@ function silhouettes(g, d) {
   for (const e of edges) {
     const n1 = normals[e.f[0]], n2 = normals[e.f[1]]; if (!n1 || !n2) continue;
     const s1 = n1.dot(d), s2 = n2.dot(d);
-    if (s1 * s2 < 0 && Math.abs(s1 - s2) > 1e-3) out.push([V3(a[e.i0], a[e.i0 + 1], a[e.i0 + 2]), V3(a[e.i1], a[e.i1 + 1], a[e.i1 + 2])]);
+    // 곡면의 윤곽: 이웃 면이 비슷한 방향(뒤집힌 조각 삼각형과의 접힘은 제외)
+    if (s1 * s2 < 0 && Math.abs(s1 - s2) > 1e-3 && n1.dot(n2) > 0.2) out.push([V3(a[e.i0], a[e.i0 + 1], a[e.i0 + 2]), V3(a[e.i1], a[e.i1 + 1], a[e.i1 + 2])]);
   }
   return out;
 }
@@ -110,6 +111,66 @@ function bounds(lines) {
   return isFinite(x0) ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: 1, y1: 1 };
 }
 
+// 점이 솔리드 안에 있는지: 세 방향으로 광선을 쏴 교차 수의 홀짝으로 판정 (다수결)
+const INS_DIRS = [V3(1, 0.31, 0.17).normalize(), V3(-0.23, 1, 0.37).normalize(), V3(0.29, -0.21, 1).normalize()];
+function insideSolid(bvh, p) {
+  let votes = 0; const ray = new THREE.Ray();
+  for (const d of INS_DIRS) {
+    ray.origin.copy(p); ray.direction.copy(d);
+    const hits = bvh.raycast(ray, THREE.DoubleSide).map(h => h.distance).filter(t => t > 1e-6).sort((a, b) => a - b);
+    let n = 0, last = -1; for (const t of hits) { if (t - last > 1e-4) n++; last = t; }
+    if (n % 2) votes++;
+  }
+  return votes >= 2;
+}
+// 같은 축 위의 닫힌 원들 → 구멍 설명 [{p(축 위 기준점), n, r(중심 표시용), lines:[...]}]
+function analyzeHoles(circles, bvh, scale) {
+  const groups = [];
+  for (const c of circles) {
+    const n = c.n.clone(); if (n.z < -1e-9 || (Math.abs(n.z) <= 1e-9 && (n.y < -1e-9 || (Math.abs(n.y) <= 1e-9 && n.x < 0)))) n.negate();
+    const t = c.c.dot(n), foot = c.c.clone().addScaledVector(n, -t);
+    let g = groups.find(g => g.n.dot(n) > 0.999 && g.foot.distanceTo(foot) < Math.max(0.02, c.r * 0.01));
+    if (!g) groups.push(g = { n, foot, list: [] });
+    if (!g.list.some(e => Math.abs(e.t - t) < 1e-3 && Math.abs(e.r - c.r) < Math.max(0.01, c.r * 0.005))) g.list.push({ t, r: c.r });
+  }
+  const out = [], f = v => fmt(Math.round(v * 100) / 100);
+  for (const g of groups) {
+    const u = Math.abs(g.n.x) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0); u.addScaledVector(g.n, -u.dot(g.n)).normalize();
+    const at = (t, rho = 0) => g.foot.clone().addScaledVector(g.n, t).addScaledVector(u, rho);
+    const ts = [...new Set(g.list.map(e => Math.round(e.t * 1e3) / 1e3))].sort((a, b) => a - b);
+    const radii = [...new Set(g.list.map(e => Math.round(e.r * 1e3) / 1e3))].sort((a, b) => b - a);
+    const eps = Math.max(0.02, scale * 2e-4);
+    // 구간마다 비어 있는 구멍의 반지름 (0 = 막힘)
+    const iv = [];
+    for (let i = 0; i + 1 < ts.length; i++) {
+      const tm = (ts[i] + ts[i + 1]) / 2; let bore = 0;
+      if (!insideSolid(bvh, at(tm))) for (const r of radii) if (!insideSolid(bvh, at(tm, r * 0.9))) { bore = r; break; }
+      iv.push({ t0: ts[i], t1: ts[i + 1], bore });
+    }
+    let maxBore = 0;
+    for (let i = 0; i < iv.length;) {
+      if (!iv[i].bore) { i++; continue; }
+      let j = i; while (j + 1 < iv.length && iv[j + 1].bore) j++;
+      const run = iv.slice(i, j + 1); i = j + 1;
+      const lo = run[0].t0, hi = run[run.length - 1].t1;
+      const openLo = !insideSolid(bvh, at(lo - eps)), openHi = !insideSolid(bvh, at(hi + eps));
+      if (!openLo && !openHi) continue; // 속에 갇힌 빈 공간
+      // 열린 쪽(관통이면 지름이 큰 쪽)에서부터 단을 나눔
+      let segs = []; for (const r of run) { const L = r.t1 - r.t0, last = segs[segs.length - 1]; if (last && Math.abs(last.bore - r.bore) < 1e-3) last.L += L; else segs.push({ bore: r.bore, L }); }
+      const through = openLo && openHi;
+      if ((openHi && !openLo) || (through && segs[segs.length - 1].bore > segs[0].bore)) segs = segs.reverse();
+      const total = hi - lo, last = segs[segs.length - 1], lines = [];
+      lines.push(`Ø${f(last.bore * 2)} ${through ? '관통' : '깊이 ' + f(total)}`);
+      let depth = 0;
+      for (let k = 0; k < segs.length - 1; k++) { depth += segs[k].L; lines.push(`${segs[k].bore > last.bore ? '카운터보어' : '단'} Ø${f(segs[k].bore * 2)} 깊이 ${f(depth)}`); }
+      const pref = segs[0].bore; maxBore = Math.max(maxBore, ...segs.map(s => s.bore));
+      out.push({ p: at(0), n: g.n, r: pref, lines });
+    }
+    // 구멍보다 큰 원 = 보스 (바깥 지름)
+    for (const r of radii) if (r > maxBore + 1e-3) { out.push({ p: at(0), n: g.n, r, lines: [`Ø${f(r * 2)}`] }); }
+  }
+  return out;
+}
 // 점들에 맞는 원 (평면: 세 점 법선, 원: 최소제곱 Kasa 맞춤)
 function fitCircle(P) {
   const a = P[0], m = P[Math.floor(P.length / 3)], c3 = P[Math.floor(2 * P.length / 3)] === m ? P[P.length - 1] : P[Math.floor(2 * P.length / 3)];
@@ -255,14 +316,21 @@ export function makeDrawing(items, info) {
   const AX = { top: 'z', front: 'y', right: 'x' };
   const feats = { front: { holes: [], arcs: [] }, top: { holes: [], arcs: [] }, right: { holes: [], arcs: [] } };
   if (info.detail !== false) {
-    const seen = new Set();
-    for (const c of findCircles(items)) {
+    const seen = new Set(), circles = findCircles(items);
+    for (const c of circles) {
+      if (c.closed) continue;
       for (const k of ['front', 'top', 'right']) {
         const V = DRAW_VIEWS[k]; if (Math.abs(c.n.dot(V.d)) < 0.995) continue;
-        const x = c.c.dot(V.u), y = c.c.dot(V.v), key = `${k}|${Math.round(x * 100)}|${Math.round(y * 100)}|${Math.round(c.r * 100)}|${c.closed}`;
+        const x = c.c.dot(V.u), y = c.c.dot(V.v), key = `${k}|${Math.round(x * 100)}|${Math.round(y * 100)}|${Math.round(c.r * 100)}`;
         if (seen.has(key)) continue; seen.add(key);
-        if (c.closed) feats[k].holes.push({ x, y, r: c.r });
-        else { const mx = c.mid.dot(V.u), my = c.mid.dot(V.v); feats[k].arcs.push({ x, y, r: c.r, mx, my }); }
+        const mx = c.mid.dot(V.u), my = c.mid.dot(V.v); feats[k].arcs.push({ x, y, r: c.r, mx, my });
+      }
+    }
+    // 같은 축 위의 원들을 묶어 구멍(관통·깊이·카운터보어)과 보스를 판정
+    for (const h of analyzeHoles(circles.filter(c => c.closed), bvh, scale)) {
+      for (const k of ['front', 'top', 'right']) {
+        const V = DRAW_VIEWS[k]; if (Math.abs(h.n.dot(V.d)) < 0.995) continue;
+        feats[k].holes.push({ x: h.p.dot(V.u), y: h.p.dot(V.v), r: h.r, lines: h.lines }); break;
       }
     }
   }
@@ -316,11 +384,30 @@ export function makeDrawing(items, info) {
   pr.xs.forEach((x, i) => dimH(P.right, rb.x0, x, rb.y0, 8 + i * SP, x - rb.x0)); dimH(P.right, rb.x0, rb.x1, rb.y0, 8 + pr.xs.length * SP, Wr);
   pr.ys.forEach((y, i) => dimV(P.right, rb.y0, y, rb.x1, 8 + i * SP, y - rb.y0));
   // 중심선 · 지름(Ø) · 반지름(R) 지시선 — 같은 크기는 한 번만 "n× Ø" 로
+  const tw = t => [...t].reduce((n, ch) => n + (/[가-힣]/.test(ch) ? 2.9 : 1.75), 0);
+  const noteBox = (x0, y0, dx, dy, lines) => { const L = 6 + 3.6 * (lines.length - 1), x1 = x0 + dx * L, y1 = y0 + dy * L, w = Math.max(...lines.map(tw)) + 1, sx = dx >= 0 ? 1 : -1;
+    return { x0: Math.min(x1, x1 + sx * w), x1: Math.max(x1, x1 + sx * w), y0: y1 - 4, y1: y1 + 3.4 * (lines.length - 1) + 1 }; };
+  const ov = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+  const placedNotes = [];
+  // 원 (cx,cy,rp)에 지시선 달기: 네 방향 중 다른 원·글자·도면 밖과 덜 겹치는 쪽
+  const noteAt = (p, cx, cy, rp, lines, obstacles) => {
+    const q = Math.SQRT1_2, view = { x0: p.ox, x1: p.ox + (p.bb.x1 - p.bb.x0) * p.s, y0: p.oy, y1: p.oy + (p.bb.y1 - p.bb.y0) * p.s };
+    let best = null;
+    for (const [sx, sy, pref] of [[1, -1, 0], [-1, -1, 0.5], [1, 1, 1], [-1, 1, 1.5]]) {
+      const b = noteBox(cx + sx * rp * q, cy + sy * rp * q, sx * q, sy * q, lines), area = (b.x1 - b.x0) * (b.y1 - b.y0);
+      let cost = pref + (area - ov(b, view)) * 0.6;
+      for (const o of obstacles) cost += ov(b, o) * 3;
+      for (const o of placedNotes) cost += ov(b, o) * 4;
+      if (!best || cost < best.cost) best = { cost, sx, sy, b };
+    }
+    placedNotes.push(best.b);
+    leader(cx + best.sx * rp * q, cy + best.sy * rp * q, best.sx * q, best.sy * q, lines);
+  };
   const leader = (x0, y0, dx, dy, text) => {
-    const L = 6, x1 = x0 + dx * L, y1 = y0 + dy * L, w = text.length * 1.75 + 1, sx = dx >= 0 ? 1 : -1;
+    const lines = [].concat(text), L = 6 + 3.6 * (lines.length - 1), x1 = x0 + dx * L, y1 = y0 + dy * L, w = Math.max(...lines.map(tw)) + 1, sx = dx >= 0 ? 1 : -1;
     out.thin.push([x0, y0, x1, y1], [x1, y1, x1 + sx * w, y1]);
     const ah = 2.2, aw = 0.65; out.thin.push([x0, y0, x0 + dx * ah - dy * aw, y0 + dy * ah + dx * aw], [x0, y0, x0 + dx * ah + dy * aw, y0 + dy * ah - dx * aw]);
-    out.text.push({ x: x1 + sx * (w / 2), y: y1 - 1, s: 3, t: text, a: 'middle' });
+    lines.forEach((t, i) => out.text.push({ x: x1 + sx * (w / 2), y: i ? y1 + 3.4 * i : y1 - 1, s: i ? 2.7 : 3, t, a: 'middle' }));
   };
   let nHoleNotes = 0;
   for (const k of ['front', 'top', 'right']) {
@@ -328,11 +415,13 @@ export function makeDrawing(items, info) {
     for (const h of F.holes) {
       const [cx, cy] = tx(p, h.x, h.y), rp = h.r * s, e = rp + 2;
       out.center.push([cx - e, cy, cx + e, cy], [cx, cy - e, cx, cy + e]);
-      const g = Math.round(h.r * 200); if (!groups.has(g)) groups.set(g, []); groups.get(g).push({ cx, cy, rp, r: h.r });
+      const g = h.lines.join('|'); if (!groups.has(g)) groups.set(g, []); groups.get(g).push({ cx, cy, rp, r: h.r, lines: h.lines });
     }
+    const obst = F.holes.map(h => { const [cx, cy] = tx(p, h.x, h.y), rp = h.r * s; return { x0: cx - rp, x1: cx + rp, y0: cy - rp, y1: cy + rp }; });
     for (const list of groups.values()) {
-      const h = list.reduce((a, b) => (b.cx - b.cy > a.cx - a.cy ? b : a)); // 오른쪽 위에 있는 것에 표시
-      const q = Math.SQRT1_2; leader(h.cx + h.rp * q, h.cy - h.rp * q, q, -q, `${list.length > 1 ? list.length + '× ' : ''}Ø${fmt(h.r * 2)}`); nHoleNotes++;
+      const h = list.reduce((a, b) => (Math.abs(b.cx - (p.ox + (p.bb.x1 - p.bb.x0) * p.s / 2)) - b.cy > Math.abs(a.cx - (p.ox + (p.bb.x1 - p.bb.x0) * p.s / 2)) - a.cy ? b : a)); // 바깥쪽 위에 있는 것에 표시
+      const lines = h.lines.slice(); lines[0] = (list.length > 1 ? list.length + '× ' : '') + lines[0];
+      noteAt(p, h.cx, h.cy, h.rp, lines, obst); nHoleNotes++;
     }
     const ag = new Map();
     for (const a of F.arcs) { const g = Math.round(a.r * 200); if (!ag.has(g)) ag.set(g, []); ag.get(g).push(a); }
