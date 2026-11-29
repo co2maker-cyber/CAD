@@ -108,6 +108,8 @@ function sketchLoops(ents) {
     if (e.type === 'circle') loops.push({ key: String(e.id), pts: circlePts(e), label: `원 #${e.id}` });
     else if (e.type === 'rect') loops.push({ key: String(e.id), pts: rectPts(e), label: `사각형 #${e.id}` });
     else if (e.type === 'pline' && e.closed && e.pts.length > 2) loops.push({ key: String(e.id), pts: e.pts.map(p => V2(p.x, p.y)), label: `폴리선 #${e.id}` });
+    else if (e.type === 'spline' && e.closed && e.pts.length > 2) loops.push({ key: String(e.id), pts: D.splinePts(e).map(p => V2(p.x, p.y)), label: `스플라인 #${e.id}` });
+    else if (e.type === 'spline') curves.push({ id: e.id, pts: D.splinePts(e).map(p => V2(p.x, p.y)) });
     else if (e.type === 'line') curves.push({ id: e.id, pts: [V2(e.a.x, e.a.y), V2(e.b.x, e.b.y)] });
     else if (e.type === 'arc') curves.push({ id: e.id, pts: sampleArc(e) });
     else if (e.type === 'pline') curves.push({ id: e.id, pts: e.pts.map(p => V2(p.x, p.y)) });
@@ -912,7 +914,9 @@ function rebuildScene() {
     const ents = D.getEnts(), segs = [];
     const addPoly = (pts, closed) => { for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; segs.push(a.x, a.y, 0.02, b.x, b.y, 0.02); } };
     for (const e of ents) {
+      if (D.layerVisible && !D.layerVisible(e)) continue;
       if (e.type === 'line') addPoly([e.a, e.b], false);
+      else if (e.type === 'spline') addPoly(D.splinePts(e), e.closed && e.pts.length > 2);
       else if (e.type === 'rect') addPoly(rectPts(e), true);
       else if (e.type === 'pline') addPoly(e.pts, e.closed);
       else if (e.type === 'circle') addPoly(circlePts(e), true);
@@ -1621,7 +1625,7 @@ cad.boolean(대상, [도구...], 'cut'|'join'|'intersect')   cad.group([id...]) 
 cad.pattern(id, {kind:'rect', nx,dx, ny,dy} 또는 {kind:'circ', n, angle, cx, cy})   cad.mirror(id, {plane, offset, merge})
 cad.shell(id, {t, dir})   cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
-sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
+sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
 log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
 function scriptAPI(logf) {
   let stale = false;
@@ -1670,6 +1674,7 @@ function scriptAPI(logf) {
     circle: (x, y, r) => sk([{ type: 'circle', c: P(x, y), r: +r }]),
     polyline: (pts, closed = false) => sk([{ type: 'pline', pts: pts.map(([x, y]) => P(x, y)), closed }]),
     arc: (cx, cy, r, a0, a1) => sk([{ type: 'arc', c: P(cx, cy), r: +r, a0: a0 * DEG, a1: a1 * DEG }]),
+    spline: (pts, closed = false) => sk([{ type: 'spline', pts: pts.map(([x, y]) => P(x, y)), closed }]),
     clear: () => { D.clearEnts(); stale = true; },
   };
   return { cad, sketch, log: logf, done: () => sync() };
