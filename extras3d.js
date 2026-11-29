@@ -110,6 +110,130 @@ function bounds(lines) {
   return isFinite(x0) ? { x0, y0, x1, y1 } : { x0: 0, y0: 0, x1: 1, y1: 1 };
 }
 
+// 점들에 맞는 원 (평면: 세 점 법선, 원: 최소제곱 Kasa 맞춤)
+function fitCircle(P) {
+  const a = P[0], m = P[Math.floor(P.length / 3)], c3 = P[Math.floor(2 * P.length / 3)] === m ? P[P.length - 1] : P[Math.floor(2 * P.length / 3)];
+  const n = V3().crossVectors(V3().subVectors(m, a), V3().subVectors(c3, a)); if (n.lengthSq() < 1e-14) return null; n.normalize();
+  const u = Math.abs(n.x) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0); u.addScaledVector(n, -u.dot(n)).normalize(); const v = V3().crossVectors(n, u);
+  let sxx = 0, sxy = 0, syy = 0, sx = 0, sy = 0, sz = 0, szx = 0, szy = 0; const N = P.length;
+  for (const q of P) { const d = V3().subVectors(q, a), x = d.dot(u), y = d.dot(v), z = x * x + y * y; sxx += x * x; sxy += x * y; syy += y * y; sx += x; sy += y; sz += z; szx += z * x; szy += z * y; }
+  // [sxx sxy sx; sxy syy sy; sx sy N] [A B C]^T = [szx szy sz]
+  const M = [[sxx, sxy, sx, szx], [sxy, syy, sy, szy], [sx, sy, N, sz]];
+  for (let i = 0; i < 3; i++) { let p = i; for (let k = i + 1; k < 3; k++) if (Math.abs(M[k][i]) > Math.abs(M[p][i])) p = k; [M[i], M[p]] = [M[p], M[i]]; if (Math.abs(M[i][i]) < 1e-12) return null;
+    for (let k = 0; k < 3; k++) if (k !== i) { const f = M[k][i] / M[i][i]; for (let j = i; j < 4; j++) M[k][j] -= f * M[i][j]; } }
+  const A = M[0][3] / M[0][0], B = M[1][3] / M[1][1], C = M[2][3] / M[2][2], cx = A / 2, cy = B / 2, r = Math.sqrt(Math.max(0, C + cx * cx + cy * cy));
+  return { c: a.clone().addScaledVector(u, cx).addScaledVector(v, cy), n, r };
+}
+// 날카로운 모서리 선분들을 이어 원·원호 찾기 → [{c, n, r, closed, mid}]
+function findCircles(items) {
+  const out = [], frags = [], allSegs = [];
+  for (const it of items) {
+    const K = p => `${Math.round(p.x * 500)},${Math.round(p.y * 500)},${Math.round(p.z * 500)}`, nodes = new Map();
+    // 같은 모서리가 양쪽 삼각형에서 두 번 나오므로 한 번만 남김
+    // 또 T자 이음매 때문에 긴 선분 위에 다른 선분의 끝점이 놓이면, 그 점에서 잘라 같은 조각으로 만듦
+    const ends = []; for (const sg of it.edges) ends.push(sg[0], sg[1]);
+    let lo = V3(Infinity, Infinity, Infinity), hi = V3(-Infinity, -Infinity, -Infinity); for (const q of ends) { lo.min(q); hi.max(q); }
+    const cs = Math.max(0.5, hi.clone().sub(lo).length() / 60), CK = (x, y, z) => `${x},${y},${z}`, grid = new Map();
+    const ci = q => [Math.floor((q.x - lo.x) / cs), Math.floor((q.y - lo.y) / cs), Math.floor((q.z - lo.z) / cs)];
+    ends.forEach(q => { const k = CK(...ci(q)); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(q); });
+    const pieces = [];
+    for (const [A, B] of it.edges) {
+      const d = V3().subVectors(B, A), L2 = d.lengthSq(); if (L2 < 1e-12) continue;
+      const a = ci(A), b = ci(B), ts = [0, 1];
+      if ((Math.abs(a[0] - b[0]) + 1) * (Math.abs(a[1] - b[1]) + 1) * (Math.abs(a[2] - b[2]) + 1) <= 64)
+        for (let x = Math.min(a[0], b[0]); x <= Math.max(a[0], b[0]); x++) for (let y = Math.min(a[1], b[1]); y <= Math.max(a[1], b[1]); y++) for (let z = Math.min(a[2], b[2]); z <= Math.max(a[2], b[2]); z++)
+          for (const q of grid.get(CK(x, y, z)) || []) { const t = V3().subVectors(q, A).dot(d) / L2; if (t > 1e-4 && t < 1 - 1e-4 && A.clone().addScaledVector(d, t).distanceToSquared(q) < 1e-8) ts.push(t); }
+      ts.sort((u, v) => u - v);
+      for (let k = 1; k < ts.length; k++) if (ts[k] - ts[k - 1] > 1e-5) pieces.push([A.clone().addScaledVector(d, ts[k - 1]), A.clone().addScaledVector(d, ts[k])]);
+    }
+    const dd = new Set(), segs = [];
+    for (const sg of pieces) { const a = K(sg[0]), b = K(sg[1]); if (a === b) continue; const k = a < b ? a + '|' + b : b + '|' + a; if (dd.has(k)) continue; dd.add(k); segs.push(sg); }
+    allSegs.push(...segs);
+    segs.forEach((sg, i) => { for (const e of [0, 1]) { const k = K(sg[e]); if (!nodes.has(k)) nodes.set(k, []); nodes.get(k).push([i, e]); } });
+    const used = new Set();
+    // 선분 i의 e 끝에서 이어 나감 → {pts, ids, loop}
+    const walk = (i, e, excl) => {
+      const pts = [], ids = []; let cur = i, end = e, loop = false;
+      for (let g = 0; g < 4000; g++) {
+        const p = segs[cur][end]; pts.push(p); const l = nodes.get(K(p));
+        if (!l || l.length !== 2) break;
+        const nx = l.find(([j]) => j !== cur); if (!nx) break;
+        if (nx[0] === i) { loop = true; break; }
+        if (used.has(nx[0]) || excl.has(nx[0]) || ids.includes(nx[0])) break;
+        ids.push(nx[0]); cur = nx[0]; end = 1 - nx[1];
+      }
+      return { pts, ids, loop };
+    };
+    segs.forEach((sg, i) => {
+      if (used.has(i)) return;
+      const f = walk(i, 1, new Set());
+      let ids, pts, closedLoop = f.loop;
+      if (f.loop) { ids = [i, ...f.ids]; pts = [segs[i][0], ...f.pts]; }
+      else { const bw = walk(i, 0, new Set(f.ids)); ids = [...bw.ids.reverse(), i, ...f.ids]; pts = [...bw.pts.reverse(), ...f.pts]; }
+      ids.forEach(j => used.add(j));
+      if (pts.length < 4) return;
+      const closed = closedLoop;
+      const P = closed && pts[0].distanceTo(pts[pts.length - 1]) < 1e-3 ? pts.slice(0, -1) : pts;
+      const fit = fitCircle(P); if (!fit) return;
+      const { c: ctr, n, r } = fit;
+      if (!(r > 1e-3) || P.some(q => Math.abs(q.distanceTo(ctr) - r) > Math.max(0.01, r * 0.01) || Math.abs(V3().subVectors(q, ctr).dot(n)) > Math.max(0.01, r * 0.01))) return;
+      frags.push({ c: ctr, n, r, pts });
+    });
+  }
+  // 불리언 결과에서는 한 원이 여러 조각으로 끊기므로, 중심·반지름·축이 같은 조각을 모아 덮는 각도로 판정
+  const groups = [];
+  for (const f of frags) {
+    if (f.n.z < -1e-9 || (Math.abs(f.n.z) <= 1e-9 && (f.n.y < -1e-9 || (Math.abs(f.n.y) <= 1e-9 && f.n.x < 0)))) f.n.negate();
+    const tol = Math.max(0.02, f.r * 0.01);
+    const g = groups.find(g => g.c.distanceTo(f.c) < tol && Math.abs(g.r - f.r) < tol && g.n.dot(f.n) > 0.999);
+    if (g) g.list.push(f); else groups.push({ c: f.c, r: f.r, n: f.n, list: [f] });
+  }
+  // 선분을 가장 많이 설명하는 원부터 확정하고, 이미 쓴 선분은 다른 원(조각을 잘못 맞춘 가짜 원)에 다시 쓰지 않음
+  const segIdx = new Map(allSegs.map((sg, i) => [sg, i]));
+  for (const g of groups) {
+    const tol = Math.max(0.01, g.r * 0.012);
+    const on = q => { const d = V3().subVectors(q, g.c); return Math.abs(d.dot(g.n)) < tol && Math.abs(Math.sqrt(Math.max(0, d.lengthSq() - d.dot(g.n) ** 2)) - g.r) < Math.max(0.01, g.r * 0.012); };
+    // 원 위 선분을 모아 그 점들로 다시 맞추기를 반복 (짧은 조각 하나로 맞춘 원의 오차를 줄임)
+    for (let it = 0; it < 4; it++) {
+      g.segs = allSegs.filter(sg => on(sg[0]) && on(sg[1]));
+      const P = []; for (const [A, B] of g.segs) P.push(A, B);
+      if (P.length < 6) break;
+      const f = fitCircle(P); if (!f || !(f.r > 1e-3)) break;
+      if (f.n.dot(g.n) < 0) f.n.negate();
+      if (f.n.dot(g.n) < 0.999 || f.c.distanceTo(g.c) > g.r * 0.5) break;
+      const moved = f.c.distanceTo(g.c) + Math.abs(f.r - g.r); g.c = f.c; g.r = f.r; g.n = f.n;
+      if (moved < 1e-5) break;
+    }
+    g.segs = allSegs.filter(sg => on(sg[0]) && on(sg[1]));
+    g.u = V3(Math.abs(g.n.x) < 0.9 ? 1 : 0, Math.abs(g.n.x) < 0.9 ? 0 : 1, 0); g.u.addScaledVector(g.n, -g.u.dot(g.n)).normalize(); g.v = V3().crossVectors(g.n, g.u);
+  }
+  // 반복 맞춤 뒤 같아진 원은 하나로
+  for (let i = groups.length - 1; i >= 0; i--) for (let j = 0; j < i; j++) { const a = groups[j], b = groups[i]; if (a.c.distanceTo(b.c) < Math.max(0.02, a.r * 0.01) && Math.abs(a.r - b.r) < Math.max(0.02, a.r * 0.01) && Math.abs(a.n.dot(b.n)) > 0.999) { groups.splice(i, 1); break; } }
+  groups.sort((x, y) => y.segs.length - x.segs.length);
+  const usedSeg = new Set();
+  for (const g of groups) {
+    const ang = q => { const d = V3().subVectors(q, g.c); return Math.atan2(d.dot(g.v), d.dot(g.u)); };
+    const bins = new Uint8Array(360), mine = g.segs.filter(sg => !usedSeg.has(segIdx.get(sg)));
+    if (mine.length < 3) continue;
+    for (const [A, B] of mine) {
+      let a0 = ang(A), a1 = ang(B), d = a1 - a0; if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
+      const st = Math.min(a0, a0 + d), n = Math.max(1, Math.ceil(Math.abs(d) / (Math.PI / 180)));
+      for (let j = 0; j <= n; j++) { const t = st + Math.abs(d) * j / n; bins[((Math.floor(t * 180 / Math.PI) % 360) + 360) % 360] = 1; }
+    }
+    const cov = bins.reduce((s, x) => s + x, 0);
+    if (cov < 25) continue;
+    mine.forEach(sg => usedSeg.add(segIdx.get(sg)));
+    if (cov >= 280) { out.push({ c: g.c, n: g.n, r: g.r, closed: true, mid: null }); continue; }
+    // 원호: 가장 큰 빈 구간을 뺀 나머지가 원호의 범위 → 그 가운데 점
+    let gap = 0, gs = 0, run = 0, rs = 0;
+    for (let j = 0; j < 720; j++) { if (!bins[j % 360]) { if (!run) rs = j; run++; if (run > gap && run < 360) { gap = run; gs = rs; } } else run = 0; }
+    const span = 360 - gap; if (span < 30 || cov < span * 0.5) continue;
+    const am = (gs + gap + span / 2) * Math.PI / 180;
+    out.push({ c: g.c, n: g.n, r: g.r, closed: false, mid: g.c.clone().addScaledVector(g.u, g.r * Math.cos(am)).addScaledVector(g.v, g.r * Math.sin(am)) });
+  }
+  return out;
+}
+
 const SCALES = [50, 20, 10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500];
 const scaleLabel = s => s >= 1 ? `${fmt(s)}:1` : `1:${fmt(1 / s)}`;
 
@@ -127,38 +251,96 @@ export function makeDrawing(items, info) {
   for (const k of ['front', 'top', 'right'].concat(info.iso ? ['iso'] : [])) views[k] = projectView(items, DRAW_VIEWS[k], bvh, scale, info.hidden && k !== 'iso');
   for (const k in views) views[k].bb = bounds(views[k].vis.concat(views[k].hid));
 
+  // 원형 모서리(구멍·보스 테두리, 둥근 모서리) → 보는 방향과 축이 나란한 투상도에 지름·반지름·위치 치수
+  const AX = { top: 'z', front: 'y', right: 'x' };
+  const feats = { front: { holes: [], arcs: [] }, top: { holes: [], arcs: [] }, right: { holes: [], arcs: [] } };
+  if (info.detail !== false) {
+    const seen = new Set();
+    for (const c of findCircles(items)) {
+      for (const k of ['front', 'top', 'right']) {
+        const V = DRAW_VIEWS[k]; if (Math.abs(c.n.dot(V.d)) < 0.995) continue;
+        const x = c.c.dot(V.u), y = c.c.dot(V.v), key = `${k}|${Math.round(x * 100)}|${Math.round(y * 100)}|${Math.round(c.r * 100)}|${c.closed}`;
+        if (seen.has(key)) continue; seen.add(key);
+        if (c.closed) feats[k].holes.push({ x, y, r: c.r });
+        else { const mx = c.mid.dot(V.u), my = c.mid.dot(V.v); feats[k].arcs.push({ x, y, r: c.r, mx, my }); }
+      }
+    }
+  }
+  const uniq = (list, k) => { const out = []; for (const h of list) if (!out.some(v => Math.abs(v - h[k]) < 0.01)) out.push(h[k]); return out.sort((a, b) => a - b); };
+  const LIM = 8, SP = 7;
+  const pos = {};
+  for (const k of ['front', 'top', 'right']) { const H = feats[k].holes; let xs = uniq(H, 'x'), ys = uniq(H, 'y'); pos[k] = { xs: xs.length <= LIM ? xs : [], ys: ys.length <= LIM ? ys : [] }; }
+  // 바깥 테두리와 같은 위치는 다시 재지 않음
+  const trim = (arr, lo, hi) => arr.filter(v => Math.abs(v - lo) > 0.01 && Math.abs(v - hi) > 0.01);
+  pos.front.xs = trim(pos.front.xs, views.front.bb.x0, views.front.bb.x1); pos.front.ys = trim(pos.front.ys, views.front.bb.y0, views.front.bb.y1);
+  pos.top.xs = trim(pos.top.xs, views.top.bb.x0, views.top.bb.x1); pos.top.ys = trim(pos.top.ys, views.top.bb.y0, views.top.bb.y1);
+  pos.right.xs = trim(pos.right.xs, views.right.bb.x0, views.right.bb.x1); pos.right.ys = trim(pos.right.ys, views.right.bb.y0, views.right.bb.y1);
+  const nFH = pos.front.xs.length + 1, nFV = pos.front.ys.length + 1, nTH = pos.top.xs.length, nTV = pos.top.ys.length + 1, nRH = pos.right.xs.length + 1, nRV = pos.right.ys.length;
+
   // A3 가로 (420 × 297) — 3각법: 평면도는 정면도 위, 우측면도는 정면도 오른쪽
-  const SW = 420, SH = 297, M = 10, gap = 24, TBH = 56;
+  const SW = 420, SH = 297, M = 10, TBH = 56;
   const fb = views.front.bb, tb = views.top.bb, rb = views.right.bb;
   const Wf = fb.x1 - fb.x0, Hf = fb.y1 - fb.y0, Ht = tb.y1 - tb.y0, Wr = rb.x1 - rb.x0;
-  const availW = SW - 2 * M - 3 * gap - 20, availH = SH - 2 * M - TBH - 3 * gap;
+  const left = Math.max(nFV, nTV) * SP + 10, above = nTH * SP + 8, gapTF = 16, below = Math.max(nFH, nRH) * SP + 12, gapFR = 22, rightSide = nRV * SP + 6;
+  const availW = SW - 2 * M - left - gapFR - rightSide - 8, availH = SH - 2 * M - TBH - above - gapTF - below;
   const fit = Math.min(availW / Math.max(1e-6, Wf + Wr), availH / Math.max(1e-6, Hf + Ht));
   const s = SCALES.find(x => x <= fit) || SCALES[SCALES.length - 1];
-  const fx = M + gap + 14, ty = M + gap / 2 + 4, fy = ty + s * Ht + gap, rx = fx + s * Wf + gap;
+  const fx = M + left + 4, ty = M + above + 2, fy = ty + s * Ht + gapTF, rx = fx + s * Wf + gapFR;
   const place = { front: { ox: fx, oy: fy, bb: fb, s }, top: { ox: fx, oy: ty, bb: tb, s }, right: { ox: rx, oy: fy, bb: rb, s } };
   if (views.iso) {
-    const ib = views.iso.bb, cw = SW - M - 6 - rx, ch = fy - gap - ty;
-    const si = Math.min(s, cw / Math.max(1e-6, ib.x1 - ib.x0), ch / Math.max(1e-6, ib.y1 - ib.y0)) * 0.92;
-    if (si > 0) place.iso = { ox: rx + (cw - si * (ib.x1 - ib.x0)) / 2, oy: ty + (ch - si * (ib.y1 - ib.y0)) / 2, bb: ib, s: si };
+    const ib = views.iso.bb, x0 = Math.max(rx, fx + s * (tb.x1 - tb.x0) + 16), cw = SW - M - 6 - x0, ch = fy - 14 - M - 4;
+    const si = Math.min(s, cw / Math.max(1e-6, ib.x1 - ib.x0), ch / Math.max(1e-6, ib.y1 - ib.y0)) * 0.9;
+    if (si > 0 && cw > 20) place.iso = { ox: x0 + (cw - si * (ib.x1 - ib.x0)) / 2, oy: M + 6 + (ch - si * (ib.y1 - ib.y0)) / 2, bb: ib, s: si };
   }
   const tx = (p, x, y) => [p.ox + (x - p.bb.x0) * p.s, p.oy + (p.bb.y1 - y) * p.s];
 
   // 출력 모음 (종이 좌표, mm, y 아래로)
-  const out = { vis: [], hid: [], thin: [], text: [] };
+  const out = { vis: [], hid: [], thin: [], center: [], text: [] };
   for (const k in place) {
     const p = place[k];
     for (const l of views[k].vis) out.vis.push([...tx(p, l[0], l[1]), ...tx(p, l[2], l[3])]);
     for (const l of views[k].hid) out.hid.push([...tx(p, l[0], l[1]), ...tx(p, l[2], l[3])]);
     const [cx] = tx(p, (p.bb.x0 + p.bb.x1) / 2, 0), [, by] = tx(p, 0, p.bb.y0);
-    out.text.push({ x: cx, y: k === 'top' || k === 'iso' ? tx(p, 0, p.bb.y1)[1] - 4 : by + 19, s: 3, t: DRAW_VIEWS[k].label, a: 'middle' });
+    const ly = k === 'iso' ? tx(p, 0, p.bb.y0)[1] + 6 : k === 'top' ? by + 6 : by + (k === 'front' ? nFH : nRH) * SP + 9;
+    out.text.push({ x: cx, y: ly, s: 3, t: DRAW_VIEWS[k].label, a: 'middle' });
   }
-  // 치수: 정면도 폭·높이, 평면도 깊이, 우측면도 깊이
-  const dimH = (p, x0, x1, y, off, val) => { const [a, ya] = tx(p, x0, y), [b] = tx(p, x1, y), yy = ya + off; out.thin.push([a, ya + Math.sign(off) * 1.5, a, yy + Math.sign(off) * 1.5], [b, ya + Math.sign(off) * 1.5, b, yy + Math.sign(off) * 1.5]); arrowLine(out, a, yy, b, yy); out.text.push({ x: (a + b) / 2, y: yy - 1.2, s: 3.2, t: fmt(val), a: 'middle' }); };
-  const dimV = (p, y0, y1, x, off, val) => { const [xa, a] = tx(p, x, y0), [, b] = tx(p, x, y1), xx = xa + off; out.thin.push([xa + Math.sign(off) * 1.5, a, xx + Math.sign(off) * 1.5, a], [xa + Math.sign(off) * 1.5, b, xx + Math.sign(off) * 1.5, b]); arrowLine(out, xx, a, xx, b); out.text.push({ x: xx - 1.2, y: (a + b) / 2, s: 3.2, t: fmt(val), a: 'middle', rot: -90 }); };
-  dimH(place.front, fb.x0, fb.x1, fb.y0, 10, Wf);
-  dimV(place.front, fb.y0, fb.y1, fb.x0, -10, Hf);
-  dimV(place.top, tb.y0, tb.y1, tb.x0, -10, Ht);
-  dimH(place.right, rb.x0, rb.x1, rb.y0, 10, Wr);
+  // 치수선 (off: 종이 mm, 부호로 방향)
+  const dimH = (p, x0, x1, y, off, val) => { const [a, ya] = tx(p, x0, y), [b] = tx(p, x1, y), yy = ya + off, sg = Math.sign(off); out.thin.push([a, ya + sg * 1.5, a, yy + sg * 1.5], [b, ya + sg * 1.5, b, yy + sg * 1.5]); arrowLine(out, a, yy, b, yy); out.text.push({ x: (a + b) / 2, y: yy - 1.2, s: 3, t: fmt(val), a: 'middle' }); };
+  const dimV = (p, y0, y1, x, off, val) => { const [xa, a] = tx(p, x, y0), [, b] = tx(p, x, y1), xx = xa + off, sg = Math.sign(off); out.thin.push([xa + sg * 1.5, a, xx + sg * 1.5, a], [xa + sg * 1.5, b, xx + sg * 1.5, b]); arrowLine(out, xx, a, xx, b); out.text.push({ x: xx - 1.2, y: (a + b) / 2, s: 3, t: fmt(val), a: 'middle', rot: -90 }); };
+  // 위치 치수는 왼쪽·아래 모서리 기준(누진), 전체 치수는 가장 바깥
+  const P = place, pf = pos.front, pt = pos.top, pr = pos.right;
+  pf.xs.forEach((x, i) => dimH(P.front, fb.x0, x, fb.y0, 8 + i * SP, x - fb.x0)); dimH(P.front, fb.x0, fb.x1, fb.y0, 8 + pf.xs.length * SP, Wf);
+  pf.ys.forEach((y, i) => dimV(P.front, fb.y0, y, fb.x0, -(8 + i * SP), y - fb.y0)); dimV(P.front, fb.y0, fb.y1, fb.x0, -(8 + pf.ys.length * SP), Hf);
+  pt.xs.forEach((x, i) => dimH(P.top, tb.x0, x, tb.y1, -(8 + i * SP), x - tb.x0));
+  pt.ys.forEach((y, i) => dimV(P.top, tb.y0, y, tb.x0, -(8 + i * SP), y - tb.y0)); dimV(P.top, tb.y0, tb.y1, tb.x0, -(8 + pt.ys.length * SP), Ht);
+  pr.xs.forEach((x, i) => dimH(P.right, rb.x0, x, rb.y0, 8 + i * SP, x - rb.x0)); dimH(P.right, rb.x0, rb.x1, rb.y0, 8 + pr.xs.length * SP, Wr);
+  pr.ys.forEach((y, i) => dimV(P.right, rb.y0, y, rb.x1, 8 + i * SP, y - rb.y0));
+  // 중심선 · 지름(Ø) · 반지름(R) 지시선 — 같은 크기는 한 번만 "n× Ø" 로
+  const leader = (x0, y0, dx, dy, text) => {
+    const L = 6, x1 = x0 + dx * L, y1 = y0 + dy * L, w = text.length * 1.75 + 1, sx = dx >= 0 ? 1 : -1;
+    out.thin.push([x0, y0, x1, y1], [x1, y1, x1 + sx * w, y1]);
+    const ah = 2.2, aw = 0.65; out.thin.push([x0, y0, x0 + dx * ah - dy * aw, y0 + dy * ah + dx * aw], [x0, y0, x0 + dx * ah + dy * aw, y0 + dy * ah - dx * aw]);
+    out.text.push({ x: x1 + sx * (w / 2), y: y1 - 1, s: 3, t: text, a: 'middle' });
+  };
+  let nHoleNotes = 0;
+  for (const k of ['front', 'top', 'right']) {
+    const p = P[k], F = feats[k], groups = new Map();
+    for (const h of F.holes) {
+      const [cx, cy] = tx(p, h.x, h.y), rp = h.r * s, e = rp + 2;
+      out.center.push([cx - e, cy, cx + e, cy], [cx, cy - e, cx, cy + e]);
+      const g = Math.round(h.r * 200); if (!groups.has(g)) groups.set(g, []); groups.get(g).push({ cx, cy, rp, r: h.r });
+    }
+    for (const list of groups.values()) {
+      const h = list.reduce((a, b) => (b.cx - b.cy > a.cx - a.cy ? b : a)); // 오른쪽 위에 있는 것에 표시
+      const q = Math.SQRT1_2; leader(h.cx + h.rp * q, h.cy - h.rp * q, q, -q, `${list.length > 1 ? list.length + '× ' : ''}Ø${fmt(h.r * 2)}`); nHoleNotes++;
+    }
+    const ag = new Map();
+    for (const a of F.arcs) { const g = Math.round(a.r * 200); if (!ag.has(g)) ag.set(g, []); ag.get(g).push(a); }
+    for (const list of ag.values()) {
+      const a = list[0], [cx, cy] = tx(p, a.x, a.y), [mx, my] = tx(p, a.mx, a.my), L = Math.hypot(mx - cx, my - cy) || 1;
+      leader(mx, my, (mx - cx) / L, (my - cy) / L, `${list.length > 1 ? list.length + '× ' : ''}R${fmt(a.r)}`);
+    }
+  }
 
   // 테두리 · 표제란 · 부품표
   const frame = [[M, M, SW - M, M], [SW - M, M, SW - M, SH - M], [SW - M, SH - M, M, SH - M], [M, SH - M, M, M]];
@@ -177,9 +359,9 @@ export function makeDrawing(items, info) {
     prow(['번호', '부품명', '재질', '수량', '질량 (g)'], true);
     tbl.push([tbx, py + rh, tbx, tby]);
   }
-  out.text.push({ x: M + 4, y: SH - M - 4, s: 2.6, t: info.hidden ? '굵은 실선: 보이는 선 · 파선: 숨은 선 · 치수 단위 mm' : '굵은 실선: 보이는 선 · 치수 단위 mm', a: 'start', muted: true });
+  out.text.push({ x: M + 4, y: SH - M - 4, s: 2.6, t: (info.hidden ? '굵은 실선: 보이는 선 · 파선: 숨은 선' : '굵은 실선: 보이는 선') + ' · 일점쇄선: 중심선 · 치수 단위 mm · 위치 치수는 왼쪽·아래 모서리 기준', a: 'start', muted: true });
 
-  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length } };
+  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes } };
 }
 function arrowLine(out, x0, y0, x1, y1) {
   out.thin.push([x0, y0, x1, y1]);
@@ -194,6 +376,7 @@ function toSVG(o, frame, tbl, SW, SH) {
   h += `<path d="${tbl.map(L).join('')}" stroke="#111" stroke-width="0.35" fill="none"/>`;
   if (o.hid.length) h += `<path d="${o.hid.map(L).join('')}" stroke="#333" stroke-width="0.25" stroke-dasharray="1.6 0.8" fill="none" stroke-linecap="butt"/>`;
   h += `<path d="${o.vis.map(L).join('')}" stroke="#111" stroke-width="0.5" fill="none" stroke-linecap="round"/>`;
+  if (o.center.length) h += `<path d="${o.center.map(L).join('')}" stroke="#2f7d6d" stroke-width="0.18" stroke-dasharray="4 0.8 0.8 0.8" fill="none"/>`;
   h += `<path d="${o.thin.map(L).join('')}" stroke="#2456a6" stroke-width="0.18" fill="none"/>`;
   for (const t of o.text) h += `<text x="${r(t.x)}" y="${r(t.y)}" font-size="${t.s}" text-anchor="${t.a}" fill="${t.muted ? '#666' : '#111'}"${t.rot ? ` transform="rotate(${t.rot} ${r(t.x)} ${r(t.y)})"` : ''}>${escX(t.t)}</text>`;
   return h + `</svg>`;
@@ -201,16 +384,17 @@ function toSVG(o, frame, tbl, SW, SH) {
 function toDXF(o, frame, tbl, SH) {
   const out = [], g = (c, v) => { out.push(String(c)); out.push(typeof v === 'number' ? String(+v.toFixed(4)) : v); };
   g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(0, 'ENDSEC');
-  g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 2);
+  g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 3);
   g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0);
   g(0, 'LTYPE'); g(2, 'HIDDEN'); g(70, 0); g(3, '_ _ _ _'); g(72, 65); g(73, 2); g(40, 2.4); g(49, 1.6); g(49, -0.8);
-  g(0, 'ENDTAB'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 4);
-  for (const [n, c, lt] of [['VISIBLE', 7, 'CONTINUOUS'], ['HIDDEN', 8, 'HIDDEN'], ['DIM', 5, 'CONTINUOUS'], ['BORDER', 7, 'CONTINUOUS']]) { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, lt); }
+  g(0, 'LTYPE'); g(2, 'CENTER'); g(70, 0); g(3, '____ _ ____'); g(72, 65); g(73, 4); g(40, 6.4); g(49, 4); g(49, -0.8); g(49, 0.8); g(49, -0.8);
+  g(0, 'ENDTAB'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 5);
+  for (const [n, c, lt] of [['VISIBLE', 7, 'CONTINUOUS'], ['HIDDEN', 8, 'HIDDEN'], ['CENTER', 4, 'CENTER'], ['DIM', 5, 'CONTINUOUS'], ['BORDER', 7, 'CONTINUOUS']]) { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, lt); }
   g(0, 'ENDTAB'); g(0, 'ENDSEC');
   g(0, 'SECTION'); g(2, 'ENTITIES');
   const line = (s, layer) => { g(0, 'LINE'); g(8, layer); g(10, s[0]); g(20, SH - s[1]); g(30, 0); g(11, s[2]); g(21, SH - s[3]); g(31, 0); };
   frame.forEach(s => line(s, 'BORDER')); tbl.forEach(s => line(s, 'BORDER'));
-  o.vis.forEach(s => line(s, 'VISIBLE')); o.hid.forEach(s => line(s, 'HIDDEN')); o.thin.forEach(s => line(s, 'DIM'));
+  o.vis.forEach(s => line(s, 'VISIBLE')); o.hid.forEach(s => line(s, 'HIDDEN')); o.center.forEach(s => line(s, 'CENTER')); o.thin.forEach(s => line(s, 'DIM'));
   for (const t of o.text) { const al = t.a === 'middle' ? 1 : 0; g(0, 'TEXT'); g(8, 'DIM'); g(10, t.x); g(20, SH - t.y); g(30, 0); g(40, t.s * 0.8); g(1, t.t); if (t.rot) g(50, -t.rot); if (al) { g(72, 1); g(11, t.x); g(21, SH - t.y); g(31, 0); } }
   g(0, 'ENDSEC'); g(0, 'EOF');
   return out.join('\n');
