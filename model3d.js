@@ -6,6 +6,7 @@ import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
 import { makeDrawing, make3MF } from './extras3d.js';
+import { MECH, voxelize, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -853,6 +854,14 @@ function rebuildScene() {
     const common = { side: THREE.DoubleSide, clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       emissive: sel ? new THREE.Color(T.accent) : new THREE.Color(0), emissiveIntensity: sel ? 0.28 : 0 }; // DoubleSide: 불리언 결과에 섞인 뒤집힌 조각 삼각형도 제대로 칠함
     let mat, geom = b.geom, own = false;
+    if (sim.open && sim.result && sim.show && b.id === sim.body && sim.result.geomRef === b.geom && sim.disp) {
+      const m = new THREE.Mesh(sim.disp, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: clip }));
+      m.userData = { bid: b.id, keepGeom: true, ex }; gBodies.add(m);
+      const eg = new THREE.BufferGeometry(), ep = []; for (const [a, c] of edgeSegs(b.geom, 25)) ep.push(a.x, a.y, a.z, c.x, c.y, c.z);
+      eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3));
+      gBodies.add(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: T.muted, transparent: true, opacity: 0.35 })));
+      return;
+    }
     if (dra && !hole) { geom = draftGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (real && !hole) {
       const p = state.props[b.id] || {}, ap = p.mat ? APPEAR[p.mat] : null;
@@ -878,6 +887,7 @@ function rebuildScene() {
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(r * 8, r * 8), new THREE.ShadowMaterial({ opacity: 0.22 }));
     ground.position.set(c.x, c.y, bx.min.z - 0.02); ground.receiveShadow = true; gBodies.add(ground);
   }
+  if (sim.open) simOverlays();
   if (clash) for (const p of clash.pairs) {
     const m = new THREE.Mesh(p.geom, new THREE.MeshBasicMaterial({ color: T.c1, transparent: true, opacity: 0.75, depthTest: false, side: THREE.DoubleSide }));
     m.userData.keepGeom = true; m.renderOrder = 8; gBodies.add(m);
@@ -957,7 +967,7 @@ const gGizmo = new THREE.Group(); scene.add(gGizmo);
 const AXC = ['#d0453a', '#3f9a4b', '#3d72c8'];
 function rebuildGizmo() {
   disposeGroup(gGizmo);
-  if (editing || measure.on || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0) return;
+  if (editing || measure.on || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0 || sim.open) return;
   const b = findBody(selBody); if (!b || (state.props[b.id] && state.props[b.id].hidden)) return;
   b.geom.computeBoundingBox();
   const bb = b.geom.boundingBox, c = bb.getCenter(V3()), sz = bb.getSize(V3()), d = Math.max(sz.x, sz.y, sz.z, 1), hs = Math.max(0.8, d * 0.04);
@@ -1171,6 +1181,7 @@ function updateDlgStatus() {
 }
 function renderPanel() {
   if (editing) { renderDialog(); return; }
+  if (sim.open) { renderSimPanel(); return; }
   if (placing) {
     const defs = fieldDefs({ type: placing.type, ...placing.f }).filter(d => (d.t === 'num' || d.t === 'chk') && !['x', 'y', 'z'].includes(d.k));
     let h = `<section><h2>${ICON[placing.type]} ${NAMES[placing.type]} 놓기</h2><div class="fields">`;
@@ -1711,6 +1722,201 @@ function runScript() {
   }
 }
 
+// ---------------------------------------------------------------- 구조 해석 (FEA)
+const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
+const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
+let sim = { open: false, body: null, fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '' };
+const simBody = () => findBody(sim.body);
+const simMatKey = b => (state.props[b.id] && state.props[b.id].mat && MECH[state.props[b.id].mat]) ? state.props[b.id].mat : 'steel';
+function openSim() {
+  if (editing) cancelEdit(false); if (placing) endPlace(); measureOff();
+  const cand = bodies.filter(b => !isHole(b));
+  if (!cand.length) { flash('해석할 바디가 없습니다'); return; }
+  const id = (selBody && cand.some(b => b.id === selBody)) ? selBody : cand[cand.length - 1].id;
+  if (sim.body !== id) { sim.fix = []; sim.load = []; sim.result = null; }
+  sim.body = id; sim.open = true; sim.pick = sim.fix.length ? (sim.load.length ? null : 'load') : 'fix'; sim.err = '';
+  if (view.explode > 0) view.explode = 0;
+  selectOnly(null); syncSimButton(); rebuildScene(); renderPanel();
+}
+function closeSim() { cancelSolve(); sim.open = false; sim.pick = null; sim.running = false; syncSimButton(); rebuildScene(); renderPanel(); }
+function syncSimButton() { document.querySelectorAll('[data-cmd3d="sim"]').forEach(b => b.setAttribute('aria-pressed', sim.open)); }
+function simInvalidate() { sim.result = null; if (sim.disp) { sim.disp.dispose(); sim.disp = null; } }
+function simPick() {
+  const b = simBody(); if (!b) return;
+  const meshes = gBodies.children.filter(o => o.userData.bid === b.id);
+  const hit = ray.intersectObjects(meshes, false)[0]; if (!hit) return;
+  const n = hit.face.normal.clone().normalize(), p = hit.point.clone().sub(hit.object.position), sc = geomScale(b.geom), tp = Math.max(0.01, sc * 1e-4);
+  const same = fc => { const o = faceOf(fc); return o.n.dot(n) > 0.9999 && Math.abs(o.n.dot(V3().subVectors(p, o.p))) < tp; };
+  const list = sim.pick === 'fix' ? sim.fix : sim.load, other = sim.pick === 'fix' ? sim.load : sim.fix;
+  const at = list.findIndex(same);
+  if (at >= 0) list.splice(at, 1);
+  else {
+    const patch = facePatch(b.geom, [p.x, p.y, p.z, n.x, n.y, n.z], sc);
+    let area = 0; for (let i = 0; i < patch.length; i += 9) area += new THREE.Triangle(V3(...patch.slice(i, i + 3)), V3(...patch.slice(i + 3, i + 6)), V3(...patch.slice(i + 6, i + 9))).getArea();
+    if (area < massProps(b.geom).A * 0.003) { flash('곡면이나 너무 작은 면은 고를 수 없습니다 — 평평한 면을 고르세요'); return; }
+    const oi = other.findIndex(same); if (oi >= 0) other.splice(oi, 1);
+    list.push([p.x, p.y, p.z, n.x, n.y, n.z].map(v => +v.toFixed(5)));
+  }
+  simInvalidate(); rebuildScene(); renderPanel();
+}
+function loadDir(fc) {
+  const n = faceOf(fc).n;
+  switch (sim.dir) { case 'press': return n.clone().negate(); case 'pull': return n.clone(); case '-z': return V3(0, 0, -1); case '+z': return V3(0, 0, 1); case '-x': return V3(-1, 0, 0); case '+x': return V3(1, 0, 0); case '-y': return V3(0, -1, 0); case '+y': return V3(0, 1, 0); }
+  return V3(0, 0, -1);
+}
+function simOverlays() {
+  const b = simBody(); if (!b) return;
+  const sc = geomScale(b.geom), size = b.geom.boundingBox ? b.geom.boundingBox.getSize(V3()).length() : sc;
+  const showFaces = !(sim.result && sim.show);
+  for (const [list, col] of [[sim.fix, '#3d72c8'], [sim.load, '#e07b24']]) for (const fc of list) {
+    const pos = facePatch(b.geom, fc, sc); if (!pos.length) continue;
+    if (showFaces) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthTest: false, side: THREE.DoubleSide })); m.renderOrder = 6; gBodies.add(m); }
+    if (list === sim.load) {
+      const c = V3(); let w = 0; for (let i = 0; i < pos.length; i += 9) { const t = new THREE.Triangle(V3(...pos.slice(i, i + 3)), V3(...pos.slice(i + 3, i + 6)), V3(...pos.slice(i + 6, i + 9))), a = t.getArea(); c.addScaledVector(t.getMidpoint(V3()), a); w += a; }
+      if (w) c.multiplyScalar(1 / w);
+      const d = loadDir(fc), L = size * 0.18, from = c.clone().addScaledVector(d, -L);
+      const ar = new THREE.ArrowHelper(d, from, L, 0xe07b24, L * 0.28, L * 0.16); ar.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 9; } }); gBodies.add(ar);
+    }
+  }
+  if (sim.result && sim.result.fixedN && sim.show) {
+    const G = sim.result.G, pts = []; for (const id of sim.result.fixedN) { const q = nodePos(G, id); pts.push(q.x, q.y, q.z); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const m = new THREE.Points(g, new THREE.PointsMaterial({ color: '#3d72c8', size: 3, sizeAttenuation: false, transparent: true, opacity: 0.6 })); m.renderOrder = 8; gBodies.add(m);
+  }
+}
+async function runSim() {
+  const b = simBody(); if (!b || sim.running) return;
+  sim.err = '';
+  if (!sim.fix.length) { sim.err = '고정할 면을 하나 이상 고르세요 — 고정면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
+  if (!sim.load.length) { sim.err = '힘을 줄 면을 하나 이상 고르세요'; renderPanel(); return; }
+  if (!(+sim.force > 0)) { sim.err = '힘은 0보다 커야 합니다'; renderPanel(); return; }
+  const mk = simMatKey(b), M = MECH[mk];
+  sim.running = true; sim.prog = '격자를 만드는 중…'; simInvalidate(); renderPanel(); rebuildScene();
+  await new Promise(r => setTimeout(r, 30));
+  const t0 = performance.now();
+  try {
+    const G = voxelize(b.geom, DENS[sim.density][0]);
+    if (G.count < 8) throw new Error('바디가 너무 작거나 얇아 격자를 만들 수 없습니다');
+    const used = usedNodes(G), sc = geomScale(b.geom);
+    const fixed = [...new Set(sim.fix.flatMap(fc => nodesOnPatch(G, used, facePatch(b.geom, fc, sc), faceOf(fc))))];
+    const perFace = sim.load.map(fc => ({ ids: nodesOnPatch(G, used, facePatch(b.geom, fc, sc), faceOf(fc)), d: loadDir(fc) }));
+    const fixSet = new Set(fixed), loadNodes = [], dirs = [];
+    for (const f of perFace) for (const id of f.ids) if (!fixSet.has(id) && !loadNodes.includes(id)) { loadNodes.push(id); dirs.push(f.d); }
+    if (!fixed.length) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+    if (!loadNodes.length) throw new Error('하중면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+    // 힘은 절점이 맡는 면적에 비례해 나눔 (모서리·꼭짓점 절점에 힘이 몰리지 않게)
+    const wts = loadNodes.map(id => Math.max(1, nodeWeight(G, id))), wsum = wts.reduce((a, b) => a + b, 0), loadVec = new Float64Array(loadNodes.length * 3);
+    dirs.forEach((d, i) => { const Fn = +sim.force * wts[i] / wsum; loadVec[3 * i] = d.x * Fn; loadVec[3 * i + 1] = d.y * Fn; loadVec[3 * i + 2] = d.z * Fn; });
+    sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개`; updSimProg();
+    const R = await solve({ nx: G.nx, ny: G.ny, nz: G.nz, hx: G.hx, hy: G.hy, hz: G.hz, solid: G.solid, E: M.E, nu: M.nu, fixed: Int32Array.from(fixed), loadNodes: Int32Array.from(loadNodes), loadVec },
+      (it, res) => { sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 잔차 ${res.toExponential(1)}`; updSimProg(); });
+    if (!sim.open || simBody() !== b) { sim.running = false; return; }
+    // 표면 꼭짓점별 응력·변위 (한 번만 계산해 두고 배율만 바꿔 다시 그림)
+    const a = subdivide(b.geom.attributes.position.array, Math.max(G.hx, G.hy, G.hz) * 0.9, 600000), nv = a.length / 3, vVm = new Float32Array(nv), vU = new Float32Array(nv * 3); let maxS = 0;
+    for (let i = 0; i < nv; i++) { const q = sampleField(G, R, V3(a[3 * i], a[3 * i + 1], a[3 * i + 2])); if (!q) continue; vVm[i] = q.vm; vU[3 * i] = q.u.x; vU[3 * i + 1] = q.u.y; vU[3 * i + 2] = q.u.z; if (q.vm > maxS) maxS = q.vm; }
+    const size = b.geom.boundingBox.getSize(V3()).length(), auto = R.maxU > 0 ? niceScale(size * 0.06 / R.maxU) : 1;
+    sim.result = { G, R, geomRef: b.geom, surf: a, vVm, vU, maxS, mat: mk, M, F: +sim.force, time: performance.now() - t0, fixedN: fixed, nLoad: loadNodes.length, auto };
+    sim.scale = auto; sim.running = false; buildSimGeom();
+    flash(`해석 완료 — 최대 응력 ${fmt(R.maxVm)} MPa, 최대 변위 ${fmtSmall(R.maxU)} mm`);
+  } catch (err) { sim.running = false; sim.err = '해석하지 못했습니다: ' + (err && err.message || err); }
+  rebuildScene(); renderPanel();
+}
+// 결과 색을 고르게 칠하려고 표면 삼각형을 긴 변 기준으로 반씩 나눔 (변 길이 ≤ maxLen, 삼각형 수 상한)
+function subdivide(src, maxLen, cap) {
+  let cur = Float32Array.from(src), m2 = maxLen * maxLen;
+  for (let pass = 0; pass < 14; pass++) {
+    const n = cur.length / 9; let split = 0;
+    for (let t = 0; t < n; t++) { const o = t * 9, d = (i, j) => (cur[o + i] - cur[o + j]) ** 2 + (cur[o + i + 1] - cur[o + j + 1]) ** 2 + (cur[o + i + 2] - cur[o + j + 2]) ** 2; if (Math.max(d(0, 3), d(3, 6), d(6, 0)) > m2) split++; }
+    if (!split || (n + split) > cap / 3) break;
+    const out = new Float32Array((n + split) * 9); let w = 0;
+    for (let t = 0; t < n; t++) {
+      const o = t * 9, P = k => [cur[o + 3 * k], cur[o + 3 * k + 1], cur[o + 3 * k + 2]], A = P(0), B = P(1), C = P(2);
+      const l = (x, y) => (x[0] - y[0]) ** 2 + (x[1] - y[1]) ** 2 + (x[2] - y[2]) ** 2, ab = l(A, B), bc = l(B, C), ca = l(C, A), mx = Math.max(ab, bc, ca);
+      if (mx <= m2) { out.set(A, w); out.set(B, w + 3); out.set(C, w + 6); w += 9; continue; }
+      // 가장 긴 변의 가운데에서 둘로 (감기 방향 유지)
+      const [X, Y, Z] = mx === ab ? [A, B, C] : mx === bc ? [B, C, A] : [C, A, B], M = [(X[0] + Y[0]) / 2, (X[1] + Y[1]) / 2, (X[2] + Y[2]) / 2];
+      out.set(X, w); out.set(M, w + 3); out.set(Z, w + 6); out.set(M, w + 9); out.set(Y, w + 12); out.set(Z, w + 15); w += 18;
+    }
+    cur = out;
+  }
+  return cur;
+}
+const niceScale = k => { if (!(k > 0) || !isFinite(k)) return 1; const e = Math.pow(10, Math.floor(Math.log10(k))), m = k / e; return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * e; };
+const fmtSmall = v => v === 0 ? '0' : Math.abs(v) >= 0.01 ? fmt(v) : v.toExponential(2);
+function buildSimGeom() {
+  const r = sim.result; if (!r) return; const a = r.surf, n = a.length / 3;
+  const pos = new Float32Array(a.length), col = new Float32Array(a.length), k = sim.scale;
+  let maxD = 0; if (sim.mode === 'disp') for (let i = 0; i < n; i++) maxD = Math.max(maxD, Math.hypot(r.vU[3 * i], r.vU[3 * i + 1], r.vU[3 * i + 2]));
+  for (let i = 0; i < n; i++) {
+    pos[3 * i] = a[3 * i] + r.vU[3 * i] * k; pos[3 * i + 1] = a[3 * i + 1] + r.vU[3 * i + 1] * k; pos[3 * i + 2] = a[3 * i + 2] + r.vU[3 * i + 2] * k;
+    const t = sim.mode === 'disp' ? (maxD ? Math.hypot(r.vU[3 * i], r.vU[3 * i + 1], r.vU[3 * i + 2]) / maxD : 0) : (r.maxS ? r.vVm[i] / r.maxS : 0);
+    const c = heat(t); col[3 * i] = c[0]; col[3 * i + 1] = c[1]; col[3 * i + 2] = c[2];
+  }
+  r.legendMax = sim.mode === 'disp' ? maxD : r.maxS;
+  if (sim.disp) sim.disp.dispose();
+  sim.disp = new THREE.BufferGeometry(); sim.disp.setAttribute('position', new THREE.BufferAttribute(pos, 3)); sim.disp.setAttribute('color', new THREE.BufferAttribute(col, 3)); sim.disp.computeVertexNormals();
+}
+function updSimProg() { const el = document.getElementById('simProg'); if (el) el.textContent = sim.prog; }
+function renderSimPanel() {
+  const b = simBody();
+  if (!b) { sim.open = false; renderPanel(); return; }
+  if (sim.result && sim.result.geomRef !== b.geom) simInvalidate();
+  const mk = simMatKey(b), M = MECH[mk], cand = bodies.filter(x => !isHole(x));
+  let h = `<section><h2>구조 해석 · 선형 정적</h2><div class="fields">
+    <label for="smBody">바디</label><select id="smBody">${opts(cand.map(x => [x.id, x.name]), b.id)}</select>
+    <label for="smMat">재질</label><select id="smMat">${opts(MATERIALS.filter(m => MECH[m[0]]).map(m => [m[0], m[1]]), mk)}</select></div>
+    <p class="hint" style="margin-top:6px">${esc(M.n)} · E ${M.E.toLocaleString()} MPa · ν ${M.nu} · 항복강도 ${M.sy} MPa</p></section>`;
+  const pickBtn = (k, label, col, n) => `<div class="row" style="align-items:center"><button class="btn${sim.pick === k ? ' primary' : ''}" data-simpick="${k}" style="flex:1"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};margin-right:6px"></span>${label}${sim.pick === k ? ' — 면 클릭' : ''}</button><span class="muted" style="min-width:34px;text-align:right">${n}개</span>${n ? `<button class="btn" data-simclear="${k}" title="모두 지우기">✕</button>` : ''}</div>`;
+  h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', '#3d72c8', sim.fix.length)}${pickBtn('load', '2. 하중면 고르기', '#e07b24', sim.load.length)}</div>
+    <div class="fields" style="margin-top:10px"><label for="smF">힘 (N)</label><input id="smF" inputmode="decimal" value="${esc(sim.force)}">
+    <label for="smDir">방향</label><select id="smDir">${opts(DIRS, sim.dir)}</select>
+    <label for="smDen">격자</label><select id="smDen">${opts(Object.entries(DENS).map(([k, v]) => [k, v[1]]), sim.density)}</select></div>
+    <p class="hint" style="margin-top:6px">고정면은 움직이지 않게 붙잡는 면(볼트 자리·바닥 등), 하중면은 힘이 걸리는 면입니다. 힘은 고른 하중면 전체에 고르게 나눠 걸립니다. 같은 면을 다시 누르면 빠집니다. 1 kgf ≈ 9.8 N.</p>
+    ${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
+    <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">해석 실행</button>`}<button class="btn" id="smClose">닫기</button></div></section>`;
+  const r = sim.result;
+  if (r) {
+    const sf = r.M.sy / Math.max(1e-12, r.R.maxVm), sfc = sf < 1 ? 'var(--c1)' : sf < 2 ? 'var(--c2)' : 'var(--c3)', verdict = sf < 1 ? '항복(영구 변형·파손) 예상' : sf < 2 ? '여유가 적음' : '안전';
+    const lg = 'linear-gradient(90deg,' + [0, 0.25, 0.5, 0.75, 1].map(t => { const c = heat(t); return `rgb(${c.map(v => Math.round(v * 255)).join(',')})`; }).join(',') + ')';
+    h += `<section><h2>결과</h2><dl class="info"><dt>최대 응력 (폰 미제스)</dt><dd>${fmt(r.R.maxVm)} MPa</dd><dt>최대 변위</dt><dd>${fmtSmall(r.R.maxU)} mm</dd>
+      <dt>안전율 (항복 ÷ 최대 응력)</dt><dd style="color:${sfc};font-weight:600">${sf >= 100 ? '100 이상' : fmt(sf)} · ${verdict}</dd>
+      <dt>요소 / 계산</dt><dd>${r.R.ne.toLocaleString()}개 · ${r.R.it}회 · ${(r.time / 1000).toFixed(1)} s</dd></dl>
+      <div class="segs" style="margin-top:10px" role="group" aria-label="색으로 볼 값"><button data-simmode="vm" aria-pressed="${sim.mode === 'vm'}">응력</button><button data-simmode="disp" aria-pressed="${sim.mode === 'disp'}">변위</button></div>
+      <div style="height:12px;border-radius:3px;margin-top:10px;background:${lg}"></div>
+      <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px"><span>0</span><span>${sim.mode === 'disp' ? fmtSmall(r.legendMax) + ' mm' : fmt(r.legendMax) + ' MPa'}</span></div>
+      <label class="hint" for="smScale" style="display:block;margin-top:10px">변형 배율 ×${fmtSmall(sim.scale)} ${sim.scale === r.auto ? '(자동)' : ''}</label>
+      <input type="range" id="smScale" min="0" max="${r.auto * 3}" step="${r.auto / 20}" value="${sim.scale}" style="width:100%">
+      <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
+      <p class="hint" style="margin-top:8px">작은 정육면체 격자로 근사한 선형 탄성 해석입니다(작은 변형 가정). 곡면·모서리는 계단 모양으로 근사되어 뾰족한 모서리의 응력은 실제보다 크게, 얇은 판의 굽힘 변위는 작게 나올 수 있습니다. 격자를 <b>정밀</b>로 올리면 정확해집니다. 설계 검토용 참고값으로 쓰세요.</p></section>`;
+  } else if (!sim.running) h += `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → ② 하중면을 클릭 → 힘과 방향 입력 → 해석 실행. 결과는 응력(색)과 과장한 변형 모양으로 보여 줍니다.</p></section>`;
+  panel.innerHTML = h;
+}
+panel.addEventListener('click', ev => {
+  if (!sim.open) return;
+  const t = ev.target.closest('button'); if (!t) return;
+  if (t.dataset.simpick) { sim.pick = sim.pick === t.dataset.simpick ? null : t.dataset.simpick; renderPanel(); }
+  else if (t.dataset.simclear) { sim[t.dataset.simclear].length = 0; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'smRun') { sim.pick = null; runSim(); }
+  else if (t.id === 'smCancel') { cancelSolve(); sim.running = false; sim.prog = ''; renderPanel(); }
+  else if (t.id === 'smClose') closeSim();
+  else if (t.dataset.simmode) { sim.mode = t.dataset.simmode; buildSimGeom(); rebuildScene(); renderPanel(); }
+}, true);
+panel.addEventListener('change', ev => {
+  if (!sim.open) return; const t = ev.target;
+  if (t.id === 'smBody') { sim.body = t.value; sim.fix = []; sim.load = []; simInvalidate(); sim.pick = 'fix'; rebuildScene(); renderPanel(); }
+  else if (t.id === 'smMat') { checkpoint(); (state.props[sim.body] ||= {}).mat = t.value; persist(); simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'smF') { const v = +t.value; if (v > 0) { sim.force = v; simInvalidate(); rebuildScene(); } renderPanel(); }
+  else if (t.id === 'smDir') { sim.dir = t.value; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'smDen') { sim.density = t.value; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'smShow') { sim.show = t.checked; rebuildScene(); }
+}, true);
+panel.addEventListener('input', ev => {
+  if (!sim.open || ev.target.id !== 'smScale' || !sim.result) return;
+  sim.scale = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `변형 배율 ×${fmtSmall(sim.scale)}`;
+  buildSimGeom(); rebuildScene();
+}, true);
+
 // ---------------------------------------------------------------- 이벤트
 panel.addEventListener('input', ev => {
   const t = ev.target;
@@ -1809,6 +2015,7 @@ function command(c) {
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
     case 'bom': return openBOM();
     case 'script': return openScript();
+    case 'sim': return sim.open ? closeSim() : openSim();
     case 'delete': return deleteBody();
     case 'group': return groupSel();
     case 'dup': return duplicateSel();
@@ -1823,7 +2030,7 @@ const setNdc = e => { const r = renderer.domElement.getBoundingClientRect(); ndc
 const bodyMeshes = () => gBodies.children.filter(o => o.userData.bid);
 renderer.domElement.addEventListener('pointerdown', e => {
   down = { x: e.clientX, y: e.clientY };
-  if (e.button !== 0 || editing || measure.on || placing) return;
+  if (e.button !== 0 || editing || measure.on || placing || sim.open) return;
   setNdc(e);
   // 겹치면 크기 손잡이를 회전 고리보다 먼저 잡음
   const ghs = gGizmo.visible ? ray.intersectObjects(gGizmo.children.filter(o => o.userData.handle), false) : [];
@@ -1896,6 +2103,7 @@ renderer.domElement.addEventListener('pointerup', e => {
     }
     return;
   }
+  if (sim.open) { if (sim.pick) simPick(); return; }
   const hits = ray.intersectObjects(gBodies.children.filter(o => o.userData.bid), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6);
   if (measure.on) {
     if (!hits.length) return;
@@ -1925,6 +2133,7 @@ addEventListener('keydown', e => {
   }
   if (mod) return;
   if (e.key === 'Escape' && placing) { endPlace(); return; }
+  if (e.key === 'Escape' && sim.open) { if (sim.pick) { sim.pick = null; renderPanel(); } else closeSim(); return; }
   if (e.key === 'Escape') { if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
   if (e.key === 'Enter' && editing) { commitEdit(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !editing) { e.preventDefault(); deleteBody(); return; }
@@ -1960,6 +2169,8 @@ window.Draftline3D = {
   _handles() { const r = renderer.domElement.getBoundingClientRect(); gGizmo.updateMatrixWorld(true); camera.updateMatrixWorld();
     return gGizmo.children.filter(o => o.userData.handle).map(o => { const w = o.userData.handle.kind === 'rot' ? V3(o.geometry.parameters.radius, 0, 0).applyMatrix4(o.matrixWorld) : o.getWorldPosition(V3()); const q = w.project(camera);
       return { ...o.userData.handle, x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height }; }); },
+  _proj(x, y, z) { const r = renderer.domElement.getBoundingClientRect(); camera.updateMatrixWorld(); const q = V3(x, y, z).project(camera); return { x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height }; },
+  async _sim(c) { openSim(); Object.assign(sim, c); simInvalidate(); await runSim(); const r = sim.result; return r ? { maxVm: r.R.maxVm, maxS: r.maxS, maxU: r.R.maxU, ne: r.R.ne, it: r.R.it, res: r.R.res, time: r.time, nFix: r.fixedN.length, nLoad: r.nLoad } : { err: sim.err }; },
   _start: startFeature, _set(k, v) { if (editing) { editing.feat[k] = v; regen(); } }, _commit: commitEdit,
 };
 
