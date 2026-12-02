@@ -6,6 +6,8 @@ import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
 import { makeDrawing, make3MF } from './extras3d.js';
+import { MeshBVH } from 'three-mesh-bvh';
+import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, voxelize, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, heat } from './sim3d.js';
 
 const D = window.Draftline;
@@ -53,7 +55,8 @@ const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['br
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
 const BODY_COLORS = ['#9aa9b5', '#c9773f', '#5b8fc7', '#6aa36f', '#c8a64a', '#8e6fc1'];
 
-let state = { features: [], nextFid: 1, props: {} };
+const emptyState = () => ({ features: [], nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
+let state = emptyState();
 let undoS = [], redoS = [];
 let bodies = [];             // [{id, name, geom}]
 let errors = {};             // fid → 메시지
@@ -77,14 +80,22 @@ function load() {
   try { const v = JSON.parse(localStorage.getItem(KEY + '.view') || 'null'); if (v) view = Object.assign(view, v); } catch (_) {}
 }
 function seed() {
-  state = { features: [], nextFid: 1, props: {} };
+  state = emptyState();
   const e1 = D.getEnts().find(e => e.id === 1 && e.type === 'rect');
   if (e1) state.features.push({ id: state.nextFid++, type: 'extrude', ...clone(DEFAULTS.extrude), profiles: ['1'], distance: 10 });
 }
 function sanitizeState(d) {
   const feats = d.features.filter(f => f && NAMES[f.type]).map(f => ({ ...clone(DEFAULTS[f.type]), ...f }));
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
-  return { features: feats, nextFid, props: d.props && typeof d.props === 'object' ? d.props : {} };
+  const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
+  return { features: feats, nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
+}
+function sanitizeSig(g) {
+  const gd = GEN_DEFAULT(), sd = SCOPE_DEFAULT(); g = g && typeof g === 'object' ? g : {};
+  const gens = gd.map((x, i) => ({ ...x, ...((Array.isArray(g.gens) && g.gens[i]) || {}), name: x.name }));
+  const sc = { ...sd, ...(g.scope || {}) }; sc.trig = { ...sd.trig, ...(sc.trig || {}) };
+  if (!Array.isArray(sc.ch) || !sc.ch.length) sc.ch = sd.ch; sc.ch = sc.ch.slice(0, 4).filter(c => c && typeof c.probe === 'string'); if (!sc.ch.length) sc.ch = sd.ch;
+  return { gens, scope: sc };
 }
 function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng })); } catch (_) {}
@@ -950,6 +961,7 @@ function rebuildScene() {
   rebuildMeasure();
   rebuildRefImage();
   rebuildGizmo();
+  rebuildWires();
   draw();
 }
 // 참고 이미지 (스케치 바닥에 깐 그림)를 3D 바닥에도 보여 줌
@@ -1182,6 +1194,7 @@ function updateDlgStatus() {
 function renderPanel() {
   if (editing) { renderDialog(); return; }
   if (sim.open) { renderSimPanel(); return; }
+  if (wireUI.open) { panel.innerHTML = renderWirePanel(); return; }
   if (placing) {
     const defs = fieldDefs({ type: placing.type, ...placing.f }).filter(d => (d.t === 'num' || d.t === 'chk') && !['x', 'y', 'z'].includes(d.k));
     let h = `<section><h2>${ICON[placing.type]} ${NAMES[placing.type]} 놓기</h2><div class="fields">`;
@@ -1637,6 +1650,7 @@ cad.boolean(대상, [도구...], 'cut'|'join'|'intersect')   cad.group([id...]) 
 cad.pattern(id, {kind:'rect', nx,dx, ny,dy} 또는 {kind:'circ', n, angle, cx, cy})   cad.mirror(id, {plane, offset, merge})
 cad.shell(id, {t, dir})   cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
+cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
 log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
 function scriptAPI(logf) {
@@ -1675,7 +1689,14 @@ function scriptAPI(logf) {
     remove(id) { push({ type: 'remove', body: id }); },
     set(id, p) { props(id, p); return id; },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
-    clear() { state.features = []; state.props = {}; stale = true; },
+    clear() { state.features = []; state.props = {}; state.wires = []; stale = true; },
+    wire(p = {}) {
+      const pts = (p.pts || []).map(q => [+q[0], +q[1], +q[2] || 0]); if (pts.length < 2 || pts.flat().some(v => !isFinite(v))) throw new Error('wire: pts에 [x,y,z] 점이 두 개 이상 있어야 합니다');
+      const sq = GAUGES.some(g => g[0] === +p.sq) ? +p.sq : 0.5, color = WIRE_COLORS.some(c => c[0] === p.color) ? p.color : 'red';
+      state.wires ||= []; const id = state.nextWid++; state.wires.push({ ...clone(WIRE_DEFAULT), id, pts, sq, color, name: String(p.name || ''), from: String(p.from || ''), to: String(p.to || ''), shape: p.shape === 'ortho' ? 'ortho' : 'smooth', margin: isFinite(+p.margin) ? +p.margin : 10, bendK: [4, 6, 10].includes(+p.bendK) ? +p.bendK : 6, load: +p.load > 0 ? +p.load : 1e6 });
+      return 'w' + id;
+    },
+    wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
   for (const t of PRIMS) if (t !== 'relief') cad[t] = prim(t);
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
@@ -1729,6 +1750,7 @@ let sim = { open: false, body: null, fix: [], load: [], force: 1000, dir: 'press
 const simBody = () => findBody(sim.body);
 const simMatKey = b => (state.props[b.id] && state.props[b.id].mat && MECH[state.props[b.id].mat]) ? state.props[b.id].mat : 'steel';
 function openSim() {
+  if (wireUI.open) closeWires();
   if (editing) cancelEdit(false); if (placing) endPlace(); measureOff();
   const cand = bodies.filter(b => !isHole(b));
   if (!cand.length) { flash('해석할 바디가 없습니다'); return; }
@@ -2070,6 +2092,240 @@ host.addEventListener('drop', ev => {
 });
 tl.addEventListener('click', ev => { const c = ev.target.closest('[data-fid]'); if (c) editFeature(+c.dataset.fid); });
 document.querySelectorAll('[data-cmd3d]').forEach(b => b.addEventListener('click', () => command(b.dataset.cmd3d)));
+// ---------------------------------------------------------------- 전선 배치 (3D 배선) · 신호
+const gWires = new THREE.Group(); scene.add(gWires);
+let wireUI = { open: false, sel: null, draw: null, drag: null, hoverPt: null };
+const findWire = id => (state.wires || []).find(w => w.id === id);
+const wireName = w => w.name || `전선${w.id}`;
+const pathCache = new Map();
+function pathOf(w) {
+  const k = JSON.stringify([w.pts, w.shape, w.sq, w.bendK]);
+  let p = pathCache.get(k); if (!p) { p = wirePath(w); pathCache.set(k, p); if (pathCache.size > 300) pathCache.delete(pathCache.keys().next().value); }
+  return p;
+}
+// 바디 표면과의 간섭 검사용 BVH (원본 형상은 건드리지 않게 위치만 복사)
+const bvhCache = new WeakMap();
+function bvhOf(g) { let b = bvhCache.get(g); if (!b) { const m = new THREE.BufferGeometry(); m.setAttribute('position', g.attributes.position.clone()); b = new MeshBVH(m); bvhCache.set(g, b); } return b; }
+const W_DIRS = [V3(0.267, 0.534, 0.802).normalize(), V3(-0.71, 0.31, -0.63).normalize(), V3(0.18, -0.93, 0.32).normalize()];
+function insideBVH(bvh, p) {
+  let votes = 0; const r = new THREE.Ray();
+  for (const d of W_DIRS) { r.origin.copy(p); r.direction.copy(d); const hs = bvh.raycast(r, THREE.DoubleSide).map(h => h.distance).sort((a, b) => a - b); let n = 0, last = -1; for (const t of hs) { if (t - last > 1e-4) n++; last = t; } if (n % 2) votes++; }
+  return votes >= 2;
+}
+let checkCache = { bodies: null, map: new Map() };
+function wireCheck(w) {
+  if (checkCache.bodies !== bodies) checkCache = { bodies, map: new Map() };
+  const k = JSON.stringify([w.pts, w.shape, w.sq, w.bendK, w.margin]) + '|' + bodies.map(b => isHole(b) || (state.props[b.id] || {}).hidden ? '' : b.id).join(',');
+  let c = checkCache.map.get(k); if (c) return c;
+  const P = pathOf(w), od = wireOD(w), minR = od * (+w.bendK || 6), bad = new Uint8Array(P.pts.length), hit = new Uint8Array(P.pts.length);
+  let bendMin = Infinity; P.bend.forEach((r, i) => { if (r < bendMin) bendMin = r; if (r < minR * 0.98) bad[i] = 1; });
+  const solids = bodies.filter(b => !isHole(b) && !(state.props[b.id] || {}).hidden), names = new Set(), tmp = { point: V3(), distance: 0 };
+  const stride = Math.max(1, Math.floor(P.pts.length / 600));
+  for (const b of solids) {
+    b.geom.computeBoundingBox(); const bb = b.geom.boundingBox.clone().expandByScalar(od);
+    let bvh = null;
+    for (let i = 0; i < P.pts.length; i += stride) {
+      const p = P.pts[i]; if (!bb.containsPoint(p)) continue;
+      bvh ||= bvhOf(b.geom);
+      const cp = bvh.closestPointToPoint(p, tmp);
+      if ((cp && tmp.distance < od * 0.5 * 0.55) || insideBVH(bvh, p)) { for (let j = i; j < Math.min(P.pts.length, i + stride); j++) hit[j] = 1; names.add(b.name); }
+    }
+  }
+  c = { bad, hit, bendMin, minR, nBad: bad.reduce((a, v) => a + v, 0), nHit: hit.reduce((a, v) => a + v, 0), clashWith: [...names], len: P.len };
+  checkCache.map.set(k, c); return c;
+}
+function wireNet(w) { return resolveNet(state.wires, state.sig.gens, w.id, x => pathOf(x).len); }
+function probeInfo(id) {
+  if (id.startsWith('gen:')) { const g = state.sig.gens[+id.slice(4)]; return g ? { gen: g, G: 1, tau: 0, delay: 0, net: null, label: `${g.name} 출력` } : null; }
+  const w = findWire(+id.slice(1)); if (!w) return null;
+  const net = wireNet(w), gen = net.gi >= 0 ? state.sig.gens[net.gi] : null, m = probeModel(net, gen, w.load);
+  return { gen, ...m, net, label: `${wireName(w)} 끝${w.to ? ' (' + w.to + ')' : ''}`, wire: w };
+}
+const scopeDock = createScopeDock($('#stage'), {
+  get: () => state.sig,
+  save: () => { persist(); rebuildWires(); if (wireUI.open && !editing) renderPanel(); },
+  probes: () => [...state.sig.gens.map((g, i) => ({ id: 'gen:' + i, label: `${g.name} 출력` })), ...(state.wires || []).map(w => ({ id: 'w' + w.id, label: `${wireName(w)} 끝${w.to ? ' (' + w.to + ')' : ''}` }))],
+  model: id => probeInfo(id),
+  layout: h => { host.style.bottom = h ? h + 'px' : ''; resize(); },
+  toggle: on => toggleScope(on),
+  download: (name, blob) => download(name, blob),
+  text: (t, h, s, f) => D.openText(t, h, s, f),
+});
+function toggleScope(on) { scopeDock.show(on === undefined ? !scopeDock.open : on); document.querySelectorAll('[data-cmd3d="scope"]').forEach(b => b.setAttribute('aria-pressed', scopeDock.open)); rebuildWires(); }
+const textTex = new Map();
+function labelSprite(text, col, h) {
+  const k = text + col; let tex = textTex.get(k);
+  if (!tex) {
+    const c = document.createElement('canvas'), x = c.getContext('2d'), f = 'bold 30px system-ui, sans-serif'; x.font = f; const w = Math.ceil(x.measureText(text).width) + 28;
+    c.width = w; c.height = 48; x.font = f; x.fillStyle = 'rgba(20,24,28,.88)'; x.beginPath(); x.roundRect(1, 1, w - 2, 46, 12); x.fill(); x.strokeStyle = col; x.lineWidth = 3; x.stroke();
+    x.fillStyle = '#fff'; x.textBaseline = 'middle'; x.fillText(text, 14, 25); tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace; tex.userData = { aspect: w / 48 }; textTex.set(k, tex);
+  }
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })); s.scale.set(h * tex.userData.aspect, h, 1); s.renderOrder = 14; return s;
+}
+function rebuildWires() {
+  disposeGroup(gWires);
+  const list = state.wires || [];
+  const size = Math.max(40, sceneBox().getSize(V3()).length()), real = view.display === 'render';
+  const chMap = new Map(); if (scopeDock.open) for (const c of scopeDock.channels()) if (c.probe[0] === 'w') { const id = +c.probe.slice(1); if (!chMap.has(id)) chMap.set(id, []); chMap.get(id).push(c); }
+  if (view.wires !== false || wireUI.open) for (const w of list) {
+    const P = pathOf(w); if (P.pts.length < 2) continue;
+    const od = wireOD(w), sel = wireUI.open && wireUI.sel === w.id;
+    const curve = new PolyCurve(P.pts), seg = Math.min(1500, Math.max(8, P.pts.length));
+    const mat = new THREE.MeshStandardMaterial({ color: wireHex(w.color), roughness: 0.42, metalness: 0.02, emissive: sel ? new THREE.Color(T.accent) : new THREE.Color(0), emissiveIntensity: sel ? 0.35 : 0 });
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, seg, od / 2, 10, false), mat); tube.userData.wid = w.id; if (real) tube.castShadow = true; gWires.add(tube);
+    // 끝 단자
+    for (const [p, tag] of [[P.pts[0], w.from], [P.pts[P.pts.length - 1], w.to]]) {
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(od * 0.75, 14, 10), new THREE.MeshStandardMaterial({ color: '#c9a24a', metalness: 0.8, roughness: 0.35 })); cap.position.copy(p); cap.userData.wid = w.id; gWires.add(cap);
+      if (tag && (wireUI.open || view.wireLabels)) { const s = labelSprite(tag, wireHex(w.color), size * 0.022); s.position.copy(p).add(V3(0, 0, od * 2 + size * 0.018)); gWires.add(s); }
+    }
+    // 문제 구간 (굽힘 부족 = 주황, 간섭 = 빨강)
+    if (wireUI.open || view.wireChecks !== false) {
+      const c = wireCheck(w);
+      for (const [arr, col] of [[c.bad, '#ff9a3c'], [c.hit, '#ff3b3b']]) {
+        let s = -1;
+        for (let i = 0; i <= arr.length; i++) {
+          if (i < arr.length && arr[i]) { if (s < 0) s = i; continue; }
+          if (s >= 0) { const a = Math.max(0, s - 1), b = Math.min(arr.length - 1, i); if (b > a) { const pts = P.pts.slice(a, b + 1); const m = new THREE.Mesh(new THREE.TubeGeometry(new PolyCurve(pts), Math.max(2, pts.length), od * 0.85, 10, false), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.5, depthTest: false })); m.renderOrder = 7; gWires.add(m); } s = -1; }
+        }
+      }
+    }
+    for (const ch of chMap.get(w.id) || []) { const s = labelSprite('CH' + ch.n, ch.color, size * 0.026); s.position.copy(P.pts[P.pts.length - 1]).add(V3(0, 0, od * 2 + size * 0.05 + (ch.n - 1) * size * 0.03)); gWires.add(s); }
+    // 고른 전선의 꺾임점 손잡이
+    if (sel && !wireUI.draw) w.pts.forEach((q, i) => { const h = new THREE.Mesh(new THREE.SphereGeometry(Math.max(od * 0.9, size * 0.006), 16, 12), new THREE.MeshBasicMaterial({ color: i === wireUI.hoverPt ? '#ffffff' : T.accent, depthTest: false })); h.position.set(+q[0], +q[1], +q[2]); h.renderOrder = 13; h.userData.wh = i; gWires.add(h); });
+  }
+  // 그리는 중인 전선
+  const dr = wireUI.draw;
+  if (dr) {
+    const pts = dr.pts.map(p => V3(...p)); if (dr.hover) pts.push(dr.hover.clone());
+    if (pts.length >= 2) { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: wireHex(dr.color), dashSize: size * 0.01, gapSize: size * 0.006, depthTest: false })); l.computeLineDistances(); l.renderOrder = 12; gWires.add(l); }
+    for (const p of pts) { const m = new THREE.Mesh(new THREE.SphereGeometry(size * 0.005, 12, 8), new THREE.MeshBasicMaterial({ color: wireHex(dr.color), depthTest: false })); m.position.copy(p); m.renderOrder = 13; gWires.add(m); }
+  }
+  draw();
+}
+function openWires() {
+  if (sim.open) closeSim(); if (editing) cancelEdit(false); if (placing) endPlace(); measureOff();
+  if (view.explode > 0) view.explode = 0;
+  wireUI.open = true; selectOnly(null); syncWireButton(); rebuildScene(); renderPanel();
+}
+function closeWires() { wireUI.open = false; wireUI.draw = null; wireUI.drag = null; syncWireButton(); controls.enabled = true; rebuildScene(); renderPanel(); }
+function syncWireButton() { document.querySelectorAll('[data-cmd3d="wire"]').forEach(b => b.setAttribute('aria-pressed', wireUI.open)); }
+let lastWire = { color: 'red', sq: 0.5, shape: 'smooth' };
+function startWireDraw() { wireUI.draw = { pts: [], hover: null, color: lastWire.color, sq: lastWire.sq }; wireUI.sel = null; rebuildWires(); renderPanel(); }
+// 화면 위치 → 전선 점: 바디 표면이면 표면에서 반지름만큼 띄우고, 아니면 마지막 점 높이의 수평면
+function wirePointAt(e, od, refZ, plane) {
+  setNdc(e);
+  const hit = ray.intersectObjects(bodyMeshes(), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6)[0];
+  const sn = v => Math.round(v / view.snap) * view.snap;
+  if (hit && hit.face) { const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize(); if (n.dot(ray.ray.direction) > 0) n.negate(); return hit.point.clone().addScaledVector(n, od / 2); }
+  const p = ray.ray.intersectPlane(plane || new THREE.Plane(V3(0, 0, 1), -refZ), V3()); if (!p) return null;
+  if (!plane) { p.x = sn(p.x); p.y = sn(p.y); }
+  return p;
+}
+const r3 = p => [+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(2)];
+function finishWireDraw() {
+  const dr = wireUI.draw; if (!dr) return;
+  wireUI.draw = null;
+  if (dr.pts.length < 2) { flash('전선은 점이 두 개 이상 있어야 합니다'); rebuildWires(); renderPanel(); return; }
+  checkpoint(); state.wires ||= [];
+  const id = state.nextWid++, gen0 = !state.wires.some(w => /^gen/i.test(w.from || ''));
+  state.wires.push({ ...clone(WIRE_DEFAULT), id, color: dr.color, sq: dr.sq, shape: lastWire.shape, pts: dr.pts, from: gen0 ? state.sig.gens[0].name : '', to: `단자${id}` });
+  wireUI.sel = id; persist(); rebuildWires(); renderPanel(); scopeDock.refresh();
+  flash(`${wireName(findWire(id))}: ${fmt(pathOf(findWire(id)).len)} mm`);
+}
+function deleteWire(id) { checkpoint(); state.wires = state.wires.filter(w => w.id !== id); if (wireUI.sel === id) wireUI.sel = null; persist(); rebuildWires(); renderPanel(); scopeDock.refresh(); }
+function exampleWires() {
+  const bx = sceneBox(), z0 = 1, m = 12, a = bx.min, b = bx.max, h = Math.max(30, (b.z - a.z) * 0.8);
+  checkpoint(); state.wires ||= [];
+  const mk = (o, color, from, to, sq) => ({ ...clone(WIRE_DEFAULT), id: state.nextWid++, color, sq, from, to, shape: 'ortho', pts: [[a.x - m - 30, a.y - m + o, z0], [b.x + m + o, a.y - m + o, z0], [b.x + m + o, b.y + m - o, z0], [b.x + m + o, b.y + m - o, z0 + h]] });
+  state.wires.push(mk(0, 'red', state.sig.gens[0].name, '센서 신호', 0.5), mk(4, 'black', 'GND', 'GND 단자', 0.5));
+  wireUI.sel = state.wires[state.wires.length - 2].id; persist(); rebuildWires(); renderPanel(); scopeDock.refresh(); setView();
+}
+function openWireTable() {
+  const list = state.wires || []; if (!list.length) { flash('전선이 없습니다'); return; }
+  const rows = list.map((w, i) => { const P = pathOf(w), c = wireCheck(w), net = wireNet(w), cut = P.len * (1 + (+w.margin || 0) / 100);
+    return { no: i + 1, w, len: P.len, cut, R: RHO_CU * cut / 1000 / (+w.sq || 0.5), sig: net.gi >= 0 ? state.sig.gens[net.gi].name : '—', bend: c.nBad ? `부족 (최소 R ${fmt(c.bendMin)})` : 'OK', clash: c.nHit ? c.clashWith.join(', ') : 'OK' }; });
+  let h = `<table class="xtable"><thead><tr><th>번호</th><th>이름</th><th>시작 → 끝</th><th>색</th><th>굵기</th><th>경로 길이 (mm)</th><th>재단 길이 (mm)</th><th>저항</th><th>신호</th><th>굽힘</th><th>간섭</th></tr></thead><tbody>`;
+  for (const r of rows) h += `<tr><td class="n">${r.no}</td><td>${esc(wireName(r.w))}</td><td>${esc(r.w.from || '—')} → ${esc(r.w.to || '—')}</td><td><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${wireHex(r.w.color)};vertical-align:middle"></span> ${esc((WIRE_COLORS.find(c => c[0] === r.w.color) || WIRE_COLORS[0])[1])}</td><td>${r.w.sq} sq</td><td class="n">${fmt(r.len)}</td><td class="n">${fmt(r.cut)}</td><td class="n">${fmtR(r.R)}</td><td>${esc(r.sig)}</td><td>${esc(r.bend)}</td><td>${esc(r.clash)}</td></tr>`;
+  const by = new Map(); for (const r of rows) { const k = `${r.w.sq} sq ${(WIRE_COLORS.find(c => c[0] === r.w.color) || WIRE_COLORS[0])[1]}`; by.set(k, (by.get(k) || 0) + r.cut); }
+  h += `</tbody></table><p class="hint">재단 길이 = 경로 길이 × (1 + 여유율). 저항은 구리 0.0172 Ω·mm²/m 기준입니다.</p><table class="xtable" style="max-width:420px"><thead><tr><th>굵기·색</th><th>합계 (m)</th></tr></thead><tbody>${[...by].map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${fmt(v / 1000)}</td></tr>`).join('')}</tbody></table>`;
+  const csv = () => '﻿번호,이름,시작,끝,색,굵기sq,경로mm,재단mm,저항ohm,신호,굽힘,간섭\n' + rows.map(r => [r.no, `"${wireName(r.w).replace(/"/g, '""')}"`, `"${(r.w.from || '').replace(/"/g, '""')}"`, `"${(r.w.to || '').replace(/"/g, '""')}"`, r.w.color, r.w.sq, fmt(r.len), fmt(r.cut), r.R.toFixed(4), r.sig, `"${r.bend}"`, `"${r.clash}"`].join(',')).join('\n');
+  openSheet('배선표', h, [['CSV 복사·저장', () => { closeSheet(); D.openText('배선표 CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', csv(), 'draftline-wires.csv'); }]]);
+}
+function renderWirePanel() {
+  const list = state.wires || [], dr = wireUI.draw;
+  let h = `<section><h2>전선 배치</h2>`;
+  if (dr) {
+    h += `<p class="hint">화면을 클릭해 전선이 지나갈 점을 찍으세요. 바디를 누르면 그 표면을 따라 붙고, 빈 곳을 누르면 마지막 점과 같은 높이에 놓입니다.</p>
+      <div class="fields" style="margin-top:8px"><label>찍은 점</label><span>${dr.pts.length}개</span><label for="wdSq">굵기</label><select id="wdSq">${opts(GAUGES.map(g => [g[0], g[2]]), dr.sq)}</select></div>
+      <div class="swatches" style="margin-top:8px">${WIRE_COLORS.map(c => `<button class="sw" data-wdcolor="${c[0]}" aria-pressed="${dr.color === c[0]}" style="background:${c[2]}" title="${c[1]}"></button>`).join('')}</div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" data-wa="finish">완료 (Enter)</button><button class="btn" data-wa="undoPt">점 취소 (Backspace)</button><button class="btn" data-wa="cancelDraw">취소 (Esc)</button></div></section>`;
+    return h;
+  }
+  h += `<div class="row"><button class="btn primary" data-wa="new">＋ 새 전선</button><button class="btn" data-wa="table">배선표</button><button class="btn" data-wa="scope" aria-pressed="${scopeDock.open}">오실로스코프</button></div>`;
+  if (!list.length) h += `<p class="hint" style="margin-top:8px">아직 전선이 없습니다. <b>새 전선</b>을 누르고 화면에서 점을 찍어 경로를 그리세요.</p><div class="row" style="margin-top:6px"><button class="btn" data-wa="example">예제 배선 만들기</button></div>`;
+  h += `<div class="plist" style="margin-top:8px">`;
+  for (const w of list) { const c = wireCheck(w), warn = c.nBad || c.nHit;
+    h += `<div class="brow${wireUI.sel === w.id ? ' on' : ''}" data-wsel="${w.id}"><span class="dot" style="background:${wireHex(w.color)}"></span><span>${esc(wireName(w))}</span><span class="muted">${fmt(c.len)} mm${warn ? ' ⚠' : ''}</span></div>`; }
+  h += `</div></section>`;
+  const w = wireUI.sel && findWire(wireUI.sel);
+  if (w) {
+    const P = pathOf(w), c = wireCheck(w), net = wireNet(w), gen = net.gi >= 0 ? state.sig.gens[net.gi] : null, pm = probeModel(net, gen, w.load), od = wireOD(w);
+    const labels = [...new Set([...state.sig.gens.map(g => g.name), ...list.filter(x => x.id !== w.id && x.to).map(x => x.to)])];
+    h += `<section><h2>${esc(wireName(w))}</h2><datalist id="wLabels">${labels.map(l => `<option value="${esc(l)}">`).join('')}</datalist><div class="fields">
+      <label for="wName">이름</label><input id="wName" data-wf="name" value="${esc(w.name)}" placeholder="${esc(wireName(w))}">
+      <label for="wFrom">시작</label><input id="wFrom" data-wf="from" list="wLabels" value="${esc(w.from)}" placeholder="예: GEN1, 전원+">
+      <label for="wTo">끝</label><input id="wTo" data-wf="to" value="${esc(w.to)}" placeholder="예: 모터, 센서">
+      <label for="wSq">굵기</label><select id="wSq" data-wf="sq">${opts(GAUGES.map(g => [g[0], g[2]]), w.sq)}</select>
+      <label for="wShape">경로</label><select id="wShape" data-wf="shape">${opts([['smooth', '부드러운 곡선'], ['ortho', '꺾은선 + 굽힘 R']], w.shape)}</select>
+      <label for="wBend">최소 굽힘</label><select id="wBend" data-wf="bendK">${opts([[4, '바깥지름 × 4 (자주 움직이지 않음)'], [6, '바깥지름 × 6 (일반 고정)'], [10, '바깥지름 × 10 (움직이는 부분)']], w.bendK)}</select>
+      <label for="wMargin">여유 길이</label><select id="wMargin" data-wf="margin">${opts([[0, '0%'], [5, '5%'], [10, '10%'], [15, '15%'], [20, '20%']], w.margin)}</select>
+      <label for="wLoad">끝 부하</label><select id="wLoad" data-wf="load">${opts([[1e6, '1 MΩ (오실로스코프)'], [10000, '10 kΩ (입력 단자)'], [1000, '1 kΩ'], [50, '50 Ω (정합 부하)'], [8, '8 Ω (스피커)']], w.load)}</select></div>
+      <div class="swatches" style="margin-top:10px">${WIRE_COLORS.map(cc => `<button class="sw" data-wcolor="${cc[0]}" aria-pressed="${w.color === cc[0]}" style="background:${cc[2]}" title="${cc[1]}"></button>`).join('')}</div>
+      <dl class="info" style="margin-top:12px"><dt>경로 길이</dt><dd>${fmt(P.len)} mm</dd><dt>재단 길이</dt><dd>${fmt(P.len * (1 + (+w.margin || 0) / 100))} mm</dd><dt>바깥지름</dt><dd>${od} mm</dd>
+      <dt>최소 굽힘 R</dt><dd>${fmt(c.minR)} mm</dd><dt>가장 급한 굽힘</dt><dd${c.nBad ? ' style="color:var(--c1)"' : ''}>${isFinite(c.bendMin) ? 'R ' + fmt(c.bendMin) + ' mm' : '직선'}</dd>
+      <dt>저항 (이 전선)</dt><dd>${fmtR(RHO_CU * P.len * (1 + (+w.margin || 0) / 100) / 1000 / (+w.sq || 0.5))}</dd><dt>신호</dt><dd>${gen ? esc(gen.name) + (gen.on ? '' : ' (꺼짐)') : net.loop ? '연결이 빙 돎' : '연결 안 됨'}</dd>
+      ${gen ? `<dt>끝 전압 비율</dt><dd>${(pm.G * 100).toFixed(1)}%</dd><dt>시정수 RC</dt><dd>${fmtT(pm.tau)}</dd><dt>전달 지연</dt><dd>${fmtT(pm.delay)}</dd>` : ''}</dl>`;
+    if (c.nBad) h += `<p class="hint" style="margin-top:8px;color:var(--c1)">⚠ 주황 구간은 굽힘 반지름이 최소 굽힘 R(${fmt(c.minR)} mm)보다 작습니다. 꺾임점을 벌리거나 점을 더 넣어 완만하게 하세요.</p>`;
+    if (c.nHit) h += `<p class="hint" style="margin-top:8px;color:var(--c1)">⚠ 빨강 구간은 ${esc(c.clashWith.join(', '))}을(를) 뚫고 지나갑니다. 손잡이를 끌어 경로를 옮기세요.</p>`;
+    if (!c.nBad && !c.nHit) h += `<p class="hint" style="margin-top:8px">굽힘·간섭 문제 없음 ✓</p>`;
+    h += `<p class="hint" style="margin:10px 0 4px">꺾임점 — 화면의 손잡이를 끌어 옮깁니다 (바디 위로 끌면 표면에 붙음). Shift+클릭으로 전선 위에 점을 추가합니다.</p><div class="wpts">`;
+    w.pts.forEach((p, i) => { h += `<div class="fields" style="grid-template-columns:auto repeat(3,minmax(0,1fr)) auto;margin-bottom:4px"><label>${i + 1}</label>${[0, 1, 2].map(k => `<input data-wp="${i}:${k}" inputmode="decimal" value="${p[k]}" aria-label="점 ${i + 1} ${'XYZ'[k]}">`).join('')}<button class="btn" data-wdel="${i}" ${w.pts.length <= 2 ? 'disabled' : ''} aria-label="점 지우기">✕</button></div>`; });
+    h += `</div><div class="row" style="margin-top:8px"><button class="btn" data-wa="probe">오실로스코프로 보기</button><button class="btn" data-wa="reverse">방향 뒤집기</button><button class="btn danger" data-wa="delete">전선 지우기</button></div></section>`;
+  }
+  h += `<section><h2>보기</h2><div class="fields"><label for="wvLab">이름표</label><input type="checkbox" id="wvLab" ${view.wireLabels ? 'checked' : ''} style="width:auto;justify-self:start"><label for="wvChk">문제 구간 표시</label><input type="checkbox" id="wvChk" ${view.wireChecks !== false ? 'checked' : ''} style="width:auto;justify-self:start"></div><p class="hint" style="margin-top:6px">주황 = 굽힘이 너무 급함 · 빨강 = 바디를 뚫고 지나감</p></section>`;
+  h += `<section><h2>도움말</h2><div class="keys"><b>W</b><span>전선 도구 켜기/끄기</span><b>클릭</b><span>점 찍기 / 전선 고르기</span><b>Enter·더블클릭</b><span>그리기 완료</span><b>Backspace</b><span>마지막 점 취소</span><b>Shift+클릭</b><span>고른 전선에 점 추가</span><b>Delete</b><span>고른 전선 지우기</span><b>Esc</b><span>취소 / 닫기</span></div></section>`;
+  return h;
+}
+function wireSet(fn, re = true) { const w = findWire(wireUI.sel); if (!w) return; checkpoint(); fn(w); persist(); rebuildWires(); if (re) renderPanel(); scopeDock.refresh(); }
+panel.addEventListener('click', ev => {
+  if (!wireUI.open || editing) return;
+  const t = ev.target.closest('button, .brow'); if (!t) return;
+  if (t.dataset.wsel) { wireUI.sel = +t.dataset.wsel === wireUI.sel ? null : +t.dataset.wsel; rebuildWires(); renderPanel(); ev.stopImmediatePropagation(); return; }
+  if (t.dataset.wdcolor && wireUI.draw) { wireUI.draw.color = lastWire.color = t.dataset.wdcolor; rebuildWires(); renderPanel(); ev.stopImmediatePropagation(); return; }
+  if (t.dataset.wcolor) { lastWire.color = t.dataset.wcolor; wireSet(w => w.color = t.dataset.wcolor); ev.stopImmediatePropagation(); return; }
+  if (t.dataset.wdel) { wireSet(w => w.pts.splice(+t.dataset.wdel, 1)); ev.stopImmediatePropagation(); return; }
+  const a = t.dataset.wa; if (!a) return; ev.stopImmediatePropagation();
+  if (a === 'new') startWireDraw();
+  else if (a === 'finish') finishWireDraw();
+  else if (a === 'undoPt') { wireUI.draw.pts.pop(); rebuildWires(); renderPanel(); }
+  else if (a === 'cancelDraw') { wireUI.draw = null; rebuildWires(); renderPanel(); }
+  else if (a === 'table') openWireTable();
+  else if (a === 'scope') toggleScope();
+  else if (a === 'example') exampleWires();
+  else if (a === 'delete') deleteWire(wireUI.sel);
+  else if (a === 'reverse') wireSet(w => { w.pts.reverse(); [w.from, w.to] = [w.to, w.from]; });
+  else if (a === 'probe') { const id = 'w' + wireUI.sel, ch = state.sig.scope.ch; if (!ch.some(c => c.probe === id)) { if (ch.length < 4) ch.push({ probe: id }); else ch[ch.length - 1].probe = id; } persist(); if (!scopeDock.open) toggleScope(true); else scopeDock.refresh(); rebuildWires(); renderPanel(); }
+}, true);
+panel.addEventListener('change', ev => {
+  if (!wireUI.open || editing) return;
+  const t = ev.target;
+  if (t.id === 'wdSq' && wireUI.draw) { wireUI.draw.sq = lastWire.sq = +t.value; return; }
+  if (t.id === 'wvLab') { view.wireLabels = t.checked; rebuildWires(); return; }
+  if (t.id === 'wvChk') { view.wireChecks = t.checked; rebuildWires(); return; }
+  if (t.dataset.wf) { const k = t.dataset.wf, num = ['sq', 'bendK', 'margin', 'load'].includes(k); if (k === 'sq') lastWire.sq = +t.value; if (k === 'shape') lastWire.shape = t.value; wireSet(w => w[k] = num ? +t.value : t.value.trim()); return; }
+  if (t.dataset.wp) { const [i, k] = t.dataset.wp.split(':').map(Number), v = +t.value; if (!isFinite(v)) { renderPanel(); return; } wireSet(w => w.pts[i][k] = v); }
+}, true);
+
 function command(c) {
   if (PRIMS.includes(c)) return askDims(c);
   if (NAMES[c]) return startFeature(c);
@@ -2088,6 +2344,9 @@ function command(c) {
     case 'bom': return openBOM();
     case 'script': return openScript();
     case 'sim': return sim.open ? closeSim() : openSim();
+    case 'wire': return wireUI.open ? closeWires() : openWires();
+    case 'scope': return toggleScope();
+    case 'wiretable': return openWireTable();
     case 'delete': return deleteBody();
     case 'group': return groupSel();
     case 'dup': return duplicateSel();
@@ -2102,6 +2361,12 @@ const setNdc = e => { const r = renderer.domElement.getBoundingClientRect(); ndc
 const bodyMeshes = () => gBodies.children.filter(o => o.userData.bid);
 renderer.domElement.addEventListener('pointerdown', e => {
   down = { x: e.clientX, y: e.clientY };
+  if (wireUI.open) {
+    if (e.button !== 0 || wireUI.draw) return;
+    setNdc(e); const hh = ray.intersectObjects(gWires.children.filter(o => o.userData.wh !== undefined), false)[0];
+    if (hh && findWire(wireUI.sel)) { wireUI.drag = { i: hh.object.userData.wh, moved: false, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(V3()).negate(), hh.object.position.clone()) }; controls.enabled = false; }
+    return;
+  }
   if (e.button !== 0 || editing || measure.on || placing || sim.open) return;
   setNdc(e);
   // 겹치면 크기 손잡이를 회전 고리보다 먼저 잡음
@@ -2116,6 +2381,16 @@ renderer.domElement.addEventListener('pointerdown', e => {
   controls.enabled = false;
 });
 renderer.domElement.addEventListener('pointermove', e => {
+  if (wireUI.open) {
+    const d = wireUI.drag, w = findWire(wireUI.sel);
+    if (d && w) {
+      if (!d.moved) { if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 3) return; d.moved = true; checkpoint(); }
+      const p = wirePointAt(e, wireOD(w), 0, d.plane); if (p) { w.pts[d.i] = r3(p); rebuildWires(); flash(`점 ${d.i + 1}: ${fmt(p.x)}, ${fmt(p.y)}, ${fmt(p.z)} · 길이 ${fmt(pathOf(w).len)} mm`); }
+      return;
+    }
+    if (wireUI.draw) { const dr = wireUI.draw, od = gaugeOf(dr.sq)[1]; dr.hover = wirePointAt(e, od, dr.pts.length ? dr.pts[dr.pts.length - 1][2] : od / 2); rebuildWires(); }
+    return;
+  }
   if (gizmoDrag) { gizmoMove(e); return; }
   if (placing) { const p = placeAt(e); if (p) { placing.pos = p; gGhost.position.copy(p); gGhost.visible = true; draw(); } return; }
   const g = down && down.drag; if (!g) return;
@@ -2130,6 +2405,30 @@ renderer.domElement.addEventListener('pointermove', e => {
   flash(`이동 X ${fmt(g.d.x)} · Y ${fmt(g.d.y)} mm`); draw();
 });
 renderer.domElement.addEventListener('pointerup', e => {
+  if (wireUI.open) {
+    controls.enabled = true;
+    if (wireUI.drag) { const d = wireUI.drag; wireUI.drag = null; down = null; if (d.moved) { persist(); renderPanel(); scopeDock.refresh(); } return; }
+    if (!down || e.button !== 0 || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) { down = null; return; }
+    down = null;
+    if (wireUI.draw) {
+      const dr = wireUI.draw, od = gaugeOf(dr.sq)[1], last = dr.pts[dr.pts.length - 1];
+      const p = wirePointAt(e, od, last ? last[2] : od / 2); if (!p) return;
+      if (!last || V3(...last).distanceTo(p) > od) dr.pts.push(r3(p));
+      dr.hover = null; rebuildWires(); renderPanel(); return;
+    }
+    setNdc(e); const hit = ray.intersectObjects(gWires.children.filter(o => o.userData.wid), false)[0];
+    if (hit) {
+      const id = hit.object.userData.wid, w = findWire(id);
+      if (e.shiftKey && id === wireUI.sel && w) {
+        const P = pathOf(w); let best = P.pts[0], bd = Infinity; for (const q of P.pts) { const dd = q.distanceToSquared(hit.point); if (dd < bd) { bd = dd; best = q; } }
+        let si = 0, sd = Infinity; for (let i = 0; i < w.pts.length - 1; i++) { const l = new THREE.Line3(V3(...w.pts[i]), V3(...w.pts[i + 1])), c = l.closestPointToPoint(best, true, V3()), dd = c.distanceToSquared(best); if (dd < sd) { sd = dd; si = i; } }
+        wireSet(x => x.pts.splice(si + 1, 0, r3(best))); flash(`점을 추가했습니다 (${si + 2}번)`); return;
+      }
+      wireUI.sel = id; rebuildWires(); renderPanel(); return;
+    }
+    if (wireUI.sel) { wireUI.sel = null; rebuildWires(); renderPanel(); }
+    return;
+  }
   if (gizmoDrag) { down = null; gizmoEnd(); return; }
   if (placing && down && e.button === 0 && Math.hypot(e.clientX - down.x, e.clientY - down.y) <= 4) {
     down = null; const p = placeAt(e); if (!p) return; const pl = placing; placing = null; disposeGroup(gGhost); quickAdd(pl.type, p, pl.f, pl.hole); return;
@@ -2204,6 +2503,17 @@ addEventListener('keydown', e => {
     return;
   }
   if (mod) return;
+  if (wireUI.open) {
+    if (e.key === 'Escape') { if (wireUI.draw) wireUI.draw = null; else if (wireUI.sel) wireUI.sel = null; else { closeWires(); return; } rebuildWires(); renderPanel(); return; }
+    if (e.key === 'Enter' && wireUI.draw) { finishWireDraw(); return; }
+    if (e.key === 'Backspace' && wireUI.draw) { e.preventDefault(); wireUI.draw.pts.pop(); rebuildWires(); renderPanel(); return; }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && wireUI.sel) { e.preventDefault(); deleteWire(wireUI.sel); return; }
+    if (k === 'w') { closeWires(); return; }
+    if (k === 'n' && !wireUI.draw) { startWireDraw(); return; }
+    if (k === 'f') setView();
+    return;
+  }
+  if (k === 'w' && !editing) { openWires(); return; }
   if (e.key === 'Escape' && placing) { endPlace(); return; }
   if (e.key === 'Escape' && sim.open) { if (sim.pick) { sim.pick = null; renderPanel(); } else closeSim(); return; }
   if (e.key === 'Escape') { if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
@@ -2216,6 +2526,7 @@ addEventListener('keydown', e => {
   else if (k === 'm') command('measure');
   else if (k === 'x' && !editing) command('explode');
 });
+renderer.domElement.addEventListener('dblclick', () => { if (wireUI.open && wireUI.draw) finishWireDraw(); });
 addEventListener('draftline:ws', e => { if (e.detail === '3d') { resize(); if (dirty) regen(); else draw(); } });
 D.onChange(() => { dirty = true; if (document.body.dataset.workspace === '3d') regen(); });
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readTheme(); rebuildScene(); });
@@ -2224,7 +2535,7 @@ new MutationObserver(() => { readTheme(); rebuildScene(); }).observe(document.do
 // 저장/불러오기 연동
 window.Draftline3D = {
   getState: () => clone(state),
-  setState(s) { checkpoint(); state = s && Array.isArray(s.features) ? sanitizeState(s) : { features: [], nextFid: 1, props: {} }; editing = null; selBody = null; persist(); regen(); setView(VIEWS.iso); },
+  setState(s) { checkpoint(); state = s && Array.isArray(s.features) ? sanitizeState(s) : emptyState(); wireUI.sel = null; scopeDock.refresh(); editing = null; selBody = null; persist(); regen(); setView(VIEWS.iso); },
   // 테스트·자동화용
   _debug: () => ({ bodies: bodies.map(b => ({ id: b.id, name: b.name, tris: triCount(b.geom), ...(p => ({ V: p.V, A: p.A }))(massProps(b.geom)) })), errors: { ...errors }, regions: regions.map(r => ({ key: r.key, holes: r.holes.length, area: r.area })) }),
   extrudeFrom(ids) {
@@ -2243,6 +2554,8 @@ window.Draftline3D = {
       return { ...o.userData.handle, x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height }; }); },
   _proj(x, y, z) { const r = renderer.domElement.getBoundingClientRect(); camera.updateMatrixWorld(); const q = V3(x, y, z).project(camera); return { x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height }; },
   async _sim(c) { openSim(); Object.assign(sim, c); simInvalidate(); await runSim(); const r = sim.result; return r ? { maxVm: r.R.maxVm, maxS: r.maxS, maxU: r.R.maxU, ne: r.R.ne, it: r.R.it, res: r.R.res, time: r.time, nFix: r.fixedN.length, nLoad: r.nLoad, hot: r.hot.map(h => ({ vm: +h.vm.toFixed(1), sf: +h.sf.toFixed(2), why: h.why, p: h.p.toArray().map(v => +v.toFixed(1)) })) } : { err: sim.err }; },
+  _wires: () => (state.wires || []).map(w => { const c = wireCheck(w), m = probeInfo('w' + w.id); return { id: w.id, len: +c.len.toFixed(2), nBad: c.nBad, nHit: c.nHit, clash: c.clashWith, bendMin: +c.bendMin.toFixed(2), G: m && m.G, tau: m && m.tau, gen: m && m.gen && m.gen.name }; }),
+  _wireUI: () => ({ open: wireUI.open, sel: wireUI.sel, draw: wireUI.draw && wireUI.draw.pts.length }),
   _start: startFeature, _set(k, v) { if (editing) { editing.feat[k] = v; regen(); } }, _commit: commitEdit,
 };
 
