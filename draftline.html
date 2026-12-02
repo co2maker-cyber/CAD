@@ -22,6 +22,10 @@
   --ink:#e6ecef; --accent:#ff9a52; --accent-soft:#3a2a1f; --hover:#232b32;
   --c1:#ff6b6b; --c2:#f2c14e; --c3:#6fcf7f; --c4:#4fd1db; --c5:#b69cff; color-scheme:dark}
 [hidden]{display:none!important}
+.lang-pick{display:flex;align-items:center;gap:4px;height:32px;padding:0 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+.lang-pick svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.4;flex:none}
+.lang-pick select{background:transparent;color:inherit;border:0;font:inherit;font-size:13px;cursor:pointer}
+.lang-pick select option{background:var(--panel);color:var(--fg)}
 html,body{height:100%}
 body{background:var(--bg);color:var(--fg);font-family:var(--sans);overflow:hidden}
 .app{height:100%;display:grid;grid-template-columns:minmax(0,1fr) 280px;grid-template-rows:auto minmax(0,1fr) auto}
@@ -295,6 +299,8 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
   </div>
 </div>
 
+<script src="i18n-data.js"></script>
+<script src="i18n.js"></script>
 <script type="importmap">
 {"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -1220,7 +1226,7 @@ $('#bImage').onclick=()=>$('#imgFile').click();
 try{refImg=JSON.parse(localStorage.getItem(IMG_KEY)||'null');if(refImg&&refImg.src)setRefEl();else refImg=null;}catch(_){refImg=null;}
 window.Draftline={getEnts:()=>ents,onChange:f=>listeners.push(f),arcSweep,
   getRefImage:()=>refImg&&refEl&&refEl.naturalWidth?{...refImg,h:refImg.w*refEl.naturalHeight/refEl.naturalWidth}:null,
-  openText:(title,hint,text,fname)=>openModal(title,hint,text,'복사',copyText,false,fname),
+  openText:(title,hint,text,fname)=>openModal(title,hint,window.DLi18n?DLi18n.trData(text,fname):text,'복사',copyText,false,fname),
   canDownload,
   // 스크립트용: 스케치에 도형 추가 / 비우기
   addEnts(list){const s=sanitize(list);if(!s.length)return [];checkpoint();const ids=[];s.forEach((e,i)=>{e.id=nextId++;if(!Number.isInteger(list[i]&&list[i].layer))e.layer=curLayer;if(!Number.isInteger(list[i]&&list[i].color))e.color=-1;ents.push(e);ids.push(e.id);});changed();return ids;},

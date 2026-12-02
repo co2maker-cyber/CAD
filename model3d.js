@@ -1609,6 +1609,7 @@ function openDrawing(opt) {
   }, 30);
 }
 function printSVG(svg) {
+  if (window.DLi18n) svg = DLi18n.trData(svg, 'drawing.svg');
   const w = window.open('', '_blank');
   if (!w) { flash('새 창을 열 수 없습니다 — SVG로 저장해서 인쇄하세요'); return; }
   w.document.write(`<!doctype html><meta charset="utf-8"><title>Draftline 도면</title><style>@page{size:A3 landscape;margin:0}html,body{margin:0}svg{width:420mm;height:297mm;display:block}</style>${svg}<script>onload=()=>setTimeout(()=>print(),200)<\/script>`); w.document.close();
