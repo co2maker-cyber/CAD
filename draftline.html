@@ -339,7 +339,7 @@ const ANNO=new Set(['dim','dimr','dimd','dima','text','hatch']); // 치수·문�
 const PICK1=new Set(['dimr','dimd','dima']); // 먼저 대상 객체를 클릭해 고르는 도구
 const XF=new Set(['rotate','scale','mirror','array']); // 고른 객체를 변형·복사하는 도구
 const isRad=e=>e.type==='dimr'||e.type==='dimd';
-const HPATS={lines:'빗금',cross:'격자 빗금',solid:'채우기'};
+const HPATS={lines:'빗금',cross:'격자 빗금',dash:'점선 빗금',brick:'벽돌',solid:'채우기'};
 const FS=1.4; // 문자 높이(대문자 높이) → 글꼴 크기
 const KEY='draftline.v1';
 
@@ -442,23 +442,33 @@ function lineW(t){const k=(T.mono||'monospace')+'|'+t;let w=twCache.get(k);
   return w;}
 function textW(e){return Math.max(...textLines(e).map(lineW))*e.h*FS;}
 function textBox(e){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),n=P(-u.y,u.x),w=textW(e),a=add(e.p,mul(n,textLow(e))),d=add(e.p,mul(n,1.1*e.h));return [a,add(a,mul(u,w)),add(d,mul(u,w)),d];}
-// 해치: loops = 경계 고리들(만들 때의 형상을 복사, 짝수-홀수 규칙이라 안쪽 고리는 구멍), pat = lines|cross|solid, gap = 간격(mm), ang = 각도(°)
+// 해치: loops = 경계 고리들(만들 때의 형상을 복사, 짝수-홀수 규칙이라 안쪽 고리는 구멍), pat = lines|cross|dash|brick|solid, gap = 간격(mm), ang = 각도(°)
 function inPoly(p,q){let c=false;for(let i=0,j=q.length-1;i<q.length;j=i++){const a=q[i],b=q[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(p.y-a.y)*(b.x-a.x)/(b.y-a.y))c=!c;}return c;}
 const inLoops=(p,loops)=>loops.reduce((c,l)=>c!==inPoly(p,l),false);
-function hatchLines(loops,angDeg,gap,max=1500){
+function hatchLines(loops,angDeg,gap,max=1500,cut){
   const a=angDeg*Math.PI/180,c=Math.cos(a),s=Math.sin(a),out=[],R=loops.map(l=>l.map(p=>P(p.x*c+p.y*s,p.y*c-p.x*s)));
   let y0=Infinity,y1=-Infinity;for(const l of R)for(const p of l){y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}
   if(!(y1>y0)||!(gap>0))return out;const g=Math.max(gap,(y1-y0)/max);
   for(let k=Math.ceil(y0/g);k*g<y1;k++){const y=k*g,xs=[];
     for(const l of R)for(let i=0;i<l.length;i++){const p=l[i],q=l[(i+1)%l.length];if((p.y<=y)!==(q.y<=y))xs.push(p.x+(y-p.y)*(q.x-p.x)/(q.y-p.y));}
     xs.sort((m,n)=>m-n);
-    for(let i=0;i+1<xs.length;i+=2)if(xs[i+1]-xs[i]>1e-9)out.push([P(xs[i]*c-y*s,xs[i]*s+y*c),P(xs[i+1]*c-y*s,xs[i+1]*s+y*c)]);}
+    for(let i=0;i+1<xs.length;i+=2)if(xs[i+1]-xs[i]>1e-9)for(const [m,n] of cut?cut(k,xs[i],xs[i+1],g):[[xs[i],xs[i+1]]])out.push([P(m*c-y*s,m*s+y*c),P(n*c-y*s,n*s+y*c)]);}
   return out;
 }
+// 점선 빗금: 줄마다 반 칸씩 어긋난 점선. 벽돌: 가로줄(간격 g) + 줄마다 어긋난 세로 이음(벽돌 길이 2g)
+const dashCut=(k,A,B,g)=>{const per=g*2,on=g*1.2,o=(k&1)*g,r=[];for(let m=Math.floor((A-o)/per);m*per+o<B;m++){const a=Math.max(A,m*per+o),b=Math.min(B,m*per+o+on);if(b-a>1e-9)r.push([a,b]);}return r;};
+const brickCut=(k,A,B,g)=>{const r=[];for(let j=Math.floor(A/g);j*g<B;j++){if((j-k)&1)continue;const a=Math.max(A,j*g),b=Math.min(B,(j+1)*g);if(b-a>1e-9)r.push([a,b]);}return r;};
 const hatCache=new WeakMap();
 function hatchSegs(e){
   const key=e.pat+'|'+e.gap+'|'+e.ang+'|'+JSON.stringify(e.loops),ck=hatCache.get(e);if(ck&&ck.key===key)return ck.segs;
-  const segs=e.pat==='solid'?[]:hatchLines(e.loops,e.ang,e.gap);if(e.pat==='cross')segs.push(...hatchLines(e.loops,e.ang+90,e.gap));
+  let segs=[];
+  if(e.pat==='dash'||e.pat==='brick'){
+    // 조각이 많아지는 무늬는 간격을 영역 크기에 맞춰 제한
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;for(const l of e.loops)for(const p of l){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);}
+    const g=Math.max(e.gap,Math.hypot(x1-x0,y1-y0)/300);
+    if(e.pat==='dash')segs=hatchLines(e.loops,e.ang,g,1500,dashCut);
+    else{segs=hatchLines(e.loops,e.ang,g);segs.push(...hatchLines(e.loops,e.ang+90,g,1500,brickCut));}
+  }else if(e.pat!=='solid'){segs=hatchLines(e.loops,e.ang,e.gap);if(e.pat==='cross')segs.push(...hatchLines(e.loops,e.ang+90,e.gap));}
   hatCache.set(e,{key,segs});return segs;
 }
 const loopEdges=e=>e.loops.flatMap(l=>l.map((p,i)=>[p,l[(i+1)%l.length]]));
@@ -499,6 +509,73 @@ function closedLoops(){
   for(const l of chainLoops(paths)){const area=loopArea(l.pts);if(area>1e-9)out.push({ids:l.ids,pts:l.pts,area});}
   return out;
 }
+// 교차 영역: 경계 도형을 서로 만나는 점에서 쪼개 평면 그래프를 만들고, 막다른 가지를 쳐낸 뒤 면(안쪽을 왼쪽에 두고 도는 고리)을 찾음
+// items = [{id,pts,closed}] → [{ids,pts,area}]
+function planarFaces(items){
+  const S=[];
+  for(const it of items){const q=it.pts,n=q.length;for(let i=0;it.closed?i<n:i+1<n;i++){const a=q[i],b=q[(i+1)%n];
+    if(dist(a,b)>LTOL)S.push({a,b,id:it.id,x0:Math.min(a.x,b.x)-LTOL,x1:Math.max(a.x,b.x)+LTOL,y0:Math.min(a.y,b.y)-LTOL,y1:Math.max(a.y,b.y)+LTOL,t:[0,1]});}}
+  if(S.length<3||S.length>30000)return [];
+  S.sort((m,n)=>m.x0-n.x0);
+  for(let i=0;i<S.length;i++){const s=S[i],r=sub(s.b,s.a),ls=Math.hypot(r.x,r.y);
+    for(let j=i+1;j<S.length&&S[j].x0<=s.x1;j++){const o=S[j];if(o.y0>s.y1||o.y1<s.y0)continue;
+      const q=sub(o.b,o.a),lo=Math.hypot(q.x,q.y),den=r.x*q.y-r.y*q.x,w=sub(o.a,s.a);
+      if(Math.abs(den)<1e-9*ls*lo){ // 나란함: 한 직선 위에서 겹치면 서로의 끝점에서 쪼갬
+        if(Math.abs(w.x*r.y-w.y*r.x)/ls>LTOL)continue;
+        for(const p of [o.a,o.b]){const t=dot(sub(p,s.a),r)/(ls*ls);if(t>0&&t<1)s.t.push(t);}
+        for(const p of [s.a,s.b]){const t=dot(sub(p,o.a),q)/(lo*lo);if(t>0&&t<1)o.t.push(t);}
+        continue;}
+      const t=(w.x*q.y-w.y*q.x)/den,u=(w.x*r.y-w.y*r.x)/den,et=LTOL/ls,eu=LTOL/lo;
+      if(t>=-et&&t<=1+et&&u>=-eu&&u<=1+eu){s.t.push(Math.min(1,Math.max(0,t)));o.t.push(Math.min(1,Math.max(0,u)));}}}
+  // 꼭짓점 합치기(LTOL 이내)
+  const V=[],grid=new Map(),C=LTOL*2;
+  const vid=p=>{const gx=Math.round(p.x/C),gy=Math.round(p.y/C);
+    for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){const c=grid.get((gx+dx)+','+(gy+dy));if(c)for(const i of c)if(dist(V[i],p)<LTOL)return i;}
+    const k=gx+','+gy;if(!grid.has(k))grid.set(k,[]);grid.get(k).push(V.length);V.push(P(p.x,p.y));return V.length-1;};
+  const adj=[],seen=new Set();
+  for(const s of S){s.t.sort((m,n)=>m-n);let pv=vid(s.a);
+    for(let i=1;i<s.t.length;i++){const t=s.t[i],v=vid(P(s.a.x+(s.b.x-s.a.x)*t,s.a.y+(s.b.y-s.a.y)*t));if(v===pv)continue;
+      const k=pv<v?pv+'_'+v:v+'_'+pv;if(!seen.has(k)){seen.add(k);(adj[pv]=adj[pv]||[]).push({to:v,id:s.id});(adj[v]=adj[v]||[]).push({to:pv,id:s.id});}pv=v;}}
+  // 막다른 가지 치기
+  const stack=[];for(let v=0;v<V.length;v++)if(adj[v]&&adj[v].length===1)stack.push(v);
+  while(stack.length){const v=stack.pop();if(!adj[v]||adj[v].length!==1)continue;const w=adj[v][0].to;adj[v]=[];adj[w]=adj[w].filter(h=>h.to!==v);if(adj[w].length===1)stack.push(w);}
+  const pos=[];let nh=0;
+  for(let v=0;v<V.length;v++){const a=adj[v];if(!a||!a.length)continue;for(const h of a)h.ang=Math.atan2(V[h.to].y-V[v].y,V[h.to].x-V[v].x);a.sort((m,n)=>m.ang-n.ang);pos[v]=new Map(a.map((h,i)=>[h.to,i]));nh+=a.length;}
+  const out=[];
+  for(let v0=0;v0<V.length;v0++){const a0=adj[v0];if(!a0)continue;
+    for(let i0=0;i0<a0.length;i0++){if(a0[i0].done)continue;
+      const pts=[],ids=new Set();let v=v0,i=i0,ok=false;
+      for(let n=0;n<=nh;n++){const h=adj[v][i];if(h.done)break;h.done=true;pts.push(V[v]);ids.add(h.id);
+        const w=h.to,a=adj[w],k=pos[w].get(v);i=(k-1+a.length)%a.length;v=w;if(v===v0&&i===i0){ok=true;break;}}
+      if(!ok||pts.length<3)continue;
+      let ar=0;for(let k=0;k<pts.length;k++){const a=pts[k],b=pts[(k+1)%pts.length];ar+=a.x*b.y-b.x*a.y;}
+      if(ar/2>1e-9)out.push({ids:[...ids],pts,area:ar/2});}}
+  return out;
+}
+function faceItems(list){const it=[];for(const e of list){if(ANNO.has(e.type))continue;const c=closedPts(e);if(c)it.push({id:e.id,pts:c,closed:true});else{const o=openPath(e);if(o&&o.length>=2)it.push({id:e.id,pts:o,closed:false});}}return it;}
+let faceCk=null;
+function allFaces(){const L=ents.filter(e=>!ANNO.has(e.type)&&visibleE(e)),key=JSON.stringify(L);if(!faceCk||faceCk.key!==key)faceCk={key,faces:planarFaces(faceItems(L))};return faceCk.faces;}
+const faceAt=(p,faces)=>{let f=null;for(const l of faces)if(inPoly(p,l.pts)&&(!f||l.area<f.area))f=l;return f;};
+// 고리 안쪽의 한 점 (가로 주사선이 고리와 만나는 첫 구간의 가운데)
+function innerPt(q){
+  const ys=[...new Set(q.map(p=>p.y))].sort((m,n)=>m-n);if(ys.length<2)return null;let best=null;
+  for(const k of [ys.length>>1,1]){const y=(ys[k-1]+ys[k])/2,xs=[];
+    for(let i=0;i<q.length;i++){const a=q[i],b=q[(i+1)%q.length];if((a.y<=y)!==(b.y<=y))xs.push(a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y));}
+    xs.sort((m,n)=>m-n);for(let i=0;i+1<xs.length;i+=2)if(!best||xs[i+1]-xs[i]>best.w)best={w:xs[i+1]-xs[i],p:P((xs[i]+xs[i+1])/2,y)};
+    if(best&&best.w>1e-6)break;}
+  return best&&best.p;
+}
+// 교차 영역 해치의 바깥 경계를 다시 찾음: 원본 도형들이 만드는 면 가운데 모두가 경계에 걸친 면. 여럿이면 pick을 품은 면, 없으면 넓이가 전과 가장 비슷하고 가까운 면
+function faceFrom(ids,byId,pick,old){
+  const es=ids.map(i=>byId.get(i));if(es.some(e=>!e))return null;
+  const F=planarFaces(faceItems(es)).filter(f=>f.ids.length===ids.length);if(!F.length)return null;
+  let f=F.find(l=>inPoly(pick,l.pts));
+  if(!f){ // 넓이 → 생김새(꼭짓점 평균이 범위 가운데에서 치우친 쪽) → 거리 순으로 견줌
+    const lean=q=>{let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity,sx=0,sy=0;for(const p of q){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);sx+=p.x;sy+=p.y;}return P(sx/q.length-(x0+x1)/2,sy/q.length-(y0+y1)/2);};
+    const ol=old?lean(old):null,oa=old?loopArea(old):0,sc=l=>[Math.round(Math.abs(l.area-oa)/Math.max(oa,1e-9)*1e4),ol?Math.round(dist(lean(l.pts),ol)*1e3):0,dist(innerPt(l.pts)||l.pts[0],pick)];
+    f=F.map(l=>({l,s:sc(l)})).sort((m,n)=>m.s[0]-n.s[0]||m.s[1]-n.s[1]||m.s[2]-n.s[2])[0].l;}
+  return f.pts;
+}
 // 원본 도형 id 목록으로 고리를 다시 만듦 (연동 해치). 더는 닫히지 않으면 null
 function loopFrom(ids,byId){
   const es=ids.map(i=>byId.get(i));if(es.some(e=>!e))return null;
@@ -514,7 +591,7 @@ function fixRefs(e,f){
   if(e.type==='dim'){for(const k of ['ra','rb'])if(e[k]){const n=f(e[k].id);if(n)e[k].id=n;else delete e[k];}}
   else if(isRad(e)){if(e.src!=null){const n=f(e.src);if(n)e.src=n;else delete e.src;}}
   else if(e.type==='dima'){if(e.s1||e.s2||e.sg){const a=e.s1&&e.s2&&e.sg?f(e.s1.id):null,b=a?f(e.s2.id):null;if(a&&b){e.s1.id=a;e.s2.id=b;}else{delete e.s1;delete e.s2;delete e.sg;}}}
-  else if(e.type==='hatch'&&e.src){const m=e.src.map(l=>l.map(f));if(m.every(l=>l.every(Boolean)))e.src=m;else delete e.src;}
+  else if(e.type==='hatch'&&e.src){const m=e.src.map(l=>l.map(f));if(m.every(l=>l.every(Boolean)))e.src=m;else{delete e.src;delete e.pick;}}
 }
 function dimaCalc(l1,l2,I,s1,s2){
   const u1=unit(sub(l1[1],l1[0])),u2=unit(sub(l2[1],l2[0]));if(!u1||!u2)return null;
@@ -536,15 +613,20 @@ function relink(){
     else if(e.type==='dima'){if(e.s1){const l1=segsOf(byId.get(e.s1.id))[e.s1.k],l2=segsOf(byId.get(e.s2.id))[e.s2.k];
       if(!l1||!l2){delete e.s1;delete e.s2;delete e.sg;}
       else{const I=lineX(l1[0],l1[1],l2[0],l2[1]),g=I&&dimaCalc(l1,l2,I,e.sg[0],e.sg[1]);if(g)Object.assign(e,g);}}}
-    else if(e.type==='hatch'&&e.src){const loops=e.src.map(ids=>loopFrom(ids,byId));if(loops.every(Boolean))e.loops=loops.map(l=>l.map(q=>P(q.x,q.y)));else delete e.src;}
+    else if(e.type==='hatch'&&e.src){const loops=e.src.map((ids,i)=>i===0&&e.pick?faceFrom(ids,byId,e.pick,e.loops[0]):loopFrom(ids,byId));
+      if(loops.every(Boolean)){e.loops=loops.map(l=>l.map(q=>P(q.x,q.y)));if(e.pick&&!inPoly(e.pick,e.loops[0])){const c=innerPt(e.loops[0]);if(c)e.pick=c;}}else{delete e.src;delete e.pick;}}
   }
 }
-// p를 품는 가장 작은 닫힌 영역(닫힌 도형, 또는 끝점이 이어진 선·원호)을 바깥 경계로, 그 안에 온전히 든 닫힌 도형들을 섬(구멍)으로
+// p를 품는 가장 작은 닫힌 영역(닫힌 도형, 끝점이 이어진 선·원호, 또는 교차해 생긴 면)을 바깥 경계로, 그 안에 온전히 든 닫힌 도형들을 섬(구멍)으로
 function hatchAt(p){
   const L=closedLoops();let outer=null;for(const l of L)if(inPoly(p,l.pts)&&(!outer||l.area<outer.area))outer=l;
+  // 도형끼리 중간에서 교차해 생긴 더 작은 영역이 있으면 그쪽이 바깥 경계 (pick = 그 영역을 다시 찾을 때 쓰는 안쪽 점)
+  const f=faceAt(p,allFaces());let pick=null;
+  if(f&&(!outer||f.area<outer.area-1e-6*Math.max(1,outer.area))){outer=f;pick=P(p.x,p.y);}
   if(!outer)return null;
-  const loops=[outer];for(const l of L)if(l!==outer&&l.area<outer.area&&l.pts.every(q=>inPoly(q,outer.pts)))loops.push(l);
-  return {type:'hatch',loops:loops.map(l=>l.pts.map(q=>P(q.x,q.y))),pat:opts.hatchPat,gap:opts.hatchGap,ang:opts.hatchAng,src:loops.map(l=>l.ids.slice())};
+  const loops=[outer];for(const l of L)if(l!==outer&&l.area<outer.area&&!(pick&&l.ids.some(i=>outer.ids.includes(i)))&&l.pts.every(q=>inPoly(q,outer.pts)))loops.push(l);
+  const h={type:'hatch',loops:loops.map(l=>l.pts.map(q=>P(q.x,q.y))),pat:opts.hatchPat,gap:opts.hatchGap,ang:opts.hatchAng,src:loops.map(l=>l.ids.slice())};
+  if(pick)h.pick=pick;return h;
 }
 function segsOf(e){
   switch(e.type){
@@ -558,7 +640,7 @@ function segsOf(e){
     case 'hatch':return e.pat==='solid'?loopEdges(e):hatchSegs(e);
   }return [];
 }
-function pointsOf(e){return e.type==='hatch'?e.loops.flat():e.type==='text'?[e.p]:(e.type==='circle'||e.type==='arc'||isRad(e)||e.type==='dima')?[e.c]:(e.type==='pline'||e.type==='spline')?e.pts:[e.a,e.b];}
+function pointsOf(e){return e.type==='hatch'?(e.pick?e.loops.flat().concat([e.pick]):e.loops.flat()):e.type==='text'?[e.p]:(e.type==='circle'||e.type==='arc'||isRad(e)||e.type==='dima')?[e.c]:(e.type==='pline'||e.type==='spline')?e.pts:[e.a,e.b];}
 function snapsOf(e){
   if(e.type==='circle')return [{p:e.c,t:'cen'},{p:P(e.c.x+e.r,e.c.y),t:'qua'},{p:P(e.c.x-e.r,e.c.y),t:'qua'},{p:P(e.c.x,e.c.y+e.r),t:'qua'},{p:P(e.c.x,e.c.y-e.r),t:'qua'}];
   if(e.type==='dim')return [{p:e.a,t:'end'},{p:e.b,t:'end'}];
@@ -630,7 +712,7 @@ function xformEnt(e,M){
       const b=textBox(e),c=tp(mid(b[0],b[2])),t1=mDir(M,r);let v=P(Math.cos(t1),Math.sin(t1));if(dot(u,v)<=1e-9)v=mul(v,-1);
       e.h*=k;e.rot=+deg(Math.atan2(v.y,v.x)).toFixed(9);
       e.p=sub(sub(c,mul(v,textW(e)/2)),mul(P(-v.y,v.x),(textLow(e)+1.1*e.h)/2));break;}
-    case 'hatch':e.loops=e.loops.map(l=>l.map(tp));e.gap*=k;e.ang=+deg(mDir(M,e.ang*Math.PI/180)).toFixed(9);break;
+    case 'hatch':e.loops=e.loops.map(l=>l.map(tp));if(e.pick)e.pick=tp(e.pick);e.gap*=k;e.ang=+deg(mDir(M,e.ang*Math.PI/180)).toFixed(9);break;
   }
   return null;
 }
@@ -764,7 +846,7 @@ function sanitize(list){
     else if(e.type==='text'){const p=pt(e.p),t=typeof e.s==='string'?cleanText(e.s):'';if(p&&t)n={type:'text',p,s:t,h:num(e.h)&&e.h>0?e.h:3.5,rot:num(e.rot)?e.rot:0};}
     else if(e.type==='hatch'&&Array.isArray(e.loops)){const loops=e.loops.slice(0,200).map(l=>Array.isArray(l)&&l.length>=3&&l.length<=5000?l.map(pt):null);
       if(loops.length&&loops.every(l=>l&&l.every(Boolean))){n={type:'hatch',loops,pat:HPATS[e.pat]?e.pat:'lines',gap:num(e.gap)&&e.gap>0?e.gap:3,ang:num(e.ang)?e.ang:45};
-        if(Array.isArray(e.src)&&e.src.length===loops.length&&e.src.every(l=>Array.isArray(l)&&l.length>=1&&l.length<=500&&l.every(pid)))n.src=e.src.map(l=>l.slice());}}
+        if(Array.isArray(e.src)&&e.src.length===loops.length&&e.src.every(l=>Array.isArray(l)&&l.length>=1&&l.length<=500&&l.every(pid))){n.src=e.src.map(l=>l.slice());const pk=e.pick&&pt(e.pick);if(pk)n.pick=pk;}}}
     if(n){n.color=color;n.layer=Number.isInteger(e.layer)&&e.layer>=0?e.layer:0;n.id=Number.isInteger(e.id)&&e.id>0?e.id:0;out.push(n);}
   }
   const used=new Set();let mx=out.reduce((m,e)=>Math.max(m,e.id),0);out.forEach(e=>{if(!e.id||used.has(e.id))e.id=++mx;used.add(e.id);});return out;
@@ -898,7 +980,7 @@ function place(p){
       if(opts.arr.kind!=='polar'){updatePrompt('오른쪽 패널에서 개수와 간격을 정한 뒤 Enter 또는 [배열 만들기]',true);render();return;}
       opts.arr.cx=+p.x.toFixed(6);opts.arr.cy=+p.y.toFixed(6);persist();updatePanel();break;
     case 'hatch':{
-      const h=hatchAt(p);if(!h){updatePrompt('닫힌 영역 안쪽을 클릭하세요 — 닫힌 도형이나 끝점이 이어진 선·원호',true);render();return;}
+      const h=hatchAt(p);if(!h){updatePrompt('닫힌 영역 안쪽을 클릭하세요 — 닫힌 도형이나 선·원호로 둘러싸인 곳',true);render();return;}
       checkpoint();addEnt(h);changed();break;}
   }
   updatePrompt();render();
@@ -924,7 +1006,7 @@ function updatePrompt(msg,err){
     dimd:draft?'지름 치수 · 치수 글자 위치 지정 — 숫자로 중심에서의 거리':'지름 치수 · 원이나 원호 선택',
     dima:!draft?'각도 치수 · 첫 번째 선 선택':!draft.l2?'각도 치수 · 두 번째 선 선택':'각도 치수 · 치수 호 위치 지정 — 숫자로 반지름',
     text:draft?'문자 · 내용을 입력하고 Enter — 줄바꿈은 \\n (Esc 취소)':`문자 (높이 ${fmt(opts.textH)}) · 놓을 자리 지정 — 숫자로 높이 변경`,
-    hatch:`해치 (${HPATS[opts.hatchPat]}, 간격 ${fmt(opts.hatchGap)}) · 닫힌 도형 안쪽을 클릭 — 숫자로 간격 변경`,
+    hatch:`해치 (${HPATS[opts.hatchPat]}, 간격 ${fmt(opts.hatchGap)}) · 닫힌 영역 안쪽을 클릭 — 숫자로 간격 변경`,
     rotate:n?'회전 · 각도 지정 — 클릭하거나 숫자(°) 입력':'회전 · 기준점 지정',
     scale:n?'배율 · 배율 지정 — 클릭하거나 숫자 입력 (2 = 두 배, 0.5 = 절반)':'배율 · 기준점 지정',
     mirror:n?'대칭 · 대칭선의 둘째 점 지정':'대칭 · 대칭선의 첫 점 지정',
