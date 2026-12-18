@@ -128,12 +128,12 @@ function sketchLoops(ents) {
   for (const e of ents) {
     if (e.type === 'circle') loops.push({ key: String(e.id), pts: circlePts(e), label: `원 #${e.id}` });
     else if (e.type === 'rect') loops.push({ key: String(e.id), pts: rectPts(e), label: `사각형 #${e.id}` });
-    else if (e.type === 'pline' && e.closed && e.pts.length > 2) loops.push({ key: String(e.id), pts: e.pts.map(p => V2(p.x, p.y)), label: `폴리선 #${e.id}` });
+    else if (e.type === 'pline' && e.closed && e.pts.length > 2) loops.push({ key: String(e.id), pts: D.plinePts(e).map(p => V2(p.x, p.y)), label: `폴리선 #${e.id}` });
     else if (e.type === 'spline' && e.closed && e.pts.length > 2) loops.push({ key: String(e.id), pts: D.splinePts(e).map(p => V2(p.x, p.y)), label: `스플라인 #${e.id}` });
     else if (e.type === 'spline') curves.push({ id: e.id, pts: D.splinePts(e).map(p => V2(p.x, p.y)) });
     else if (e.type === 'line') curves.push({ id: e.id, pts: [V2(e.a.x, e.a.y), V2(e.b.x, e.b.y)] });
     else if (e.type === 'arc') curves.push({ id: e.id, pts: sampleArc(e) });
-    else if (e.type === 'pline') curves.push({ id: e.id, pts: e.pts.map(p => V2(p.x, p.y)) });
+    else if (e.type === 'pline') curves.push({ id: e.id, pts: D.plinePts(e).map(p => V2(p.x, p.y)) });
   }
   // 끝점이 맞닿은 선·원호·열린 폴리선을 이어 닫힌 윤곽 찾기
   const K = p => Math.round(p.x * 1e3) + ',' + Math.round(p.y * 1e3), nodes = new Map();
@@ -318,7 +318,7 @@ function pathEntPts(e) {
   switch (e.type) {
     case 'line': return { pts: [v(e.a), v(e.b)], closed: false };
     case 'arc': return { pts: sampleArc(e), closed: false };
-    case 'pline': return e.pts.length > 1 ? { pts: e.pts.map(v), closed: !!e.closed && e.pts.length > 2 } : null;
+    case 'pline': return e.pts.length > 1 ? { pts: D.plinePts(e).map(v), closed: !!e.closed && e.pts.length > 2 } : null;
     case 'spline': return e.pts.length > 1 ? { pts: D.splinePts(e).map(v), closed: !!e.closed && e.pts.length > 2 } : null;
     case 'circle': return { pts: circlePts(e), closed: true };
     case 'rect': return { pts: rectPts(e), closed: true };
@@ -1211,7 +1211,7 @@ function rebuildScene() {
       if (e.type === 'line') addPoly([e.a, e.b], false);
       else if (e.type === 'spline') addPoly(D.splinePts(e), e.closed && e.pts.length > 2);
       else if (e.type === 'rect') addPoly(rectPts(e), true);
-      else if (e.type === 'pline') addPoly(e.pts, e.closed);
+      else if (e.type === 'pline') addPoly(D.plinePts(e), e.closed);
       else if (e.type === 'circle') addPoly(circlePts(e), true);
       else if (e.type === 'arc') addPoly(sampleArc(e), false);
     }
@@ -1970,7 +1970,7 @@ cad.pattern(id, {kind:'rect', nx,dx, ny,dy} 또는 {kind:'circ', n, angle, cx, c
 cad.shell(id, {t, dir})   cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
-sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
+sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
 log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
 function scriptAPI(logf) {
   let stale = false;
@@ -2032,7 +2032,7 @@ function scriptAPI(logf) {
     line: (x1, y1, x2, y2) => sk([{ type: 'line', a: P(x1, y1), b: P(x2, y2) }]),
     rect: (x, y, w, h) => sk([{ type: 'rect', a: P(x, y), b: P(+x + +w, +y + +h) }]),
     circle: (x, y, r) => sk([{ type: 'circle', c: P(x, y), r: +r }]),
-    polyline: (pts, closed = false) => sk([{ type: 'pline', pts: pts.map(([x, y]) => P(x, y)), closed }]),
+    polyline: (pts, closed = false) => sk([{ type: 'pline', pts: pts.map(([x, y, b]) => (b ? { x, y, b } : P(x, y))), closed }]),
     arc: (cx, cy, r, a0, a1) => sk([{ type: 'arc', c: P(cx, cy), r: +r, a0: a0 * DEG, a1: a1 * DEG }]),
     spline: (pts, closed = false) => sk([{ type: 'spline', pts: pts.map(([x, y]) => P(x, y)), closed }]),
     clear: () => { D.clearEnts(); stale = true; },
