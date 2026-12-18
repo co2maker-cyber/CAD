@@ -154,6 +154,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 .clash b{font-family:var(--mono);font-weight:500;color:var(--c1)}
 @media (max-width:1600px){.tb kbd{display:none}}
 @media (max-width:1560px){[aria-label="수정 도구"] .tb .lbl,[aria-label="입체와 이미지"] .tb .lbl{display:none}}
+@media (max-width:1900px){.anno .tb .lbl{display:none}}
 @media (max-width:1300px){.brand{display:none}}
 @media (max-width:2200px){body[data-workspace="3d"] .tb .lbl{display:none}}
 @media (max-width:1400px){body[data-workspace="3d"] .tb{padding:0 6px}}
@@ -183,6 +184,12 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-tool="spline" title="스플라인 — 점들을 지나는 매끄러운 곡선 (S)"><svg viewBox="0 0 20 20"><path d="M3 15C6 3 10 3 11 9s5 7 6-4"/><circle cx="3" cy="15" r="1.3"/><circle cx="17" cy="5" r="1.3"/></svg><span class="lbl">스플라인</span><kbd>S</kbd></button>
       <button class="tb" data-tool="arc" title="원호 — 3점 (A)"><svg viewBox="0 0 20 20"><path d="M3.5 15a7 7 0 0113 0"/><circle cx="3.5" cy="15" r="1.3"/><circle cx="16.5" cy="15" r="1.3"/></svg><span class="lbl">원호</span><kbd>A</kbd></button>
       <button class="tb" data-tool="dim" title="치수 (D)"><svg viewBox="0 0 20 20"><path d="M3 6v10M17 6v10M3 11h14M3 11l3-2M3 11l3 2M17 11l-3-2M17 11l-3 2"/></svg><span class="lbl">치수</span><kbd>D</kbd></button>
+    </div>
+    <div class="group only2d anno" role="toolbar" aria-label="치수와 문자">
+      <button class="tb" data-tool="dimr" title="반지름 치수 — 원·원호를 클릭 (DRA)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M10 10l4.6-4.6M14.6 5.4l-.4 3M14.6 5.4l-3 .4"/></svg><span class="lbl">반지름</span></button>
+      <button class="tb" data-tool="dimd" title="지름 치수 — 원·원호를 클릭 (DDI)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="5.5"/><path d="M4 16L16 4"/></svg><span class="lbl">지름</span></button>
+      <button class="tb" data-tool="dima" title="각도 치수 — 두 선을 클릭 (DAN)"><svg viewBox="0 0 20 20"><path d="M4 16h13M4 16L14 4"/><path d="M12 16a8 8 0 00-2.9-6.1"/></svg><span class="lbl">각도</span></button>
+      <button class="tb" data-tool="text" title="문자 — 자리를 클릭하고 내용 입력 (TEXT)"><svg viewBox="0 0 20 20"><path d="M5 5h10M10 5v11M8 16h4"/></svg><span class="lbl">문자</span></button>
     </div>
     <div class="group only2d" role="toolbar" aria-label="수정 도구">
       <button class="tb" data-tool="offset" title="오프셋 (O)"><svg viewBox="0 0 20 20"><path d="M3 13L13 3"/><path d="M7 17L17 7" stroke-dasharray="2 2"/></svg><span class="lbl">오프셋</span><kbd>O</kbd></button>
@@ -319,9 +326,13 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 const $=s=>document.querySelector(s);
 const cv=$('#cv'), ctx=cv.getContext('2d'), stage=$('#stage'), cmd=$('#cmd');
 const COLORS=[{k:'ink',dxf:7,n:'기본'},{k:'c1',dxf:1,n:'빨강'},{k:'c2',dxf:2,n:'노랑'},{k:'c3',dxf:3,n:'초록'},{k:'c4',dxf:4,n:'청록'},{k:'c5',dxf:6,n:'보라'}];
-const TOOLNAMES={select:'선택',line:'선',pline:'폴리선',spline:'스플라인',rect:'사각형',circle:'원',arc:'원호',dim:'치수',offset:'오프셋',trim:'자르기',fillet:'모깎기'};
+const TOOLNAMES={select:'선택',line:'선',pline:'폴리선',spline:'스플라인',rect:'사각형',circle:'원',arc:'원호',dim:'치수',dimr:'반지름 치수',dimd:'지름 치수',dima:'각도 치수',text:'문자',offset:'오프셋',trim:'자르기',fillet:'모깎기'};
 const LTYPES={solid:{n:'실선',d:[],dxf:'CONTINUOUS'},dash:{n:'파선',d:[7,4],dxf:'DASHED'},center:{n:'중심선',d:[16,4,3,4],dxf:'CENTER'}};
 const PICK=new Set(['offset','trim','fillet']);
+const ANNO=new Set(['dim','dimr','dimd','dima','text']); // 치수·문자: 형상이 아닌 주석
+const PICK1=new Set(['dimr','dimd','dima']); // 먼저 대상 객체를 클릭해 고르는 도구
+const isRad=e=>e.type==='dimr'||e.type==='dimd';
+const FS=1.4; // 문자 높이(대문자 높이) → 글꼴 크기
 const KEY='draftline.v1';
 
 let W=0,H=0,dpr=1, viewReady=false;
@@ -329,7 +340,7 @@ let ents=[], nextId=1, sel=new Set(), hoverId=null;
 let tool='select', curColor=-1; // -1 = 레이어 색 따름
 let layers=[{id:0,name:'0',color:0,lt:'solid',show:true,lock:false}], curLayer=0;
 let view={s:3,ox:0,oy:0};
-let opts={grid:true,snap:true,ortho:false,osnap:true,step:5,offDist:10,filletR:5};
+let opts={grid:true,snap:true,ortho:false,osnap:true,step:5,offDist:10,filletR:5,textH:3.5};
 let draft=null, drag=null;
 let mouse={sx:0,sy:0,in:false};
 let cur={x:0,y:0}, snapHit=null;
@@ -393,6 +404,32 @@ const colorIdx=e=>e.color<0||e.color==null?layerOf(e).color:e.color;
 function dimGeo(e){const d=sub(e.b,e.a),L=Math.hypot(d.x,d.y)||1e-9,u=P(d.x/L,d.y/L),n=P(-u.y,u.x);
   return {u,n,L,a2:add(e.a,mul(n,e.off)),b2:add(e.b,mul(n,e.off))};}
 function dimOffFor(a,b,p){const d=sub(b,a),L=Math.hypot(d.x,d.y)||1e-9;return dot(sub(p,a),P(-d.y/L,d.x/L));}
+// 반지름·지름·각도 치수의 그릴 거리 (선·호·화살표·글자)
+function annoGeo(e){
+  if(isRad(e)){
+    const u=P(Math.cos(e.ang),Math.sin(e.ang)),dia=e.type==='dimd',pc=add(e.c,mul(u,e.r)),str=(dia?'Ø':'R')+fmt(dia?e.r*2:e.r);
+    const inside=e.len<=e.r,end=inside?pc:add(e.c,mul(u,e.len+str.length*0.9+1)),start=dia?sub(e.c,mul(u,e.r)):e.c,ah=Math.min(2.5,e.r/3);
+    let n=P(-u.y,u.x);if(u.x<-1e-9||(Math.abs(u.x)<=1e-9&&u.y<0))n=mul(n,-1);
+    const arrows=[{tip:pc,dir:mul(u,inside||dia?-1:1),ah}];if(dia)arrows.push({tip:start,dir:u,ah});
+    return {lines:[[start,end]],arcs:[],arrows,text:{p:add(add(e.c,mul(u,e.len)),mul(n,2.3)),str,dir:u}};
+  }
+  const sw=norm(e.a1-e.a0),am=e.a0+sw/2,lines=[],ex=e.ex||[];
+  [e.a0,e.a1].forEach((a,i)=>{const nr=ex[i*2],fr=ex[i*2+1];if(fr==null)return;
+    if(e.r>fr+1e-9)lines.push([polar(e.c,fr+1,a),polar(e.c,e.r+1.5,a)]);else if(e.r<nr-1e-9)lines.push([polar(e.c,Math.max(0,e.r-1.5),a),polar(e.c,Math.max(0,nr-1),a)]);});
+  const ah=Math.min(2.5,e.r*sw/3);
+  return {lines,arcs:[{type:'arc',c:e.c,r:e.r,a0:e.a0,a1:e.a1}],
+    arrows:[{tip:polar(e.c,e.r,e.a0),dir:P(-Math.sin(e.a0),Math.cos(e.a0)),ah},{tip:polar(e.c,e.r,e.a1),dir:P(Math.sin(e.a1),-Math.cos(e.a1)),ah}],
+    text:{p:polar(e.c,e.r+2.3,am),str:fmt(deg(sw))+'°',dir:P(-Math.sin(am),Math.cos(am))}};
+}
+function arrowPts(tip,dir,ah){const b=add(tip,mul(dir,ah)),n=P(-dir.y,dir.x),aw=ah*0.32;return [tip,add(b,mul(n,aw)),add(b,mul(n,-aw))];}
+function annoSegs(e){const g=annoGeo(e),s=g.lines.slice();for(const a of g.arcs){const sw=norm(a.a1-a.a0),N=Math.max(4,Math.ceil(sw/0.2));for(let i=0;i<N;i++)s.push([polar(a.c,a.r,a.a0+sw*i/N),polar(a.c,a.r,a.a0+sw*(i+1)/N)]);}return s;}
+// 문자: p = 기준선 왼쪽 끝, h = 대문자 높이(mm), rot = 각도(°). 사용자가 쓴 글이므로 번역하지 않음
+const rawT=f=>window.DLi18n&&DLi18n.raw?DLi18n.raw(f):f();
+let tmc=null;const twCache=new Map();
+function textW(e){const k=(T.mono||'monospace')+'|'+e.s;let w=twCache.get(k);
+  if(w==null){tmc=tmc||document.createElement('canvas').getContext('2d');tmc.font=`500 100px ${T.mono||'monospace'}`;w=rawT(()=>tmc.measureText(e.s).width)/100;if(twCache.size>500)twCache.clear();twCache.set(k,w);}
+  return w*e.h*FS;}
+function textBox(e){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),n=P(-u.y,u.x),w=textW(e),a=add(e.p,mul(n,-0.3*e.h)),d=add(e.p,mul(n,1.1*e.h));return [a,add(a,mul(u,w)),add(d,mul(u,w)),d];}
 function segsOf(e){
   switch(e.type){
     case 'line':return [[e.a,e.b]];
@@ -400,12 +437,16 @@ function segsOf(e){
     case 'pline':{const s=[];for(let i=0;i<e.pts.length-1;i++)s.push([e.pts[i],e.pts[i+1]]);if(e.closed&&e.pts.length>2)s.push([e.pts[e.pts.length-1],e.pts[0]]);return s;}
     case 'spline':{const q=splinePts(e),s=[];for(let i=0;i<q.length-1;i++)s.push([q[i],q[i+1]]);if(e.closed&&e.pts.length>2)s.push([q[q.length-1],q[0]]);return s;}
     case 'dim':{const g=dimGeo(e);return [[g.a2,g.b2],[e.a,g.a2],[e.b,g.b2]];}
+    case 'dimr':case 'dimd':case 'dima':return annoSegs(e);
+    case 'text':{const c=textBox(e);return c.map((p,i)=>[p,c[(i+1)%4]]);}
   }return [];
 }
-function pointsOf(e){return (e.type==='circle'||e.type==='arc')?[e.c]:(e.type==='pline'||e.type==='spline')?e.pts:[e.a,e.b];}
+function pointsOf(e){return e.type==='text'?[e.p]:(e.type==='circle'||e.type==='arc'||isRad(e)||e.type==='dima')?[e.c]:(e.type==='pline'||e.type==='spline')?e.pts:[e.a,e.b];}
 function snapsOf(e){
   if(e.type==='circle')return [{p:e.c,t:'cen'},{p:P(e.c.x+e.r,e.c.y),t:'qua'},{p:P(e.c.x-e.r,e.c.y),t:'qua'},{p:P(e.c.x,e.c.y+e.r),t:'qua'},{p:P(e.c.x,e.c.y-e.r),t:'qua'}];
   if(e.type==='dim')return [{p:e.a,t:'end'},{p:e.b,t:'end'}];
+  if(isRad(e)||e.type==='dima')return [];
+  if(e.type==='text')return [{p:e.p,t:'nod'}];
   if(e.type==='arc'){const [a,m,b]=arcPts(e);return [{p:a,t:'end'},{p:m,t:'mid'},{p:b,t:'end'},{p:e.c,t:'cen'}];}
   if(e.type==='spline')return e.pts.map((p,i)=>({p,t:(i===0||i===e.pts.length-1)&&!e.closed?'end':'nod'}));
   const out=[];segsOf(e).forEach(([a,b],i,arr)=>{out.push({p:a,t:'end'});out.push({p:mid(a,b),t:'mid'});if(e.type!=='rect'&&!(e.type==='pline'&&e.closed)&&i===arr.length-1)out.push({p:b,t:'end'});});
@@ -415,7 +456,10 @@ function snapsOf(e){
 function distTo(e,p){
   if(e.type==='circle')return Math.abs(dist(e.c,p)-e.r);
   if(e.type==='arc'){if(onArc(e,ang(e.c,p)))return Math.abs(dist(e.c,p)-e.r);const [a,,b]=arcPts(e);return Math.min(dist(p,a),dist(p,b));}
+  if(e.type==='text'){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),v=sub(p,e.p),x=dot(v,u),y=dot(v,P(-u.y,u.x)),w=textW(e);
+    return Math.hypot(Math.max(0,-x,x-w),Math.max(0,-0.3*e.h-y,y-1.1*e.h));}
   let m=Infinity;for(const [a,b] of segsOf(e))m=Math.min(m,segDist(p,a,b));
+  if(isRad(e)||e.type==='dima')m=Math.min(m,dist(p,annoGeo(e).text.p));
   if(e.type==='dim'){const g=dimGeo(e);m=Math.min(m,dist(p,add(mid(g.a2,g.b2),mul(g.n,(Math.sign(e.off)||1)*2.3))));}
   return m;
 }
@@ -424,6 +468,8 @@ function bboxOf(e){
   let pts=pointsOf(e);if(e.type==='arc'){pts=arcPts(e);for(let k=0;k<4;k++)if(onArc(e,k*Math.PI/2))pts.push(polar(e.c,e.r,k*Math.PI/2));}
   if(e.type==='dim'){const g=dimGeo(e);pts=[e.a,e.b,g.a2,g.b2];}
   if(e.type==='spline')pts=splinePts(e);
+  if(isRad(e)||e.type==='dima'){pts=[annoGeo(e).text.p];for(const [a,b] of annoSegs(e))pts.push(a,b);}
+  if(e.type==='text')pts=textBox(e);
   const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);
   return {x0:Math.min(...xs),y0:Math.min(...ys),x1:Math.max(...xs),y1:Math.max(...ys)};
 }
@@ -442,6 +488,9 @@ function gripsOf(e){
     case 'circle':return [{p:e.c,set:(e,p)=>{e.c=p}},...snapsOf(e).slice(1).map(s=>({p:s.p,set:(e,p)=>{e.r=Math.max(1e-3,dist(e.c,p))}}))];
     case 'arc':return [...arcPts(e).map((q,i)=>({p:q,set:(e,p)=>{const k=arcPts(e);k[i]=p;const n=arcFrom3(k[0],k[1],k[2]);if(n)Object.assign(e,{c:n.c,r:n.r,a0:n.a0,a1:n.a1});}})),{p:e.c,set:(e,p)=>{e.c=p}}];
     case 'dim':{const g=dimGeo(e);return [{p:e.a,set:(e,p)=>{e.a=p}},{p:e.b,set:(e,p)=>{e.b=p}},{p:mid(g.a2,g.b2),set:(e,p)=>{e.off=dimOffFor(e.a,e.b,p)}}];}
+    case 'dimr':case 'dimd':return [{p:polar(e.c,e.len,e.ang),set:(e,p)=>{const d=dist(e.c,p);if(d>1e-6){e.ang=ang(e.c,p);e.len=d;}}}];
+    case 'dima':return [{p:polar(e.c,e.r,e.a0+norm(e.a1-e.a0)/2),set:(e,p)=>{e.r=Math.max(1e-3,dist(e.c,p))}}];
+    case 'text':return [{p:e.p,set:(e,p)=>{e.p=p}}];
   }return [];
 }
 
@@ -490,6 +539,9 @@ function sanitize(list){
     else if(e.type==='arc'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.a0)&&num(e.a1))n={type:'arc',c,r:e.r,a0:norm(e.a0),a1:norm(e.a1)};}
     else if((e.type==='pline'||e.type==='spline')&&Array.isArray(e.pts)){const pts=e.pts.map(pt);if(pts.length>=2&&pts.every(Boolean))n={type:e.type,pts,closed:!!e.closed};}
     else if(e.type==='dim'){const a=pt(e.a),b=pt(e.b);if(a&&b&&num(e.off))n={type:'dim',a,b,off:e.off};}
+    else if(e.type==='dimr'||e.type==='dimd'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.ang)&&num(e.len)&&e.len>=0)n={type:e.type,c,r:e.r,ang:e.ang,len:e.len};}
+    else if(e.type==='dima'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.a0)&&num(e.a1)){n={type:'dima',c,r:e.r,a0:norm(e.a0),a1:norm(e.a1)};if(Array.isArray(e.ex)&&e.ex.length===4&&e.ex.every(num))n.ex=e.ex.slice();}}
+    else if(e.type==='text'){const p=pt(e.p),t=typeof e.s==='string'?e.s.replace(/[\r\n]+/g,' ').trim().slice(0,200):'';if(p&&t)n={type:'text',p,s:t,h:num(e.h)&&e.h>0?e.h:3.5,rot:num(e.rot)?e.rot:0};}
     if(n){n.color=color;n.layer=Number.isInteger(e.layer)&&e.layer>=0?e.layer:0;n.id=Number.isInteger(e.id)&&e.id>0?e.id:0;out.push(n);}
   }
   const used=new Set();let mx=out.reduce((m,e)=>Math.max(m,e.id),0);out.forEach(e=>{if(!e.id||used.has(e.id))e.id=++mx;used.add(e.id);});return out;
@@ -549,6 +601,18 @@ function computeCursor(){
 function hitTest(p){const tol=7/view.s;let best=null,bd=tol;for(let i=ents.length-1;i>=0;i--){if(!editableE(ents[i]))continue;const d=distTo(ents[i],p);if(d<bd){bd=d;best=ents[i];}}return best;}
 
 // ---------- tools ----------
+const picking1=()=>PICK1.has(tool)&&(!draft||(tool==='dima'&&!draft.l2));
+function nearSeg(e,p){if(!e||(e.type!=='line'&&e.type!=='rect'&&e.type!=='pline'))return null;let b=null,bd=Infinity;for(const [a,c] of segsOf(e)){if(dist(a,c)<1e-9)continue;const d=segDist(p,a,c);if(d<bd){bd=d;b=[P(a.x,a.y),P(c.x,c.y)];}}return b;}
+// 두 선이 만드는 네 구역 가운데 p가 놓인 쪽의 각도 치수
+function dimaFrom(d,p){
+  const I=d.I,v=sub(p,I),r=Math.hypot(v.x,v.y);if(r<1e-6)return null;
+  const u1=unit(sub(d.l1[1],d.l1[0])),u2=unit(sub(d.l2[1],d.l2[0])),den=u1.x*u2.y-u1.y*u2.x;
+  const s=(v.x*u2.y-v.y*u2.x)/den,t=(u1.x*v.y-u1.y*v.x)/den,d1=mul(u1,s<0?-1:1),d2=mul(u2,t<0?-1:1);
+  const rng=(L,dd)=>{const ta=dot(sub(L[0],I),dd),tb=dot(sub(L[1],I),dd);return [Math.max(0,Math.min(ta,tb)),Math.max(0,ta,tb)];};
+  let A=norm(Math.atan2(d1.y,d1.x)),B=norm(Math.atan2(d2.y,d2.x)),ra=rng(d.l1,d1),rb=rng(d.l2,d2);
+  if(norm(B-A)>Math.PI){[A,B]=[B,A];[ra,rb]=[rb,ra];}
+  return {type:'dima',c:P(I.x,I.y),r,a0:A,a1:B,ex:[...ra,...rb]};
+}
 function setTool(t){tool=t;draft=null;drag=null;hoverId=null;document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tool===t));updateCursorStyle();updatePrompt();render();}
 function endDraft(){
   if(!draft)return;
@@ -587,6 +651,20 @@ function place(p){
       else if(draft.pts.length===1){if(dist(draft.pts[0],p)>1e-9)draft.pts.push(p);}
       else{const [a,b]=draft.pts;checkpoint();addEnt({type:'dim',a,b,off:dimOffFor(a,b,p)});draft=null;changed();}
       break;
+    case 'dimr':case 'dimd':
+      if(!draft){const h=hitTest(p);if(!h||(h.type!=='circle'&&h.type!=='arc')){updatePrompt('원이나 원호를 클릭하세요',true);render();return;}
+        draft={src:h.id,c:P(h.c.x,h.c.y),r:h.r,pts:[]};hoverId=null;}
+      else{const d=dist(draft.c,p);if(d<1e-9)break;checkpoint();addEnt({type:tool,c:draft.c,r:draft.r,ang:ang(draft.c,p),len:d});draft=null;changed();}
+      break;
+    case 'dima':
+      if(!draft||!draft.l2){const h=hitTest(p),sg=nearSeg(h,p);if(!sg){updatePrompt('직선을 클릭하세요 — 선, 사각형·폴리선의 변',true);render();return;}
+        if(!draft)draft={src:h.id,l1:sg,pts:[]};
+        else{const I=lineX(draft.l1[0],draft.l1[1],sg[0],sg[1]);if(!I){updatePrompt('평행한 두 선은 각도를 잴 수 없습니다',true);render();return;}draft.l2=sg;draft.I=I;hoverId=null;}}
+      else{const e=dimaFrom(draft,p);if(!e)break;checkpoint();addEnt(e);draft=null;changed();}
+      break;
+    case 'text':
+      draft={pts:[p]};setTimeout(()=>cmd.focus(),0);
+      break;
   }
   updatePrompt();render();
 }
@@ -606,7 +684,11 @@ function updatePrompt(msg,err){
     offset:draft?`오프셋 ${fmt(opts.offDist)} · 만들 쪽을 클릭 — 숫자로 거리 변경`:`오프셋 (거리 ${fmt(opts.offDist)}) · 대상 객체 선택 — 숫자로 거리 변경`,
     trim:'자르기 · 지울 부분을 클릭 — 다른 객체와 만나는 점까지 잘립니다',
     fillet:draft?`모깎기 R${fmt(opts.filletR)} · 두 번째 선 선택`:`모깎기 (R ${fmt(opts.filletR)}) · 첫 번째 선 선택 — 숫자로 반지름 변경, 0이면 모서리 맞춤`,
-    dim:n===0?'치수 · 첫 점 지정':n===1?'치수 · 둘째 점 지정':'치수 · 치수선 위치 — 간격 숫자 입력 가능'
+    dim:n===0?'치수 · 첫 점 지정':n===1?'치수 · 둘째 점 지정':'치수 · 치수선 위치 — 간격 숫자 입력 가능',
+    dimr:draft?'반지름 치수 · 치수 글자 위치 지정 — 숫자로 중심에서의 거리':'반지름 치수 · 원이나 원호 선택',
+    dimd:draft?'지름 치수 · 치수 글자 위치 지정 — 숫자로 중심에서의 거리':'지름 치수 · 원이나 원호 선택',
+    dima:!draft?'각도 치수 · 첫 번째 선 선택':!draft.l2?'각도 치수 · 두 번째 선 선택':'각도 치수 · 치수 호 위치 지정 — 숫자로 반지름',
+    text:draft?'문자 · 내용을 입력하고 Enter (Esc 취소)':`문자 (높이 ${fmt(opts.textH)}) · 놓을 자리 지정 — 숫자로 높이 변경`
   };el.textContent=M[tool];
 }
 function parsePoint(s){
@@ -618,20 +700,23 @@ function parsePoint(s){
     if(tool==='circle')return P(draft.pts[0].x+v,draft.pts[0].y);
     if(tool==='rect')return P(draft.pts[0].x+v,draft.pts[0].y+v);
     if(tool==='dim'&&draft.pts.length===2){const g=dimGeo({a:draft.pts[0],b:draft.pts[1],off:0});return add(draft.pts[0],mul(g.n,v));}
+    if(PICK1.has(tool)){if(picking1()||!(v>0))return null;const c0=tool==='dima'?draft.I:draft.c;let d=sub(cur,c0),L=Math.hypot(d.x,d.y);if(L<1e-9){d=P(1,0);L=1;}return add(c0,mul(d,v/L));}
     const b=base;if(!b)return null;let d=sub(cur,b),L=Math.hypot(d.x,d.y);if(L<1e-9){d=P(1,0);L=1;}return add(b,mul(d,v/L));}
   return null;
 }
 function exec(raw){
   const s=raw.trim();
   if(!s){if(draft)endDraft();return;}
+  if(tool==='text'&&draft){checkpoint();addEnt({type:'text',p:draft.pts[0],s:s.replace(/[\r\n]+/g,' ').slice(0,200),h:opts.textH,rot:0});draft=null;changed();updatePrompt();return;}
   const C=s.toUpperCase();
-  const map={V:'select',SEL:'select',L:'line',LINE:'line',P:'pline',PL:'pline',PLINE:'pline',S:'spline',SPL:'spline',SPLINE:'spline',R:'rect',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',A:'arc',ARC:'arc',D:'dim',DIM:'dim',O:'offset',OFFSET:'offset',T:'trim',TR:'trim',TRIM:'trim',F:'fillet',FILLET:'fillet'};
+  const map={V:'select',SEL:'select',L:'line',LINE:'line',P:'pline',PL:'pline',PLINE:'pline',S:'spline',SPL:'spline',SPLINE:'spline',R:'rect',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',A:'arc',ARC:'arc',D:'dim',DIM:'dim',O:'offset',OFFSET:'offset',T:'trim',TR:'trim',TRIM:'trim',F:'fillet',FILLET:'fillet',DRA:'dimr',DIMR:'dimr',DDI:'dimd',DIMD:'dimd',DAN:'dima',DIMA:'dima',TEXT:'text',DT:'text',TX:'text'};
   if(map[C]){setTool(map[C]);return;}
   if(C==='U'||C==='UNDO'){undo();return;} if(C==='REDO'){redo();return;}
   if(C==='Z'||C==='FIT'||C==='ZE'){fit();return;}
   if(C==='X'||C==='EXPLODE'){explodeSel();return;}
   if(tool==='offset'||tool==='fillet'){const v=Number(s);if(!isFinite(v)||v<0||(tool==='offset'&&v===0)){updatePrompt(tool==='offset'?'오프셋 거리는 0보다 큰 숫자로 입력하세요':'반지름은 0 이상의 숫자로 입력하세요',true);return;}
     if(tool==='offset')opts.offDist=v;else opts.filletR=v;persist();updatePanel();updatePrompt();render();return;}
+  if(tool==='text'&&/^\d*\.?\d+$/.test(s)){const v=Number(s);if(!(v>0)){updatePrompt('문자 높이는 0보다 큰 숫자로 입력하세요',true);return;}opts.textH=v;persist();updatePanel();updatePrompt();return;}
   if(tool==='trim'){updatePrompt('자르기는 숫자 입력 없이 지울 부분을 클릭합니다',true);return;}
   if(C==='E'||C==='ERASE'){delSel();return;}
   if(C==='CLOSE'&&(tool==='pline'||tool==='spline')&&draft&&draft.pts.length>=3){place(draft.pts[0]);return;}
@@ -642,7 +727,7 @@ function exec(raw){
 }
 
 // ---------- modify tools ----------
-function primsOf(e){if(e.type==='dim')return [];if(e.type==='circle')return [{k:'c',c:e.c,r:e.r}];if(e.type==='arc')return [{k:'c',c:e.c,r:e.r,arc:e}];return segsOf(e).map(([a,b])=>({k:'s',a,b}));}
+function primsOf(e){if(ANNO.has(e.type))return [];if(e.type==='circle')return [{k:'c',c:e.c,r:e.r}];if(e.type==='arc')return [{k:'c',c:e.c,r:e.r,arc:e}];return segsOf(e).map(([a,b])=>({k:'s',a,b}));}
 function xPoints(T,o){
   const pts=[];
   if(T.k==='s'&&o.k==='s'){const t=segXt(T.a,T.b,o.a,o.b);if(t!=null)pts.push(add(T.a,mul(sub(T.b,T.a),t)));}
@@ -738,11 +823,11 @@ function pickAct(raw){
   const hit=hitTest(raw);
   if(tool==='trim'){
     if(!hit){updatePrompt('자를 객체의 지울 부분을 클릭하세요',true);return;}
-    const plan=trimPlan(hit,raw);if(!plan){updatePrompt('치수는 자를 수 없습니다',true);return;}
+    const plan=trimPlan(hit,raw);if(!plan){updatePrompt('치수·문자는 자를 수 없습니다',true);return;}
     checkpoint();replaceEnt(hit,plan.keep);hoverId=null;changed();return;
   }
   if(tool==='offset'){
-    if(!draft){if(!hit)return;if(hit.type==='dim'){updatePrompt('치수는 오프셋할 수 없습니다',true);return;}draft={src:hit.id,pts:[]};updatePrompt();render();return;}
+    if(!draft){if(!hit)return;if(ANNO.has(hit.type)){updatePrompt('치수·문자는 오프셋할 수 없습니다',true);return;}draft={src:hit.id,pts:[]};updatePrompt();render();return;}
     const src=ents.find(e=>e.id===draft.src),o=src&&offsetEnt(src,raw,opts.offDist);
     if(!o){updatePrompt('그쪽으로는 오프셋할 수 없습니다 — 거리가 너무 큽니다',true);return;}
     checkpoint();o.color=src.color;o.layer=src.layer|0;o.id=nextId++;ents.push(o);draft=null;changed();updatePrompt();return;
@@ -758,7 +843,7 @@ function pickAct(raw){
     draft=null;changed();updatePrompt();
   }
 }
-function act(){if(PICK.has(tool))pickAct(s2w(mouse.sx,mouse.sy));else place(cur);}
+function act(){if(PICK.has(tool))pickAct(s2w(mouse.sx,mouse.sy));else place(picking1()?s2w(mouse.sx,mouse.sy):cur);}
 
 // ---------- rendering ----------
 function readTheme(){const cs=getComputedStyle(document.documentElement);for(const k of ['canvas','grid','grid-major','axis','ink','accent','muted','panel','fg','line','c1','c2','c3','c4','c5'])T[k]=cs.getPropertyValue('--'+k).trim();T.mono=cs.getPropertyValue('--mono').trim();}
@@ -778,6 +863,20 @@ function drawDim(e){
   if(ang>Math.PI/2-1e-6)ang-=Math.PI;if(ang<-Math.PI/2-1e-6)ang+=Math.PI;
   ctx.save();ctx.translate(pos.x,pos.y);ctx.rotate(ang);ctx.font=`500 ${Math.min(fpx,40)}px ${T.mono}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(fmt(g.L),0,0);ctx.restore();
 }
+function drawAnno(e){
+  const g=annoGeo(e);for(const [a,b] of g.lines)line2(a,b);
+  for(const a of g.arcs){const c=w2s(a.c);ctx.beginPath();ctx.arc(c.x,c.y,Math.max(0.5,a.r*view.s),-a.a0,-(a.a0+norm(a.a1-a.a0)),true);ctx.stroke();}
+  for(const a of g.arrows){const q=arrowPts(a.tip,a.dir,a.ah).map(w2s);ctx.beginPath();ctx.moveTo(q[0].x,q[0].y);ctx.lineTo(q[1].x,q[1].y);ctx.lineTo(q[2].x,q[2].y);ctx.closePath();ctx.fill();}
+  const fpx=3*view.s;if(fpx<5)return;
+  const pos=w2s(g.text.p);let an=-Math.atan2(g.text.dir.y,g.text.dir.x);if(an>Math.PI/2-1e-6)an-=Math.PI;if(an<-Math.PI/2-1e-6)an+=Math.PI;
+  ctx.save();ctx.translate(pos.x,pos.y);ctx.rotate(an);ctx.font=`500 ${Math.min(fpx,40)}px ${T.mono}`;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(g.text.str,0,0);ctx.restore();
+}
+function drawText(e){
+  const px=e.h*FS*view.s,p=w2s(e.p);ctx.save();ctx.translate(p.x,p.y);ctx.rotate(-e.rot*Math.PI/180);
+  if(px<3){ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(textW(e)*view.s,0);ctx.stroke();}
+  else{ctx.font=`500 ${px}px ${T.mono}`;ctx.textAlign='left';ctx.textBaseline='alphabetic';rawT(()=>ctx.fillText(e.s,0,0));}
+  ctx.restore();
+}
 function strokeEnt(e,col,lw,dash){
   ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=lw;ctx.setLineDash(dash||[]);
   switch(e.type){
@@ -788,6 +887,8 @@ function strokeEnt(e,col,lw,dash){
     case 'circle':{const c=w2s(e.c);ctx.beginPath();ctx.arc(c.x,c.y,Math.max(0.5,e.r*view.s),0,Math.PI*2);ctx.stroke();break;}
     case 'arc':{const c=w2s(e.c);ctx.beginPath();ctx.arc(c.x,c.y,Math.max(0.5,e.r*view.s),-e.a0,-(e.a0+arcSweep(e)),true);ctx.stroke();break;}
     case 'dim':ctx.setLineDash([]);drawDim(e);break;
+    case 'dimr':case 'dimd':case 'dima':ctx.setLineDash([]);drawAnno(e);break;
+    case 'text':ctx.setLineDash([]);drawText(e);break;
   }
   ctx.setLineDash([]);
 }
@@ -847,7 +948,8 @@ function draw(){
       if(r&&!r.err){strokeEnt({type:'line',...r.l1},T.accent,1.4,[6,4]);strokeEnt({type:'line',...r.l2},T.accent,1.4,[6,4]);if(r.arc)strokeEnt(r.arc,T.accent,2);}else if(r)tag(r.err,mouse.sx,mouse.sy);}
     ctx.strokeStyle=T.fg;ctx.lineWidth=1;ctx.strokeRect(Math.round(mouse.sx)-5.5,Math.round(mouse.sy)-5.5,11,11);
   }
-  if(draft&&mouse.in&&!PICK.has(tool)){
+  if(mouse.in&&picking1()&&!drag){ctx.strokeStyle=T.fg;ctx.lineWidth=1;ctx.strokeRect(Math.round(mouse.sx)-5.5,Math.round(mouse.sy)-5.5,11,11);}
+  if(draft&&mouse.in&&!PICK.has(tool)&&!picking1()){
     const pts=draft.pts,c=cur;ctx.strokeStyle=T.accent;ctx.fillStyle=T.accent;ctx.lineWidth=1.4;
     let label='';
     if(tool==='spline'){
@@ -868,6 +970,10 @@ function draw(){
       if(pts.length===1){ctx.setLineDash([6,4]);line2(pts[0],c);ctx.setLineDash([]);label=`${f2(dist(pts[0],c))}`;}
       else{const e={type:'dim',a:pts[0],b:pts[1],off:dimOffFor(pts[0],pts[1],c)};strokeEnt(e,T.accent,1.2);label=`간격 ${f2(e.off)}`;}
     }
+    else if(tool==='dimr'||tool==='dimd'){const d=dist(draft.c,c);if(d>1e-9){strokeEnt({type:tool,c:draft.c,r:draft.r,ang:ang(draft.c,c),len:d},T.accent,1.2);label=tool==='dimd'?`Ø ${f2(draft.r*2)}`:`R ${f2(draft.r)}`;}}
+    else if(tool==='dima'){
+      if(draft.l2){const e=dimaFrom(draft,c);if(e){strokeEnt(e,T.accent,1.2);label=`${deg(norm(e.a1-e.a0)).toFixed(2)}°  R ${f2(e.r)}`;}}
+    }
     for(const p of pts){const q=w2s(p);ctx.fillStyle=T.accent;ctx.fillRect(q.x-2.5,q.y-2.5,5,5);}
     if(label)tag(label,mouse.sx,mouse.sy);
   }
@@ -876,9 +982,9 @@ function draw(){
   // box
   if(drag&&drag.kind==='box'){const x=Math.min(drag.sx,mouse.sx),y=Math.min(drag.sy,mouse.sy),w=Math.abs(mouse.sx-drag.sx),h=Math.abs(mouse.sy-drag.sy);
     const crossing=mouse.sx<drag.sx;ctx.fillStyle=crossing?'rgba(46,160,90,.10)':'rgba(40,110,220,.10)';ctx.strokeStyle=crossing?T.c3:T.c4;ctx.lineWidth=1;ctx.setLineDash(crossing?[5,4]:[]);ctx.fillRect(x,y,w,h);ctx.strokeRect(x+.5,y+.5,w,h);ctx.setLineDash([]);}
-  if(snapHit&&mouse.in&&((tool!=='select'&&!PICK.has(tool))||(drag&&(drag.kind==='move'||drag.kind==='grip'))))drawSnapMark(snapHit);
+  if(snapHit&&mouse.in&&((tool!=='select'&&!PICK.has(tool)&&!picking1())||(drag&&(drag.kind==='move'||drag.kind==='grip'))))drawSnapMark(snapHit);
   // crosshair
-  if(mouse.in&&tool!=='select'&&!PICK.has(tool)&&!(drag&&drag.kind==='pan')){const q=w2s(cur);ctx.strokeStyle=T.muted;ctx.lineWidth=1;ctx.globalAlpha=.55;ctx.beginPath();
+  if(mouse.in&&tool!=='select'&&!PICK.has(tool)&&!picking1()&&!(drag&&drag.kind==='pan')){const q=w2s(cur);ctx.strokeStyle=T.muted;ctx.lineWidth=1;ctx.globalAlpha=.55;ctx.beginPath();
     ctx.moveTo(0,Math.round(q.y)+.5);ctx.lineTo(W,Math.round(q.y)+.5);ctx.moveTo(Math.round(q.x)+.5,0);ctx.lineTo(Math.round(q.x)+.5,H);ctx.stroke();ctx.globalAlpha=1;
     ctx.strokeStyle=T.fg;ctx.strokeRect(Math.round(q.x)-4.5,Math.round(q.y)-4.5,9,9);}
   updateCoords();
@@ -901,6 +1007,9 @@ function fieldsFor(e){
     case 'circle':return [fx('CX',()=>e.c.x,v=>e.c.x=v),fx('CY',()=>e.c.y,v=>e.c.y=v),fx('R',()=>e.r,v=>{if(v<=0)return false;e.r=v;}),fx('Ø',()=>e.r*2,v=>{if(v<=0)return false;e.r=v/2;})];
     case 'arc':return [fx('CX',()=>e.c.x,v=>e.c.x=v),fx('CY',()=>e.c.y,v=>e.c.y=v),fx('R',()=>e.r,v=>{if(v<=0)return false;e.r=v;}),fx('시작°',()=>deg(e.a0),v=>{e.a0=norm(v*Math.PI/180);}),fx('끝°',()=>deg(e.a1),v=>{e.a1=norm(v*Math.PI/180);})];
     case 'dim':return [fx('간격',()=>e.off,v=>e.off=v)];
+    case 'dimr':case 'dimd':return [fx('각도°',()=>deg(e.ang),v=>{e.ang=v*Math.PI/180;}),fx('거리',()=>e.len,v=>{if(v<=0)return false;e.len=v;})];
+    case 'dima':return [fx('R',()=>e.r,v=>{if(v<=0)return false;e.r=v;})];
+    case 'text':return [fx('X',()=>e.p.x,v=>e.p.x=v),fx('Y',()=>e.p.y,v=>e.p.y=v),fx('높이',()=>e.h,v=>{if(v<=0)return false;e.h=v;}),fx('각도°',()=>e.rot,v=>{e.rot=v;})];
     case 'pline':case 'spline':return [];
   }return [];
 }
@@ -913,6 +1022,9 @@ function infoFor(e){
     case 'spline':{const r=[['지나는 점',String(e.pts.length)],['길이',f2(lengthOf(e))+' mm']];if(e.closed&&e.pts.length>2)r.push(['면적',f2(polyArea(splinePts(e)))+' mm²']);return r;}
     case 'arc':return [['길이',f2(lengthOf(e))+' mm'],['중심각',deg(arcSweep(e)).toFixed(2)+'°']];
     case 'dim':return [['측정값',fmt(dist(e.a,e.b))+' mm']];
+    case 'dimr':return [['측정값','R'+fmt(e.r)+' mm']];
+    case 'dimd':return [['측정값','Ø'+fmt(e.r*2)+' mm']];
+    case 'dima':return [['측정값',fmt(deg(norm(e.a1-e.a0)))+'°']];
   }return [];
 }
 let panelFields=[];
@@ -922,6 +1034,7 @@ function updatePanel(){
   if(S.length===1){
     const e=S[0];panelFields=fieldsFor(e);
     h+=`<section><h2>${TOOLNAMES[e.type]} · #${e.id}</h2><div class="fields">`;
+    if(e.type==='text')h+=`<label for="pfText">내용</label><input id="pfText" translate="no" maxlength="200" value="${escH(e.s)}">`;
     panelFields.forEach((f,i)=>{h+=`<label for="pf${i}">${f.l}</label><input id="pf${i}" data-i="${i}" inputmode="decimal" value="${fmt(f.g())}">`;});
     if(e.type==='pline'||e.type==='spline')h+=`<label for="pfClosed">닫힘</label><input id="pfClosed" type="checkbox" ${e.closed?'checked':''} style="width:auto">`;
     h+=`</div>`;const inf=infoFor(e);if(inf.length)h+=`<dl class="info" style="margin-top:10px">${inf.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
@@ -939,9 +1052,9 @@ function updatePanel(){
     h+=refImg?`<section><h2>참고 이미지</h2><div class="fields"><label for="imX">X</label><input id="imX" data-im="x" inputmode="decimal" value="${fmt(refImg.x)}"><label for="imY">Y</label><input id="imY" data-im="y" inputmode="decimal" value="${fmt(refImg.y)}"><label for="imW">폭 mm</label><input id="imW" data-im="w" inputmode="decimal" value="${fmt(refImg.w)}"><label for="imOp">투명도</label><input id="imOp" data-im="op" type="range" min="0.05" max="1" step="0.05" value="${refImg.op}"><label for="imShow">보이기</label><input id="imShow" data-im="show" type="checkbox" ${refImg.show?'checked':''} style="width:auto;justify-self:start"></div><div class="row" style="margin-top:8px;display:flex;gap:8px"><button class="btn" id="imPick">바꾸기</button><button class="btn danger" id="imDel">지우기</button></div><p class="hint" style="margin-top:6px">도면 밑에 깔린 그림입니다. 따라 그린 뒤 <b>3D 돌출(E)</b>로 입체를 만들 수 있어요.</p></section>`
       :`<section><h2>참고 이미지</h2><button class="btn" id="imPick">이미지 넣기</button><p class="hint" style="margin-top:6px">사진이나 도면 이미지를 밑그림으로 깔고 따라 그릴 수 있습니다.</p></section>`;
     h+=`<section><h2>새 객체 색상</h2>${swatchesHTML(curColor)}</section>`;
-    h+=`<section><h2>수정 도구</h2><div class="fields"><label for="pfOff">오프셋</label><input id="pfOff" inputmode="decimal" value="${fmt(opts.offDist)}"><label for="pfFil">모깎기 R</label><input id="pfFil" inputmode="decimal" value="${fmt(opts.filletR)}"></div></section>`;
+    h+=`<section><h2>수정 도구</h2><div class="fields"><label for="pfOff">오프셋</label><input id="pfOff" inputmode="decimal" value="${fmt(opts.offDist)}"><label for="pfFil">모깎기 R</label><input id="pfFil" inputmode="decimal" value="${fmt(opts.filletR)}"><label for="pfTxtH">문자 높이</label><input id="pfTxtH" inputmode="decimal" value="${fmt(opts.textH)}"></div></section>`;
     h+=`<section><h2>스냅 간격</h2><div class="fields"><label for="pfStep">mm</label><select id="pfStep">${[0.5,1,2,5,10,25,50].map(v=>`<option value="${v}" ${v===opts.step?'selected':''}>${v}</option>`).join('')}</select></div></section>`;
-    h+=`<section><h2>단축키</h2><div class="keys"><b>L P R C</b><span>선·폴리선·사각형·원</span><b>S</b><span>스플라인 (점을 지나는 곡선)</span><b>A D</b><span>원호(3점)·치수</span><b>O T F</b><span>오프셋·자르기·모깎기</span><b>X</b><span>사각형·폴리선 분해, 스플라인→폴리선</span><b>V / Esc</b><span>선택 / 취소</span><b>Enter·Space</b><span>입력 확정·끝내기</span><b>Shift</b><span>직교 임시 반전</span><b>휠·가운데</b><span>확대·이동</span><b>Space+끌기</b><span>화면 이동</span><b>Z</b><span>전체 보기</span><b>Ctrl+Z/Y</b><span>실행 취소/다시</span><b>Ctrl+A/D</b><span>전체 선택/복제</span><b>E</b><span>고른 도형 3D 돌출</span></div></section>`;
+    h+=`<section><h2>단축키</h2><div class="keys"><b>L P R C</b><span>선·폴리선·사각형·원</span><b>S</b><span>스플라인 (점을 지나는 곡선)</span><b>A D</b><span>원호(3점)·치수</span><b>DRA DDI DAN</b><span>반지름·지름·각도 치수 (명령 입력)</span><b>TEXT</b><span>문자 (명령 입력)</span><b>O T F</b><span>오프셋·자르기·모깎기</span><b>X</b><span>사각형·폴리선 분해, 스플라인→폴리선</span><b>V / Esc</b><span>선택 / 취소</span><b>Enter·Space</b><span>입력 확정·끝내기</span><b>Shift</b><span>직교 임시 반전</span><b>휠·가운데</b><span>확대·이동</span><b>Space+끌기</b><span>화면 이동</span><b>Z</b><span>전체 보기</span><b>Ctrl+Z/Y</b><span>실행 취소/다시</span><b>Ctrl+A/D</b><span>전체 선택/복제</span><b>E</b><span>고른 도형 3D 돌출</span></div></section>`;
     h+=`<section><p class="hint">입력 예: <b>100</b> 커서 방향 길이 · <b>20,30</b> 절대좌표 · <b>@30,0</b> 상대좌표 · <b>@50&lt;30</b> 길이·각도. 도면은 이 브라우저에 자동 저장됩니다.</p></section>`;
   }
   el.innerHTML=h;syncLayerSel();
@@ -987,7 +1100,9 @@ $('#panel').addEventListener('change',ev=>{
   if(t.dataset.im&&refImg){const k=t.dataset.im;if(k==='show')refImg.show=t.checked;else{const v=+t.value;if(!isFinite(v)||(k==='w'&&v<=0)){updatePanel();return;}refImg[k]=v;}saveRefImg();render();notifyImg();return;}
   if(t.id==='pfOff'||t.id==='pfFil'){const v=Number(t.value),isOff=t.id==='pfOff';if(!isFinite(v)||v<0||(isOff&&v===0)){updatePrompt(isOff?'오프셋 거리는 0보다 커야 합니다':'반지름은 0 이상이어야 합니다',true);updatePanel();return;}
     if(isOff)opts.offDist=v;else opts.filletR=v;persist();updatePrompt();render();return;}
+  if(t.id==='pfTxtH'){const v=Number(t.value);if(!isFinite(v)||v<=0){updatePrompt('문자 높이는 0보다 커야 합니다',true);updatePanel();return;}opts.textH=v;persist();updatePrompt();return;}
   const S=ents.filter(e=>sel.has(e.id));
+  if(t.id==='pfText'&&S.length===1&&S[0].type==='text'){const v=t.value.replace(/[\r\n]+/g,' ').trim();if(!v){updatePrompt('내용을 입력하세요',true);updatePanel();return;}checkpoint();S[0].s=v.slice(0,200);changed();return;}
   if(t.id==='pfClosed'&&S[0]){checkpoint();S[0].closed=t.checked;changed();return;}
   if(t.dataset.i!=null&&S.length===1){const f=panelFields[+t.dataset.i],v=Number(t.value);
     if(!isFinite(v)){updatePrompt('숫자를 입력하세요',true);t.value=fmt(f.g());return;}
@@ -1067,7 +1182,7 @@ cv.addEventListener('pointermove',ev=>{
     if(!drag.moved&&Math.hypot(mouse.sx-drag.sx,mouse.sy-drag.sy)>3)drag.moved=true;
     if(drag.kind==='grip'&&drag.moved){const i=ents.findIndex(e=>e.id===drag.id);if(i>=0){const c=clone(drag.orig);gripsOf(c)[drag.gi].set(c,P(cur.x,cur.y));ents[i]=c;}}
   }
-  if((tool==='select'||PICK.has(tool))&&!drag){const h=hitTest(s2w(mouse.sx,mouse.sy));const id=h?h.id:null;if(id!==hoverId){hoverId=id;if(tool==='select')cv.style.cursor=id?'move':'default';}}
+  if((tool==='select'||PICK.has(tool)||picking1())&&!drag){const h=hitTest(s2w(mouse.sx,mouse.sy));const id=h?h.id:null;if(id!==hoverId){hoverId=id;if(tool==='select')cv.style.cursor=id?'move':'default';}}
   render();
 });
 function pointerEnd(ev){
@@ -1110,6 +1225,7 @@ addEventListener('keydown',ev=>{
   if(ev.key==='Shift'&&!shiftDown){shiftDown=true;if(mouse.in){computeCursor();render();}}
   if(inField)return;
   const k=ev.key,mod=ev.ctrlKey||ev.metaKey;
+  if(tool==='text'&&draft&&k.length===1&&!mod&&!ev.altKey){ev.preventDefault();cmd.focus();cmd.value+=k;return;}
   if(k===' '){ev.preventDefault();if(draft){endDraft();return;}spaceDown=true;updateCursorStyle();return;}
   if(mod){const l=k.toLowerCase();
     if(l==='z'){ev.preventDefault();ev.shiftKey?redo():undo();}
@@ -1131,7 +1247,7 @@ addEventListener('keydown',ev=>{
 addEventListener('keyup',ev=>{if(ev.key===' '){spaceDown=false;updateCursorStyle();}if(ev.key==='Shift'){shiftDown=false;if(mouse.in){computeCursor();render();}}});
 addEventListener('blur',()=>{spaceDown=false;shiftDown=false;});
 cmd.addEventListener('keydown',ev=>{
-  if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();const v=cmd.value;cmd.value='';exec(v);if(!draft)cmd.blur();}
+  if(ev.key==='Enter'||(ev.key===' '&&!(tool==='text'&&draft))){if(ev.isComposing)return;ev.preventDefault();const v=cmd.value;cmd.value='';exec(v);if(!draft)cmd.blur();}
   else if(ev.key==='Escape'){ev.preventDefault();cmd.value='';cmd.blur();escape();}
 });
 
@@ -1176,6 +1292,12 @@ function toDXF(){
       const ah=Math.min(2.5,gm.L/3),aw=ah*.32;for(const [t,d] of [[gm.a2,gm.u],[gm.b2,mul(gm.u,-1)]]){const bb=add(t,mul(d,ah));L(t,add(bb,mul(gm.n,aw)));L(t,add(bb,mul(gm.n,-aw)));}
       let ang=deg(Math.atan2(gm.u.y,gm.u.x));if(ang>90.0001)ang-=180;if(ang<=-90)ang+=180;const tp=add(mid(gm.a2,gm.b2),mul(gm.n,sg*2.3));
       g(0,'TEXT');g(8,layer);g(62,c);g(10,tp.x);g(20,tp.y);g(30,0);g(40,3);g(1,fmt(gm.L));g(50,ang);g(72,1);g(73,2);g(11,tp.x);g(21,tp.y);g(31,0);}
+    else if(e.type==='text'){g(0,'TEXT');g(8,layer);g(62,c);g(10,e.p.x);g(20,e.p.y);g(30,0);g(40,e.h);g(1,e.s);g(50,e.rot);}
+    else if(isRad(e)||e.type==='dima'){const a=annoGeo(e);for(const [p,q] of a.lines)L(p,q);
+      for(const k of a.arcs){g(0,'ARC');g(8,layer);g(62,c);g(10,k.c.x);g(20,k.c.y);g(30,0);g(40,k.r);g(50,deg(k.a0));g(51,deg(k.a1));}
+      for(const k of a.arrows){const q=arrowPts(k.tip,k.dir,k.ah);L(q[0],q[1]);L(q[0],q[2]);}
+      let an=deg(Math.atan2(a.text.dir.y,a.text.dir.x));if(an>90.0001)an-=180;if(an<=-90)an+=180;const tp=a.text.p;
+      g(0,'TEXT');g(8,layer);g(62,c);g(10,tp.x);g(20,tp.y);g(30,0);g(40,3);g(1,a.text.str.replace('Ø','%%c').replace('°','%%d'));g(50,an);g(72,1);g(73,2);g(11,tp.x);g(21,tp.y);g(31,0);}
     else for(const [a,b] of segsOf(e))L(a,b);
   }
   g(0,'ENDSEC');g(0,'EOF');return o.join('\n');
@@ -1191,7 +1313,7 @@ function openModal(title,hint,text,actLabel,act,pick,fname){
 function closeModal(){$('#modal').hidden=true;}
 function copyText(){const t=$('#mText');const done=()=>{$('#mAct').textContent='복사됨';setTimeout(()=>$('#mAct').textContent='복사',1500);};
   try{navigator.clipboard.writeText(t.value).then(done,()=>{t.select();$('#mAct').textContent='Ctrl+C로 복사하세요';});}catch(_){t.select();$('#mAct').textContent='Ctrl+C로 복사하세요';}}
-$('#bDxf').onclick=()=>openModal('DXF 내보내기','AutoCAD R12 형식입니다. 레이어(이름·색·선 종류·숨김·잠금)가 그대로 들어가고, 스플라인은 폴리선으로 바뀝니다. 복사해서 .dxf 파일로 저장하면 AutoCAD, LibreCAD, FreeCAD 등에서 열 수 있습니다.',toDXF(),'복사',copyText,false,'draftline.dxf');
+$('#bDxf').onclick=()=>openModal('DXF 내보내기','AutoCAD R12 형식입니다. 레이어(이름·색·선 종류·숨김·잠금)가 그대로 들어가고, 스플라인은 폴리선으로, 치수는 선·호·문자로 바뀝니다. 복사해서 .dxf 파일로 저장하면 AutoCAD, LibreCAD, FreeCAD 등에서 열 수 있습니다.',toDXF(),'복사',copyText,false,'draftline.dxf');
 $('#bJson').onclick=()=>openModal('JSON 저장','스케치와 3D 모델 전체 데이터입니다. 복사해서 .json 파일로 보관했다가 [불러오기]로 다시 열 수 있습니다.',JSON.stringify({app:'draftline',version:3,ents,layers,curLayer,model:getModel()},null,1),'복사',copyText,false,'draftline.json');
 $('#bOpen').onclick=()=>openModal('불러오기','JSON 내용을 붙여넣거나 파일을 선택하세요. 현재 도면은 바뀌지만 Ctrl+Z로 되돌릴 수 있습니다.','','불러오기',()=>{
   let d;try{d=JSON.parse($('#mText').value);}catch(_){$('#mHint').textContent='JSON 형식이 올바르지 않습니다. 내용을 확인해 주세요.';return;}

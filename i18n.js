@@ -30,9 +30,9 @@
     if (!e) return null; var t = e[IDX[lang]]; if (t == null || t === '') return null;
     return fill(t, core.match(NUM));
   }
-  var cache = new Map();
+  var cache = new Map(), hold = 0; // hold > 0: 사용자가 쓴 글(스케치 문자)은 번역하지 않음
   function tr(s) {
-    if (lang === 'ko' || !s || !HANGUL.test(s)) return s;
+    if (hold || lang === 'ko' || !s || !HANGUL.test(s)) return s;
     var c = cache.get(s); if (c !== undefined) return c;
     var m = /^(\s*)([\s\S]*?)(\s*)$/.exec(s), core = m[2], out = look(core);
     if (out == null) {
@@ -129,5 +129,5 @@
   document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
   function start() { mountPicker(); if (lang !== 'ko') walk(document.documentElement); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
-  window.DLi18n = { tr: tr, trData: trData, setLang: setLang, get lang() { return lang; }, langs: LANGS };
+  window.DLi18n = { raw: function (f) { hold++; try { return f(); } finally { hold--; } }, tr: tr, trData: trData, setLang: setLang, get lang() { return lang; }, langs: LANGS };
 })();
