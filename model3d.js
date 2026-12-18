@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -47,12 +47,16 @@ const DEFAULTS = {
   tube: { r: 15, r2: 10, h: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
   hemisphere: { r: 15, x: 0, y: 0, z: 0, op: 'new', target: '' },
   relief: { grid: null, width: 60, base: 1, height: 3, invert: true, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  bolt: { d: 6, l: 20, s: 10, k: 4, p: 1, socket: false, thread: true, flip: false, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  nut: { d: 6, s: 10, h: 5.2, p: 1, thread: true, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  washer: { d: 6.4, d2: 12, h: 1.6, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  gear: { m: 2, n: 20, h: 8, bore: 6, pa: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
   place: { moves: {} },
   copy: { body: '', dx: 10, dy: 10, dz: 0 },
   group: { target: '', solids: [], holes: [] },
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft'];   // 스케치 프로파일을 쓰는 피처
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -498,8 +502,111 @@ function toolGeom(f, ents) {
     case 'relief': g = reliefGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'hemisphere': { const r = num('r', 0), pts = [V2(0, 0), V2(r, 0)]; for (let i = 1; i <= 32; i++) { const a = Math.PI / 2 * i / 32; pts.push(V2(r * Math.cos(a), r * Math.sin(a))); }
       g = prep(new THREE.LatheGeometry(pts, 96)); g.rotateX(Math.PI / 2); if (massProps(g).V < 0) flipWinding(g); g.translate(+f.x, +f.y, +f.z); break; }
+    case 'bolt': g = boltGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'nut': g = nutGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'washer': { const d = num('d', 0), d2 = num('d2', 0), h = num('h', 0); if (d >= d2) throw new Error('안지름은 바깥지름보다 작아야 합니다');
+      g = ringsGeom([[0, () => d2 / 2], [h, () => d2 / 2], [h, () => d / 2], [0, () => d / 2]], 72, true); g.translate(+f.x, +f.y, +f.z); break; }
+    case 'gear': g = gearGeom(f); g.translate(+f.x, +f.y, +f.z); break;
   }
   return prep(g);
+}
+// ---- 표준 부품 (볼트·너트·와셔·평기어)
+// ISO 미터 보통 나사: [피치, 육각 맞변, 볼트 머리 높이, 너트 높이, 와셔 안지름, 와셔 바깥지름, 와셔 두께, 소켓 머리 지름, 육각 렌치]
+const STD_SIZES = { M3: [0.5, 5.5, 2, 2.4, 3.2, 7, 0.5, 5.5, 2.5], M4: [0.7, 7, 2.8, 3.2, 4.3, 9, 0.8, 7, 3], M5: [0.8, 8, 3.5, 4.7, 5.3, 10, 1, 8.5, 4], M6: [1, 10, 4, 5.2, 6.4, 12, 1.6, 10, 5], M8: [1.25, 13, 5.3, 6.8, 8.4, 16, 1.6, 13, 6], M10: [1.5, 16, 6.4, 8.4, 10.5, 20, 2, 16, 8], M12: [1.75, 18, 7.5, 10.8, 13, 24, 2.5, 18, 10], M16: [2, 24, 10, 14.8, 17, 30, 3, 24, 14], M20: [2.5, 30, 12.5, 18, 21, 37, 3, 30, 17] };
+function stdDims(type, size, socket) {
+  const key = String(size || '').toUpperCase(), t = STD_SIZES[key]; if (!t) return null;
+  const d = +key.slice(1);
+  if (type === 'bolt') return socket ? { d, p: t[0], s: t[7], k: d, socket: true } : { d, p: t[0], s: t[1], k: t[2], socket: false };
+  if (type === 'nut') return { d, p: t[0], s: t[1], h: t[3] };
+  if (type === 'washer') return { d: t[4], d2: t[5], h: t[6] };
+  return null;
+}
+// 고리(z, 반지름 함수)를 차례로 이어 닫힌 면을 만듦. loop=false면 처음·끝 고리를 축까지 막고, true면 끝 고리를 처음 고리에 이음(가운데가 뚫린 모양)
+// 고리 순서: (반지름, z) 반평면에서 반시계 방향 — 바깥면은 위로, 구멍 안쪽 면은 아래로
+function ringsGeom(rings, n, loop) {
+  const P = rings.map(([z, r]) => { const a = new Float64Array(n * 3); for (let j = 0; j < n; j++) { const t = TAU * j / n, R = Math.max(0, r(t, z)); a[j * 3] = R * Math.cos(t); a[j * 3 + 1] = R * Math.sin(t); a[j * 3 + 2] = z; } return a; });
+  const out = [], v = (a, j) => out.push(a[j * 3], a[j * 3 + 1], a[j * 3 + 2]);
+  const band = (A, B) => { for (let j = 0; j < n; j++) { const k = (j + 1) % n; v(A, j); v(A, k); v(B, k); v(A, j); v(B, k); v(B, j); } };
+  for (let i = 0; i + 1 < P.length; i++) band(P[i], P[i + 1]);
+  if (loop) band(P[P.length - 1], P[0]);
+  else {
+    const A = P[0], B = P[P.length - 1];
+    for (let j = 0; j < n; j++) { const k = (j + 1) % n; out.push(0, 0, A[2]); v(A, k); v(A, j); out.push(0, 0, B[2]); v(B, j); v(B, k); }
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); return g;
+}
+const hexR = (s, t) => { const a = ((t % (Math.PI / 3)) + Math.PI / 3) % (Math.PI / 3) - Math.PI / 6; return s / 2 / Math.cos(a); };
+// 나사산: z가 한 피치 오를 때 한 바퀴 도는 오른나사, 골 rmin ~ 산 rmax 사이의 사다리꼴 물결
+function threadR(z, t, p, rmin, rmax) { let ph = z / p - t / TAU; ph -= Math.floor(ph); const w = Math.min(1, Math.max(0, (1 - Math.abs(2 * ph - 1)) * 1.5 - 0.25)); return rmin + (rmax - rmin) * w; }
+function threadCheck(d, p, len) {
+  if (!(p > 0)) throw new Error('피치는 0보다 커야 합니다'); if (p > d * 0.6) throw new Error('피치가 지름에 비해 너무 큽니다');
+  if (len / p > 250) throw new Error('피치가 길이에 비해 너무 작습니다 — 피치를 키우거나 나사산 만들기를 끄세요');
+}
+function boltGeom(f) {
+  const d = +f.d, l = +f.l, s = +f.s, k = +f.k, p = +f.p, socket = !!f.socket, N = 48;
+  if (!(d > 0)) throw new Error('호칭 지름은 0보다 커야 합니다'); if (!(l > 0)) throw new Error('길이는 0보다 커야 합니다'); if (!(k > 0)) throw new Error('머리 높이는 0보다 커야 합니다');
+  if (!(s > d)) throw new Error('머리 폭은 호칭 지름보다 커야 합니다');
+  if (f.thread) threadCheck(d, p, l);
+  const rings = [];
+  if (socket) {
+    // 육각 구멍(렌치 자리)부터: 구멍 바닥 → 구멍 벽을 내려와 → 머리 바깥
+    const t = STD_SIZES['M' + d], key = Math.min(t ? t[8] : Math.round(d * 0.8 * 2) / 2, s * 0.7), dep = Math.min(k * 0.55, d * 0.6), c = Math.min(s * 0.04, k * 0.2);
+    rings.push([dep, a => hexR(key, a)], [0, a => hexR(key, a)], [0, () => s / 2 - c], [c, () => s / 2], [k, () => s / 2]);
+  } else {
+    // 육각 머리: 바깥쪽 면 모서리를 30° 원뿔로 깎음
+    const ch = Math.min(0.06 * s, k * 0.4), cone = z => 0.475 * s + z * 1.7320508;
+    for (let i = 0; i <= 4; i++) { const z = ch * i / 4; rings.push([z, a => Math.min(hexR(s, a), cone(z))]); }
+    rings.push([k, a => hexR(s, a)]);
+  }
+  const z1 = k + l;
+  if (f.thread) {
+    const r1 = (d - 1.0825 * p) / 2, b = l <= 2 * d + 6 ? l : 2 * d + 6, z0 = z1 - b, tip = r1 - 0.1 * p, m = Math.max(2, Math.ceil(b / p * 8));
+    rings.push([k, () => d / 2]); if (z0 > k + 1e-6) rings.push([z0, () => d / 2]);
+    for (let i = 1; i <= m; i++) { const z = z0 + b * i / m; rings.push([z, a => Math.min(threadR(z - k, a, p, r1, d / 2), tip + (z1 - z))]); }
+  } else {
+    const c = Math.min(d * 0.08, l * 0.3);
+    rings.push([k, () => d / 2], [z1 - c, () => d / 2], [z1, () => d / 2 - c]);
+  }
+  const g = ringsGeom(rings, N, false);
+  if (f.flip) { g.rotateX(Math.PI); g.translate(0, 0, k); }   // 머리를 위로: 머리 밑면이 놓는 높이에 오고 축은 아래로
+  return g;
+}
+function nutGeom(f) {
+  const d = +f.d, s = +f.s, h = +f.h, p = +f.p, N = 48;
+  if (!(d > 0)) throw new Error('호칭 지름은 0보다 커야 합니다'); if (!(h > 0)) throw new Error('높이는 0보다 커야 합니다');
+  if (!(s > d * 1.1)) throw new Error('맞변 거리는 호칭 지름보다 커야 합니다');
+  if (f.thread) threadCheck(d, p, h);
+  const ch = Math.min(0.06 * s, h * 0.3), cone = e => 0.475 * s + e * 1.7320508, rings = [];
+  for (let i = 0; i <= 4; i++) { const z = ch * i / 4; rings.push([z, a => Math.min(hexR(s, a), cone(z))]); }
+  for (let i = 4; i >= 0; i--) { const e = ch * i / 4; rings.push([h - e, a => Math.min(hexR(s, a), cone(e))]); }
+  if (f.thread) {
+    const r1 = (d - 1.0825 * p) / 2, m = Math.max(2, Math.ceil(h / p * 8));
+    for (let i = 0; i <= m; i++) { const z = h - h * i / m, e = Math.min(z, h - z); rings.push([z, a => Math.max(threadR(z, a, p, r1, d / 2), d / 2 - e)]); }   // 양 끝은 접시 모양으로 벌어짐
+  } else rings.push([h, () => d / 2], [0, () => d / 2]);
+  return ringsGeom(rings, N, true);
+}
+// 인벌류트 평기어: 피치원 = 모듈 × 잇수, 이끝 = 모듈, 이뿌리 = 1.25 × 모듈
+function gearGeom(f) {
+  const m = +f.m, n = Math.round(+f.n), h = +f.h, bore = +f.bore || 0, pa = +f.pa * DEG;
+  if (!(m > 0)) throw new Error('모듈은 0보다 커야 합니다'); if (!(h > 0)) throw new Error('이 폭은 0보다 커야 합니다');
+  if (!(n >= 6 && n <= 200)) throw new Error('잇수는 6 ~ 200 사이여야 합니다'); if (!(+f.pa >= 10 && +f.pa <= 35)) throw new Error('압력각은 10° ~ 35° 사이여야 합니다');
+  const rp = m * n / 2, ra = rp + m, rf = rp - 1.25 * m, rb = rp * Math.cos(pa), inv = a => Math.tan(a) - a;
+  if (bore < 0 || bore / 2 > rf - 0.5 * m) throw new Error('축 구멍이 이뿌리원보다 작아야 합니다');
+  const psi = R => Math.PI / (2 * n) + inv(pa) - inv(Math.acos(Math.min(1, rb / R))), r0 = Math.max(rb, rf);
+  if (psi(ra) <= 0) throw new Error('이 끝이 뾰족해집니다 — 압력각을 줄이거나 잇수를 늘리세요');
+  const pts = [], P = (R, a) => pts.push(V2(R * Math.cos(a), R * Math.sin(a))), S = 7;
+  for (let i = 0; i < n; i++) {
+    const c = TAU * i / n;
+    if (rf < rb - 1e-9) P(rf, c - psi(rb));
+    for (let j = 0; j <= S; j++) { const R = r0 + (ra - r0) * j / S; P(R, c - psi(R)); }
+    P(ra, c);
+    for (let j = S; j >= 0; j--) { const R = r0 + (ra - r0) * j / S; P(R, c + psi(R)); }
+    if (rf < rb - 1e-9) P(rf, c + psi(rb));
+    P(rf, c + Math.PI / n);
+  }
+  const sh = new THREE.Shape(pts);
+  if (bore > 0) { const hole = new THREE.Path(); hole.absarc(0, 0, bore / 2, 0, TAU, true); sh.holes.push(hole); }
+  return new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
 }
 // 이미지 밝기 → 높이. 위·아래·옆면을 모두 만들어 닫힌 솔리드로
 function reliefGeom(f) {
@@ -1286,6 +1393,10 @@ function fieldDefs(f) {
     case 'pyramid': return [N('w', '밑변'), N('h', '높이'), ...pos, ...opTarget];
     case 'tube': return [N('r', '바깥 반지름'), N('r2', '안쪽 반지름'), N('h', '높이'), ...pos, ...opTarget];
     case 'hemisphere': return [N('r', '반지름'), ...pos, ...opTarget];
+    case 'bolt': return [N('d', '호칭 지름'), N('l', '길이 (머리 아래)'), N('s', '머리 폭 (맞변·지름)'), N('k', '머리 높이'), N('p', '피치'), { k: 'socket', l: '소켓 머리 (육각 구멍)', t: 'chk' }, { k: 'thread', l: '나사산 만들기', t: 'chk' }, { k: 'flip', l: '머리를 위로', t: 'chk' }, ...pos, ...opTarget];
+    case 'nut': return [N('d', '호칭 지름'), N('s', '맞변 거리'), N('h', '높이'), N('p', '피치'), { k: 'thread', l: '나사산 만들기', t: 'chk' }, ...pos, ...opTarget];
+    case 'washer': return [N('d', '안지름'), N('d2', '바깥지름'), N('h', '두께'), ...pos, ...opTarget];
+    case 'gear': return [N('m', '모듈'), N('n', '잇수'), N('h', '이 폭'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), ...pos, ...opTarget];
     case 'relief': return [N('width', '폭 (mm)'), N('base', '바닥 두께'), N('height', '최대 높이'), { k: 'invert', l: '어두운 곳을 높게', t: 'chk' }, ...pos, ...opTarget];
     case 'place': return [{ k: 'moves', t: 'moves' }];
     case 'copy': return [{ k: 'body', l: '원본 바디', t: 'body' }, N('dx', '간격 X'), N('dy', '간격 Y'), N('dz', '간격 Z')];
@@ -1602,7 +1713,7 @@ function askDims(type, extra, at) {
       if (el.type === 'checkbox') { nf[el.dataset.dm] = el.checked; continue; }
       const v = +el.value.replace(',', '.');
       if (el.value.trim() === '' || !isFinite(v)) { err.textContent = `${el.previousElementSibling.textContent}: 숫자를 입력하세요`; el.focus(); el.select(); return; }
-      if (v < 0 || (v === 0 && !['r2', 'r1'].includes(el.dataset.dm))) { err.textContent = `${el.previousElementSibling.textContent}: 0보다 큰 값을 입력하세요`; el.focus(); el.select(); return; }
+      if (v < 0 || (v === 0 && !['r2', 'r1', 'bore'].includes(el.dataset.dm))) { err.textContent = `${el.previousElementSibling.textContent}: 0보다 큰 값을 입력하세요`; el.focus(); el.select(); return; }
       nf[el.dataset.dm] = v;
     }
     try { toolGeom({ type, ...nf, x: 0, y: 0, z: 0 }, D.getEnts()); } catch (e2) { err.textContent = e2.message; return; }
@@ -1617,6 +1728,25 @@ function askDims(type, extra, at) {
   const body = $('#xsBody');
   body.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } else if (e.key === 'Escape') { e.preventDefault(); closeSheet(); } e.stopPropagation(); };
   const first = body.querySelector('input[data-dm]:not([type=checkbox])'); if (first) setTimeout(() => { first.focus(); first.select(); }, 0);
+}
+// 표준 부품: 규격을 고르고 종류를 누르면 치수가 채워진 치수 창으로 넘어감
+const STD_KEY = KEY + '.stdsize';
+function openStdPart() {
+  if (editing) cancelEdit(false); if (placing) endPlace();
+  let cur = 'M6'; try { const v = localStorage.getItem(STD_KEY); if (STD_SIZES[v]) cur = v; } catch (_) {}
+  const B = (k, name, svg) => `<button class="shape" data-sp="${k}"><svg viewBox="0 0 20 20">${svg}</svg><span>${name}</span></button>`;
+  const h = `<p class="hint">규격을 고르고 부품을 누르면 표준 치수가 채워진 치수 창이 열립니다. 평기어는 모듈·잇수로 정합니다.</p>
+    <div class="fields" style="margin-bottom:10px"><label for="spSize">규격 (ISO 미터 나사)</label><select id="spSize">${opts(Object.keys(STD_SIZES).map(k => [k, `${k} · 피치 ${STD_SIZES[k][0]}`]), cur)}</select></div>
+    <div class="shapes">${B('bolt', '육각 볼트', '<path d="M4 3h12v4H4zM8 7v10l2 1 2-1V7M8 10h4M8 13h4"/>')}${B('socket', '소켓 볼트', '<path d="M5 3h10v5H5zM8 8v9l2 1 2-1V8M8 11h4M8 14h4M8.5 3v2h3V3"/>')}${B('nut', '육각 너트', '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><circle cx="10" cy="10" r="3.2"/>')}${B('washer', '평와셔', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3.5"/>')}${B('gear', '평기어', '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="1.8"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.2 2.2M13.5 13.5l2.2 2.2M4.3 15.7l2.2-2.2M13.5 6.5l2.2-2.2"/>')}</div>`;
+  openSheet('표준 부품', h, [['닫기', closeSheet]]);
+  xsheet.querySelector('.sheet').classList.add('sm');
+  $('#xsBody').onclick = ev => {
+    const b = ev.target.closest('[data-sp]'); if (!b) return;
+    const size = $('#spSize').value, k = b.dataset.sp, type = k === 'socket' ? 'bolt' : k;
+    try { localStorage.setItem(STD_KEY, size); } catch (_) {}
+    const dims = stdDims(type, size, k === 'socket');
+    $('#xsBody').onclick = null; closeSheet(); askDims(type, dims || undefined);
+  };
 }
 function endPlace() { placing = null; disposeGroup(gGhost); renderPanel(); rebuildScene(); }
 function updateGhost() {
@@ -1830,6 +1960,7 @@ log('바디', cad.bodies().length, '개', cad.bodies().map(b => b.name + ' ' + b
 `;
 const SCRIPT_HELP = `cad.<도형>({...})  상자 box{w,d,h} 원통 cylinder{r,h} 구 sphere{r} 원뿔 cone{r1,r2,h} 토러스 torus{R,r}
                    쐐기 wedge{w,d,h} 피라미드 pyramid{w,h} 튜브 tube{r,r2,h} 반구 hemisphere{r}
+                   볼트 bolt{size:'M6', l, socket, thread, flip 또는 d,s,k,p} 너트 nut{size 또는 d,s,h,p} 와셔 washer{size 또는 d,d2,h} 평기어 gear{m,n,h,bore,pa}
                    + 공통 x, y, z, op:'new'|'join'|'cut'|'intersect', target, hole, color:'#hex', mat, name  → 바디 id
 cad.extrude({ profiles:'all' 또는 ['1'], distance, plane:'XY'|'XZ'|'YZ', offset, dir:'one'|'sym', op })
 cad.revolve({ profiles, axis:'X'|'Y'|선id, angle })
@@ -1846,10 +1977,11 @@ function scriptAPI(logf) {
   const sync = () => { if (stale) { stale = false; regen(); } };
   const push = f => { const nf = { ...clone(DEFAULTS[f.type] || {}), ...f, id: state.nextFid++ }; state.features.push(nf); stale = true; return nf; };
   const props = (id, p) => { if (!p) return; const o = (state.props[id] ||= {}); for (const k of ['name', 'color', 'mat', 'hole', 'hidden', 'tag']) if (p[k] !== undefined) o[k] = p[k]; stale = true; };
-  const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z']);
+  const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa']), BOOLS = new Set(['socket', 'thread', 'flip']);
   const prim = type => (p = {}) => {
     const f = { type, op: p.op || 'new', target: p.target || '' };
-    for (const [k, v] of Object.entries(p)) if (NUMS.has(k)) { if (!isFinite(+v)) throw new Error(`${type}.${k} 값이 숫자가 아닙니다`); f[k] = +v; }
+    if (p.size != null) { const sd = stdDims(type, p.size, !!p.socket); if (!sd) throw new Error(`${type}.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd); }
+    for (const [k, v] of Object.entries(p)) if (BOOLS.has(k)) f[k] = !!v; else if (NUMS.has(k)) { if (!isFinite(+v)) throw new Error(`${type}.${k} 값이 숫자가 아닙니다`); f[k] = +v; }
     const nf = push(f); const id = 'b' + nf.id;
     if (f.op === 'new') { props(id, p); return id; }
     return f.target || null;
@@ -3173,6 +3305,7 @@ function command(c) {
     case 'bom': return openBOM();
     case 'script': return openScript();
     case 'propgen': return openPropGen();
+    case 'stdpart': return openStdPart();
     case 'range': return openRange();
     case 'sim': return sim.open ? closeSim() : openSim();
     case 'wire': return wireUI.open ? closeWires() : openWires();
