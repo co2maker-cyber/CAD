@@ -165,6 +165,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
   .app>aside{grid-row:4;grid-column:1;border-left:0;border-top:1px solid var(--line);max-height:30vh;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
   footer{grid-row:3}
   .tb .lbl{display:none} .tb kbd{display:none}
+  .group{flex-wrap:wrap}
   #coords{min-width:0}
 }
 </style>
@@ -200,6 +201,8 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-tool="chamfer" title="모따기 — 두 선이나 사각형·폴리선의 모서리를 비스듬히 (CHA)"><svg viewBox="0 0 20 20"><path d="M4 17V9l5-5h8"/></svg><span class="lbl">모따기</span></button>
       <button class="tb" data-tool="extend" title="연장 — 선·원호의 끝을 다른 객체까지 늘이기 (EX)"><svg viewBox="0 0 20 20"><path d="M16 3v14"/><path d="M3 10h6"/><path d="M9 10h7" stroke-dasharray="2 2"/></svg><span class="lbl">연장</span></button>
       <button class="tb" data-tool="stretch" title="늘이기 — 상자로 감싼 끝점·꼭짓점만 옮기기 (STR)"><svg viewBox="0 0 20 20"><rect x="9.5" y="3.5" width="8" height="13" stroke-dasharray="2 2"/><path d="M3 7h10v6H3z"/><path d="M12 10h5M15 8l2 2-2 2"/></svg><span class="lbl">늘이기</span></button>
+      <button class="tb" data-tool="break" title="끊기 — 클릭한 점에서 객체를 둘로 나누기 (BR)"><svg viewBox="0 0 20 20"><path d="M3 15l5-5M12 10l5-5"/><path d="M8 7l4 6"/></svg><span class="lbl">끊기</span></button>
+      <button class="tb" data-tool="join" title="잇기 — 고른 선·폴리선·원호를 끝점이 맞닿은 것끼리 하나로 (J)"><svg viewBox="0 0 20 20"><path d="M3 15l5-6 4 3 5-7"/><circle cx="8" cy="9" r="1.6"/><circle cx="12" cy="12" r="1.6"/></svg><span class="lbl">잇기</span><kbd>J</kbd></button>
       <button class="tb" data-tool="rotate" title="회전 — 고른 객체를 기준점 둘레로 돌리기 (RO)"><svg viewBox="0 0 20 20"><path d="M16 10a6 6 0 11-2.2-4.6"/><path d="M14 2v4h-4"/></svg><span class="lbl">객체 회전</span></button>
       <button class="tb" data-tool="scale" title="배율 — 고른 객체를 기준점에서 키우거나 줄이기 (SC)"><svg viewBox="0 0 20 20"><rect x="3" y="10" width="7" height="7"/><path d="M3 7V3h14v14h-4" stroke-dasharray="2 2"/><path d="M10 10l5-5M15 9V5h-4"/></svg><span class="lbl">배율</span></button>
       <button class="tb" data-tool="mirror" title="대칭 — 고른 객체를 선 기준으로 뒤집어 복사 (MI)"><svg viewBox="0 0 20 20"><path d="M10 2v16" stroke-dasharray="2 2"/><path d="M8 5L3 15h5zM12 5l5 10h-5z"/></svg><span class="lbl">대칭</span></button>
@@ -335,9 +338,9 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 const $=s=>document.querySelector(s);
 const cv=$('#cv'), ctx=cv.getContext('2d'), stage=$('#stage'), cmd=$('#cmd');
 const COLORS=[{k:'ink',dxf:7,n:'기본'},{k:'c1',dxf:1,n:'빨강'},{k:'c2',dxf:2,n:'노랑'},{k:'c3',dxf:3,n:'초록'},{k:'c4',dxf:4,n:'청록'},{k:'c5',dxf:6,n:'보라'}];
-const TOOLNAMES={select:'선택',line:'선',pline:'폴리선',spline:'스플라인',rect:'사각형',circle:'원',arc:'원호',dim:'치수',dimr:'반지름 치수',dimd:'지름 치수',dima:'각도 치수',text:'문자',hatch:'해치',offset:'오프셋',trim:'자르기',fillet:'모깎기',chamfer:'모따기',extend:'연장',stretch:'늘이기',rotate:'객체 회전',scale:'배율',mirror:'대칭',array:'배열'};
+const TOOLNAMES={select:'선택',line:'선',pline:'폴리선',spline:'스플라인',rect:'사각형',circle:'원',arc:'원호',dim:'치수',dimr:'반지름 치수',dimd:'지름 치수',dima:'각도 치수',text:'문자',hatch:'해치',offset:'오프셋',trim:'자르기',fillet:'모깎기',chamfer:'모따기',extend:'연장',stretch:'늘이기',break:'끊기',rotate:'객체 회전',scale:'배율',mirror:'대칭',array:'배열'};
 const LTYPES={solid:{n:'실선',d:[],dxf:'CONTINUOUS'},dash:{n:'파선',d:[7,4],dxf:'DASHED'},center:{n:'중심선',d:[16,4,3,4],dxf:'CENTER'}};
-const PICK=new Set(['offset','trim','fillet','chamfer','extend']);
+const PICK=new Set(['offset','trim','fillet','chamfer','extend','break']);
 const ANNO=new Set(['dim','dimr','dimd','dima','text','hatch']); // 치수·문자: 형상이 아닌 주석
 const PICK1=new Set(['dimr','dimd','dima']); // 먼저 대상 객체를 클릭해 고르는 도구
 const XF=new Set(['rotate','scale','mirror','array']); // 고른 객체를 변형·복사하는 도구
@@ -922,6 +925,7 @@ function dimaFrom(d,p){
   return g&&{type:'dima',c:g.c,r,a0:g.a0,a1:g.a1,ex:g.ex,sg};
 }
 function setTool(t){
+  if(t==='join'){joinSel();return;}
   if(XF.has(t)&&!sel.size){setTool('select');updatePrompt('먼저 객체를 선택한 뒤 이 도구를 고르세요',true);return;}
   const pv=tool;tool=t;draft=null;drag=null;hoverId=null;document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tool===t));updateCursorStyle();if(XF.has(t)||XF.has(pv))updatePanel();updatePrompt();render();}
 function endDraft(){
@@ -1015,6 +1019,7 @@ function updatePrompt(msg,err){
     fillet:draft?`모깎기 R${fmt(opts.filletR)} · 두 번째 선 선택`:`모깎기 (R ${fmt(opts.filletR)}) · 첫 번째 선 선택 — 숫자로 반지름 변경, 0이면 모서리 맞춤`,
     chamfer:draft?`모따기 ${fmt(opts.chamD)} · 두 번째 선 선택`:`모따기 (거리 ${fmt(opts.chamD)}) · 첫 번째 선 선택 — 숫자로 거리 변경`,
     extend:'연장 · 늘일 끝 쪽을 클릭 — 그 방향에서 처음 만나는 객체까지 늘어납니다',
+    break:'끊기 · 끊을 자리를 클릭 — 객체가 그 점에서 둘로 나뉩니다 (닫힌 도형은 열림)',
     stretch:n===0?'늘이기 · 옮길 점을 감쌀 상자의 첫 모서리 지정':n===1?'늘이기 · 상자의 반대 모서리 지정':n===2?'늘이기 · 기준점 지정':'늘이기 · 옮길 자리 지정 — 거리, @dx,dy 입력 가능',
     dim:n===0?'치수 · 첫 점 지정':n===1?'치수 · 둘째 점 지정':'치수 · 치수선 위치 — 간격 숫자 입력 가능',
     dimr:draft?'반지름 치수 · 치수 글자 위치 지정 — 숫자로 중심에서의 거리':'반지름 치수 · 원이나 원호 선택',
@@ -1046,7 +1051,7 @@ function exec(raw){
   if(!s){if(tool==='array')commitXf(arrayMats(),XFDONE.array);else if(draft)endDraft();return;}
   if(tool==='text'&&draft){const t=cleanText(s.replace(/\\n/g,'\n'));if(!t){updatePrompt('내용을 입력하세요',true);return;}checkpoint();addEnt({type:'text',p:draft.pts[0],s:t,h:opts.textH,rot:0});draft=null;changed();updatePrompt();return;}
   const C=s.toUpperCase();
-  const map={V:'select',SEL:'select',L:'line',LINE:'line',P:'pline',PL:'pline',PLINE:'pline',S:'spline',SPL:'spline',SPLINE:'spline',R:'rect',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',A:'arc',ARC:'arc',D:'dim',DIM:'dim',O:'offset',OFFSET:'offset',T:'trim',TR:'trim',TRIM:'trim',F:'fillet',FILLET:'fillet',CHA:'chamfer',CHAMFER:'chamfer',EX:'extend',EXTEND:'extend',STR:'stretch',STRETCH:'stretch',DRA:'dimr',DIMR:'dimr',DDI:'dimd',DIMD:'dimd',DAN:'dima',DIMA:'dima',TEXT:'text',DT:'text',TX:'text',H:'hatch',HATCH:'hatch',BH:'hatch',RO:'rotate',ROTATE:'rotate',SC:'scale',SCALE:'scale',MI:'mirror',MIRROR:'mirror',AR:'array',ARRAY:'array'};
+  const map={V:'select',SEL:'select',L:'line',LINE:'line',P:'pline',PL:'pline',PLINE:'pline',S:'spline',SPL:'spline',SPLINE:'spline',R:'rect',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',A:'arc',ARC:'arc',D:'dim',DIM:'dim',O:'offset',OFFSET:'offset',T:'trim',TR:'trim',TRIM:'trim',F:'fillet',FILLET:'fillet',CHA:'chamfer',CHAMFER:'chamfer',EX:'extend',EXTEND:'extend',STR:'stretch',STRETCH:'stretch',BR:'break',BREAK:'break',J:'join',JOIN:'join',DRA:'dimr',DIMR:'dimr',DDI:'dimd',DIMD:'dimd',DAN:'dima',DIMA:'dima',TEXT:'text',DT:'text',TX:'text',H:'hatch',HATCH:'hatch',BH:'hatch',RO:'rotate',ROTATE:'rotate',SC:'scale',SCALE:'scale',MI:'mirror',MIRROR:'mirror',AR:'array',ARRAY:'array'};
   if(map[C]){setTool(map[C]);return;}
   if(C==='U'||C==='UNDO'){undo();return;} if(C==='REDO'){redo();return;}
   if(C==='Z'||C==='FIT'||C==='ZE'){fit();return;}
@@ -1062,6 +1067,7 @@ function exec(raw){
   if(tool==='trim'){updatePrompt('자르기는 숫자 입력 없이 지울 부분을 클릭합니다',true);return;}
   if(tool==='chamfer'){const v=Number(s);if(!isFinite(v)||!(v>0)){updatePrompt('모따기 거리는 0보다 큰 숫자로 입력하세요',true);return;}opts.chamD=v;persist();updatePanel();updatePrompt();render();return;}
   if(tool==='extend'){updatePrompt('연장은 숫자 입력 없이 늘일 끝 쪽을 클릭합니다',true);return;}
+  if(tool==='break'){updatePrompt('끊기는 숫자 입력 없이 끊을 자리를 클릭합니다',true);return;}
   if(C==='E'||C==='ERASE'){delSel();return;}
   if(C==='CLOSE'&&(tool==='pline'||tool==='spline')&&draft&&draft.pts.length>=3){place(draft.pts[0]);return;}
   if(tool==='select'){updatePrompt('먼저 그리기 도구를 고르세요 (L, P, R, C, A, D)',true);return;}
@@ -1158,9 +1164,18 @@ function filletPlan(L1,q1,L2,q2,R,cham){
 // 모깎기·모따기: 선 두 개, 또는 사각형·폴리선에서 이웃한 두 변(모서리)
 function cornerPlan(d,e2,s2,q2){
   const cham=tool==='chamfer',R=cham?opts.chamD:opts.filletR,e1=ents.find(e=>e.id===d.src);if(!e1)return {err:'첫 번째 선이 없어졌습니다 — 다시 선택하세요'};
-  if(e1.type==='line'&&e2.type==='line'){const r=filletPlan(e1,d.q,e2,q2,R,cham);if(r.err)return r;
-    return {keep:[{type:'line',...r.l1},{type:'line',...r.l2}],arc:r.arc,run(){Object.assign(e1,r.l1);Object.assign(e2,r.l2);if(r.arc){r.arc.color=e1.color;r.arc.layer=e1.layer|0;r.arc.id=nextId++;ents.push(r.arc);}}};}
-  if(e1!==e2)return {err:'사각형·폴리선은 이웃한 두 변만 됩니다 — 다른 객체와는 X로 분해한 뒤 사용'};
+  if(e1!==e2){ // 선과 열린 폴리선의 끝 변(또는 끝 변끼리): 폴리선은 열린 쪽 끝만 다듬음
+    const side=(e,k)=>{if(e.type==='line')return {L:{a:e.a,b:e.b},free:'ab'};if(e.type!=='pline'||(e.closed&&e.pts.length>2))return null;
+      const n=e.pts.length;if(k!==0&&k!==n-2)return {mid:true};return {L:{a:e.pts[k],b:e.pts[k+1]},free:(k===0?'a':'')+(k===n-2?'b':''),k};};
+    const A=side(e1,d.k),B=side(e2,s2.k);
+    if(!A||!B)return {err:'사각형·닫힌 폴리선은 이웃한 두 변만 됩니다 — 다른 객체와는 X로 분해한 뒤 사용'};
+    if(A.mid||B.mid)return {err:'폴리선은 끝 변만 다른 객체와 이을 수 있습니다 — 가운데 변은 X로 분해한 뒤 사용'};
+    const r=filletPlan(A.L,d.q,B.L,q2,R,cham);if(r.err)return r;
+    const ok=(S,l)=>['a','b'].every(c=>S.free.includes(c)||dist(S.L[c],l[c])<1e-9);
+    if(!ok(A,r.l1)||!ok(B,r.l2))return {err:'폴리선의 끝 변은 열린 끝 쪽만 다듬을 수 있습니다 — 남길 쪽을 클릭하세요'};
+    const shape=(e,S,l)=>e.type==='line'?{type:'line',...l}:{type:'pline',pts:e.pts.map((q,i)=>i===S.k?l.a:i===S.k+1?l.b:P(q.x,q.y)),closed:false};
+    const put=(e,S,l)=>{if(e.type==='line')Object.assign(e,l);else{e.pts[S.k]=l.a;e.pts[S.k+1]=l.b;}};
+    return {keep:[shape(e1,A,r.l1),shape(e2,B,r.l2)],arc:r.arc,run(){put(e1,A,r.l1);put(e2,B,r.l2);if(r.arc){r.arc.color=e1.color;r.arc.layer=e1.layer|0;r.arc.id=nextId++;ents.push(r.arc);}}};}
   const pts=(e1.type==='rect'?rectPts(e1):e1.pts).map(q=>P(q.x,q.y)),n=pts.length,closed=e1.type==='rect'||(e1.closed&&n>2),m=closed?n:n-1;
   let v=-1;const k1=d.k,k2=s2.k;
   if(k2===(k1+1)%n&&(closed||k1+1<m))v=k2;else if(k1===(k2+1)%n&&(closed||k2+1<m))v=k1;
@@ -1220,6 +1235,72 @@ function stretchEnt(e,B,d){
   }return n;
 }
 function stretchRun(B,d,dry){let n=0;for(let i=0;i<ents.length;i++){const e=ents[i];if(!editableE(e))continue;if(stretchEnt(dry?clone(e):e,B,d))n++;}return n;}
+// 끊기: 클릭한 점에서 둘로 나눔 (닫힌 사각형·폴리선은 그 점에서 열림). 객체 스냅이 켜져 있으면 가까운 꼭짓점·중간점·교차점에 맞춤
+function breakPlan(e,p){
+  if(ANNO.has(e.type))return {err:'치수·문자·해치는 끊을 수 없습니다'};
+  if(e.type==='spline')return {err:'스플라인은 X로 폴리선으로 바꾼 뒤 끊으세요'};
+  if(e.type==='circle')return {err:'원은 한 점에서 끊을 수 없습니다 — 자르기(T)로 일부를 지우세요'};
+  const tol=7/view.s,cp=q=>P(q.x,q.y),atEnd={err:'끝점에서는 끊을 수 없습니다 — 객체의 안쪽을 클릭하세요'};
+  const others=[];if(opts.osnap)for(const o of ents)if(o.id!==e.id&&visibleE(o))others.push(...primsOf(o));
+  const hatchFix=(old,ids)=>{for(const o of ents)if(o.type==='hatch'&&o.src)o.src=o.src.map(l=>l.flatMap(id=>id===old?ids:[id]));};
+  const done=(pt,parts)=>({pt,parts,run(){const old=e.id;replaceEnt(e,parts);hatchFix(old,parts.map(k=>k.id));}});
+  if(e.type==='arc'){
+    const sw=arcSweep(e);let u=norm(ang(e.c,p)-e.a0);if(u>sw)u=u-sw<TAU-u?sw:0;
+    if(opts.osnap){const cand=[0,sw/2,sw];for(const o of others)for(const q of xPoints({k:'c',c:e.c,r:e.r},o)){const v=norm(ang(e.c,q)-e.a0);if(v<sw)cand.push(v);}
+      let bd=tol;const u0=u;for(const v of cand){const dd=Math.abs(v-u0)*e.r;if(dd<bd){bd=dd;u=v;}}}
+    if(u*e.r<1e-6||(sw-u)*e.r<1e-6)return atEnd;const am=norm(e.a0+u);
+    return done(polar(e.c,e.r,am),[{type:'arc',c:cp(e.c),r:e.r,a0:e.a0,a1:am},{type:'arc',c:cp(e.c),r:e.r,a0:am,a1:e.a1}]);
+  }
+  const pts=e.type==='line'?[e.a,e.b]:e.type==='rect'?rectPts(e):e.pts,closed=e.type==='rect'||(e.type==='pline'&&e.closed&&e.pts.length>2);
+  const n=pts.length,m=closed?n:n-1;let k=-1,bd=Infinity;
+  for(let i=0;i<m;i++){if(dist(pts[i],pts[(i+1)%n])<1e-9)continue;const dd=segDist(p,pts[i],pts[(i+1)%n]);if(dd<bd){bd=dd;k=i;}}
+  if(k<0)return atEnd;
+  const a=pts[k],b=pts[(k+1)%n],r=sub(b,a),L2=dot(r,r);let t=Math.max(0,Math.min(1,dot(sub(p,a),r)/L2));
+  if(opts.osnap){const cand=[0,.5,1],T={k:'s',a,b};for(const o of others)for(const q of xPoints(T,o))cand.push(dot(sub(q,a),r)/L2);
+    let sd=tol;const t0=t,L=Math.sqrt(L2);for(const v of cand){const dd=Math.abs(v-t0)*L;if(dd<sd){sd=dd;t=v;}}}
+  const Q=add(a,mul(r,t)),tidy=ps=>ps.filter((q,i)=>i===0||dist(q,ps[i-1])>1e-6),mk=ps=>ps.length===2?{type:'line',a:ps[0],b:ps[1]}:{type:'pline',pts:ps,closed:false};
+  if(closed)return done(Q,[{type:'pline',pts:tidy([Q,...pts.slice(k+1).map(cp),...pts.slice(0,k+1).map(cp),cp(Q)]),closed:false}]);
+  const before=tidy([...pts.slice(0,k+1).map(cp),Q]),after=tidy([cp(Q),...pts.slice(k+1).map(cp)]);
+  if(before.length<2||after.length<2)return atEnd;
+  return done(Q,[mk(before),mk(after)]);
+}
+// 잇기: 고른 선·열린 폴리선을 끝점이 맞닿은 것끼리 폴리선 하나로(한 직선 위에서 이어진 선은 선 하나로), 같은 원 위에서 맞닿은 원호는 원호 하나로(한 바퀴면 원)
+function joinSel(){
+  const S=ents.filter(e=>sel.has(e.id)&&editableE(e));
+  const paths=S.filter(e=>e.type==='line'||(e.type==='pline'&&e.pts.length>1&&!(e.closed&&e.pts.length>2))).map(e=>({e,pts:(e.type==='line'?[e.a,e.b]:e.pts).map(q=>P(q.x,q.y))}));
+  const arcs=S.filter(e=>e.type==='arc');
+  if(paths.length+arcs.length<2){updatePrompt('이을 선·열린 폴리선·원호를 두 개 이상 먼저 선택하세요',true);return;}
+  const groups=[],used=new Set(),J=new WeakSet();
+  for(const s of paths){if(used.has(s))continue;used.add(s);const mem=[s.e];let cur=s.pts.slice(),closed=false;
+    for(let grow=true;grow;){grow=false;
+      if(cur.length>3&&dist(cur[0],cur[cur.length-1])<LTOL){cur.pop();J.add(cur[0]);closed=true;break;}
+      for(const o of paths){if(used.has(o))continue;const a=o.pts[0],b=o.pts[o.pts.length-1],h=cur[0],t=cur[cur.length-1];
+        if(dist(a,t)<LTOL){J.add(t);cur=cur.concat(o.pts.slice(1));}
+        else if(dist(b,t)<LTOL){J.add(t);cur=cur.concat(o.pts.slice().reverse().slice(1));}
+        else if(dist(b,h)<LTOL){J.add(h);cur=o.pts.slice(0,-1).concat(cur);}
+        else if(dist(a,h)<LTOL){J.add(h);cur=o.pts.slice(1).reverse().concat(cur);}
+        else continue;
+        used.add(o);mem.push(o.e);grow=true;break;}}
+    if(mem.length<2)continue;
+    // 이은 자리가 한 직선 위면 그 꼭짓점은 뺌
+    const n=cur.length,straight=(a,v,b)=>{const u=unit(sub(v,a)),w=unit(sub(b,v));return !u||!w||(Math.abs(u.x*w.y-u.y*w.x)<1e-7&&dot(u,w)>0);};
+    const out=cur.filter((v,i)=>!(J.has(v)&&(closed||(i>0&&i<n-1))&&straight(cur[(i-1+n)%n],v,cur[(i+1)%n])));
+    if(closed&&out.length<3)continue;
+    groups.push({from:mem,to:out.length===2&&!closed?{type:'line',a:out[0],b:out[1]}:{type:'pline',pts:out,closed}});}
+  const usedA=new Set(),near=(x,y,r)=>{const d=norm(x-y);return Math.min(d,TAU-d)*r<LTOL;};
+  for(const s of arcs){if(usedA.has(s))continue;usedA.add(s);const mem=[s];let a0=s.a0,a1=s.a1,full=false;
+    for(let grow=true;grow&&!full;){grow=false;
+      for(const o of arcs){if(usedA.has(o)||dist(o.c,s.c)>LTOL||Math.abs(o.r-s.r)>LTOL)continue;
+        if(near(o.a0,a1,s.r))a1=o.a1;else if(near(o.a1,a0,s.r))a0=o.a0;else continue;
+        usedA.add(o);mem.push(o);grow=true;full=near(a0,a1,s.r);break;}}
+    if(mem.length<2)continue;
+    groups.push({from:mem,to:full?{type:'circle',c:P(s.c.x,s.c.y),r:s.r}:{type:'arc',c:P(s.c.x,s.c.y),r:s.r,a0:norm(a0),a1:norm(a1)}});}
+  if(!groups.length){updatePrompt('끝점이 맞닿은 객체가 없어 이을 수 없습니다',true);return;}
+  checkpoint();const map=new Map(),ns=new Set(sel);let cnt=0;
+  for(const g of groups){cnt+=g.from.length;replaceEnt(g.from[0],[g.to]);const rest=new Set(g.from.slice(1));ents=ents.filter(e=>!rest.has(e));for(const e of g.from){map.set(e.id,g.to.id);ns.delete(e.id);}ns.add(g.to.id);}
+  for(const o of ents)if(o.type==='hatch'&&o.src)o.src=o.src.map(l=>[...new Set(l.map(id=>map.get(id)||id))]);
+  sel=ns;changed();updatePrompt(`${cnt}개 객체를 ${groups.length}개로 이었습니다`);
+}
 function replaceEnt(e,list){const i=ents.indexOf(e);list.forEach(k=>{k.color=e.color;k.layer=e.layer|0;k.id=nextId++;});ents.splice(i,1,...list);sel.delete(e.id);}
 function explodeSel(){
   const S=ents.filter(e=>sel.has(e.id)&&(e.type==='rect'||e.type==='pline'||e.type==='spline'));
@@ -1246,6 +1327,11 @@ function pickAct(raw){
     if(!hit){updatePrompt('연장할 선·원호·열린 폴리선의 끝 쪽을 클릭하세요',true);return;}
     const pl=extPlan(hit,raw);if(pl.err){updatePrompt(pl.err,true);return;}
     checkpoint();pl.run();changed();return;
+  }
+  if(tool==='break'){
+    if(!hit){updatePrompt('끊을 객체를 클릭하세요 — 선·원호·폴리선·사각형',true);return;}
+    const pl=breakPlan(hit,raw);if(pl.err){updatePrompt(pl.err,true);return;}
+    checkpoint();pl.run();hoverId=null;changed();updatePrompt(pl.parts.length===1?'닫힌 도형을 그 점에서 열었습니다':'두 객체로 나눴습니다');return;
   }
   if(tool==='fillet'||tool==='chamfer'){
     const sg=nearSeg(hit,raw);
@@ -1369,6 +1455,7 @@ function draw(){
       if(sg&&!(h.id===draft.src&&sg.k===draft.k)){const r=cornerPlan(draft,h,sg,raw);
         if(r.err)tag(r.err,mouse.sx,mouse.sy);else{for(const k of r.keep)strokeEnt(k,T.accent,1.4,[6,4]);if(r.arc)strokeEnt(r.arc,T.accent,2);}}}
     if(tool==='extend'&&h){const pl=extPlan(h,raw);if(pl.err)tag(pl.err,mouse.sx,mouse.sy);else{strokeEnt(pl.added,T.accent,2,[6,4]);tag('늘어날 부분',mouse.sx,mouse.sy);}}
+    if(tool==='break'&&h){const pl=breakPlan(h,raw);if(pl.err)tag(pl.err,mouse.sx,mouse.sy);else{const q=w2s(pl.pt);ctx.strokeStyle=T.c1;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x-6,q.y-6);ctx.lineTo(q.x+6,q.y+6);ctx.moveTo(q.x-6,q.y+6);ctx.lineTo(q.x+6,q.y-6);ctx.stroke();tag('끊을 자리',mouse.sx,mouse.sy);}}
     ctx.strokeStyle=T.fg;ctx.lineWidth=1;ctx.strokeRect(Math.round(mouse.sx)-5.5,Math.round(mouse.sy)-5.5,11,11);
   }
   if(mouse.in&&picking1()&&!drag){ctx.strokeStyle=T.fg;ctx.lineWidth=1;ctx.strokeRect(Math.round(mouse.sx)-5.5,Math.round(mouse.sy)-5.5,11,11);}
@@ -1512,7 +1599,7 @@ function updatePanel(){
     h+=`<section><h2>수정 도구</h2><div class="fields"><label for="pfOff">오프셋</label><input id="pfOff" inputmode="decimal" value="${fmt(opts.offDist)}"><label for="pfFil">모깎기 R</label><input id="pfFil" inputmode="decimal" value="${fmt(opts.filletR)}"><label for="pfCha">모따기</label><input id="pfCha" inputmode="decimal" value="${fmt(opts.chamD)}"><label for="pfTxtH">문자 높이</label><input id="pfTxtH" inputmode="decimal" value="${fmt(opts.textH)}"></div></section>`;
     h+=`<section><h2>해치</h2><div class="fields"><label for="pfHPat0">무늬</label><select id="pfHPat0">${hpatOpts(opts.hatchPat)}</select><label for="pfHGap">간격</label><input id="pfHGap" inputmode="decimal" value="${fmt(opts.hatchGap)}"><label for="pfHAng">각도°</label><input id="pfHAng" inputmode="decimal" value="${fmt(opts.hatchAng)}"></div></section>`;
     h+=`<section><h2>스냅 간격</h2><div class="fields"><label for="pfStep">mm</label><select id="pfStep">${[0.5,1,2,5,10,25,50].map(v=>`<option value="${v}" ${v===opts.step?'selected':''}>${v}</option>`).join('')}</select></div></section>`;
-    h+=`<section><h2>단축키</h2><div class="keys"><b>L P R C</b><span>선·폴리선·사각형·원</span><b>S</b><span>스플라인 (점을 지나는 곡선)</span><b>A D</b><span>원호(3점)·치수</span><b>DRA DDI DAN</b><span>반지름·지름·각도 치수 (명령 입력)</span><b>TEXT</b><span>문자 (명령 입력)</span><b>H</b><span>해치 (닫힌 도형 안쪽 클릭)</span><b>O T F</b><span>오프셋·자르기·모깎기</span><b>CHA EX STR</b><span>모따기·연장·늘이기 (명령 입력)</span><b>RO SC MI AR</b><span>회전·배율·대칭·배열 (객체를 고른 뒤 명령 입력)</span><b>X</b><span>사각형·폴리선 분해, 스플라인→폴리선</span><b>V / Esc</b><span>선택 / 취소</span><b>Enter·Space</b><span>입력 확정·끝내기</span><b>Shift</b><span>직교 임시 반전</span><b>휠·가운데</b><span>확대·이동</span><b>Space+끌기</b><span>화면 이동</span><b>Z</b><span>전체 보기</span><b>Ctrl+Z/Y</b><span>실행 취소/다시</span><b>Ctrl+A/D</b><span>전체 선택/복제</span><b>E</b><span>고른 도형 3D 돌출</span></div></section>`;
+    h+=`<section><h2>단축키</h2><div class="keys"><b>L P R C</b><span>선·폴리선·사각형·원</span><b>S</b><span>스플라인 (점을 지나는 곡선)</span><b>A D</b><span>원호(3점)·치수</span><b>DRA DDI DAN</b><span>반지름·지름·각도 치수 (명령 입력)</span><b>TEXT</b><span>문자 (명령 입력)</span><b>H</b><span>해치 (닫힌 도형 안쪽 클릭)</span><b>O T F</b><span>오프셋·자르기·모깎기</span><b>CHA EX STR</b><span>모따기·연장·늘이기 (명령 입력)</span><b>BR / J</b><span>끊기 (명령 입력) / 고른 객체 잇기</span><b>RO SC MI AR</b><span>회전·배율·대칭·배열 (객체를 고른 뒤 명령 입력)</span><b>X</b><span>사각형·폴리선 분해, 스플라인→폴리선</span><b>V / Esc</b><span>선택 / 취소</span><b>Enter·Space</b><span>입력 확정·끝내기</span><b>Shift</b><span>직교 임시 반전</span><b>휠·가운데</b><span>확대·이동</span><b>Space+끌기</b><span>화면 이동</span><b>Z</b><span>전체 보기</span><b>Ctrl+Z/Y</b><span>실행 취소/다시</span><b>Ctrl+A/D</b><span>전체 선택/복제</span><b>E</b><span>고른 도형 3D 돌출</span></div></section>`;
     h+=`<section><p class="hint">입력 예: <b>100</b> 커서 방향 길이 · <b>20,30</b> 절대좌표 · <b>@30,0</b> 상대좌표 · <b>@50&lt;30</b> 길이·각도. 도면은 이 브라우저에 자동 저장됩니다.</p></section>`;
   }
   el.innerHTML=h;syncLayerSel();
@@ -1712,6 +1799,7 @@ addEventListener('keydown',ev=>{
   if(sc&&!ev.altKey){setTool(sc);return;}
   if(k.toLowerCase()==='z')fit();
   if(k.toLowerCase()==='x')explodeSel();
+  if(k.toLowerCase()==='j')joinSel();
   if(k.toLowerCase()==='e'){ev.stopImmediatePropagation();extrudeSketch();return;}
 });
 addEventListener('keyup',ev=>{if(ev.key===' '){spaceDown=false;updateCursorStyle();}if(ev.key==='Shift'){shiftDown=false;if(mouse.in){computeCursor();render();}}});
