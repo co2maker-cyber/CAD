@@ -51,7 +51,7 @@ aside{border-left:1px solid var(--line);background:var(--panel);overflow:auto;pa
 aside h2{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
 .fields{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;font-size:13px}
 .fields label{color:var(--muted);font-family:var(--mono);font-size:12px}
-.fields input,.fields select{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:13px;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--canvas);color:var(--fg);font-variant-numeric:tabular-nums}
+.fields input,.fields select,.fields textarea{width:100%;box-sizing:border-box;font-family:var(--mono);font-size:13px;padding:4px 6px;border:1px solid var(--line);border-radius:4px;background:var(--canvas);color:var(--fg);font-variant-numeric:tabular-nums}
 .info{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12px}
 .info dt{color:var(--muted)} .info dd{margin:0;text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .swatches{display:flex;gap:6px;flex-wrap:wrap}
@@ -428,10 +428,14 @@ function annoSegs(e){const g=annoGeo(e),s=g.lines.slice();for(const a of g.arcs)
 // 문자: p = 기준선 왼쪽 끝, h = 대문자 높이(mm), rot = 각도(°). 사용자가 쓴 글이므로 번역하지 않음
 const rawT=f=>window.DLi18n&&DLi18n.raw?DLi18n.raw(f):f();
 let tmc=null;const twCache=new Map();
-function textW(e){const k=(T.mono||'monospace')+'|'+e.s;let w=twCache.get(k);
-  if(w==null){tmc=tmc||document.createElement('canvas').getContext('2d');tmc.font=`500 100px ${T.mono||'monospace'}`;w=rawT(()=>tmc.measureText(e.s).width)/100;if(twCache.size>500)twCache.clear();twCache.set(k,w);}
-  return w*e.h*FS;}
-function textBox(e){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),n=P(-u.y,u.x),w=textW(e),a=add(e.p,mul(n,-0.3*e.h)),d=add(e.p,mul(n,1.1*e.h));return [a,add(a,mul(u,w)),add(d,mul(u,w)),d];}
+// 여러 줄: s 안의 줄바꿈(\n)마다 한 줄, 줄 간격 = 높이 × TLS, 첫 줄의 기준선이 p
+const TLS=1.5,textLines=e=>e.s.split('\n'),textLow=e=>-0.3*e.h-(textLines(e).length-1)*TLS*e.h;
+const cleanText=t=>String(t).replace(/\r\n?/g,'\n').split('\n').map(l=>l.trim()).filter(Boolean).slice(0,20).join('\n').slice(0,500);
+function lineW(t){const k=(T.mono||'monospace')+'|'+t;let w=twCache.get(k);
+  if(w==null){tmc=tmc||document.createElement('canvas').getContext('2d');tmc.font=`500 100px ${T.mono||'monospace'}`;w=rawT(()=>tmc.measureText(t).width)/100;if(twCache.size>500)twCache.clear();twCache.set(k,w);}
+  return w;}
+function textW(e){return Math.max(...textLines(e).map(lineW))*e.h*FS;}
+function textBox(e){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),n=P(-u.y,u.x),w=textW(e),a=add(e.p,mul(n,textLow(e))),d=add(e.p,mul(n,1.1*e.h));return [a,add(a,mul(u,w)),add(d,mul(u,w)),d];}
 // 해치: loops = 경계 고리들(만들 때의 형상을 복사, 짝수-홀수 규칙이라 안쪽 고리는 구멍), pat = lines|cross|solid, gap = 간격(mm), ang = 각도(°)
 function inPoly(p,q){let c=false;for(let i=0,j=q.length-1;i<q.length;j=i++){const a=q[i],b=q[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(p.y-a.y)*(b.x-a.x)/(b.y-a.y))c=!c;}return c;}
 const inLoops=(p,loops)=>loops.reduce((c,l)=>c!==inPoly(p,l),false);
@@ -454,23 +458,87 @@ function hatchSegs(e){
 const loopEdges=e=>e.loops.flatMap(l=>l.map((p,i)=>[p,l[(i+1)%l.length]]));
 function loopArea(q){let s=0;for(let i=0;i<q.length;i++){const a=q[i],b=q[(i+1)%q.length];s+=a.x*b.y-b.x*a.y;}return Math.abs(s)/2;}
 function hatchArea(e){return Math.abs(e.loops.reduce((s,l,i)=>s+(e.loops.filter((o,j)=>j!==i&&inPoly(l[0],o)).length%2?-1:1)*loopArea(l),0));}
-// 닫힌 도형(사각형·원·닫힌 폴리선·닫힌 스플라인)의 고리
-function closedLoops(){
-  const out=[];
-  for(const e of ents){if(!visibleE(e))continue;let pts=null;
-    if(e.type==='rect')pts=rectPts(e);
-    else if(e.type==='circle'){pts=[];for(let i=0;i<96;i++)pts.push(polar(e.c,e.r,TAU*i/96));}
-    else if(e.type==='pline'&&e.closed&&e.pts.length>2)pts=e.pts;
-    else if(e.type==='spline'&&e.closed&&e.pts.length>2)pts=splinePts(e);
-    if(pts){const area=loopArea(pts);if(area>1e-9)out.push({id:e.id,pts,area});}}
+// 닫힌 도형(사각형·원·닫힌 폴리선·닫힌 스플라인)의 고리 점
+function closedPts(e){
+  if(e.type==='rect')return rectPts(e);
+  if(e.type==='circle'){const q=[];for(let i=0;i<96;i++)q.push(polar(e.c,e.r,TAU*i/96));return q;}
+  if(e.type==='pline'&&e.closed&&e.pts.length>2)return e.pts;
+  if(e.type==='spline'&&e.closed&&e.pts.length>2)return splinePts(e);
+  return null;
+}
+// 끝점끼리 이어 붙일 수 있는 열린 도형(선·원호·열린 폴리선·열린 스플라인)의 점 목록
+function openPath(e){
+  if(e.type==='line')return [e.a,e.b];
+  if(e.type==='arc'){const sw=arcSweep(e),N=Math.max(2,Math.ceil(sw/(TAU/96))),q=[];for(let i=0;i<=N;i++)q.push(polar(e.c,e.r,e.a0+sw*i/N));return q;}
+  if(e.type==='pline'||e.type==='spline')return e.type==='spline'?splinePts(e):e.pts;
+  return null;
+}
+// 끝점이 맞닿은 열린 도형들을 이어 닫힌 고리를 찾음 (갈림길에서는 먼저 찾은 쪽으로 감)
+const LTOL=1e-4;
+function chainLoops(paths){
+  const out=[],used=new Set();
+  for(const s of paths){if(used.has(s))continue;used.add(s);const mine=new Set([s]),ids=[s.id];let cur=s.pts.slice();
+    for(;;){const end=cur[cur.length-1];
+      if(cur.length>3&&dist(cur[0],end)<LTOL){cur.pop();mine.forEach(o=>used.add(o));out.push({ids,pts:cur});break;}
+      let nx=null,rev=false;
+      for(const o of paths){if(used.has(o)||mine.has(o))continue;if(dist(o.pts[0],end)<LTOL){nx=o;rev=false;break;}if(dist(o.pts[o.pts.length-1],end)<LTOL){nx=o;rev=true;break;}}
+      if(!nx)break;mine.add(nx);ids.push(nx.id);cur=cur.concat((rev?nx.pts.slice().reverse():nx.pts).slice(1));}}
   return out;
 }
-// p를 품는 가장 작은 닫힌 도형을 바깥 경계로, 그 안에 온전히 든 닫힌 도형들을 섬(구멍)으로
+function closedLoops(){
+  const out=[],paths=[];
+  for(const e of ents){if(!visibleE(e))continue;const c=closedPts(e);
+    if(c){const area=loopArea(c);if(area>1e-9)out.push({ids:[e.id],pts:c,area});}
+    else{const o=openPath(e);if(o&&o.length>=2)paths.push({id:e.id,pts:o});}}
+  for(const l of chainLoops(paths)){const area=loopArea(l.pts);if(area>1e-9)out.push({ids:l.ids,pts:l.pts,area});}
+  return out;
+}
+// 원본 도형 id 목록으로 고리를 다시 만듦 (연동 해치). 더는 닫히지 않으면 null
+function loopFrom(ids,byId){
+  const es=ids.map(i=>byId.get(i));if(es.some(e=>!e))return null;
+  if(es.length===1){const c=closedPts(es[0]);if(c)return loopArea(c)>1e-9?c:null;}
+  const paths=es.map(e=>({id:e.id,pts:closedPts(e)?null:openPath(e)}));if(paths.some(p=>!p.pts||p.pts.length<2))return null;
+  const r=chainLoops(paths);return r.length===1&&r[0].ids.length===ids.length&&loopArea(r[0].pts)>1e-9?r[0].pts:null;
+}
+// ---------- 연동: 치수·해치가 원본 도형을 따라감 ----------
+// dim.ra/rb = {id,k}(원본의 k번째 스냅점), dimr/dimd.src = id, dima.s1/s2 = {id,k}(k번째 변)+sg(방향 부호), hatch.src = 고리마다 원본 id 목록
+const isLinked=e=>e.type==='dim'?!!(e.ra||e.rb):e.type==='dima'?!!(e.s1&&e.s2):e.src!=null;
+const linkInfo=e=>['연동',isLinked(e)?'원본 도형을 따라감':'없음 (고정)'];
+function fixRefs(e,f){
+  if(e.type==='dim'){for(const k of ['ra','rb'])if(e[k]){const n=f(e[k].id);if(n)e[k].id=n;else delete e[k];}}
+  else if(isRad(e)){if(e.src!=null){const n=f(e.src);if(n)e.src=n;else delete e.src;}}
+  else if(e.type==='dima'){if(e.s1||e.s2||e.sg){const a=e.s1&&e.s2&&e.sg?f(e.s1.id):null,b=a?f(e.s2.id):null;if(a&&b){e.s1.id=a;e.s2.id=b;}else{delete e.s1;delete e.s2;delete e.sg;}}}
+  else if(e.type==='hatch'&&e.src){const m=e.src.map(l=>l.map(f));if(m.every(l=>l.every(Boolean)))e.src=m;else delete e.src;}
+}
+function dimaCalc(l1,l2,I,s1,s2){
+  const u1=unit(sub(l1[1],l1[0])),u2=unit(sub(l2[1],l2[0]));if(!u1||!u2)return null;
+  const d1=mul(u1,s1),d2=mul(u2,s2),rng=(L,dd)=>{const ta=dot(sub(L[0],I),dd),tb=dot(sub(L[1],I),dd);return [Math.max(0,Math.min(ta,tb)),Math.max(0,ta,tb)];};
+  let A=norm(Math.atan2(d1.y,d1.x)),B=norm(Math.atan2(d2.y,d2.x)),ra=rng(l1,d1),rb=rng(l2,d2);
+  if(norm(B-A)>Math.PI){[A,B]=[B,A];[ra,rb]=[rb,ra];}
+  return {c:P(I.x,I.y),a0:A,a1:B,ex:[...ra,...rb]};
+}
+// 스냅점이 p와 겹치는 도형(치수·문자·해치 제외)을 찾아 {id,k}로
+function refAt(p){for(let i=ents.length-1;i>=0;i--){const e=ents[i];if(ANNO.has(e.type)||!visibleE(e))continue;const sn=snapsOf(e);for(let k=0;k<sn.length;k++)if(dist(sn[k].p,p)<1e-9)return {id:e.id,k};}return null;}
+function relink(){
+  let byId=null;
+  for(const e of ents){
+    if(!ANNO.has(e.type)||!isLinked(e))continue;
+    if(!byId){byId=new Map();for(const o of ents)if(!ANNO.has(o.type))byId.set(o.id,o);}
+    fixRefs(e,id=>byId.has(id)?id:null);
+    if(e.type==='dim'){for(const [k,r] of [['a','ra'],['b','rb']])if(e[r]){const sn=snapsOf(byId.get(e[r].id))[e[r].k];if(sn)e[k]=P(sn.p.x,sn.p.y);else delete e[r];}}
+    else if(isRad(e)){if(e.src!=null){const o=byId.get(e.src);if(o.type==='circle'||o.type==='arc'){e.c=P(o.c.x,o.c.y);e.r=o.r;}else delete e.src;}}
+    else if(e.type==='dima'){if(e.s1){const l1=segsOf(byId.get(e.s1.id))[e.s1.k],l2=segsOf(byId.get(e.s2.id))[e.s2.k];
+      if(!l1||!l2){delete e.s1;delete e.s2;delete e.sg;}
+      else{const I=lineX(l1[0],l1[1],l2[0],l2[1]),g=I&&dimaCalc(l1,l2,I,e.sg[0],e.sg[1]);if(g)Object.assign(e,g);}}}
+    else if(e.type==='hatch'&&e.src){const loops=e.src.map(ids=>loopFrom(ids,byId));if(loops.every(Boolean))e.loops=loops.map(l=>l.map(q=>P(q.x,q.y)));else delete e.src;}
+  }
+}
+// p를 품는 가장 작은 닫힌 영역(닫힌 도형, 또는 끝점이 이어진 선·원호)을 바깥 경계로, 그 안에 온전히 든 닫힌 도형들을 섬(구멍)으로
 function hatchAt(p){
   const L=closedLoops();let outer=null;for(const l of L)if(inPoly(p,l.pts)&&(!outer||l.area<outer.area))outer=l;
   if(!outer)return null;
-  const loops=[outer.pts];for(const l of L)if(l!==outer&&l.area<outer.area&&l.pts.every(q=>inPoly(q,outer.pts)))loops.push(l.pts);
-  return {type:'hatch',loops:loops.map(l=>l.map(q=>P(q.x,q.y))),pat:opts.hatchPat,gap:opts.hatchGap,ang:opts.hatchAng};
+  const loops=[outer];for(const l of L)if(l!==outer&&l.area<outer.area&&l.pts.every(q=>inPoly(q,outer.pts)))loops.push(l);
+  return {type:'hatch',loops:loops.map(l=>l.pts.map(q=>P(q.x,q.y))),pat:opts.hatchPat,gap:opts.hatchGap,ang:opts.hatchAng,src:loops.map(l=>l.ids.slice())};
 }
 function segsOf(e){
   switch(e.type){
@@ -500,7 +568,7 @@ function distTo(e,p){
   if(e.type==='circle')return Math.abs(dist(e.c,p)-e.r);
   if(e.type==='arc'){if(onArc(e,ang(e.c,p)))return Math.abs(dist(e.c,p)-e.r);const [a,,b]=arcPts(e);return Math.min(dist(p,a),dist(p,b));}
   if(e.type==='text'){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),v=sub(p,e.p),x=dot(v,u),y=dot(v,P(-u.y,u.x)),w=textW(e);
-    return Math.hypot(Math.max(0,-x,x-w),Math.max(0,-0.3*e.h-y,y-1.1*e.h));}
+    return Math.hypot(Math.max(0,-x,x-w),Math.max(0,textLow(e)-y,y-1.1*e.h));}
   if(e.type==='hatch'&&e.pat==='solid')return inLoops(p,e.loops)?3.5/view.s:Infinity;
   let m=Infinity;for(const [a,b] of segsOf(e))m=Math.min(m,segDist(p,a,b));
   if(isRad(e)||e.type==='dima')m=Math.min(m,dist(p,annoGeo(e).text.p));
@@ -531,7 +599,7 @@ function gripsOf(e){
       {p:mid(e.a,e.b),set:(e,p)=>moveEnt(e,sub(p,mid(e.a,e.b)))}];}
     case 'circle':return [{p:e.c,set:(e,p)=>{e.c=p}},...snapsOf(e).slice(1).map(s=>({p:s.p,set:(e,p)=>{e.r=Math.max(1e-3,dist(e.c,p))}}))];
     case 'arc':return [...arcPts(e).map((q,i)=>({p:q,set:(e,p)=>{const k=arcPts(e);k[i]=p;const n=arcFrom3(k[0],k[1],k[2]);if(n)Object.assign(e,{c:n.c,r:n.r,a0:n.a0,a1:n.a1});}})),{p:e.c,set:(e,p)=>{e.c=p}}];
-    case 'dim':{const g=dimGeo(e);return [{p:e.a,set:(e,p)=>{e.a=p}},{p:e.b,set:(e,p)=>{e.b=p}},{p:mid(g.a2,g.b2),set:(e,p)=>{e.off=dimOffFor(e.a,e.b,p)}}];}
+    case 'dim':{const g=dimGeo(e);return [{p:e.a,set:(e,p)=>{e.a=p;delete e.ra}},{p:e.b,set:(e,p)=>{e.b=p;delete e.rb}},{p:mid(g.a2,g.b2),set:(e,p)=>{e.off=dimOffFor(e.a,e.b,p)}}];}
     case 'dimr':case 'dimd':return [{p:polar(e.c,e.len,e.ang),set:(e,p)=>{const d=dist(e.c,p);if(d>1e-6){e.ang=ang(e.c,p);e.len=d;}}}];
     case 'dima':return [{p:polar(e.c,e.r,e.a0+norm(e.a1-e.a0)/2),set:(e,p)=>{e.r=Math.max(1e-3,dist(e.c,p))}}];
     case 'text':return [{p:e.p,set:(e,p)=>{e.p=p}}];
@@ -569,25 +637,30 @@ function sanitizeLayers(list){
 // 숨기거나 잠근 레이어의 객체는 선택에서 뺌
 function pruneLocked(){sel=new Set([...sel].filter(id=>{const e=ents.find(x=>x.id===id);return e&&editableE(e);}));}
 const listeners=[];
-function changed(){persist();updatePanel();updateButtons();render();listeners.forEach(f=>{try{f();}catch(err){console.error(err);}});}
+function changed(){relink();persist();updatePanel();updateButtons();render();listeners.forEach(f=>{try{f();}catch(err){console.error(err);}});}
 function delSel(){if(!sel.size)return;checkpoint();ents=ents.filter(e=>!sel.has(e.id));sel.clear();changed();}
 function dupSel(){if(!sel.size)return;checkpoint();const d=P(opts.step*2,-opts.step*2),ns=new Set();
-  for(const e of ents.filter(e=>sel.has(e.id))){const c=clone(e);c.id=nextId++;moveEnt(c,d);ents.push(c);ns.add(c.id);}sel=ns;changed();}
+  const map=new Map(),cs=[];
+  for(const e of ents.filter(e=>sel.has(e.id))){const c=clone(e);c.id=nextId++;map.set(e.id,c.id);moveEnt(c,d);cs.push(c);ns.add(c.id);}
+  for(const c of cs){fixRefs(c,id=>map.get(id)||null);ents.push(c);}sel=ns;changed();}
 
 function sanitize(list){
   const num=v=>typeof v==='number'&&isFinite(v),pt=p=>p&&num(p.x)&&num(p.y)?P(p.x,p.y):null,out=[];
+  const pid=v=>Number.isInteger(v)&&v>0,ref=r=>r&&typeof r==='object'&&pid(r.id)&&Number.isInteger(r.k)&&r.k>=0&&r.k<100000;
   for(const e of Array.isArray(list)?list:[]){
     if(!e||typeof e!=='object')continue;const color=Number.isInteger(e.color)&&e.color>=-1&&e.color<COLORS.length?e.color:0;let n=null;
     if(e.type==='line'||e.type==='rect'){const a=pt(e.a),b=pt(e.b);if(a&&b)n={type:e.type,a,b};}
     else if(e.type==='circle'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0)n={type:'circle',c,r:e.r};}
     else if(e.type==='arc'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.a0)&&num(e.a1))n={type:'arc',c,r:e.r,a0:norm(e.a0),a1:norm(e.a1)};}
     else if((e.type==='pline'||e.type==='spline')&&Array.isArray(e.pts)){const pts=e.pts.map(pt);if(pts.length>=2&&pts.every(Boolean))n={type:e.type,pts,closed:!!e.closed};}
-    else if(e.type==='dim'){const a=pt(e.a),b=pt(e.b);if(a&&b&&num(e.off))n={type:'dim',a,b,off:e.off};}
-    else if(e.type==='dimr'||e.type==='dimd'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.ang)&&num(e.len)&&e.len>=0)n={type:e.type,c,r:e.r,ang:e.ang,len:e.len};}
-    else if(e.type==='dima'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.a0)&&num(e.a1)){n={type:'dima',c,r:e.r,a0:norm(e.a0),a1:norm(e.a1)};if(Array.isArray(e.ex)&&e.ex.length===4&&e.ex.every(num))n.ex=e.ex.slice();}}
-    else if(e.type==='text'){const p=pt(e.p),t=typeof e.s==='string'?e.s.replace(/[\r\n]+/g,' ').trim().slice(0,200):'';if(p&&t)n={type:'text',p,s:t,h:num(e.h)&&e.h>0?e.h:3.5,rot:num(e.rot)?e.rot:0};}
+    else if(e.type==='dim'){const a=pt(e.a),b=pt(e.b);if(a&&b&&num(e.off)){n={type:'dim',a,b,off:e.off};for(const k of ['ra','rb'])if(ref(e[k]))n[k]={id:e[k].id,k:e[k].k};}}
+    else if(e.type==='dimr'||e.type==='dimd'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.ang)&&num(e.len)&&e.len>=0){n={type:e.type,c,r:e.r,ang:e.ang,len:e.len};if(pid(e.src))n.src=e.src;}}
+    else if(e.type==='dima'){const c=pt(e.c);if(c&&num(e.r)&&e.r>0&&num(e.a0)&&num(e.a1)){n={type:'dima',c,r:e.r,a0:norm(e.a0),a1:norm(e.a1)};if(Array.isArray(e.ex)&&e.ex.length===4&&e.ex.every(num))n.ex=e.ex.slice();
+      if(ref(e.s1)&&ref(e.s2)&&Array.isArray(e.sg)&&e.sg.length===2&&e.sg.every(v=>v===1||v===-1)){n.s1={id:e.s1.id,k:e.s1.k};n.s2={id:e.s2.id,k:e.s2.k};n.sg=e.sg.slice();}}}
+    else if(e.type==='text'){const p=pt(e.p),t=typeof e.s==='string'?cleanText(e.s):'';if(p&&t)n={type:'text',p,s:t,h:num(e.h)&&e.h>0?e.h:3.5,rot:num(e.rot)?e.rot:0};}
     else if(e.type==='hatch'&&Array.isArray(e.loops)){const loops=e.loops.slice(0,200).map(l=>Array.isArray(l)&&l.length>=3&&l.length<=5000?l.map(pt):null);
-      if(loops.length&&loops.every(l=>l&&l.every(Boolean)))n={type:'hatch',loops,pat:HPATS[e.pat]?e.pat:'lines',gap:num(e.gap)&&e.gap>0?e.gap:3,ang:num(e.ang)?e.ang:45};}
+      if(loops.length&&loops.every(l=>l&&l.every(Boolean))){n={type:'hatch',loops,pat:HPATS[e.pat]?e.pat:'lines',gap:num(e.gap)&&e.gap>0?e.gap:3,ang:num(e.ang)?e.ang:45};
+        if(Array.isArray(e.src)&&e.src.length===loops.length&&e.src.every(l=>Array.isArray(l)&&l.length>=1&&l.length<=500&&l.every(pid)))n.src=e.src.map(l=>l.slice());}}
     if(n){n.color=color;n.layer=Number.isInteger(e.layer)&&e.layer>=0?e.layer:0;n.id=Number.isInteger(e.id)&&e.id>0?e.id:0;out.push(n);}
   }
   const used=new Set();let mx=out.reduce((m,e)=>Math.max(m,e.id),0);out.forEach(e=>{if(!e.id||used.has(e.id))e.id=++mx;used.add(e.id);});return out;
@@ -649,16 +722,13 @@ function hitTest(p){const tol=7/view.s;let best=null,bd=tol;for(let i=ents.lengt
 
 // ---------- tools ----------
 const picking1=()=>PICK1.has(tool)&&(!draft||(tool==='dima'&&!draft.l2));
-function nearSeg(e,p){if(!e||(e.type!=='line'&&e.type!=='rect'&&e.type!=='pline'))return null;let b=null,bd=Infinity;for(const [a,c] of segsOf(e)){if(dist(a,c)<1e-9)continue;const d=segDist(p,a,c);if(d<bd){bd=d;b=[P(a.x,a.y),P(c.x,c.y)];}}return b;}
+function nearSeg(e,p){if(!e||(e.type!=='line'&&e.type!=='rect'&&e.type!=='pline'))return null;let b=null,bd=Infinity;segsOf(e).forEach(([a,c],i)=>{if(dist(a,c)<1e-9)return;const d=segDist(p,a,c);if(d<bd){bd=d;b=[P(a.x,a.y),P(c.x,c.y)];b.k=i;}});return b;}
 // 두 선이 만드는 네 구역 가운데 p가 놓인 쪽의 각도 치수
 function dimaFrom(d,p){
   const I=d.I,v=sub(p,I),r=Math.hypot(v.x,v.y);if(r<1e-6)return null;
   const u1=unit(sub(d.l1[1],d.l1[0])),u2=unit(sub(d.l2[1],d.l2[0])),den=u1.x*u2.y-u1.y*u2.x;
-  const s=(v.x*u2.y-v.y*u2.x)/den,t=(u1.x*v.y-u1.y*v.x)/den,d1=mul(u1,s<0?-1:1),d2=mul(u2,t<0?-1:1);
-  const rng=(L,dd)=>{const ta=dot(sub(L[0],I),dd),tb=dot(sub(L[1],I),dd);return [Math.max(0,Math.min(ta,tb)),Math.max(0,ta,tb)];};
-  let A=norm(Math.atan2(d1.y,d1.x)),B=norm(Math.atan2(d2.y,d2.x)),ra=rng(d.l1,d1),rb=rng(d.l2,d2);
-  if(norm(B-A)>Math.PI){[A,B]=[B,A];[ra,rb]=[rb,ra];}
-  return {type:'dima',c:P(I.x,I.y),r,a0:A,a1:B,ex:[...ra,...rb]};
+  const s=(v.x*u2.y-v.y*u2.x)/den,t=(u1.x*v.y-u1.y*v.x)/den,sg=[s<0?-1:1,t<0?-1:1],g=dimaCalc(d.l1,d.l2,I,sg[0],sg[1]);
+  return g&&{type:'dima',c:g.c,r,a0:g.a0,a1:g.a1,ex:g.ex,sg};
 }
 function setTool(t){tool=t;draft=null;drag=null;hoverId=null;document.querySelectorAll('[data-tool]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tool===t));updateCursorStyle();updatePrompt();render();}
 function endDraft(){
@@ -696,24 +766,24 @@ function place(p){
     case 'dim':
       if(!draft)draft={pts:[p]};
       else if(draft.pts.length===1){if(dist(draft.pts[0],p)>1e-9)draft.pts.push(p);}
-      else{const [a,b]=draft.pts;checkpoint();addEnt({type:'dim',a,b,off:dimOffFor(a,b,p)});draft=null;changed();}
+      else{const [a,b]=draft.pts,e={type:'dim',a,b,off:dimOffFor(a,b,p)},ra=refAt(a),rb=refAt(b);if(ra)e.ra=ra;if(rb)e.rb=rb;checkpoint();addEnt(e);draft=null;changed();}
       break;
     case 'dimr':case 'dimd':
       if(!draft){const h=hitTest(p);if(!h||(h.type!=='circle'&&h.type!=='arc')){updatePrompt('원이나 원호를 클릭하세요',true);render();return;}
         draft={src:h.id,c:P(h.c.x,h.c.y),r:h.r,pts:[]};hoverId=null;}
-      else{const d=dist(draft.c,p);if(d<1e-9)break;checkpoint();addEnt({type:tool,c:draft.c,r:draft.r,ang:ang(draft.c,p),len:d});draft=null;changed();}
+      else{const d=dist(draft.c,p);if(d<1e-9)break;checkpoint();addEnt({type:tool,c:draft.c,r:draft.r,ang:ang(draft.c,p),len:d,src:draft.src});draft=null;changed();}
       break;
     case 'dima':
       if(!draft||!draft.l2){const h=hitTest(p),sg=nearSeg(h,p);if(!sg){updatePrompt('직선을 클릭하세요 — 선, 사각형·폴리선의 변',true);render();return;}
         if(!draft)draft={src:h.id,l1:sg,pts:[]};
-        else{const I=lineX(draft.l1[0],draft.l1[1],sg[0],sg[1]);if(!I){updatePrompt('평행한 두 선은 각도를 잴 수 없습니다',true);render();return;}draft.l2=sg;draft.I=I;hoverId=null;}}
-      else{const e=dimaFrom(draft,p);if(!e)break;checkpoint();addEnt(e);draft=null;changed();}
+        else{const I=lineX(draft.l1[0],draft.l1[1],sg[0],sg[1]);if(!I){updatePrompt('평행한 두 선은 각도를 잴 수 없습니다',true);render();return;}draft.l2=sg;draft.src2=h.id;draft.I=I;hoverId=null;}}
+      else{const e=dimaFrom(draft,p);if(!e)break;e.s1={id:draft.src,k:draft.l1.k};e.s2={id:draft.src2,k:draft.l2.k};checkpoint();addEnt(e);draft=null;changed();}
       break;
     case 'text':
       draft={pts:[p]};setTimeout(()=>cmd.focus(),0);
       break;
     case 'hatch':{
-      const h=hatchAt(p);if(!h){updatePrompt('닫힌 도형 안쪽을 클릭하세요 — 사각형·원·닫힌 폴리선·닫힌 스플라인',true);render();return;}
+      const h=hatchAt(p);if(!h){updatePrompt('닫힌 영역 안쪽을 클릭하세요 — 닫힌 도형이나 끝점이 이어진 선·원호',true);render();return;}
       checkpoint();addEnt(h);changed();break;}
   }
   updatePrompt();render();
@@ -738,7 +808,7 @@ function updatePrompt(msg,err){
     dimr:draft?'반지름 치수 · 치수 글자 위치 지정 — 숫자로 중심에서의 거리':'반지름 치수 · 원이나 원호 선택',
     dimd:draft?'지름 치수 · 치수 글자 위치 지정 — 숫자로 중심에서의 거리':'지름 치수 · 원이나 원호 선택',
     dima:!draft?'각도 치수 · 첫 번째 선 선택':!draft.l2?'각도 치수 · 두 번째 선 선택':'각도 치수 · 치수 호 위치 지정 — 숫자로 반지름',
-    text:draft?'문자 · 내용을 입력하고 Enter (Esc 취소)':`문자 (높이 ${fmt(opts.textH)}) · 놓을 자리 지정 — 숫자로 높이 변경`,
+    text:draft?'문자 · 내용을 입력하고 Enter — 줄바꿈은 \\n (Esc 취소)':`문자 (높이 ${fmt(opts.textH)}) · 놓을 자리 지정 — 숫자로 높이 변경`,
     hatch:`해치 (${HPATS[opts.hatchPat]}, 간격 ${fmt(opts.hatchGap)}) · 닫힌 도형 안쪽을 클릭 — 숫자로 간격 변경`
   };el.textContent=M[tool];
 }
@@ -758,7 +828,7 @@ function parsePoint(s){
 function exec(raw){
   const s=raw.trim();
   if(!s){if(draft)endDraft();return;}
-  if(tool==='text'&&draft){checkpoint();addEnt({type:'text',p:draft.pts[0],s:s.replace(/[\r\n]+/g,' ').slice(0,200),h:opts.textH,rot:0});draft=null;changed();updatePrompt();return;}
+  if(tool==='text'&&draft){const t=cleanText(s.replace(/\\n/g,'\n'));if(!t){updatePrompt('내용을 입력하세요',true);return;}checkpoint();addEnt({type:'text',p:draft.pts[0],s:t,h:opts.textH,rot:0});draft=null;changed();updatePrompt();return;}
   const C=s.toUpperCase();
   const map={V:'select',SEL:'select',L:'line',LINE:'line',P:'pline',PL:'pline',PLINE:'pline',S:'spline',SPL:'spline',SPLINE:'spline',R:'rect',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',A:'arc',ARC:'arc',D:'dim',DIM:'dim',O:'offset',OFFSET:'offset',T:'trim',TR:'trim',TRIM:'trim',F:'fillet',FILLET:'fillet',DRA:'dimr',DIMR:'dimr',DDI:'dimd',DIMD:'dimd',DAN:'dima',DIMA:'dima',TEXT:'text',DT:'text',TX:'text',H:'hatch',HATCH:'hatch',BH:'hatch'};
   if(map[C]){setTool(map[C]);return;}
@@ -925,8 +995,9 @@ function drawAnno(e){
 }
 function drawText(e){
   const px=e.h*FS*view.s,p=w2s(e.p);ctx.save();ctx.translate(p.x,p.y);ctx.rotate(-e.rot*Math.PI/180);
-  if(px<3){ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(textW(e)*view.s,0);ctx.stroke();}
-  else{ctx.font=`500 ${px}px ${T.mono}`;ctx.textAlign='left';ctx.textBaseline='alphabetic';rawT(()=>ctx.fillText(e.s,0,0));}
+  const ls=textLines(e),dy=TLS*e.h*view.s;
+  if(px<3){ctx.beginPath();ls.forEach((t,i)=>{ctx.moveTo(0,i*dy);ctx.lineTo(lineW(t)*e.h*FS*view.s,i*dy);});ctx.stroke();}
+  else{ctx.font=`500 ${px}px ${T.mono}`;ctx.textAlign='left';ctx.textBaseline='alphabetic';rawT(()=>ls.forEach((t,i)=>ctx.fillText(t,0,i*dy)));}
   ctx.restore();
 }
 function drawHatch(e,lw){
@@ -1081,11 +1152,12 @@ function infoFor(e){
     case 'pline':{const r=[['꼭짓점',String(e.pts.length)],['길이',f2(lengthOf(e))+' mm']];if(e.closed)r.push(['면적',f2(polyArea(e.pts))+' mm²']);return r;}
     case 'spline':{const r=[['지나는 점',String(e.pts.length)],['길이',f2(lengthOf(e))+' mm']];if(e.closed&&e.pts.length>2)r.push(['면적',f2(polyArea(splinePts(e)))+' mm²']);return r;}
     case 'arc':return [['길이',f2(lengthOf(e))+' mm'],['중심각',deg(arcSweep(e)).toFixed(2)+'°']];
-    case 'dim':return [['측정값',fmt(dist(e.a,e.b))+' mm']];
-    case 'dimr':return [['측정값','R'+fmt(e.r)+' mm']];
-    case 'dimd':return [['측정값','Ø'+fmt(e.r*2)+' mm']];
-    case 'dima':return [['측정값',fmt(deg(norm(e.a1-e.a0)))+'°']];
-    case 'hatch':return [['면적',f2(hatchArea(e))+' mm²'],['경계',String(e.loops.length)]];
+    case 'dim':return [['측정값',fmt(dist(e.a,e.b))+' mm'],linkInfo(e)];
+    case 'dimr':return [['측정값','R'+fmt(e.r)+' mm'],linkInfo(e)];
+    case 'dimd':return [['측정값','Ø'+fmt(e.r*2)+' mm'],linkInfo(e)];
+    case 'dima':return [['측정값',fmt(deg(norm(e.a1-e.a0)))+'°'],linkInfo(e)];
+    case 'hatch':return [['면적',f2(hatchArea(e))+' mm²'],['경계',String(e.loops.length)],linkInfo(e)];
+    case 'text':{const n=textLines(e).length;return n>1?[['줄 수',String(n)]]:[];}
   }return [];
 }
 let panelFields=[];
@@ -1096,13 +1168,14 @@ function updatePanel(){
   if(S.length===1){
     const e=S[0];panelFields=fieldsFor(e);
     h+=`<section><h2>${TOOLNAMES[e.type]} · #${e.id}</h2><div class="fields">`;
-    if(e.type==='text')h+=`<label for="pfText">내용</label><input id="pfText" translate="no" maxlength="200" value="${escH(e.s)}">`;
+    if(e.type==='text')h+=`<label for="pfText">내용</label><textarea id="pfText" translate="no" maxlength="500" rows="${Math.min(6,Math.max(2,textLines(e).length+1))}">${escH(e.s)}</textarea>`;
     if(e.type==='hatch')h+=`<label for="pfHPat">무늬</label><select id="pfHPat">${hpatOpts(e.pat)}</select>`;
     panelFields.forEach((f,i)=>{h+=`<label for="pf${i}">${f.l}</label><input id="pf${i}" data-i="${i}" inputmode="decimal" value="${fmt(f.g())}">`;});
     if(e.type==='pline'||e.type==='spline')h+=`<label for="pfClosed">닫힘</label><input id="pfClosed" type="checkbox" ${e.closed?'checked':''} style="width:auto">`;
     h+=`</div>`;const inf=infoFor(e);if(inf.length)h+=`<dl class="info" style="margin-top:10px">${inf.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
     if(e.type==='rect'||e.type==='pline')h+=`<div class="row" style="margin-top:10px"><button class="btn" id="pfExplode">선으로 분해 (X)</button></div>`;
-    if(e.type==='hatch')h+=`<p class="hint" style="margin-top:6px">해치는 만들 때의 경계를 따릅니다. 도형을 고친 뒤에는 지우고 다시 넣으세요.</p>`;
+    if(e.type==='hatch')h+=`<p class="hint" style="margin-top:6px">${isLinked(e)?'경계 도형을 고치면 해치도 따라 바뀝니다. 해치만 따로 옮기면 연동이 끊깁니다.':'해치는 만들 때의 경계를 따릅니다. 도형을 고친 뒤에는 지우고 다시 넣으세요.'}</p>`;
+    if(e.type==='dim'||isRad(e)||e.type==='dima')h+=`<p class="hint" style="margin-top:6px">${isLinked(e)?'원본 도형을 고치면 치수도 따라 바뀝니다. 치수만 따로 옮기면 연동이 끊깁니다.':'이 치수는 고정되어 있습니다. 도형에 맞추려면 지우고 다시 넣으세요.'}</p>`;
     if(e.type==='spline')h+=`<div class="row" style="margin-top:10px"><button class="btn" id="pfExplode">폴리선으로 바꾸기 (X)</button></div><p class="hint" style="margin-top:6px">■ 그립을 끌어 곡선이 지나는 점을 옮깁니다.</p>`;
     h+=`</section>${layerPick(S)}<section><h2>색상</h2>${swatchesHTML(e.color<0?-1:e.color)}</section>`;
   }else if(S.length>1){
@@ -1171,7 +1244,7 @@ $('#panel').addEventListener('change',ev=>{
     if(isG)opts.hatchGap=v;else opts.hatchAng=v;persist();updatePrompt();return;}
   const S=ents.filter(e=>sel.has(e.id));
   if(t.id==='pfHPat'&&S.length===1&&S[0].type==='hatch'&&HPATS[t.value]){checkpoint();S[0].pat=t.value;changed();return;}
-  if(t.id==='pfText'&&S.length===1&&S[0].type==='text'){const v=t.value.replace(/[\r\n]+/g,' ').trim();if(!v){updatePrompt('내용을 입력하세요',true);updatePanel();return;}checkpoint();S[0].s=v.slice(0,200);changed();return;}
+  if(t.id==='pfText'&&S.length===1&&S[0].type==='text'){const v=cleanText(t.value);if(!v){updatePrompt('내용을 입력하세요',true);updatePanel();return;}if(v===S[0].s){updatePanel();return;}checkpoint();S[0].s=v;changed();return;}
   if(t.id==='pfClosed'&&S[0]){checkpoint();S[0].closed=t.checked;changed();return;}
   if(t.dataset.i!=null&&S.length===1){const f=panelFields[+t.dataset.i],v=Number(t.value);
     if(!isFinite(v)){updatePrompt('숫자를 입력하세요',true);t.value=fmt(f.g());return;}
@@ -1249,7 +1322,7 @@ cv.addEventListener('pointermove',ev=>{
   computeCursor();
   if(drag&&(drag.kind==='move'||drag.kind==='grip')){
     if(!drag.moved&&Math.hypot(mouse.sx-drag.sx,mouse.sy-drag.sy)>3)drag.moved=true;
-    if(drag.kind==='grip'&&drag.moved){const i=ents.findIndex(e=>e.id===drag.id);if(i>=0){const c=clone(drag.orig);gripsOf(c)[drag.gi].set(c,P(cur.x,cur.y));ents[i]=c;}}
+    if(drag.kind==='grip'&&drag.moved){const i=ents.findIndex(e=>e.id===drag.id);if(i>=0){const c=clone(drag.orig);gripsOf(c)[drag.gi].set(c,P(cur.x,cur.y));ents[i]=c;relink();}}
   }
   if((tool==='select'||PICK.has(tool)||picking1())&&!drag){const h=hitTest(s2w(mouse.sx,mouse.sy));const id=h?h.id:null;if(id!==hoverId){hoverId=id;if(tool==='select')cv.style.cursor=id?'move':'default';}}
   render();
@@ -1267,7 +1340,7 @@ function pointerEnd(ev){
         if(crossing?over:inside)sel.add(e.id);}
       updatePanel();}
   }
-  else if(d.kind==='move'&&d.moved){const delta=sub(cur,d.base);if(Math.hypot(delta.x,delta.y)>1e-9){checkpoint();for(const e of ents)if(sel.has(e.id))moveEnt(e,delta);changed();}}
+  else if(d.kind==='move'&&d.moved){const delta=sub(cur,d.base);if(Math.hypot(delta.x,delta.y)>1e-9){checkpoint();for(const e of ents)if(sel.has(e.id)){fixRefs(e,id=>sel.has(id)?id:null);moveEnt(e,delta);}changed();}}
   else if(d.kind==='grip'){if(d.moved){undoStack.push(d.before);redoStack=[];changed();}}
   computeCursor();render();
 }
@@ -1285,7 +1358,7 @@ cv.addEventListener('dblclick',()=>{if((tool==='pline'||tool==='spline')&&draft)
 cv.addEventListener('wheel',ev=>{ev.preventDefault();setMouse(ev);zoomAt(mouse.sx,mouse.sy,Math.pow(1.0015,-ev.deltaY*(ev.deltaMode===1?33:1)));computeCursor();render();clearTimeout(cv._wt);cv._wt=setTimeout(persist,300);},{passive:false});
 
 // ---------- keyboard ----------
-function escape(){if(drag&&drag.kind==='grip'){const i=ents.findIndex(e=>e.id===drag.id);if(i>=0)ents[i]=drag.orig;}drag=null;
+function escape(){if(drag&&drag.kind==='grip'){const i=ents.findIndex(e=>e.id===drag.id);if(i>=0){ents[i]=drag.orig;relink();}}drag=null;
   if(draft){draft=null;}else if(tool!=='select')setTool('select');else if(sel.size){sel.clear();updatePanel();}updatePrompt();render();}
 addEventListener('keydown',ev=>{
   const inField=ev.target.matches&&ev.target.matches('input,textarea,select');
@@ -1362,7 +1435,7 @@ function toDXF(){
       let ang=deg(Math.atan2(gm.u.y,gm.u.x));if(ang>90.0001)ang-=180;if(ang<=-90)ang+=180;const tp=add(mid(gm.a2,gm.b2),mul(gm.n,sg*2.3));
       g(0,'TEXT');g(8,layer);g(62,c);g(10,tp.x);g(20,tp.y);g(30,0);g(40,3);g(1,fmt(gm.L));g(50,ang);g(72,1);g(73,2);g(11,tp.x);g(21,tp.y);g(31,0);}
     else if(e.type==='hatch'){const b=bboxOf(e),fine=Math.max(0.25,Math.hypot(b.x1-b.x0,b.y1-b.y0)/400);for(const [p,q] of e.pat==='solid'?hatchLines(e.loops,45,fine):hatchSegs(e))L(p,q);}
-    else if(e.type==='text'){g(0,'TEXT');g(8,layer);g(62,c);g(10,e.p.x);g(20,e.p.y);g(30,0);g(40,e.h);g(1,e.s);g(50,e.rot);}
+    else if(e.type==='text'){const r=e.rot*Math.PI/180,dn=P(Math.sin(r)*TLS*e.h,-Math.cos(r)*TLS*e.h);textLines(e).forEach((t,i)=>{g(0,'TEXT');g(8,layer);g(62,c);g(10,e.p.x+dn.x*i);g(20,e.p.y+dn.y*i);g(30,0);g(40,e.h);g(1,t);g(50,e.rot);});}
     else if(isRad(e)||e.type==='dima'){const a=annoGeo(e);for(const [p,q] of a.lines)L(p,q);
       for(const k of a.arcs){g(0,'ARC');g(8,layer);g(62,c);g(10,k.c.x);g(20,k.c.y);g(30,0);g(40,k.r);g(50,deg(k.a0));g(51,deg(k.a1));}
       for(const k of a.arrows){const q=arrowPts(k.tip,k.dir,k.ah);L(q[0],q[1]);L(q[0],q[2]);}
@@ -1426,7 +1499,7 @@ window.Draftline={getEnts:()=>ents,onChange:f=>listeners.push(f),arcSweep,
   openText:(title,hint,text,fname)=>openModal(title,hint,window.DLi18n?DLi18n.trData(text,fname):text,'복사',copyText,false,fname),
   canDownload,
   // 스크립트용: 스케치에 도형 추가 / 비우기
-  addEnts(list){const s=sanitize(list);if(!s.length)return [];checkpoint();const ids=[];s.forEach((e,i)=>{e.id=nextId++;if(!Number.isInteger(list[i]&&list[i].layer))e.layer=curLayer;if(!Number.isInteger(list[i]&&list[i].color))e.color=-1;ents.push(e);ids.push(e.id);});changed();return ids;},
+  addEnts(list){const s=sanitize(list);if(!s.length)return [];checkpoint();const ids=[],map=new Map();s.forEach(e=>map.set(e.id,0));s.forEach((e,i)=>{const old=e.id;e.id=nextId++;map.set(old,e.id);if(!Number.isInteger(list[i]&&list[i].layer))e.layer=curLayer;if(!Number.isInteger(list[i]&&list[i].color))e.color=-1;ents.push(e);ids.push(e.id);});s.forEach(e=>fixRefs(e,id=>map.get(id)||null));changed();return ids;},
   splinePts,layerVisible:e=>visibleE(e),
   clearEnts(){if(!ents.length)return;checkpoint();ents=[];sel.clear();draft=null;changed();}};
 let m3d=null;
