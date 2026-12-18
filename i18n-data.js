@@ -1271,7 +1271,6 @@ window.DL_I18N = {"· 두 번째 선 선택":["· Select second line","· 2本�
 "폴리선 · 원호 구간의 끝점 (앞 구간에 접함) — L = 직선 구간 · Enter로 완료":["Polyline · End point of arc segment (tangent to the previous segment) — L = straight segment · Enter to finish","ポリライン · 円弧区間の終点 (前の区間に接する) — L = 直線区間 · Enterで完了","多段线 · 圆弧段的终点（与上一段相切）— L = 直线段 · Enter 完成"],
 "폴리선 · 다음 점 — 첫 점 클릭 시 닫힘 · Enter로 완료 · A = 원호 구간":["Polyline · Next point — click first point to close · Enter to finish · A = arc segment","ポリライン · 次の点 — 始点クリックで閉じる · Enterで完了 · A = 円弧区間","多段线 · 下一点 — 单击起点闭合 · Enter 完成 · A = 圆弧段"],
 "첫 구간은 직선으로 그립니다 — 원호 구간은 둘째 구간부터":["The first segment is straight — arc segments start from the second segment","最初の区間は直線で描きます — 円弧区間は2番目の区間から","第一段为直线 — 圆弧段从第二段开始"],
-"원호 구간이 있는 폴리선은 X로 분해한 뒤 사용하세요 (다시 묶을 때는 잇기 J)":["Explode polylines with arc segments (X) before using this tool (rejoin them with Join, J)","円弧区間のあるポリラインはXで分解してから使ってください (元に戻すには結合 J)","含圆弧段的多段线请先用 X 分解再使用（之后可用合并 J 重新连接）"],
 "선·원호 {n}개로 분해했습니다":["Exploded into {n} lines and arcs","線・円弧 {n}本に分解しました","已分解为 {n} 条直线和圆弧"],
 "원호 구간":["Arc segments","円弧区間","圆弧段"],
 "원호 구간 가운데의 그립(■)을 끌면 볼록한 정도가 바뀝니다. 자르기·연장·끊기는 X로 분해한 뒤 쓰고, 잇기(J)로 다시 묶습니다.":["Drag the grip (■) at the middle of an arc segment to change how far it bulges. To trim, extend or break, explode with X first, then put it back together with Join (J).","円弧区間の中央のグリップ(■)をドラッグすると膨らみ具合が変わります。トリム・延長・分割はXで分解してから行い、結合(J)で元に戻します。","拖动圆弧段中间的夹点(■)可改变凸起程度。修剪、延伸、打断请先用 X 分解，再用合并(J)重新连接。"],

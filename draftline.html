@@ -423,6 +423,23 @@ function plArea(e){let s=0;const q=e.pts;for(let i=0;i<q.length;i++){const a=q[i
 // 길이 0인 구간을 없앰: 남는 점이 뒤 점의 볼록값을 이어받음
 function tidyB(ps,eps=1e-9){const o=[];for(const q of ps){const l=o[o.length-1];if(l&&dist(l,q)<eps){if(q.b)l.b=q.b;else delete l.b;}else o.push(q);}return o;}
 function revB(ps){const n=ps.length,r=ps.map(q=>P(q.x,q.y)).reverse();for(let i=0;i<n-1;i++){const b=ps[n-2-i].b;if(b)r[i].b=-b;}return r;}
+// 구간 위의 위치 t(0~1): 직선이면 길이 비율, 원호면 중심각 비율
+const spPt=(s,t)=>s.arc?polar(s.arc.c,s.arc.r,s.arc.s+s.arc.sw*t):add(s.a,mul(sub(s.b,s.a),t));
+const spLen=s=>s.arc?Math.abs(s.arc.sw)*s.arc.r:dist(s.a,s.b);
+function spT(s,q){if(s.arc){const A=s.arc,u=A.sw>0?norm(ang(A.c,q)-A.s):norm(A.s-ang(A.c,q)),w=Math.abs(A.sw);return u<=w?u/w:u-w<TAU-u?1:0;}const r=sub(s.b,s.a),L=dot(r,r);return L<1e-18?0:Math.max(0,Math.min(1,dot(sub(q,s.a),r)/L));}
+const spDist=(s,q)=>dist(q,spPt(s,spT(s,q)));
+const spPrim=s=>s.arc?{k:'c',c:s.arc.c,r:s.arc.r,arc:{c:s.arc.c,r:s.arc.r,a0:s.arc.a0,a1:s.arc.a1}}:{k:'s',a:s.a,b:s.b};
+// 폴리선의 g0~g1 부분(g = 구간 번호 + 구간 안의 t)을 점 목록으로: 원호 구간을 나누면 볼록값도 나뉨. g1<=g0이면 닫힌 폴리선을 한 바퀴 돌아감
+function plPiece(e,g0,g1){
+  const S=plSpans(e),m=S.length,out=[],rd=g=>Math.abs(g-Math.round(g))<1e-9?Math.round(g):g;g0=rd(g0);g1=rd(g1);if(g1<=g0)g1+=m;
+  for(let j=Math.floor(g0);j<g1;j++){const s=S[j%m],ta=Math.max(g0,j)-j,tb=Math.min(g1,j+1)-j,q=ta===0?P(s.a.x,s.a.y):spPt(s,ta);if(s.arc)q.b=Math.tan(s.arc.sw*(tb-ta)/4);out.push(q);
+    if(j+1>=g1)out.push(tb===1?P(s.b.x,s.b.y):spPt(s,tb));}
+  return out;
+}
+// 점 목록을 객체로: 두 점이면 선 또는 원호, 그보다 많으면 열린 폴리선
+function plMake(ps){ps=tidyB(ps,1e-7);if(ps.length<2)return null;delete ps[ps.length-1].b;
+  if(ps.length===2){const A=ps[0].b&&bulgeArc(ps[0],ps[1],ps[0].b);return A?{type:'arc',c:A.c,r:A.r,a0:A.a0,a1:A.a1}:{type:'line',a:P(ps[0].x,ps[0].y),b:P(ps[1].x,ps[1].y)};}
+  return {type:'pline',pts:ps,closed:false};}
 // 스플라인: 찍은 점들을 모두 지나는 centripetal Catmull-Rom 곡선 (닫힘이면 처음 점을 다시 넣지 않은 고리)
 const splCache=new WeakMap();
 function splinePts(e,per=16){
@@ -1124,8 +1141,10 @@ function exec(raw){
 }
 
 // ---------- modify tools ----------
-const ARCMSG='원호 구간이 있는 폴리선은 X로 분해한 뒤 사용하세요 (다시 묶을 때는 잇기 J)';
-function primsOf(e){if(ANNO.has(e.type))return [];if(e.type==='circle')return [{k:'c',c:e.c,r:e.r}];if(e.type==='arc')return [{k:'c',c:e.c,r:e.r,arc:e}];if(hasArc(e))return plSpans(e).map(s=>s.arc?{k:'c',c:s.arc.c,r:s.arc.r,arc:{c:s.arc.c,r:s.arc.r,a0:s.arc.a0,a1:s.arc.a1}}:{k:'s',a:s.a,b:s.b});return segsOf(e).map(([a,b])=>({k:'s',a,b}));}
+// 구간 s와 도형 조각 o가 만나는 점 (구간 범위 안의 것만)
+const spX=(s,o)=>xPoints(spPrim(s),o).filter(q=>!s.arc||onArc(s.arc,ang(s.arc.c,q)));
+const nearSpan=(S,p)=>{let k=-1,bd=Infinity;S.forEach((s,i)=>{if(spLen(s)<1e-9)return;const dd=spDist(s,p);if(dd<bd){bd=dd;k=i;}});return k;};
+function primsOf(e){if(ANNO.has(e.type))return [];if(e.type==='circle')return [{k:'c',c:e.c,r:e.r}];if(e.type==='arc')return [{k:'c',c:e.c,r:e.r,arc:e}];if(hasArc(e))return plSpans(e).map(spPrim);return segsOf(e).map(([a,b])=>({k:'s',a,b}));}
 function xPoints(T,o){
   const pts=[];
   if(T.k==='s'&&o.k==='s'){const t=segXt(T.a,T.b,o.a,o.b);if(t!=null)pts.push(add(T.a,mul(sub(T.b,T.a),t)));}
@@ -1134,10 +1153,19 @@ function xPoints(T,o){
   return pts.filter(q=>!(o.arc&&!onArc(o.arc,ang(o.c,q))));
 }
 function trimPlan(e,p){
-  if(hasArc(e))return null;
   if(e.type==='spline'){const q=splinePts(e);return trimPlan({...e,type:'pline',pts:q,closed:!!e.closed&&e.pts.length>2},p);}
   const others=[];for(const o of ents)if(o.id!==e.id&&visibleE(o))others.push(...primsOf(o));
   const E=1e-6;
+  if(hasArc(e)){ // 원호 구간이 있는 폴리선: 클릭한 구간에서 양쪽으로 처음 만나는 점 사이를 지움
+    const S=plSpans(e),m=S.length,k=nearSpan(S,p);if(k<0)return null;
+    const s=S[k],tc=spT(s,p);let tl=0,tr=1;const use=q=>{const t=spT(s,q);if(t<tc&&t>tl)tl=t;if(t>tc&&t<tr)tr=t;};
+    for(const o of others)spX(s,o).forEach(use);
+    S.forEach((o,i)=>{if(i!==k)for(const q of spX(s,spPrim(o)))if(dist(q,s.a)>1e-6&&dist(q,s.b)>1e-6)use(q);});
+    const keep=[],put=ps=>{const a=plMake(ps);if(a)keep.push(a);};
+    if(plClosed(e))put(plPiece(e,k+tr,k+tl));else{if(k+tl>E)put(plPiece(e,0,k+tl));if(k+tr<m-E)put(plPiece(e,k+tr,m));}
+    const A=s.arc,t0=A&&A.s+A.sw*(A.sw>0?tl:tr),t1=A&&A.s+A.sw*(A.sw>0?tr:tl);
+    return {removed:A?{type:'arc',c:A.c,r:A.r,a0:norm(t0),a1:norm(t1)}:{type:'line',a:spPt(s,tl),b:spPt(s,tr)},keep};
+  }
   if(e.type==='line'||e.type==='rect'||e.type==='pline'){
     const pts=e.type==='line'?[e.a,e.b]:e.type==='rect'?rectPts(e):e.pts,closed=e.type==='rect'||(e.type==='pline'&&e.closed&&e.pts.length>2);
     const n=pts.length,m=closed?n:n-1;let k=0,bd=Infinity;
@@ -1216,11 +1244,12 @@ function filletPlan(L1,q1,L2,q2,R,cham){
   const T1=add(I,mul(d1,t)),T2=add(I,mul(d2,t));
   const l1={a:P(L1.a.x,L1.a.y),b:P(L1.b.x,L1.b.y)},l2={a:P(L2.a.x,L2.a.y),b:P(L2.b.x,L2.b.y)};
   l1[f1==='a'?'b':'a']=T1;l2[f2==='a'?'b':'a']=T2;
-  if(cham)return {l1,l2,arc:{type:'line',a:T1,b:T2}};
-  if(!(R>0))return {l1,l2};
+  const k1=f1==='a'?'b':'a',k2=f2==='a'?'b':'a'; // 다듬은 쪽 끝
+  if(cham)return {l1,l2,k1,k2,arc:{type:'line',a:T1,b:T2}};
+  if(!(R>0))return {l1,l2,k1,k2};
   const c=add(I,mul(unit(add(d1,d2)),R/Math.sin(th/2))),A1=ang(c,T1),A2=ang(c,T2);
   const arc=norm(A2-A1)<Math.PI?{type:'arc',c,r:R,a0:norm(A1),a1:norm(A2)}:{type:'arc',c,r:R,a0:norm(A2),a1:norm(A1)};
-  return {l1,l2,arc};
+  return {l1,l2,k1,k2,arc};
 }
 // 모깎기·모따기: 선 두 개, 또는 사각형·폴리선에서 이웃한 두 변(모서리)
 function cornerPlan(d,e2,s2,q2){
@@ -1236,6 +1265,14 @@ function cornerPlan(d,e2,s2,q2){
     if(!ok(A,r.l1)||!ok(B,r.l2))return {err:'폴리선의 끝 변은 열린 끝 쪽만 다듬을 수 있습니다 — 남길 쪽을 클릭하세요'};
     const shape=(e,S,l)=>e.type==='line'?{type:'line',...l}:{type:'pline',pts:e.pts.map((q,i)=>{const r=cpB(q),t=i===S.k?l.a:i===S.k+1?l.b:null;if(t){r.x=t.x;r.y=t.y;}return r;}),closed:false};
     const put=(e,S,l)=>{if(e.type==='line')Object.assign(e,l);else{for(const [i,t] of [[S.k,l.a],[S.k+1,l.b]]){e.pts[i].x=t.x;e.pts[i].y=t.y;}}};
+    if(e1.type==='pline'||e2.type==='pline'){ // 폴리선이 끼면 결과를 폴리선 하나로 (모깎기 원호는 원호 구간)
+      const seq=(e,S,l,tk,toEnd)=>{const ps=e.type==='line'?[P(l.a.x,l.a.y),P(l.b.x,l.b.y)]:shape(e,S,l).pts;return (tk==='a')===toEnd?revB(ps):ps;};
+      const p1=seq(e1,A,r.l1,r.k1,true),p2=seq(e2,B,r.l2,r.k2,false),T1=p1[p1.length-1],T2=p2[0];delete T1.b;
+      if(!cham&&r.arc){const c=r.arc.c,d0=norm(ang(c,T2)-ang(c,T1)),sw=d0<Math.PI?d0:d0-TAU;T1.b=Math.tan(sw/4);}
+      const ps=tidyB([...p1,...p2]);let closed=false;if(ps.length>3&&dist(ps[0],ps[ps.length-1])<LTOL){ps.pop();closed=true;}
+      const np={type:'pline',pts:ps,closed};
+      return {keep:[shape(e1,A,r.l1),shape(e2,B,r.l2)],arc:r.arc,run(){const o1=e1.id,o2=e2.id;replaceEnt(e1,[np]);ents=ents.filter(x=>x!==e2);sel.delete(o2);
+        for(const o of ents)if(ANNO.has(o.type)){fixRefs(o,id=>id!==o1&&id!==o2?id:o.type==='hatch'?np.id:null);if(o.type==='hatch'&&o.src)o.src=o.src.map(l=>[...new Set(l)]);}}};}
     return {keep:[shape(e1,A,r.l1),shape(e2,B,r.l2)],arc:r.arc,run(){put(e1,A,r.l1);put(e2,B,r.l2);if(r.arc){r.arc.color=e1.color;r.arc.layer=e1.layer|0;r.arc.id=nextId++;ents.push(r.arc);}}};}
   const pts=(e1.type==='rect'?rectPts(e1):e1.pts).map(cpB),n=pts.length,closed=e1.type==='rect'||(e1.closed&&n>2),m=closed?n:n-1;
   let v=-1;const k1=d.sp,k2=s2.sp;
@@ -1256,21 +1293,32 @@ function cornerPlan(d,e2,s2,q2){
 function extPlan(e,p){
   if(ANNO.has(e.type))return {err:'치수·문자·해치는 연장할 수 없습니다'};
   if(e.type==='spline')return {err:'스플라인은 연장할 수 없습니다'};
-  if(hasArc(e))return {err:ARCMSG};
   const open=e.type==='line'||(e.type==='pline'&&!(e.closed&&e.pts.length>2));
   if(!open&&e.type!=='arc')return {err:'닫힌 도형은 연장할 수 없습니다'};
   const others=[];for(const o of ents)if(o.id!==e.id&&visibleE(o))others.push(...primsOf(o));
   const none={err:'그 방향으로는 만나는 객체가 없습니다'};
+  const ray=(E,u,prims)=>{let best=Infinity;const F=add(E,u);
+    for(const o of prims){
+      if(o.k==='s'){const q=lineX(E,F,o.a,o.b);if(q&&segDist(q,o.a,o.b)<1e-7){const t=dot(sub(q,E),u);if(t>1e-6&&t<best)best=t;}}
+      else for(const t of lineCircT(E,F,o.c,o.r)){if(t>1e-6&&t<best&&!(o.arc&&!onArc(o.arc,ang(o.c,add(E,mul(u,t))))))best=t;}
+    }return best;};
+  if(hasArc(e)){ // 원호 구간이 있는 열린 폴리선: 끝 구간이 직선이면 그 방향으로, 원호면 같은 원을 따라
+    const S=plSpans(e),m=S.length,n=e.pts.length;let bd=Infinity,at=0,tot=0;for(const s of S){const L=spLen(s),dd=spDist(s,p);if(dd<bd){bd=dd;at=tot+spT(s,p)*L;}tot+=L;}
+    const end=at>tot/2,k=end?m-1:0,s=S[k],prims=others.slice();S.forEach((o,i)=>{if(i!==k)prims.push({...spPrim(o),self:1});});
+    if(!s.arc){const E=end?s.b:s.a,u=unit(end?sub(s.b,s.a):sub(s.a,s.b));if(!u)return none;const best=ray(E,u,prims);if(!isFinite(best))return none;const Q=add(E,mul(u,best));
+      return {added:{type:'line',a:P(E.x,E.y),b:Q},run(){const q=e.pts[end?n-1:0];q.x=Q.x;q.y=Q.y;}};}
+    const A=s.arc,fw=end===(A.sw>0),th=end?A.s+A.sw:A.s,room=TAU-Math.abs(A.sw);let best=Infinity;
+    for(const o of prims)for(const q of xPoints({k:'c',c:A.c,r:A.r},o)){if(o.self&&(dist(q,s.a)<1e-6||dist(q,s.b)<1e-6))continue;const u=fw?norm(ang(A.c,q)-th):norm(th-ang(A.c,q));if(u>1e-7&&u<room-1e-7&&u<best)best=u;}
+    if(!isFinite(best))return none;
+    const Q=polar(A.c,A.r,fw?th+best:th-best),b=Math.tan((A.sw+Math.sign(A.sw)*best)/4);
+    return {added:{type:'arc',c:A.c,r:A.r,a0:norm(fw?th:th-best),a1:norm(fw?th+best:th)},run(){const q=e.pts[end?n-1:0];q.x=Q.x;q.y=Q.y;e.pts[k].b=b;}};
+  }
   if(open){
     const pts=e.type==='line'?[e.a,e.b]:e.pts,n=pts.length;if(n<2)return none;
     let bd=Infinity,at=0,tot=0;for(let i=0;i<n-1;i++){const a=pts[i],b=pts[i+1],r=sub(b,a),L=Math.hypot(r.x,r.y),t=L?Math.max(0,Math.min(1,dot(sub(p,a),r)/(L*L))):0,dd=dist(p,add(a,mul(r,t)));if(dd<bd){bd=dd;at=tot+t*L;}tot+=L;}
     const end=at>tot/2,E=end?pts[n-1]:pts[0];let u=null;for(let i=1;i<n&&!u;i++)u=unit(sub(E,end?pts[n-1-i]:pts[i]));if(!u)return none;
     const prims=others.slice();for(let i=0;i<n-1;i++)if(i!==(end?n-2:0))prims.push({k:'s',a:pts[i],b:pts[i+1]});
-    let best=Infinity;const F=add(E,u);
-    for(const o of prims){
-      if(o.k==='s'){const q=lineX(E,F,o.a,o.b);if(q&&segDist(q,o.a,o.b)<1e-7){const t=dot(sub(q,E),u);if(t>1e-6&&t<best)best=t;}}
-      else for(const t of lineCircT(E,F,o.c,o.r)){if(t>1e-6&&t<best&&!(o.arc&&!onArc(o.arc,ang(o.c,add(E,mul(u,t))))))best=t;}
-    }
+    const best=ray(E,u,prims);
     if(!isFinite(best))return none;const Q=add(E,mul(u,best));
     return {added:{type:'line',a:P(E.x,E.y),b:Q},run(){if(e.type==='line')e[end?'b':'a']=Q;else e.pts[end?n-1:0]=Q;}};
   }
@@ -1301,7 +1349,6 @@ function stretchRun(B,d,dry){let n=0;for(let i=0;i<ents.length;i++){const e=ents
 function breakPlan(e,p){
   if(ANNO.has(e.type))return {err:'치수·문자·해치는 끊을 수 없습니다'};
   if(e.type==='spline')return {err:'스플라인은 X로 폴리선으로 바꾼 뒤 끊으세요'};
-  if(hasArc(e))return {err:ARCMSG};
   if(e.type==='circle')return {err:'원은 한 점에서 끊을 수 없습니다 — 자르기(T)로 일부를 지우세요'};
   const tol=7/view.s,cp=q=>P(q.x,q.y),atEnd={err:'끝점에서는 끊을 수 없습니다 — 객체의 안쪽을 클릭하세요'};
   const others=[];if(opts.osnap)for(const o of ents)if(o.id!==e.id&&visibleE(o))others.push(...primsOf(o));
@@ -1313,6 +1360,15 @@ function breakPlan(e,p){
       let bd=tol;const u0=u;for(const v of cand){const dd=Math.abs(v-u0)*e.r;if(dd<bd){bd=dd;u=v;}}}
     if(u*e.r<1e-6||(sw-u)*e.r<1e-6)return atEnd;const am=norm(e.a0+u);
     return done(polar(e.c,e.r,am),[{type:'arc',c:cp(e.c),r:e.r,a0:e.a0,a1:am},{type:'arc',c:cp(e.c),r:e.r,a0:am,a1:e.a1}]);
+  }
+  if(hasArc(e)){ // 원호 구간 위에서 끊으면 볼록값을 둘로 나눔
+    const S=plSpans(e),m=S.length,k=nearSpan(S,p);if(k<0)return atEnd;
+    const s=S[k],L=spLen(s);let t=spT(s,p);
+    if(opts.osnap){const cand=[0,.5,1];for(const o of others)for(const q of spX(s,o))cand.push(spT(s,q));let sd=tol;const t0=t;for(const v of cand){const dd=Math.abs(v-t0)*L;if(dd<sd){sd=dd;t=v;}}}
+    const g=k+t,Q=spPt(s,t);
+    if(plClosed(e)){const a=plMake(plPiece(e,g,g));return a?done(Q,[a]):atEnd;}
+    if((k===0&&t*L<1e-6)||(k===m-1&&(1-t)*L<1e-6))return atEnd;
+    const a=plMake(plPiece(e,0,g)),b=plMake(plPiece(e,g,m));return a&&b?done(Q,[a,b]):atEnd;
   }
   const pts=e.type==='line'?[e.a,e.b]:e.type==='rect'?rectPts(e):e.pts,closed=e.type==='rect'||(e.type==='pline'&&e.closed&&e.pts.length>2);
   const n=pts.length,m=closed?n:n-1;let k=-1,bd=Infinity;
@@ -1385,7 +1441,6 @@ function pickAct(raw){
   const hit=hitTest(raw);
   if(tool==='trim'){
     if(!hit){updatePrompt('자를 객체의 지울 부분을 클릭하세요',true);return;}
-    if(hasArc(hit)){updatePrompt(ARCMSG,true);return;}
     const plan=trimPlan(hit,raw);if(!plan){updatePrompt('치수·문자·해치는 자를 수 없습니다',true);return;}
     checkpoint();replaceEnt(hit,plan.keep);hoverId=null;changed();return;
   }
