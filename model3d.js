@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', pushpull: '⇕', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', taper: '구배', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', pushpull: '⇕', taper: '⟋', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -43,6 +43,7 @@ const DEFAULTS = {
   shell: { body: '', t: 2, faces: [], dir: 'in' },
   hole: { body: '', pts: [], kind: 'simple', size: 'M6', d: 6.4, depth: 10, thru: false, tip: true, cd: 11, cdepth: 6.4, cang: 90, p: 1, thread: true },
   pushpull: { body: '', faces: [], dist: 5 },
+  taper: { body: '', faces: [], dir: 'z', ang: 3, ref: 'min', h0: 0 },
   remove: { body: '' },
   wedge: { w: 30, d: 20, h: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
   pyramid: { w: 30, h: 25, x: 0, y: 0, z: 0, op: 'new', target: '' },
@@ -100,6 +101,7 @@ function sanitizeState(d) {
     if (f.plane === 'FACE') { const a = Array.isArray(f.face) ? f.face.map(Number) : null; f.face = a && a.length === 6 && a.every(isFinite) && Math.hypot(a[3], a[4], a[5]) > 1e-9 ? a : null; if (f.forg !== 'pick') f.forg = 'proj'; }
     else { if (!PLANES[f.plane]) f.plane = 'XY'; delete f.face; delete f.forg; }
   }
+  for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir]) f.dir = 'z'; if (!isFinite(+f.ang)) f.ang = 3; if (!['min', 'max', 'abs'].includes(f.ref)) f.ref = 'min'; if (!isFinite(+f.h0)) f.h0 = 0; }
   for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!isFinite(+f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
@@ -781,6 +783,75 @@ function pushPullTool(R, dist, scale) {
   const m = new THREE.Matrix4().makeBasis(R.u, R.v, R.n).setPosition(R.o).multiply(new THREE.Matrix4().makeTranslation(0, 0, pull ? 0 : dist));
   g.applyMatrix4(m); g.computeVertexNormals(); g.computeBoundingBox(); return g;
 }
+// ---- 구배(빼기 기울기): 빼는 방향에 나란한 평평한 옆면을 중립 평면을 축으로 각도만큼 기울임 (금형에서 빠지도록)
+// 메시 꼭짓점을 빼는 방향에 수직으로만 옮김 — 고른 면 위의 점은 n·x = c − h·tanθ (h = 중립 평면에서의 높이),
+// 이웃한 고르지 않은 옆면 위의 점은 그 면을 벗어나지 않게(최소제곱) → 윗면·바닥은 평평하게 남고 메시는 닫힌 채로
+const TAPER_DIRS = { z: V3(0, 0, 1), '-z': V3(0, 0, -1), x: V3(1, 0, 0), '-x': V3(-1, 0, 0), y: V3(0, 1, 0), '-y': V3(0, -1, 0) };
+function taperNeutral(f, g, Dv) {
+  if (f.ref === 'abs') { const v = +f.h0; if (!isFinite(v)) throw new Error('중립 평면 위치가 숫자가 아닙니다'); return v; }
+  const a = g.attributes.position.array; let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < a.length; i += 3) { const h = a[i] * Dv.x + a[i + 1] * Dv.y + a[i + 2] * Dv.z; if (h < lo) lo = h; if (h > hi) hi = h; }
+  return f.ref === 'max' ? hi : lo;
+}
+function taperGeom(g, regs, Dv, h0, th, scale) {
+  const src = g.attributes.position.array, a = new Float32Array(src), q = Math.max(1e-5, scale * 1e-7), tp = Math.max(0.01, scale * 1e-4), etol = Math.max(0.01, scale * 2e-4), tn = Math.tan(th);
+  const e1 = Math.abs(Dv.z) < 0.9 ? V3(0, 0, 1).cross(Dv).normalize() : V3(1, 0, 0).cross(Dv).normalize(), e2 = V3().crossVectors(Dv, e1);
+  const key = (x, y, z) => Math.round(x / q) + ',' + Math.round(y / q) + ',' + Math.round(z / q);
+  const verts = new Map(); // key → {P, ns:[side normals], idx:[]}
+  const A = V3(), B = V3(), C = V3(), capE = new Map();
+  for (let i = 0; i < a.length; i += 9) {
+    A.set(a[i], a[i + 1], a[i + 2]); B.set(a[i + 3], a[i + 4], a[i + 5]); C.set(a[i + 6], a[i + 7], a[i + 8]);
+    const n = V3().subVectors(B, A).cross(V3().subVectors(C, A)); const ok = n.lengthSq() > 1e-14; if (ok) n.normalize();
+    // 옆면 삼각형의 변 가운데 빼는 방향에 수직인 것 = 윗면·바닥의 경계선 후보 (높이별로 모음)
+    if (ok && Math.abs(n.dot(Dv)) < 0.9999) for (let k = 0; k < 3; k++) { const P = [A, B, C][k], Q = [A, B, C][(k + 1) % 3], hp = P.dot(Dv); if (Math.abs(Q.dot(Dv) - hp) > tp) continue; const hk = Math.round(hp / tp); let l = capE.get(hk); if (!l) capE.set(hk, l = []); l.push([P.clone(), Q.clone()]); }
+    for (let k = 0; k < 3; k++) {
+      const j = i + k * 3, kk = key(a[j], a[j + 1], a[j + 2]); let v = verts.get(kk);
+      if (!v) verts.set(kk, v = { P: V3(a[j], a[j + 1], a[j + 2]), ns: [], idx: [], nb: new Set(), cap: true });
+      v.idx.push(j); if (ok && Math.abs(n.dot(Dv)) < 0.9999) v.cap = false;
+      for (let m = 1; m < 3; m++) { const jj = i + ((k + m) % 3) * 3; v.nb.add(key(a[jj], a[jj + 1], a[jj + 2])); }
+      if (ok && Math.abs(n.dot(Dv)) < 1e-4 && !v.ns.some(m => m.dot(n) > 0.9999)) v.ns.push(n.clone());
+    }
+  }
+  const hz = regs.map(R => { const nh = R.n.clone().addScaledVector(Dv, -R.n.dot(Dv)).normalize(); return { R, nh }; });
+  const near = (R, P) => { const d = V3().subVectors(P, R.o), x = d.dot(R.u), y = d.dot(R.v); for (const L of [R.outer, ...R.holes]) for (let i = 0; i < L.length; i++) { const p0 = L[i], p1 = L[(i + 1) % L.length], dx = p1.x - p0.x, dy = p1.y - p0.y, l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((x - p0.x) * dx + (y - p0.y) * dy) / l2)) : 0; if (Math.hypot(x - p0.x - t * dx, y - p0.y - t * dy) < etol) return true; } return false; };
+  let moved = 0;
+  for (const v of verts.values()) {
+    const P = v.P, h = P.dot(Dv) - h0, rows = [];
+    for (const { R, nh } of hz) if (Math.abs(R.n.dot(V3().subVectors(P, R.o))) < tp && (R.has(P) || near(R, P)) && !rows.some(r => r.n.dot(nh) > 0.9999)) rows.push({ n: nh, b: -h * tn, w: 100 });
+    if (!rows.length) continue;
+    for (const m of v.ns) if (!rows.some(r => Math.abs(r.n.dot(m)) > 0.9999)) rows.push({ n: m, b: 0, w: 1 });
+    let d;
+    const solve = rs => { let m11 = 0, m12 = 0, m22 = 0, r1 = 0, r2 = 0; for (const r of rs) { const x = r.n.dot(e1), y = r.n.dot(e2); m11 += r.w * x * x; m12 += r.w * x * y; m22 += r.w * y * y; r1 += r.w * x * r.b; r2 += r.w * y * r.b; } const det = m11 * m22 - m12 * m12; if (Math.abs(det) < 1e-9 * Math.max(1, m11 * m22)) return null; return e1.clone().multiplyScalar((r1 * m22 - r2 * m12) / det).addScaledVector(e2, (m11 * r2 - m12 * r1) / det); };
+    if (rows.length === 1) d = rows[0].n.clone().multiplyScalar(rows[0].b);
+    else d = solve(rows) || solve(rows.filter(r => r.w > 1)) || rows[0].n.clone().multiplyScalar(rows[0].b);
+    v.d = d; v.fix = true;
+    if (d.lengthSq() < 1e-24) continue;
+    moved++;
+  }
+  // 윗면·바닥(빼는 방향에 수직인 평면) 안쪽 꼭짓점은 평면 안에서 자유롭게 옮길 수 있음 →
+  // 옮긴 모서리 가까이의 가는 삼각형이 뒤집히지 않도록 옮긴 양을 이웃에 고르게 퍼뜨림(조화 보간)
+  // 윗면·바닥 경계(옆면과 만나는 선) 위의 꼭짓점은 고정 — T자 이음 꼭짓점이 경계를 벗어나면 틈이 생김
+  const onRim = P => { const hk = Math.round(P.dot(Dv) / tp), cp = V3(); for (let d = -1; d <= 1; d++) for (const [E0, E1] of capE.get(hk + d) || []) if (new THREE.Line3(E0, E1).closestPointToPoint(P, true, cp).distanceTo(P) < etol * 0.1) return true; return false; };
+  const free = [];
+  { const seen = new Set(), st = []; for (const [k, v] of verts) if (v.d && v.d.lengthSq() > 1e-24) { seen.add(k); st.push(k); }
+    while (st.length) { const k = st.pop(); for (const nk of verts.get(k).nb) { if (seen.has(nk)) continue; const w = verts.get(nk); if (!w || w.fix || !w.cap) continue; seen.add(nk); if (onRim(w.P)) { w.fix = true; w.d = V3(); continue; } w.d = V3(); free.push(w); st.push(nk); } } }
+  for (let it = 0; it < 200 && free.length; it++) {
+    let ch = 0;
+    for (const w of free) { const m = V3(); let c = 0; for (const nk of w.nb) { const u = verts.get(nk); if (u) { if (u.d) m.add(u.d); c++; } } if (!c) continue; m.multiplyScalar(1 / c); m.addScaledVector(Dv, -m.dot(Dv)); ch = Math.max(ch, m.distanceToSquared(w.d)); w.d.copy(m); }
+    if (ch < 1e-16) break;
+  }
+  for (const v of verts.values()) if (v.d && v.d.lengthSq() > 1e-24) for (const j of v.idx) { a[j] += v.d.x; a[j + 1] += v.d.y; a[j + 2] += v.d.z; }
+  // 면이 뒤집히면(각도가 너무 커서 옆면끼리 지나침) 거부
+  const n0 = V3(), n1 = V3();
+  for (let i = 0; i < a.length; i += 9) {
+    n0.set(src[i + 3] - src[i], src[i + 4] - src[i + 1], src[i + 5] - src[i + 2]).cross(V3(src[i + 6] - src[i], src[i + 7] - src[i + 1], src[i + 8] - src[i + 2]));
+    if (n0.lengthSq() < 1e-10) continue;
+    n1.set(a[i + 3] - a[i], a[i + 4] - a[i + 1], a[i + 5] - a[i + 2]).cross(V3(a[i + 6] - a[i], a[i + 7] - a[i + 1], a[i + 8] - a[i + 2]));
+    if (n1.dot(n0) <= 0) throw new Error('각도가 너무 커서 면이 뒤집힙니다 — 각도를 줄이거나 중립 평면을 옮기세요');
+  }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(a, 3));
+  return { g: prep(out), moved };
+}
 function mergeGeoms(list) {
   let n = 0; for (const g of list) n += g.attributes.position.array.length;
   const a = new Float32Array(n); let o = 0; for (const g of list) { a.set(g.attributes.position.array, o); o += g.attributes.position.array.length; }
@@ -956,6 +1027,18 @@ function runFeature(f, ents, isDraft) {
         if (Math.abs(V - V2_) < Math.max(1e-6, Math.abs(V) * 1e-7)) throw new Error(`면 ${i + 1}을(를) 밀거나 당겨도 바디가 바뀌지 않습니다`);
         V = V2_;
       });
+      b.geom = g; return;
+    }
+    case 'taper': {
+      const b = targetOf(f, 'body'), base = b.geom, scale = geomScale(base), Dv = TAPER_DIRS[f.dir] || TAPER_DIRS.z, ang = +f.ang;
+      const regs = (f.faces || []).map(fc => faceRegion(base, fc, scale));
+      if (isDraft) { pickGeom = base; draftFaces = regs.map(R => R ? R.patch : []); }
+      if (!f.faces.length) throw new Error('기울일 면을 하나 이상 고르세요 — 빼는 방향에 나란한 평평한 옆면을 클릭');
+      if (!isFinite(ang) || Math.abs(ang) < 1e-6 || Math.abs(ang) > 45) throw new Error('구배 각도는 0이 아니고 −45°~45° 안이어야 합니다');
+      regs.forEach((R, i) => { if (!R) throw new Error(`면 ${i + 1}을(를) 찾을 수 없습니다 — 앞 피처가 바뀌었다면 면을 다시 고르세요`); if (Math.abs(R.n.dot(Dv)) > 1e-3) throw new Error(`면 ${i + 1}이(가) 빼는 방향과 나란하지 않습니다 — 빼는 방향에 평행한 옆면만 기울일 수 있습니다`); });
+      const h0 = taperNeutral(f, base, Dv), { g, moved } = taperGeom(base, regs, Dv, h0, ang * DEG, scale);
+      if (!moved) throw new Error('바뀐 곳이 없습니다 — 중립 평면이 면 범위 밖에 있는지 확인하세요');
+      if (!triCount(g) || !(massProps(g).V > 0)) throw new Error('결과가 비어 있습니다 — 각도를 줄이세요');
       b.geom = g; return;
     }
     case 'shell': {
@@ -1387,7 +1470,7 @@ function rebuildScene() {
     m.userData.keepGeom = true; m.renderOrder = 8; gBodies.add(m);
   }
   pickMesh = null;
-  if (editing && pickGeom && (editing.feat.type === 'shell' || editing.feat.type === 'pushpull')) {
+  if (editing && pickGeom && (editing.feat.type === 'shell' || editing.feat.type === 'pushpull' || editing.feat.type === 'taper')) {
     pickMesh = new THREE.Mesh(pickGeom, new THREE.MeshBasicMaterial({ visible: false })); pickMesh.userData.keepGeom = true; gBodies.add(pickMesh);
     for (const pos of draftFaces) {
       if (!pos.length) continue; const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -1647,6 +1730,7 @@ function fieldDefs(f) {
         { k: 'thru', l: '관통', t: 'chk', rr: 1 }, ...(f.thru ? [] : [N('depth', k === 'tap' ? '나사 깊이' : '깊이'), { k: 'tip', l: '드릴 끝 (118°)', t: 'chk' }]), { k: 'pts', t: 'holepts' }];
     }
     case 'pushpull': return [{ k: 'body', l: '바디', t: 'body' }, N('dist', '거리 (+ 당기기 · − 밀기)'), { k: 'faces', t: 'ppfaces' }];
+    case 'taper': return [{ k: 'body', l: '바디', t: 'body' }, S('dir', '빼는 방향', [['z', '+Z (위로)'], ['-z', '−Z (아래로)'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']]), N('ang', '구배 각도°'), S('ref', '중립 평면', [['min', '바닥 (빼는 방향 반대쪽 끝)'], ['max', '꼭대기 (빼는 방향 쪽 끝)'], ['abs', '위치 직접 입력']]), ...(f.ref === 'abs' ? [N('h0', '중립 평면 위치')] : []), { k: 'faces', t: 'tpfaces' }];
     case 'remove': return [{ k: 'body', l: '지울 바디', t: 'body' }];
   }
   return [];
@@ -1697,6 +1781,9 @@ function renderDialog() {
     else if (d.t === 'facepick') {
       const a = faceMatrix(f) && f.face;
       h += `</div><p class="hint" style="margin:10px 0 6px" id="faceInfo">${a ? `스케치 면: 점 (${a.slice(0, 3).map(fmt).join(', ')}) · 법선 (${a.slice(3).map(fmt).join(', ')})<br>스케치가 이 면 위로 옮겨집니다 — 스케치 X·Y는 면 위의 두 방향(옆면이면 Y가 위쪽)이고, 돌출 거리 +는 면 바깥쪽입니다.` : '화면에서 바디의 평평한 면을 클릭하세요 — 스케치가 그 면 위로 옮겨집니다.'}</p>${a ? '<div class="row"><button class="btn" id="facePick">면 다시 고르기</button></div>' : ''}<div class="fields" style="margin-top:8px">`;
+    }
+    else if (d.t === 'tpfaces') {
+      h += `</div><p class="hint" style="margin:10px 0 6px">기울일 면 <b id="faceCount">${f.faces.length}</b>개 — 화면에서 빼는 방향에 나란한 평평한 옆면을 클릭해 고르거나 다시 눌러 빼세요. 면은 중립 평면에서는 그대로이고, 빼는 방향으로 갈수록 각도만큼 안쪽으로 기울어집니다(구멍은 넓어짐). 음수 각도는 반대로 기울입니다. 구배 분석 보기로 확인할 수 있습니다.</p><div class="row"><button class="btn" id="faceClear">면 모두 빼기</button></div><div class="fields" style="margin-top:8px">`;
     }
     else if (d.t === 'ppfaces') {
       h += `</div><p class="hint" style="margin:10px 0 6px">고른 면 <b id="faceCount">${f.faces.length}</b>개 — 화면에서 평평한 면을 클릭해 고르거나 다시 눌러 빼세요. 고른 면의 윤곽이 면에 수직으로 거리만큼 돌출되어 붙고(+), 음수면 그만큼 안쪽으로 파입니다(−).</p><div class="row"><button class="btn" id="faceClear">면 모두 빼기</button></div><div class="fields" style="margin-top:8px">`;
@@ -1833,7 +1920,7 @@ function startFeature(type) {
   if (PROFILED.includes(type)) {
     if (!view.sketch) { view.sketch = true; }
   }
-  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'split' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'hole' || type === 'pushpull' || type === 'copy') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
+  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'split' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'hole' || type === 'pushpull' || type === 'taper' || type === 'copy') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
   if (selBody) { if ('body' in f) f.body = selBody; if (type === 'boolean') { f.target = selBody; f.tools = [...selSet].filter(x => x !== selBody); } }
   const last = bodies.length ? bodies[bodies.length - 1].id : '';
   if ('body' in f && !f.body) f.body = last;
@@ -2239,6 +2326,7 @@ cad.boolean(대상, [도구...], 'cut'|'join'|'intersect')   cad.group([id...]) 
 cad.pattern(id, {kind:'rect', nx,dx, ny,dy} 또는 {kind:'circ', n, angle, cx, cy})   cad.mirror(id, {plane, offset, merge})
 cad.shell(id, {t, dir})   cad.hole(id, {pts:[[x,y,z(,nx,ny,nz)]...], kind:'simple'|'cbore'|'csink'|'tap', size:'M6', d, depth, thru, cd, cdepth, cang, p, thread, tip})  법선 기본 +Z
 cad.pushpull(id, {faces:[[x,y,z(,nx,ny,nz)]...], dist})  면 위의 점 + 바깥 법선(기본 +Z), dist + 당기기 / − 밀기
+cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y', ref:'min'|'max'|'abs', h0})  구배: 옆면을 중립 평면 기준으로 ang°만큼 기울임
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
@@ -2296,6 +2384,16 @@ function scriptAPI(logf) {
       if (!faces.length) throw new Error('pushpull: faces에 면 위의 점을 하나 이상 넣으세요');
       const dist = p.dist ?? p.d ?? 5; if (!isFinite(+dist)) throw new Error('pushpull.dist 값이 숫자가 아닙니다');
       push({ type: 'pushpull', body: id, faces, dist: +dist }); return id;
+    },
+    taper(id, p = {}) {
+      const faces = [].concat(p.faces || (p.at ? [p.at] : [])).map(q => { const a = (q || []).map(Number); if (a.length < 6 || a.some(v => !isFinite(v))) throw new Error('taper.faces: [x,y,z,nx,ny,nz] 점 목록이어야 합니다 (면 위의 점 + 바깥 법선)'); const n = V3(a[3], a[4], a[5]); if (n.lengthSq() < 1e-12) throw new Error('taper.faces: 법선 길이가 0입니다'); n.normalize(); return [a[0], a[1], a[2], n.x, n.y, n.z]; });
+      if (!faces.length) throw new Error('taper: faces에 면 위의 점을 하나 이상 넣으세요');
+      const dir = p.dir ?? 'z'; if (!TAPER_DIRS[dir]) throw new Error(`taper.dir: ${Object.keys(TAPER_DIRS).join(' | ')}`);
+      const ang = p.ang ?? p.angle ?? 3; if (!isFinite(+ang)) throw new Error('taper.ang 값이 숫자가 아닙니다');
+      const f = { type: 'taper', body: id, faces, dir, ang: +ang, ref: 'min', h0: 0 };
+      if (p.h0 != null) { if (!isFinite(+p.h0)) throw new Error('taper.h0 값이 숫자가 아닙니다'); f.ref = 'abs'; f.h0 = +p.h0; }
+      if (p.ref != null) { if (!['min', 'max', 'abs'].includes(p.ref)) throw new Error("taper.ref: 'min' | 'max' | 'abs'"); f.ref = p.ref; }
+      push(f); return id;
     },
     hole(id, p = {}) {
       const kind = p.kind || 'simple'; if (!HOLE_KINDS.some(k => k[0] === kind)) throw new Error(`hole.kind: ${HOLE_KINDS.map(k => k[0]).join(' | ')}`);
@@ -3727,6 +3825,20 @@ renderer.domElement.addEventListener('pointerup', e => {
     else {
       const R = faceRegion(pickGeom, [p.x, p.y, p.z, n.x, n.y, n.z], sc);
       if (!R) { flash('평평한 면이 아닙니다 — 곡면은 밀거나 당길 수 없습니다'); return; }
+      f.faces.push([p.x, p.y, p.z, n.x, n.y, n.z].map(v => +v.toFixed(5)));
+    }
+    regen(); updateDlgStatus(); return;
+  }
+  if (editing && pickMesh && editing.feat.type === 'taper') {
+    const hit = ray.intersectObject(pickMesh, false)[0]; if (!hit) return;
+    const f = editing.feat, n = hit.face.normal.clone().normalize(), p = hit.point, sc = geomScale(pickGeom), tp = Math.max(0.01, sc * 1e-4);
+    const at = f.faces.findIndex(fc => { const o = faceOf(fc); if (!(o.n.dot(n) > 0.9999 && Math.abs(o.n.dot(V3().subVectors(p, o.p))) < tp)) return false; const R = faceRegion(pickGeom, fc, sc); return !R || R.has(p); });
+    if (at >= 0) f.faces.splice(at, 1);
+    else {
+      const Dv = TAPER_DIRS[f.dir] || TAPER_DIRS.z;
+      if (Math.abs(n.dot(Dv)) > 1e-3) { flash('빼는 방향과 나란한 옆면만 기울일 수 있습니다 — 빼는 방향을 바꾸거나 옆면을 고르세요'); return; }
+      const R = faceRegion(pickGeom, [p.x, p.y, p.z, n.x, n.y, n.z], sc);
+      if (!R) { flash('평평한 면이 아닙니다 — 곡면은 기울일 수 없습니다'); return; }
       f.faces.push([p.x, p.y, p.z, n.x, n.y, n.z].map(v => +v.toFixed(5)));
     }
     regen(); updateDlgStatus(); return;
