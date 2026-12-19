@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', taper: '구배', rib: '리브', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', pushpull: '⇕', taper: '⟋', rib: '◿', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', taper: '구배', rib: '리브', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', mesh: 'STL 메시', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', pushpull: '⇕', taper: '⟋', rib: '◿', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -55,12 +55,13 @@ const DEFAULTS = {
   nut: { d: 6, s: 10, h: 5.2, p: 1, thread: true, x: 0, y: 0, z: 0, op: 'new', target: '' },
   washer: { d: 6.4, d2: 12, h: 1.6, x: 0, y: 0, z: 0, op: 'new', target: '' },
   gear: { m: 2, n: 20, h: 8, bore: 6, pa: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  mesh: { src: '', fname: '', scale: 1, yup: false, x: 0, y: 0, z: 0, op: 'new', target: '' },
   place: { moves: {} },
   copy: { body: '', dx: 10, dy: 10, dz: 0 },
   group: { target: '', solids: [], holes: [] },
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib'];   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'mesh'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -88,7 +89,8 @@ let memo = [];
 function hashStr(str) { let h1 = 0x811c9dc5, h2 = 0x1234567; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822507); } return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + str.length; }
 
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
+  loadMeshes();
+  try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
   try { const v = JSON.parse(localStorage.getItem(KEY + '.view') || 'null'); if (v) view = Object.assign(view, v); } catch (_) {}
 }
 function seed() {
@@ -106,6 +108,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir]) f.dir = 'z'; if (!isFinite(+f.ang)) f.ang = 3; if (!['min', 'max', 'abs'].includes(f.ref)) f.ref = 'min'; if (!isFinite(+f.h0)) f.h0 = 0; }
   for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!isFinite(+f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
   for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane]) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; }
+  for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; }
   for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!isFinite(+f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
@@ -122,6 +125,7 @@ function sanitizeSig(g) {
 }
 function persist() {
   try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng })); } catch (_) {}
+  persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
 function undo() { if (!undoS.length) return; redoS.push(JSON.stringify(state)); state = JSON.parse(undoS.pop()); editing = null; persist(); regen(); renderPanel(); }
@@ -581,6 +585,7 @@ function toolGeom(f, ents) {
     case 'washer': { const d = num('d', 0), d2 = num('d2', 0), h = num('h', 0); if (d >= d2) throw new Error('안지름은 바깥지름보다 작아야 합니다');
       g = ringsGeom([[0, () => d2 / 2], [h, () => d2 / 2], [h, () => d / 2], [0, () => d / 2]], 72, true); g.translate(+f.x, +f.y, +f.z); break; }
     case 'gear': g = gearGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'mesh': g = meshGeom(f); g.translate(+f.x, +f.y, +f.z); break;
   }
   return prep(g);
 }
@@ -1028,6 +1033,130 @@ function imageToGrid(file, n = 80) {
     };
     fr.readAsDataURL(file);
   });
+}
+// ---- STL 불러오기: 파일 → 삼각형 → 꼭짓점 합치기·방향 맞추기 → 저장소(meshStore)에 두고 피처는 키(src)만 가짐
+// 큰 메시가 실행 취소 기록·피처 서명에 수십 번 복사되지 않도록 데이터는 피처 밖에 둠. 저장 = localStorage KEY+'.mesh', 프로젝트 JSON = getState().meshes
+const MESH_KEY = KEY + '.mesh', MESH_MAX = 300000;
+const meshStore = new Map();   // key → {v: Float32Array, i: Uint32Array, name, open}
+const meshCache = new Map();   // key|scale|yup → 놓기 전 기준 좌표의 삼각형 배열
+let meshSaved = '';
+function b64Of(ta) { const u = new Uint8Array(ta.buffer, ta.byteOffset, ta.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function b64To(s, T) { const bin = atob(s), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return new T(u.buffer, 0, u.length / T.BYTES_PER_ELEMENT); }
+function meshPack(m) { return { name: m.name || '', v: b64Of(m.v), i: b64Of(m.i) }; }
+function meshUnpack(o) {
+  if (!o || typeof o.v !== 'string' || typeof o.i !== 'string') return null;
+  try { const v = b64To(o.v, Float32Array), i = b64To(o.i, Uint32Array); const nv = v.length / 3;
+    if (v.length % 3 || i.length % 3 || !i.length || i.some(k => k >= nv) || v.some(x => !isFinite(x))) return null;
+    return { v, i, name: String(o.name || '').slice(0, 120), open: openEdgeCount(i) }; } catch (_) { return null; }
+}
+function ingestMeshes(o) { if (o && typeof o === 'object') for (const [k, x] of Object.entries(o)) if (!meshStore.has(k)) { const m = meshUnpack(x); if (m) meshStore.set(k, m); } }
+const meshKeysOf = s => [...new Set((s.features || []).filter(f => f.type === 'mesh' && f.src).map(f => f.src))];
+function meshesOf(s) { const o = {}; for (const k of meshKeysOf(s)) { const m = meshStore.get(k); if (m) o[k] = meshPack(m); } return o; }
+function loadMeshes() { try { ingestMeshes(JSON.parse(localStorage.getItem(MESH_KEY) || 'null')); } catch (_) {} }
+function persistMeshes() {
+  const keys = meshKeysOf(state).filter(k => meshStore.has(k)).sort(), sig = keys.join(','); if (sig === meshSaved) return;
+  try { if (keys.length) localStorage.setItem(MESH_KEY, JSON.stringify(meshesOf(state))); else localStorage.removeItem(MESH_KEY); meshSaved = sig; }
+  catch (_) { meshSaved = sig; flash('메시가 커서 브라우저에 저장하지 못했습니다 — 새로고침하면 사라지니 [저장]으로 JSON을 보관하세요'); }
+}
+// STL (이진·텍스트) → 삼각형마다 9개 숫자
+function parseSTL(buf) {
+  const dv = new DataView(buf), n = buf.byteLength >= 84 ? dv.getUint32(80, true) : -1;
+  if (n > 0 && 84 + n * 50 === buf.byteLength) {
+    const out = new Float32Array(n * 9);
+    for (let t = 0; t < n; t++) { const o = 84 + t * 50 + 12; for (let k = 0; k < 9; k++) out[t * 9 + k] = dv.getFloat32(o + k * 4, true); }
+    return out;
+  }
+  const txt = new TextDecoder().decode(new Uint8Array(buf, 0, buf.byteLength));
+  if (!/^\s*solid/i.test(txt) || !/facet/i.test(txt)) throw new Error('STL 파일로 읽을 수 없습니다 — 이진 또는 텍스트 STL만 됩니다');
+  const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/gi, a = []; let m;
+  while ((m = re.exec(txt))) a.push(+m[1], +m[2], +m[3]);
+  a.length -= a.length % 9;
+  return new Float32Array(a);
+}
+function openEdgeCount(I) {
+  const m = new Map(); for (let t = 0; t < I.length; t += 3) for (let e = 0; e < 3; e++) { const a = I[t + e], b = I[t + (e + 1) % 3], k = a < b ? a * 4294967296 + b : b * 4294967296 + a; m.set(k, (m.get(k) || 0) + 1); }
+  let n = 0; for (const c of m.values()) if (c !== 2) n++; return n;
+}
+// 같은 자리 꼭짓점 합치기 → 넓이 0 삼각형 버림 → 이웃끼리 감는 방향 맞춤 → 조각마다 부피가 음수면 뒤집음
+function buildMesh(tri, name) {
+  if (tri.some(x => !isFinite(x))) throw new Error('STL에 숫자가 아닌 좌표가 있습니다');
+  const nt0 = tri.length / 9; if (!nt0) throw new Error('STL에 삼각형이 없습니다');
+  if (nt0 > MESH_MAX) throw new Error(`삼각형이 너무 많습니다 (${nt0}개) — ${MESH_MAX}개 이하로 줄여서 불러오세요`);
+  let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < tri.length; i++) { const k = i % 3; if (tri[i] < lo[k]) lo[k] = tri[i]; if (tri[i] > hi[k]) hi[k] = tri[i]; }
+  const tol = Math.max(1e-9, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 1e-7), map = new Map(), V = [], I = [];
+  const vid = o => { const k = Math.round(tri[o] / tol) + ',' + Math.round(tri[o + 1] / tol) + ',' + Math.round(tri[o + 2] / tol); let id = map.get(k); if (id === undefined) { id = V.length / 3; map.set(k, id); V.push(tri[o], tri[o + 1], tri[o + 2]); } return id; };
+  for (let t = 0; t < nt0; t++) { const a = vid(t * 9), b = vid(t * 9 + 3), c = vid(t * 9 + 6); if (a !== b && b !== c && a !== c) I.push(a, b, c); }
+  const nt = I.length / 3; if (!nt) throw new Error('STL에 넓이가 있는 삼각형이 없습니다');
+  // 모서리 → 삼각형 목록 (두 삼각형만 맞닿은 모서리로만 방향을 퍼뜨림)
+  const E = new Map(), ek = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
+  for (let t = 0; t < nt; t++) for (let e = 0; e < 3; e++) { const a = I[t * 3 + e], b = I[t * 3 + (e + 1) % 3], k = ek(a, b); const l = E.get(k); if (l) l.push(t, a); else E.set(k, [t, a]); }
+  const flip = new Int8Array(nt), seen = new Uint8Array(nt), comp = new Int32Array(nt); let nc = 0;
+  for (let s = 0; s < nt; s++) {
+    if (seen[s]) continue; seen[s] = 1; comp[s] = nc; const q = [s], members = [s];
+    while (q.length) {
+      const t = q.pop();
+      for (let e = 0; e < 3; e++) {
+        const a = I[t * 3 + e], b = I[t * 3 + (e + 1) % 3], l = E.get(ek(a, b)); if (l.length !== 4) continue;
+        const u = l[0] === t ? 2 : 0, o = l[u], oa = l[u + 1]; if (seen[o]) continue;
+        // t가 (뒤집기 반영해) a→b로 지나면 이웃은 b→a로 지나야 함. 이웃의 원래 시작점이 a면 같은 방향 → 뒤집음
+        const tStartsA = flip[t] ? false : true; // t의 실제 방향: 뒤집혔으면 b→a
+        flip[o] = (oa === a) === tStartsA ? 1 : 0;
+        seen[o] = 1; comp[o] = nc; q.push(o); members.push(o);
+      }
+    }
+    // 닫힌 조각은 부피 부호로, 열린 조각(부피 부호가 원점 위치에 따라 바뀜)은 파일의 원래 감는 방향을 더 많이 따르는 쪽으로
+    let closed = true, nf = 0;
+    for (const t of members) { if (flip[t]) nf++; for (let e = 0; e < 3; e++) if (E.get(ek(I[t * 3 + e], I[t * 3 + (e + 1) % 3])).length !== 4) closed = false; }
+    if (!closed) { if (nf * 2 > members.length) for (const t of members) flip[t] ^= 1; nc++; continue; }
+    let vol = 0;
+    for (const t of members) { let [a, b, c] = [I[t * 3], I[t * 3 + 1], I[t * 3 + 2]]; if (flip[t]) [b, c] = [c, b];
+      vol += V[a * 3] * (V[b * 3 + 1] * V[c * 3 + 2] - V[b * 3 + 2] * V[c * 3 + 1]) - V[a * 3 + 1] * (V[b * 3] * V[c * 3 + 2] - V[b * 3 + 2] * V[c * 3]) + V[a * 3 + 2] * (V[b * 3] * V[c * 3 + 1] - V[b * 3 + 1] * V[c * 3]); }
+    if (vol < 0) for (const t of members) flip[t] ^= 1;
+    nc++;
+  }
+  for (let t = 0; t < nt; t++) if (flip[t]) { const x = I[t * 3 + 1]; I[t * 3 + 1] = I[t * 3 + 2]; I[t * 3 + 2] = x; }
+  const ii = new Uint32Array(I);
+  return { v: new Float32Array(V), i: ii, name, open: openEdgeCount(ii), parts: nc, dropped: nt0 - nt };
+}
+function meshBase(f) {
+  const m = meshStore.get(f.src); if (!m) throw new Error('메시 데이터가 없습니다 — STL 파일을 다시 불러오세요');
+  const s = +f.scale; if (!(s > 0) || !isFinite(s)) throw new Error('배율은 0보다 커야 합니다');
+  const key = f.src + '|' + s + '|' + (f.yup ? 1 : 0); let a = meshCache.get(key);
+  if (!a) {
+    const { v, i } = m; a = new Float32Array(i.length * 3);
+    for (let t = 0; t < i.length; t++) { const o = i[t] * 3, x = v[o] * s, y = v[o + 1] * s, z = v[o + 2] * s; if (f.yup) { a[t * 3] = x; a[t * 3 + 1] = -z; a[t * 3 + 2] = y; } else { a[t * 3] = x; a[t * 3 + 1] = y; a[t * 3 + 2] = z; } }
+    // 가운데를 원점에, 바닥을 z=0에 — 다른 기본 도형처럼 클릭한 자리 위에 놓임
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity;
+    for (let k = 0; k < a.length; k += 3) { if (a[k] < x0) x0 = a[k]; if (a[k] > x1) x1 = a[k]; if (a[k + 1] < y0) y0 = a[k + 1]; if (a[k + 1] > y1) y1 = a[k + 1]; if (a[k + 2] < z0) z0 = a[k + 2]; }
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2; for (let k = 0; k < a.length; k += 3) { a[k] -= cx; a[k + 1] -= cy; a[k + 2] -= z0; }
+    if (meshCache.size > 12) meshCache.clear(); meshCache.set(key, a);
+  }
+  return a;
+}
+function meshGeom(f) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(meshBase(f).slice(), 3)); return g; }
+function meshSize(f) { const a = meshBase(f); let x = 0, y = 0, z = 0; for (let k = 0; k < a.length; k += 3) { x = Math.max(x, Math.abs(a[k])); y = Math.max(y, Math.abs(a[k + 1])); z = Math.max(z, a[k + 2]); } return [2 * x, 2 * y, z]; }
+const fmtMM = v => +v.toFixed(v < 10 ? 2 : 1);
+function meshInfoText(f) {
+  const m = meshStore.get(f.src); if (!m) return '메시 데이터가 없습니다 — STL 파일을 다시 불러오세요';
+  let s = `${m.i.length / 3}개 삼각형`; try { const [x, y, z] = meshSize(f); s += ` · 크기 ${fmtMM(x)} × ${fmtMM(y)} × ${fmtMM(z)} mm`; } catch (_) {}
+  if (m.open) s += ` · 닫히지 않은 메시 (열린 모서리 ${m.open}개) — 결합·잘라내기·부피 계산이 정확하지 않을 수 있습니다`;
+  return s;
+}
+async function importMeshFile(file, at) {
+  if (!/\.stl$/i.test(file.name || '')) { flash('STL 파일(.stl)만 불러올 수 있습니다'); return; }
+  try {
+    const buf = await file.arrayBuffer(), name = String(file.name).replace(/\.stl$/i, '').slice(0, 60);
+    const m = buildMesh(parseSTL(buf), name), key = 'm' + hashStr(b64Of(m.v) + '|' + b64Of(m.i));
+    if (!meshStore.has(key)) meshStore.set(key, m);
+    askDims('mesh', { src: key, fname: name, scale: 1, yup: false }, at);
+    if (m.dropped) flash(`넓이가 0인 삼각형 ${m.dropped}개를 뺐습니다`);
+  } catch (err) { flash(err.message || String(err)); }
+}
+function pickMeshFile() {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,model/stl,application/sla';
+  inp.onchange = () => { const file = inp.files[0]; if (file) importMeshFile(file); };
+  inp.click();
 }
 let bodyCounter = 0;
 function newBody(id) { bodyCounter++; const b = { id, name: (state.props[id] && state.props[id].name) || `바디${bodyCounter}` }; return b; }
@@ -1876,6 +2005,7 @@ function fieldDefs(f) {
     case 'nut': return [N('d', '호칭 지름'), N('s', '맞변 거리'), N('h', '높이'), N('p', '피치'), { k: 'thread', l: '나사산 만들기', t: 'chk' }, ...pos, ...opTarget];
     case 'washer': return [N('d', '안지름'), N('d2', '바깥지름'), N('h', '두께'), ...pos, ...opTarget];
     case 'gear': return [N('m', '모듈'), N('n', '잇수'), N('h', '이 폭'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), ...pos, ...opTarget];
+    case 'mesh': return [N('scale', '배율 (인치 파일이면 25.4)'), { k: 'yup', l: 'Y축이 위인 파일 (세워 놓기)', t: 'chk' }, { k: 'meshinfo', t: 'meshinfo' }, ...pos, ...opTarget];
     case 'relief': return [N('width', '폭 (mm)'), N('base', '바닥 두께'), N('height', '최대 높이'), { k: 'invert', l: '어두운 곳을 높게', t: 'chk' }, ...pos, ...opTarget];
     case 'place': return [{ k: 'moves', t: 'moves' }];
     case 'copy': return [{ k: 'body', l: '원본 바디', t: 'body' }, N('dx', '간격 X'), N('dy', '간격 Y'), N('dz', '간격 Z')];
@@ -1914,6 +2044,7 @@ function renderDialog() {
     const id = 'f-' + d.k;
     if (d.t === 'num') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" inputmode="decimal" value="${esc(f[d.k])}">`;
     else if (d.t === 'txt') h += `<label for="${id}">${d.l}</label><input id="${id}" data-tk="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}">`;
+    else if (d.t === 'meshinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="meshInfo">${esc(meshInfoText(f))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'patinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="patInfo">${patInfoText()}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'sel') h += `<label for="${id}">${d.l}</label><select id="${id}" data-k="${d.k}" data-rerender="1">${opts(d.list, f[d.k])}</select>`;
     else if (d.t === 'chk') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" type="checkbox" ${f[d.k] ? 'checked' : ''}${d.rr ? ' data-rerender="1"' : ''} style="width:auto;justify-self:start">`;
@@ -1997,6 +2128,7 @@ function updateDlgStatus() {
   const fcn = $('#faceCount'); if (fcn) fcn.textContent = editing.feat.faces.length;
   const hcn = $('#holeCount'); if (hcn) hcn.textContent = holePts(editing.feat).length;
   const pin = $('#patInfo'); if (pin) pin.textContent = patInfoText();
+  const mi = $('#meshInfo'); if (mi && editing.feat.type === 'mesh') mi.textContent = meshInfoText(editing.feat);
   const sk = $('#f-skip'); if (sk && document.activeElement !== sk) sk.value = editing.feat.skip ?? '';
   panel.querySelectorAll('[data-prof]').forEach(c => { c.checked = editing.feat.profiles.includes(c.dataset.prof); });
   panel.querySelectorAll('[data-ord]').forEach(b => { const i = editing.feat.profiles.indexOf(b.dataset.ord); b.textContent = i >= 0 ? `단면 ${i + 1}` : ''; });
@@ -2011,6 +2143,7 @@ function renderPanel() {
     let h = `<section><h2>${ICON[placing.type]} ${NAMES[placing.type]} 놓기</h2><div class="fields">`;
     for (const d of defs) h += d.t === 'chk' ? `<label for="p-${d.k}">${d.l}</label><input id="p-${d.k}" data-pf="${d.k}" type="checkbox" ${placing.f[d.k] ? 'checked' : ''} style="width:auto;justify-self:start">`
       : `<label for="p-${d.k}">${d.l}</label><input id="p-${d.k}" data-pf="${d.k}" inputmode="decimal" value="${esc(placing.f[d.k])}">`;
+    if (placing.type === 'mesh') h += `</div><p class="hint" style="margin:10px 0 6px">${esc(meshInfoText(placing.f))}</p><div class="fields">`;
     if (placing.type === 'relief' && placing.f.grid) h += `<label>이미지</label><span class="muted">${placing.f.grid.w}×${placing.f.grid.h} 칸</span>`;
     h += `<label for="p-hole">구멍으로</label><input id="p-hole" data-pf="__hole" type="checkbox" ${placing.hole ? 'checked' : ''} style="width:auto;justify-self:start"></div>
       <p class="hint" style="margin-top:10px">화면에서 놓을 자리를 클릭하세요. 다른 바디 윗면을 누르면 그 위에 올라갑니다.</p><div class="row"><button class="btn" id="placeCancel">취소 (Esc)</button></div></section>`;
@@ -2200,6 +2333,7 @@ function quickAdd(type, at, params, hole) {
   f.z = +((at && at.z ? at.z : 0) + baseZ(type, f)).toFixed(4);
   checkpoint(); state.features.push(f);
   if (hole) (state.props['b' + f.id] ||= {}).hole = true;
+  if (type === 'mesh' && f.fname) (state.props['b' + f.id] ||= {}).name = f.fname;
   selectOnly('b' + f.id); persist(); regen();
 }
 // 규격을 먼저 정하고 화면을 클릭해 놓기
@@ -2225,6 +2359,7 @@ function askDims(type, extra, at) {
     : `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" inputmode="decimal" autocomplete="off" value="${esc(f[d.k])}">`;
   h += `<label for="dm-hole">구멍으로</label><input id="dm-hole" type="checkbox" style="width:auto;justify-self:start"></div>`;
   if (type === 'relief' && f.grid) h += `<p class="hint">이미지 ${f.grid.w}×${f.grid.h} 칸</p>`;
+  if (type === 'mesh') h += `<p class="hint"><span translate="no">${esc(f.fname)}</span>.stl — 원래 크기 기준: ${esc(meshInfoText({ ...f, scale: 1 }))}</p>`;
   h += `<p class="dlg-err" id="dmErr"></p>`;
   const ok = () => {
     const nf = { ...f }, err = $('#dmErr');
@@ -2604,7 +2739,7 @@ function scriptAPI(logf) {
     },
     wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
-  for (const t of PRIMS) if (t !== 'relief') cad[t] = prim(t);
+  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh') cad[t] = prim(t);
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
   const P = (x, y) => ({ x: +x, y: +y });
   const sketch = {
@@ -3634,10 +3769,13 @@ panel.addEventListener('click', ev => {
 panel.addEventListener('dragstart', ev => { const s = ev.target.closest && ev.target.closest('[data-shape]'); if (s) { ev.dataTransfer.setData('text/plain', 'shape:' + s.dataset.shape); ev.dataTransfer.effectAllowed = 'copy'; } });
 host.addEventListener('dragover', ev => { ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
 host.addEventListener('drop', ev => {
-  ev.preventDefault(); const d = ev.dataTransfer.getData('text/plain'); if (!d.startsWith('shape:')) return;
-  const type = d.slice(6); if (!DEFAULTS[type]) return;
+  ev.preventDefault();
   const r = renderer.domElement.getBoundingClientRect(); ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera);
-  const p = ray.ray.intersectPlane(new THREE.Plane(V3(0, 0, 1), 0), V3()); askDims(type, null, p || controls.target.clone());
+  const p = ray.ray.intersectPlane(new THREE.Plane(V3(0, 0, 1), 0), V3());
+  const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { importMeshFile(file, p || controls.target.clone()); return; }
+  const d = ev.dataTransfer.getData('text/plain'); if (!d.startsWith('shape:')) return;
+  const type = d.slice(6); if (!DEFAULTS[type] || type === 'mesh') return;
+  askDims(type, null, p || controls.target.clone());
 });
 tl.addEventListener('click', ev => { const c = ev.target.closest('[data-fid]'); if (c) editFeature(+c.dataset.fid); });
 document.querySelectorAll('[data-cmd3d]').forEach(b => b.addEventListener('click', () => command(b.dataset.cmd3d)));
@@ -3876,6 +4014,7 @@ panel.addEventListener('change', ev => {
 }, true);
 
 function command(c) {
+  if (c === 'mesh') return pickMeshFile();
   if (PRIMS.includes(c)) return askDims(c);
   if (NAMES[c]) return startFeature(c);
   switch (c) {
@@ -3894,6 +4033,7 @@ function command(c) {
     case 'script': return openScript();
     case 'propgen': return openPropGen();
     case 'stdpart': return openStdPart();
+    case 'importstl': return pickMeshFile();
     case 'range': return openRange();
     case 'sim': return sim.open ? closeSim() : openSim();
     case 'wire': return wireUI.open ? closeWires() : openWires();
@@ -4144,8 +4284,8 @@ new MutationObserver(() => { readTheme(); rebuildScene(); }).observe(document.do
 
 // 저장/불러오기 연동
 window.Draftline3D = {
-  getState: () => clone(state),
-  setState(s) { checkpoint(); state = s && Array.isArray(s.features) ? sanitizeState(s) : emptyState(); wireUI.sel = null; scopeDock.refresh(); editing = null; selBody = null; persist(); regen(); setView(VIEWS.iso); },
+  getState: () => { const s = clone(state), m = meshesOf(state); if (Object.keys(m).length) s.meshes = m; return s; },
+  setState(s) { checkpoint(); if (s && s.meshes) ingestMeshes(s.meshes); state = s && Array.isArray(s.features) ? sanitizeState(s) : emptyState(); wireUI.sel = null; scopeDock.refresh(); editing = null; selBody = null; persist(); regen(); setView(VIEWS.iso); },
   // 테스트·자동화용
   _openEdges(id) { const b = findBody(id); if (!b) return -1; const a = b.geom.attributes.position.array, m = new Map(), k = i => Math.round(a[i] * 1e4) + ',' + Math.round(a[i + 1] * 1e4) + ',' + Math.round(a[i + 2] * 1e4); for (let i = 0; i < a.length; i += 9) for (let e = 0; e < 3; e++) { const u = k(i + e * 3), v = k(i + ((e + 1) % 3) * 3); m.set(u + '|' + v, (m.get(u + '|' + v) || 0) + 1); } let n = 0; for (const [e, c] of m) { const [u, v] = e.split('|'); if ((m.get(v + '|' + u) || 0) !== c) n++; } return n; },
   _debug: () => ({ bodies: bodies.map(b => ({ id: b.id, name: b.name, tris: triCount(b.geom), ...(p => ({ V: p.V, A: p.A }))(massProps(b.geom)) })), errors: { ...errors }, regions: regions.map(r => ({ key: r.key, holes: r.holes.length, area: r.area })) }),
