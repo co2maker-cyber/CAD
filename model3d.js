@@ -35,7 +35,7 @@ const DEFAULTS = {
   torus: { R: 30, r: 6, x: 0, y: 0, z: 6, op: 'new', target: '' },
   boolean: { target: '', tools: [], op: 'cut', keep: false },
   move: { body: '', dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 },
-  pattern: { body: '', kind: 'rect', nx: 3, dx: 30, ny: 1, dy: 30, nz: 1, dz: 30, n: 6, angle: 360, axis: 'z', cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, az: 1, path: [], plane: 'XY', pd: 0, align: true, skip: '', dsrc: 'axes', e1: null, e2: null, f1: false, f2: false, ae: null, grow: 0, more: [] },
+  pattern: { body: '', kind: 'rect', nx: 3, dx: 30, ny: 1, dy: 30, nz: 1, dz: 30, n: 6, angle: 360, axis: 'z', cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, az: 1, path: [], plane: 'XY', pd: 0, align: true, skip: '', dsrc: 'axes', e1: null, e2: null, f1: false, f2: false, ae: null, grow: 0, more: [], src: 'body', feats: [] },
   mirror: { body: '', plane: 'YZ', offset: 0, merge: true },
   split: { body: '', plane: 'XY', offset: 10 },
   fillet3d: { body: '', edges: [], r: 3 },
@@ -107,7 +107,7 @@ function sanitizeState(d) {
   }
   for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; for (const k of ['dx', 'dy']) if (!isFinite(+f[k])) f[k] = 0; if (!isFinite(+f.dz)) f.dz = 1; if (!isFinite(+f.ang)) f.ang = 3; if (!['min', 'max', 'abs', 'fmin', 'fmax'].includes(f.ref)) f.ref = 'min'; if (!isFinite(+f.h0)) f.h0 = 0; }
   for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!isFinite(+f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
-  for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !(f.plane === 'FACE' && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = isFinite(+f.grow) ? +f.grow : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); }
+  for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !(f.plane === 'FACE' && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = isFinite(+f.grow) ? +f.grow : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
   for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
   for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!isFinite(+f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
@@ -658,6 +658,45 @@ function parseSkip(v) {
     for (let i = a; i <= b; i++) out.add(i);
   }
   return out;
+}
+// ---- 피처 패턴: 앞쪽 구멍·밀기·당기기 피처를 패턴 행렬로 옮겨 같은 연산을 되풀이 (자리·면 점과 법선만 옮김)
+const PAT_FEATS = ['hole', 'pushpull'];
+function patSrcFeats(f) {
+  const list = featureList(), i = list.findIndex(x => x.id === f.id);
+  return (i < 0 ? list : list.slice(0, i)).filter(x => PAT_FEATS.includes(x.type));
+}
+function featChip(x) { let c = 0; for (const y of featureList()) { if (y.type === x.type) c++; if (y.id === x.id) break; } return NAMES[x.type] + c; }
+function mapFacePt(q, m, nm) { const p = V3(+q[0], +q[1], +q[2]).applyMatrix4(m), n = V3(+q[3] || 0, +q[4] || 0, +q[5] || 0).applyMatrix3(nm); if (n.length() > 1e-12) n.normalize(); return [p.x, p.y, p.z, n.x, n.y, n.z]; }
+const patFeatPts = x => x.type === 'hole' ? holePts(x) : (x.faces || []).filter(q => Array.isArray(q) && q.length >= 3);
+function patternFeats(f, ents, isDraft) {
+  const ids = (Array.isArray(f.feats) ? f.feats : []).map(String);
+  const cand = patSrcFeats(f), src = ids.map(id => { const x = cand.find(y => String(y.id) === id); if (!x) throw new Error('복사할 피처가 이 패턴보다 앞에 없습니다 — 목록에서 다시 고르세요'); return x; });
+  if (!src.length) throw new Error('복사할 피처를 고르세요 — 목록에서 구멍·밀기·당기기 피처를 체크');
+  if (src.some(x => x.suppressed)) throw new Error('고른 피처 가운데 꺼진 것이 있습니다 — 억제를 풀거나 목록에서 빼세요');
+  if (src.some(x => errors[x.id])) throw new Error('고른 피처 가운데 오류가 난 것이 있습니다 — 그 피처부터 고치세요');
+  const b0 = targetOf(src[0], 'body'), base = b0.geom, scale = geomScale(base);
+  if (isDraft && ((f.kind === 'rect' && f.dsrc === 'edge') || (f.kind === 'circ' && f.axis === 'edge'))) { pickGeom = base; pickSegs = edgeSegs(base); }
+  const P = patternMats(f, ents), skip = parseSkip(f.skip);
+  if (P.list.length < 2) throw new Error('개수를 2개 이상으로 하세요');
+  if (skip.has(1)) throw new Error('1번은 원본이라 뺄 수 없습니다');
+  if (isDraft) { // 번호 표시 = 고른 피처 자리들의 가운데
+    const c = V3(); let k = 0; for (const x of src) for (const q of patFeatPts(x)) { c.add(V3(+q[0], +q[1], +q[2])); k++; }
+    if (k) c.divideScalar(k); else { base.computeBoundingBox(); base.boundingBox.getCenter(c); }
+    patMarks = P.list.map(q => ({ num: q.num, p: c.clone().applyMatrix4(q.m), off: skip.has(q.num) }));
+  }
+  const mats = P.list.filter(q => q.num > 1 && !skip.has(q.num));
+  if (!mats.length) throw new Error('남은 복사본이 없습니다 — 뺄 번호를 줄이세요');
+  const prev = [];
+  for (const q of mats) {
+    const nm = new THREE.Matrix3().getNormalMatrix(q.m);
+    for (const x of src) {
+      const c = clone(x);
+      if (x.type === 'hole') c.pts = holePts(x).map(p => mapFacePt(p, q.m, nm)); else c.faces = patFeatPts(x).map(p => mapFacePt(p, q.m, nm));
+      try { runFeature(c, ents, false); } catch (err) { throw new Error(`복사본 ${q.num}: ${err && err.message ? err.message : err}`); }
+      if (isDraft && x.type === 'hole' && prev.length < 400) prev.push(...holeTools(c, scale));
+    }
+  }
+  if (isDraft && prev.length) draftTool = mergeGeoms(prev);
 }
 function patternMats(f, ents) {
   const list = [{ num: 1, m: new THREE.Matrix4() }], add = m => list.push({ num: list.length + 1, m }), fin = (k, nm) => { const v = +f[k]; if (!isFinite(v)) throw new Error(`${nm} 값이 숫자가 아닙니다`); return v; };
@@ -1786,6 +1825,7 @@ function runFeature(f, ents, isDraft) {
       b.geom = transformed(b.geom, m); return;
     }
     case 'pattern': {
+      if (f.src === 'feat') { patternFeats(f, ents, isDraft); return; }
       const b = targetOf(f, 'body'), base = b.geom;
       if (isDraft && ((f.kind === 'rect' && f.dsrc === 'edge') || (f.kind === 'circ' && f.axis === 'edge'))) { pickGeom = base; pickSegs = edgeSegs(base); } // 방향·축 모서리 고르기 (오류가 나도 보여 줌)
       const P = patternMats(f, ents), skip = parseSkip(f.skip);
@@ -2652,13 +2692,13 @@ function fieldDefs(f) {
     case 'group': return [{ k: 'target', l: '기준 바디', t: 'body' }, { k: 'groupinfo', t: 'groupinfo' }];
     case 'boolean': return [{ k: 'target', l: '대상 바디', t: 'body' }, { k: 'tools', t: 'tools' }, S('op', '작업', OPLIST.slice(1)), { k: 'keep', l: '도구 바디 남기기', t: 'chk' }];
     case 'move': return [{ k: 'body', l: '바디', t: 'body' }, N('dx', '이동 X'), N('dy', '이동 Y'), N('dz', '이동 Z'), N('rx', '회전 X°'), N('ry', '회전 Y°'), N('rz', '회전 Z°')];
-    case 'pattern': return [{ k: 'body', l: '바디', t: 'body' }, S('kind', '종류', [['rect', '직사각형 배열'], ['circ', '원형 배열 (축 둘레)'], ['path', '경로를 따라']]),
+    case 'pattern': return [S('src', '복사할 것', [['body', '바디'], ['feat', '피처 (구멍·밀기·당기기)']]), ...(f.src === 'feat' ? [{ k: 'feats', t: 'patfeats' }] : [{ k: 'body', l: '바디', t: 'body' }]), S('kind', '종류', [['rect', '직사각형 배열'], ['circ', '원형 배열 (축 둘레)'], ['path', '경로를 따라']]),
       ...(f.kind === 'rect' ? [S('dsrc', '방향', [['axes', 'X·Y·Z 축'], ['edge', '바디 모서리·면 (화면에서 클릭)']]), ...(f.dsrc === 'edge'
           ? [{ k: 'pated', t: 'pated' }, N('nx', '방향 1 개수'), N('dx', '방향 1 간격'), { k: 'f1', l: '방향 1 뒤집기', t: 'chk' }, N('ny', '방향 2 개수'), N('dy', '방향 2 간격'), { k: 'f2', l: '방향 2 뒤집기', t: 'chk' }, N('nz', '방향 3 개수'), N('dz', '방향 3 간격')]
           : [N('nx', 'X 개수'), N('dx', 'X 간격'), N('ny', 'Y 개수'), N('dy', 'Y 간격'), N('nz', 'Z 개수'), N('dz', 'Z 간격')])]
         : f.kind === 'circ' ? [N('n', '개수'), N('angle', '전체 각도°'), S('axis', '회전축', [['z', 'Z축'], ['x', 'X축'], ['y', 'Y축'], ['custom', '방향 직접 입력'], ['edge', '바디 모서리·면 (화면에서 클릭)']]), ...(f.axis === 'edge' ? [{ k: 'pated', t: 'pated' }] : [N('cx', '중심 X'), N('cy', '중심 Y'), N('cz', '중심 Z')]), ...(f.axis === 'custom' ? [N('ax', '축 방향 X'), N('ay', '축 방향 Y'), N('az', '축 방향 Z')] : [])]
         : [{ k: 'path', t: 'path' }, S('plane', '경로 평면', planesF), ...(f.plane === 'FACE' ? [{ k: 'face', t: 'facepick' }, S('forg', '스케치 원점', [['proj', '전체 원점을 면에 투영'], ['pick', '고른 점']]), N('frot', '스케치 회전°'), { k: 'ffollow', l: '바디가 바뀌면 면 따라가기', t: 'chk', rr: 1 }] : []), N('n', '개수'), N('pd', '간격 (0 = 고르게)'), { k: 'align', l: '경로 방향 따라 돌리기', t: 'chk' }]),
-      N('grow', '복사본마다 크기 변화 %'), { k: 'skip', l: '뺄 번호', t: 'txt', ph: '예: 2, 5-7' }, { k: 'patinfo', t: 'patinfo' }, { k: 'more', t: 'patmore' }];
+      ...(f.src === 'feat' ? [] : [N('grow', '복사본마다 크기 변화 %')]), { k: 'skip', l: '뺄 번호', t: 'txt', ph: '예: 2, 5-7' }, { k: 'patinfo', t: 'patinfo' }, ...(f.src === 'feat' ? [] : [{ k: 'more', t: 'patmore' }])];
     case 'mirror': return [{ k: 'body', l: '바디', t: 'body' }, S('plane', '대칭 평면', planes), N('offset', '평면 위치'), { k: 'merge', l: '원본과 합치기', t: 'chk' }];
     case 'split': return [{ k: 'body', l: '바디', t: 'body' }, S('plane', '분할 평면', planes), N('offset', '평면 위치')];
     case 'fillet3d': return [{ k: 'body', l: '바디', t: 'body' }, N('r', '반지름'), { k: 'edges', t: 'edges' }];
@@ -2698,6 +2738,12 @@ function renderDialog() {
       const list = before.filter(b => b.id !== f.body), on = new Set((f.more || []).map(String));
       h += `</div><p class="hint" style="margin:10px 0 4px">함께 패턴할 바디 — 같은 자리·크기로 복사됩니다</p><div class="plist">`;
       h += list.length ? list.map(b => `<label class="prow"><input type="checkbox" data-pmore="${esc(b.id)}" ${on.has(b.id) ? 'checked' : ''}> ${esc(b.name)}</label>`).join('') : '<p class="hint">다른 바디가 없습니다</p>';
+      h += `</div><div class="fields" style="margin-top:8px">`;
+    }
+    else if (d.t === 'patfeats') {
+      const list = patSrcFeats(f), on = new Set((f.feats || []).map(String));
+      h += `</div><p class="hint" style="margin:10px 0 4px">복사할 피처 — 이 패턴보다 앞에 있는 구멍·밀기·당기기 피처입니다. 자리와 면이 복사본마다 옮겨져 같은 바디에 다시 적용됩니다.</p><div class="plist">`;
+      h += list.length ? list.map(x => `<label class="prow"><input type="checkbox" data-pfeat="${esc(String(x.id))}" ${on.has(String(x.id)) ? 'checked' : ''}> ${ICON[x.type]} ${esc(featChip(x))}</label>`).join('') : '<p class="hint">앞에 구멍·밀기·당기기 피처가 없습니다</p>';
       h += `</div><div class="fields" style="margin-top:8px">`;
     }
     else if (d.t === 'patinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="patInfo">${patInfoText()}</p><div class="fields" style="margin-top:8px">`;
@@ -3301,7 +3347,7 @@ cad.extrude({ profiles:'all' 또는 ['1'], distance, plane:'XY'|'XZ'|'YZ', offse
 cad.revolve({ profiles, axis:'X'|'Y'|선id, angle })
 cad.sweep({ profiles, path:id 또는 [id...], plane, offset, twist, scale, anchor:'center'|'origin' })   cad.loft({ profiles:[아래, 위...], height, plane, offset })
 cad.boolean(대상, [도구...], 'cut'|'join'|'intersect')   cad.group([id...])   cad.move(id, {dx,dy,dz,rx,ry,rz})
-cad.pattern(id, {kind:'rect', nx,dx, ny,dy, nz,dz} 또는 {kind:'circ', n, angle, axis:'z'|'x'|'y'|'custom', cx,cy,cz, ax,ay,az} 또는 {kind:'path', path:id 또는 [id...], n, pd, align, plane})  skip:'2, 5-7' = 그 번호 복사본 빼기 (1 = 원본), grow:10 = 복사본마다 크기 +10%, more:[다른 바디 id...] = 함께 패턴, e1·e2:[x,y,z,dx,dy,dz] = 방향 1·2 직선(rect), ae:[x,y,z,dx,dy,dz] = 회전축 직선(circ)   cad.mirror(id, {plane, offset, merge})
+cad.pattern(id, {kind:'rect', nx,dx, ny,dy, nz,dz} 또는 {kind:'circ', n, angle, axis:'z'|'x'|'y'|'custom', cx,cy,cz, ax,ay,az} 또는 {kind:'path', path:id 또는 [id...], n, pd, align, plane})  skip:'2, 5-7' = 그 번호 복사본 빼기 (1 = 원본), feats:'last' 또는 [피처 번호...] = 바디 대신 앞쪽 구멍·밀기·당기기 피처를 복사 (id는 무시), grow:10 = 복사본마다 크기 +10%, more:[다른 바디 id...] = 함께 패턴, e1·e2:[x,y,z,dx,dy,dz] = 방향 1·2 직선(rect), ae:[x,y,z,dx,dy,dz] = 회전축 직선(circ)   cad.mirror(id, {plane, offset, merge})
 cad.shell(id, {t, dir})   cad.hole(id, {pts:[[x,y,z(,nx,ny,nz)]...], kind:'simple'|'cbore'|'csink'|'tap', size:'M6', d, depth, thru, cd, cdepth, cang, p, thread, tip})  법선 기본 +Z
 cad.pushpull(id, {faces:[[x,y,z(,nx,ny,nz)]...], dist})  면 위의 점 + 바깥 법선(기본 +Z), dist + 당기기 / − 밀기
 cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|[x,y,z], ref:'min'|'max'|'fmin'|'fmax'|'abs', h0})  구배: 옆면(평면·곡면)을 중립 평면 기준으로 ang°만큼 기울임 (fmin·fmax = 고른 면의 아래·위 끝)
@@ -3365,7 +3411,7 @@ function scriptAPI(logf) {
       push({ type: 'group', target: sol[0].id, solids: sol.slice(1).map(b => b.id), holes: hol.map(b => b.id) }); return sol[0].id;
     },
     move(id, p = {}) { push({ type: 'move', body: id, ...p }); return id; },
-    pattern(id, p = {}) { const q = { ...p }; if (q.more != null) q.more = [].concat(q.more).map(String); if (Array.isArray(q.e1) || Array.isArray(q.e2)) q.dsrc = 'edge'; if (Array.isArray(q.ae)) q.axis = 'edge'; if (q.path != null) q.path = (Array.isArray(q.path) ? q.path : [q.path]).map(String); if (Array.isArray(q.skip)) q.skip = q.skip.join(', '); push({ type: 'pattern', body: id, ...fp(q) }); return id; },
+    pattern(id, p = {}) { const q = { ...p }; if (q.feats != null) { q.src = 'feat'; q.feats = [].concat(q.feats).map(v => { if (v === 'last') { const L = state.features.filter(x => PAT_FEATS.includes(x.type)).pop(); if (!L) throw new Error('pattern.feats: 앞에 구멍·밀기·당기기 피처가 없습니다'); return String(L.id); } return String(v); }); } if (q.more != null) q.more = [].concat(q.more).map(String); if (Array.isArray(q.e1) || Array.isArray(q.e2)) q.dsrc = 'edge'; if (Array.isArray(q.ae)) q.axis = 'edge'; if (q.path != null) q.path = (Array.isArray(q.path) ? q.path : [q.path]).map(String); if (Array.isArray(q.skip)) q.skip = q.skip.join(', '); push({ type: 'pattern', body: id, ...fp(q) }); return id; },
     mirror(id, p = {}) { push({ type: 'mirror', body: id, ...p }); return id; },
     shell(id, p = {}) { push({ type: 'shell', body: id, ...p }); return id; },
     pushpull(id, p = {}) {
@@ -4376,6 +4422,7 @@ panel.addEventListener('change', ev => {
   if (editing) {
     if (t.dataset.prof) { const s = new Set(editing.feat.profiles); t.checked ? s.add(t.dataset.prof) : s.delete(t.dataset.prof); editing.feat.profiles = [...s]; regen(); return; }
     if (t.dataset.path) { const s = new Set((editing.feat.path || []).map(String)); t.checked ? s.add(t.dataset.path) : s.delete(t.dataset.path); editing.feat.path = [...s]; regen(); return; }
+    if (t.dataset.pfeat) { const s = new Set((editing.feat.feats || []).map(String)); t.checked ? s.add(t.dataset.pfeat) : s.delete(t.dataset.pfeat); editing.feat.feats = [...s]; regen(); return; }
     if (t.dataset.pmore) { const s = new Set((editing.feat.more || []).map(String)); t.checked ? s.add(t.dataset.pmore) : s.delete(t.dataset.pmore); editing.feat.more = [...s]; regen(); return; }
     if (t.dataset.tool) { const s = new Set(editing.feat.tools); t.checked ? s.add(t.dataset.tool) : s.delete(t.dataset.tool); editing.feat.tools = [...s]; regen(); return; }
     if (t.id === 'fSup') { editing.feat.suppressed = t.checked; regen(); return; }
@@ -4385,6 +4432,7 @@ panel.addEventListener('change', ev => {
       if (t.dataset.k === 'body' && editing.feat.faces) editing.feat.faces = [];
       if (t.dataset.k === 'body' && editing.feat.type === 'hole') editing.feat.pts = [];
       if (editing.feat.type === 'hole' && (t.dataset.k === 'size' || t.dataset.k === 'kind')) Object.assign(editing.feat, holeSize(editing.feat.kind, editing.feat.size) || {});
+      if (editing.feat.type === 'pattern' && t.dataset.k === 'src' && t.value === 'feat' && !(editing.feat.feats || []).length) { const c = patSrcFeats(editing.feat); if (c.length) editing.feat.feats = [String(c[c.length - 1].id)]; }
       if (editing.feat.type === 'pattern' && t.dataset.k === 'kind' && t.value === 'path' && !(editing.feat.path || []).length) { const c = pathCandidates(D.getEnts()); if (c.length === 1) editing.feat.path = [c[0].id]; }
       regen(); if (t.dataset.rerender || t.dataset.k === 'target') renderDialog(); return;
     }
