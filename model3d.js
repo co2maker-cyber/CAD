@@ -595,11 +595,51 @@ const patLine = a => Array.isArray(a) && a.length === 6 && a.every(v => isFinite
 function patDirs(f) {
   if (f.dsrc !== 'edge') return [V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)];
   const L1 = patLine(f.e1), L2 = patLine(f.e2);
-  if (!L1) throw new Error('방향 1 모서리를 고르세요 — 화면에서 바디의 직선 모서리를 클릭');
+  if (!L1) throw new Error('방향 1 모서리나 면을 고르세요 — 화면에서 바디의 직선 모서리나 평평한 면을 클릭');
   const d1 = V3(L1[3], L1[4], L1[5]).normalize(); if (f.f1) d1.negate();
   let d2 = null, d3 = null;
-  if (L2) { d2 = V3(L2[3], L2[4], L2[5]).normalize(); if (f.f2) d2.negate(); if (V3().crossVectors(d1, d2).length() < 1e-6) throw new Error('방향 1과 방향 2가 나란합니다 — 다른 방향의 모서리를 고르세요'); d3 = V3().crossVectors(d1, d2).normalize(); }
+  if (L2) { d2 = V3(L2[3], L2[4], L2[5]).normalize(); if (f.f2) d2.negate(); if (V3().crossVectors(d1, d2).length() < 1e-6) throw new Error('방향 1과 방향 2가 나란합니다 — 다른 방향의 모서리나 면을 고르세요'); d3 = V3().crossVectors(d1, d2).normalize(); }
   return [d1, d2, d3];
+}
+// 화면에서 누른 면 → 패턴 방향·축 [점, 방향]. 평평한 면: 클릭 점(원형 배열이면 면 넓이 가운데)과 법선.
+// 곡면: 이웃 각 30° 미만으로 이어진 삼각형 묶음이 원통이면 그 축 (법선이 모두 축에 수직, 법선 선들이 한 축을 지남). 아니면 오류 문구 문자열
+function patFaceLine(g, hit, circ) {
+  const sc = geomScale(g), n = hit.face.normal.clone().normalize(), p = hit.point, R = faceRegion(g, [p.x, p.y, p.z, n.x, n.y, n.z], sc), out = (o, d) => [o.x, o.y, o.z, d.x, d.y, d.z].map(v => +v.toFixed(5));
+  if (R) {
+    if (!circ) return out(p, R.n);
+    const P = R.patch, c = V3(), t = new THREE.Triangle(); let A = 0;
+    for (let i = 0; i < P.length; i += 9) { t.a.set(P[i], P[i + 1], P[i + 2]); t.b.set(P[i + 3], P[i + 4], P[i + 5]); t.c.set(P[i + 6], P[i + 7], P[i + 8]); const a = t.getArea(); A += a; c.addScaledVector(t.getMidpoint(V3()), a); }
+    return out(A > 0 ? c.multiplyScalar(1 / A) : p, R.n);
+  }
+  const a = g.attributes.position.array, nT = a.length / 9, q = Math.max(1e-4, sc * 1e-5), key = j => Math.round(a[j] / q) + ',' + Math.round(a[j + 1] / q) + ',' + Math.round(a[j + 2] / q);
+  const tri = new THREE.Triangle(), setT = k => { const i = k * 9; tri.a.set(a[i], a[i + 1], a[i + 2]); tri.b.set(a[i + 3], a[i + 4], a[i + 5]); tri.c.set(a[i + 6], a[i + 7], a[i + 8]); return tri; };
+  const nor = [], mid = [], area = [], vt = new Map();
+  for (let k = 0; k < nT; k++) { setT(k); nor.push(tri.getNormal(V3())); mid.push(tri.getMidpoint(V3())); area.push(tri.getArea()); for (let j = 0; j < 3; j++) { const kk = key(k * 9 + j * 3); let l = vt.get(kk); if (!l) vt.set(kk, l = []); l.push(k); } }
+  const seed = hit.faceIndex; if (!(seed >= 0 && seed < nT)) return '원통 면이 아닙니다 — 원통 면, 평평한 면이나 모서리를 고르세요';
+  const set = new Set([seed]), st = [seed], cosA = Math.cos(30 * DEG);
+  while (st.length) { const k = st.pop(); for (let j = 0; j < 3; j++) for (const u of vt.get(key(k * 9 + j * 3))) { if (set.has(u) || area[u] <= 0 || nor[u].dot(nor[k]) < cosA) continue; set.add(u); st.push(u); } }
+  const n0 = nor[seed]; let far = null, fs = 0;
+  for (const k of set) { const s = V3().crossVectors(n0, nor[k]).length(); if (s > fs) { fs = s; far = k; } }
+  const bad = circ ? '원통 면이 아닙니다 — 원통 면, 평평한 면이나 모서리를 고르세요' : '곡면은 방향이 될 수 없습니다 — 평평한 면이나 직선 모서리를 고르세요';
+  if (far == null || fs < Math.sin(1 * DEG)) { // 이어진 삼각형이 모두 같은 법선 = 평평한 면 (불리언 T자 이음 때문에 faceRegion이 못 찾은 경우)
+    if (!circ) return out(p, n0);
+    const c = V3(); let A = 0; for (const k of set) { A += area[k]; c.addScaledVector(mid[k], area[k]); }
+    return out(A > 0 ? c.multiplyScalar(1 / A) : p, n0.clone().normalize());
+  }
+  if (!circ) return bad;
+  const d = V3().crossVectors(n0, nor[far]).normalize();
+  for (const k of set) if (Math.abs(nor[k].dot(d)) > 0.02) return bad;
+  // 축에 수직인 평면(u,v)에 꼭짓점을 투영해 원 맞춤(대수 최소제곱 x²+y²+Dx+Ey+F=0) → 중심이 축이 지나는 점
+  const u = Math.abs(d.z) < 0.9 ? V3().crossVectors(d, V3(0, 0, 1)).normalize() : V3().crossVectors(d, V3(1, 0, 0)).normalize(), v = V3().crossVectors(d, u);
+  const pts = new Map(); for (const k of set) for (let j = 0; j < 3; j++) { const i = k * 9 + j * 3; pts.set(key(i), [a[i] * u.x + a[i + 1] * u.y + a[i + 2] * u.z, a[i] * v.x + a[i + 1] * v.y + a[i + 2] * v.z]); }
+  const M = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  for (const [x, y] of pts.values()) { const r = [x, y, 1], z = -(x * x + y * y); for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) M[i][j] += r[i] * r[j]; M[i][3] += r[i] * z; } }
+  for (let c = 0; c < 3; c++) { let pv = c; for (let r = c + 1; r < 3; r++) if (Math.abs(M[r][c]) > Math.abs(M[pv][c])) pv = r; [M[c], M[pv]] = [M[pv], M[c]]; if (Math.abs(M[c][c]) < 1e-14) return bad; for (let r = 0; r < 3; r++) if (r !== c) { const k = M[r][c] / M[c][c]; for (let j = c; j < 4; j++) M[r][j] -= k * M[c][j]; } }
+  const x = -M[0][3] / M[0][0] / 2, y = -M[1][3] / M[1][1] / 2, r = Math.sqrt(Math.max(0, x * x + y * y - M[2][3] / M[2][2]));
+  if (!(r > 0) || pts.size < 4) return bad;
+  for (const [px, py] of pts.values()) if (Math.abs(Math.hypot(px - x, py - y) - r) > Math.max(1e-3, r * 0.02)) return bad;
+  const o = u.clone().multiplyScalar(x).addScaledVector(v, y).addScaledVector(d, d.dot(p));
+  return out(o, d);
 }
 function parseSkip(v) {
   const out = new Set(), s = Array.isArray(v) ? v.join(',') : String(v ?? '');
@@ -616,13 +656,13 @@ function patternMats(f, ents) {
     const cnt = k => Math.max(1, Math.min(50, +f[k] | 0)), nx = cnt('nx'), ny = cnt('ny'), nz = cnt('nz');
     if (nx * ny * nz > 201) throw new Error('복사본은 200개까지 만들 수 있습니다');
     const dx = fin('dx', 'X 간격'), dy = fin('dy', 'Y 간격'), dz = fin('dz', 'Z 간격'), [d1, d2, d3] = patDirs(f);
-    if (!d2 && (ny > 1 || nz > 1)) throw new Error('방향 2 모서리를 고르세요 — 방향 2·3으로 늘어놓으려면 모서리가 둘 있어야 합니다');
+    if (!d2 && (ny > 1 || nz > 1)) throw new Error('방향 2를 고르세요 — 방향 2·3으로 늘어놓으려면 모서리나 면이 둘 있어야 합니다');
     for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (i || j || k) { const t = d1.clone().multiplyScalar(i * dx); if (j) t.addScaledVector(d2, j * dy); if (k) t.addScaledVector(d3, k * dz); add(new THREE.Matrix4().makeTranslation(t.x, t.y, t.z)); }
   } else if (f.kind === 'circ') {
     const n = Math.max(2, Math.min(201, +f.n | 0)), a = Math.min(360, Math.abs(+f.angle || 360)), step = (Math.abs(a - 360) < 1e-9 ? a / n : a / (n - 1)) * DEG * Math.sign(+f.angle || 1);
     if ((+f.n | 0) > 201) throw new Error('복사본은 200개까지 만들 수 있습니다');
     let c = V3(fin('cx', '중심 X'), fin('cy', '중심 Y'), +f.cz || 0);
-    const AE = f.axis === 'edge' ? patLine(f.ae) : null; if (f.axis === 'edge' && !AE) throw new Error('회전축 모서리를 고르세요 — 화면에서 바디의 직선 모서리나 원형 모서리(구멍 테두리 등)를 클릭');
+    const AE = f.axis === 'edge' ? patLine(f.ae) : null; if (f.axis === 'edge' && !AE) throw new Error('회전축을 고르세요 — 화면에서 바디의 직선·원형 모서리나 원통 면·평평한 면을 클릭');
     if (AE) c = V3(AE[0], AE[1], AE[2]);
     const d = AE ? V3(AE[3], AE[4], AE[5]) : f.axis === 'x' ? V3(1, 0, 0) : f.axis === 'y' ? V3(0, 1, 0) : f.axis === 'custom' ? V3(+f.ax || 0, +f.ay || 0, +f.az || 0) : V3(0, 0, 1);
     if (!(d.length() > 1e-9)) throw new Error('축 방향이 0입니다 — 축 방향 X·Y·Z 중 하나는 0이 아니어야 합니다');
@@ -2303,6 +2343,7 @@ function rebuildScene() {
   }
   pickLines = null;
   if (editing && pickGeom && editing.feat.type === 'pattern') { // 패턴 방향·축 모서리 고르기
+    pickMesh = new THREE.Mesh(pickGeom, new THREE.MeshBasicMaterial({ visible: false })); pickMesh.userData.keepGeom = true; gBodies.add(pickMesh);
     const pos = []; for (const [a, b] of pickSegs) pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     pickLines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: T.c4, depthTest: false, transparent: true, opacity: 0.9 }));
@@ -2401,13 +2442,21 @@ function patternClick(e, r) {
   }
   if (pickLines && ((f.kind === 'rect' && f.dsrc === 'edge') || (f.kind === 'circ' && f.axis === 'edge'))) {
     ray.params.Line.threshold = camera.position.distanceTo(controls.target) * 0.012;
-    const hit = ray.intersectObject(pickLines, false)[0]; if (!hit) return;
-    const arr = pickLines.geometry.attributes.position.array, i = hit.index * 3;
-    let ed; try { ed = resolveEdge(pickGeom, pickSegs, [(arr[i] + arr[i + 3]) / 2, (arr[i + 1] + arr[i + 4]) / 2, (arr[i + 2] + arr[i + 5]) / 2], geomScale(pickGeom)); } catch (err) { flash(err.message); return; }
-    if (!ed) return;
-    if (ed.type !== 'line' && f.kind === 'rect') { flash('원형 모서리는 방향이 될 수 없습니다 — 직선 모서리를 고르세요'); return; }
-    const L = (ed.type === 'line' ? [ed.P0.x, ed.P0.y, ed.P0.z, ed.e.x, ed.e.y, ed.e.z] : [ed.c.x, ed.c.y, ed.c.z, ed.ax.x, ed.ax.y, ed.ax.z]).map(v => +v.toFixed(5));
-    const same = k => { const A = patLine(f[k]); if (!A) return false; const d = V3(A[3], A[4], A[5]).normalize(), e = V3(L[3], L[4], L[5]).normalize(); if (Math.abs(d.dot(e)) < 0.99999) return false; const w = V3(L[0] - A[0], L[1] - A[1], L[2] - A[2]); return w.addScaledVector(d, -w.dot(d)).length() < Math.max(1e-3, geomScale(pickGeom) * 1e-5); };
+    let hit = ray.intersectObject(pickLines, false)[0], L, byFace = false;
+    const fh = pickMesh && ray.intersectObject(pickMesh, false)[0];
+    if (hit && fh && hit.distance > fh.distance + ray.params.Line.threshold * 3) hit = null; // 면 뒤에 가려진 모서리는 무시
+    if (hit) {
+      const arr = pickLines.geometry.attributes.position.array, i = hit.index * 3;
+      let ed; try { ed = resolveEdge(pickGeom, pickSegs, [(arr[i] + arr[i + 3]) / 2, (arr[i + 1] + arr[i + 4]) / 2, (arr[i + 2] + arr[i + 5]) / 2], geomScale(pickGeom)); } catch (err) { flash(err.message); return; }
+      if (!ed) return;
+      if (ed.type !== 'line' && f.kind === 'rect') { flash('원형 모서리는 방향이 될 수 없습니다 — 직선 모서리나 평평한 면을 고르세요'); return; }
+      L = (ed.type === 'line' ? [ed.P0.x, ed.P0.y, ed.P0.z, ed.e.x, ed.e.y, ed.e.z] : [ed.c.x, ed.c.y, ed.c.z, ed.ax.x, ed.ax.y, ed.ax.z]).map(v => +v.toFixed(5));
+    } else { // 모서리가 아니면 면: 평평한 면 = 법선 방향(원형 배열은 면 가운데를 지나는 법선), 원통 면 = 그 원통의 축
+      if (!fh) return;
+      L = patFaceLine(pickGeom, fh, f.kind === 'circ'); if (typeof L === 'string') { flash(L); return; }
+      byFace = true; // 직사각형 방향: 같은 평면이면 같은 면 (원형 축은 면 가운데·원통 축이라 선처럼 비교)
+    }
+    const same = k => { const A = patLine(f[k]); if (!A) return false; const d = V3(A[3], A[4], A[5]).normalize(), e = V3(L[3], L[4], L[5]).normalize(); if (Math.abs(d.dot(e)) < 0.99999) return false; const w = V3(L[0] - A[0], L[1] - A[1], L[2] - A[2]), tol = Math.max(1e-3, geomScale(pickGeom) * 1e-5); if (byFace && f.kind !== 'circ') return Math.abs(w.dot(d)) < tol; return w.addScaledVector(d, -w.dot(d)).length() < tol; };
     if (f.kind === 'circ') f.ae = same('ae') ? null : L;
     else if (same('e1')) f.e1 = null;
     else if (same('e2')) f.e2 = null;
@@ -2593,10 +2642,10 @@ function fieldDefs(f) {
     case 'boolean': return [{ k: 'target', l: '대상 바디', t: 'body' }, { k: 'tools', t: 'tools' }, S('op', '작업', OPLIST.slice(1)), { k: 'keep', l: '도구 바디 남기기', t: 'chk' }];
     case 'move': return [{ k: 'body', l: '바디', t: 'body' }, N('dx', '이동 X'), N('dy', '이동 Y'), N('dz', '이동 Z'), N('rx', '회전 X°'), N('ry', '회전 Y°'), N('rz', '회전 Z°')];
     case 'pattern': return [{ k: 'body', l: '바디', t: 'body' }, S('kind', '종류', [['rect', '직사각형 배열'], ['circ', '원형 배열 (축 둘레)'], ['path', '경로를 따라']]),
-      ...(f.kind === 'rect' ? [S('dsrc', '방향', [['axes', 'X·Y·Z 축'], ['edge', '바디 모서리 (화면에서 클릭)']]), ...(f.dsrc === 'edge'
+      ...(f.kind === 'rect' ? [S('dsrc', '방향', [['axes', 'X·Y·Z 축'], ['edge', '바디 모서리·면 (화면에서 클릭)']]), ...(f.dsrc === 'edge'
           ? [{ k: 'pated', t: 'pated' }, N('nx', '방향 1 개수'), N('dx', '방향 1 간격'), { k: 'f1', l: '방향 1 뒤집기', t: 'chk' }, N('ny', '방향 2 개수'), N('dy', '방향 2 간격'), { k: 'f2', l: '방향 2 뒤집기', t: 'chk' }, N('nz', '방향 3 개수'), N('dz', '방향 3 간격')]
           : [N('nx', 'X 개수'), N('dx', 'X 간격'), N('ny', 'Y 개수'), N('dy', 'Y 간격'), N('nz', 'Z 개수'), N('dz', 'Z 간격')])]
-        : f.kind === 'circ' ? [N('n', '개수'), N('angle', '전체 각도°'), S('axis', '회전축', [['z', 'Z축'], ['x', 'X축'], ['y', 'Y축'], ['custom', '방향 직접 입력'], ['edge', '바디 모서리 (화면에서 클릭)']]), ...(f.axis === 'edge' ? [{ k: 'pated', t: 'pated' }] : [N('cx', '중심 X'), N('cy', '중심 Y'), N('cz', '중심 Z')]), ...(f.axis === 'custom' ? [N('ax', '축 방향 X'), N('ay', '축 방향 Y'), N('az', '축 방향 Z')] : [])]
+        : f.kind === 'circ' ? [N('n', '개수'), N('angle', '전체 각도°'), S('axis', '회전축', [['z', 'Z축'], ['x', 'X축'], ['y', 'Y축'], ['custom', '방향 직접 입력'], ['edge', '바디 모서리·면 (화면에서 클릭)']]), ...(f.axis === 'edge' ? [{ k: 'pated', t: 'pated' }] : [N('cx', '중심 X'), N('cy', '중심 Y'), N('cz', '중심 Z')]), ...(f.axis === 'custom' ? [N('ax', '축 방향 X'), N('ay', '축 방향 Y'), N('az', '축 방향 Z')] : [])]
         : [{ k: 'path', t: 'path' }, S('plane', '경로 평면', planes), N('n', '개수'), N('pd', '간격 (0 = 고르게)'), { k: 'align', l: '경로 방향 따라 돌리기', t: 'chk' }]),
       N('grow', '복사본마다 크기 변화 %'), { k: 'skip', l: '뺄 번호', t: 'txt', ph: '예: 2, 5-7' }, { k: 'patinfo', t: 'patinfo' }, { k: 'more', t: 'patmore' }];
     case 'mirror': return [{ k: 'body', l: '바디', t: 'body' }, S('plane', '대칭 평면', planes), N('offset', '평면 위치'), { k: 'merge', l: '원본과 합치기', t: 'chk' }];
@@ -2630,7 +2679,7 @@ function renderDialog() {
     else if (d.t === 'pated') {
       const v = a => { const L = patLine(a); return L ? `(${[3, 4, 5].map(i => fmt(+L[i].toFixed(4))).join(', ')})` : '—'; };
       const row = (k, nm) => `<label>${nm}</label><span class="row" style="gap:6px;align-items:center"><b>${patLine(f[k]) ? v(f[k]) : '고르지 않음'}</b>${patLine(f[k]) ? ` <button class="btn" data-pe="${k}" aria-label="${nm} 빼기">✕</button>` : ''}</span>`;
-      h += `</div><p class="hint" style="margin:10px 0 6px">${f.kind === 'circ' ? '화면에서 바디의 직선 모서리(그 선이 회전축)나 원형 모서리(구멍 테두리 등 — 원의 중심축이 회전축)를 클릭하세요.' : '화면에서 바디의 직선 모서리를 클릭하면 방향 1, 다음 클릭은 방향 2가 됩니다. 같은 모서리를 다시 누르면 뺍니다. 방향 3은 방향 1·2에 수직입니다.'}</p><div class="fields">`;
+      h += `</div><p class="hint" style="margin:10px 0 6px">${f.kind === 'circ' ? '화면에서 바디의 직선 모서리(그 선이 회전축), 원형 모서리(구멍 테두리 등 — 원의 중심축), 원통 면(그 원통의 축)이나 평평한 면(면 가운데를 지나는 법선)을 클릭하세요.' : '화면에서 바디의 직선 모서리나 평평한 면(면의 법선이 방향)을 클릭하면 방향 1, 다음 클릭은 방향 2가 됩니다. 같은 것을 다시 누르면 뺍니다. 방향 3은 방향 1·2에 수직입니다.'}</p><div class="fields">`;
       h += f.kind === 'circ' ? row('ae', '회전축') : row('e1', '방향 1') + row('e2', '방향 2');
       h += `</div><div class="fields" style="margin-top:8px">`;
     }
