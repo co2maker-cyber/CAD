@@ -21,7 +21,7 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', taper: '구배', rib: '리브', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', mesh: 'STL 메시', place: '배치', copy: '복제', group: '그룹' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', taper: '구배', rib: '리브', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
 const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', pushpull: '⇕', taper: '⟋', rib: '◿', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
@@ -55,7 +55,7 @@ const DEFAULTS = {
   nut: { d: 6, s: 10, h: 5.2, p: 1, thread: true, x: 0, y: 0, z: 0, op: 'new', target: '' },
   washer: { d: 6.4, d2: 12, h: 1.6, x: 0, y: 0, z: 0, op: 'new', target: '' },
   gear: { m: 2, n: 20, h: 8, bore: 6, pa: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
-  mesh: { src: '', fname: '', scale: 1, yup: false, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  mesh: { src: '', fname: '', fext: 'stl', scale: 1, yup: false, fill: false, keep: 100, x: 0, y: 0, z: 0, op: 'new', target: '' },
   place: { moves: {} },
   copy: { body: '', dx: 10, dy: 10, dz: 0 },
   group: { target: '', solids: [], holes: [] },
@@ -108,7 +108,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; for (const k of ['dx', 'dy']) if (!isFinite(+f[k])) f[k] = 0; if (!isFinite(+f.dz)) f.dz = 1; if (!isFinite(+f.ang)) f.ang = 3; if (!['min', 'max', 'abs', 'fmin', 'fmax'].includes(f.ref)) f.ref = 'min'; if (!isFinite(+f.h0)) f.h0 = 0; }
   for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!isFinite(+f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
   for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane]) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; }
-  for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; }
+  for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
   for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!isFinite(+f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
@@ -1214,15 +1214,15 @@ function openEdgeCount(I) {
 }
 // 같은 자리 꼭짓점 합치기 → 넓이 0 삼각형 버림 → 이웃끼리 감는 방향 맞춤 → 조각마다 부피가 음수면 뒤집음
 function buildMesh(tri, name) {
-  if (tri.some(x => !isFinite(x))) throw new Error('STL에 숫자가 아닌 좌표가 있습니다');
-  const nt0 = tri.length / 9; if (!nt0) throw new Error('STL에 삼각형이 없습니다');
+  if (tri.some(x => !isFinite(x))) throw new Error('파일에 숫자가 아닌 좌표가 있습니다');
+  const nt0 = tri.length / 9; if (!nt0) throw new Error('파일에 삼각형이 없습니다');
   if (nt0 > MESH_MAX) throw new Error(`삼각형이 너무 많습니다 (${nt0}개) — ${MESH_MAX}개 이하로 줄여서 불러오세요`);
   let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < tri.length; i++) { const k = i % 3; if (tri[i] < lo[k]) lo[k] = tri[i]; if (tri[i] > hi[k]) hi[k] = tri[i]; }
   const tol = Math.max(1e-9, Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) * 1e-7), map = new Map(), V = [], I = [];
   const vid = o => { const k = Math.round(tri[o] / tol) + ',' + Math.round(tri[o + 1] / tol) + ',' + Math.round(tri[o + 2] / tol); let id = map.get(k); if (id === undefined) { id = V.length / 3; map.set(k, id); V.push(tri[o], tri[o + 1], tri[o + 2]); } return id; };
   for (let t = 0; t < nt0; t++) { const a = vid(t * 9), b = vid(t * 9 + 3), c = vid(t * 9 + 6); if (a !== b && b !== c && a !== c) I.push(a, b, c); }
-  const nt = I.length / 3; if (!nt) throw new Error('STL에 넓이가 있는 삼각형이 없습니다');
+  const nt = I.length / 3; if (!nt) throw new Error('파일에 넓이가 있는 삼각형이 없습니다');
   // 모서리 → 삼각형 목록 (두 삼각형만 맞닿은 모서리로만 방향을 퍼뜨림)
   const E = new Map(), ek = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
   for (let t = 0; t < nt; t++) for (let e = 0; e < 3; e++) { const a = I[t * 3 + e], b = I[t * 3 + (e + 1) % 3], k = ek(a, b); const l = E.get(k); if (l) l.push(t, a); else E.set(k, [t, a]); }
@@ -1254,10 +1254,201 @@ function buildMesh(tri, name) {
   const ii = new Uint32Array(I);
   return { v: new Float32Array(V), i: ii, name, open: openEdgeCount(ii), parts: nc, dropped: nt0 - nt };
 }
+// OBJ (텍스트): v x y z / f a b c … (a/b/c, 음수 = 뒤에서부터) → 삼각형마다 9개 숫자. 다각형은 부채꼴로 나눔
+function parseOBJ(buf) {
+  const txt = new TextDecoder().decode(new Uint8Array(buf, 0, buf.byteLength)), V = [], a = [];
+  for (const raw of txt.split(/\r?\n/)) {
+    const ln = raw.trim(); if (!ln || ln[0] === '#') continue;
+    const p = ln.split(/\s+/);
+    if (p[0] === 'v' && p.length >= 4) V.push(+p[1], +p[2], +p[3]);
+    else if (p[0] === 'f' && p.length >= 4) {
+      const nv = V.length / 3, ids = [];
+      for (let k = 1; k < p.length; k++) { let n = parseInt(p[k].split('/')[0], 10); if (!isFinite(n) || n === 0) continue; n = n < 0 ? nv + n : n - 1; if (n < 0 || n >= nv) throw new Error('OBJ의 면이 없는 꼭짓점을 가리킵니다'); ids.push(n); }
+      for (let k = 1; k + 1 < ids.length; k++) for (const n of [ids[0], ids[k], ids[k + 1]]) a.push(V[n * 3], V[n * 3 + 1], V[n * 3 + 2]);
+    }
+  }
+  if (!V.length) throw new Error('OBJ 파일로 읽을 수 없습니다 — 꼭짓점(v)과 면(f)이 있는 텍스트 OBJ만 됩니다');
+  return new Float32Array(a);
+}
+// 3MF (ZIP 안의 3D/*.model XML) → 삼각형. build 항목·부품(components)의 변환 행렬과 단위(unit)를 적용해 mm로
+async function unzipEntries(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf); let e = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+  if (e < 0) throw new Error('3MF 파일로 읽을 수 없습니다 — ZIP 묶음이 아닙니다');
+  const n = dv.getUint16(e + 10, true), out = new Map(); let o = dv.getUint32(e + 16, true);
+  for (let k = 0; k < n; k++) {
+    if (dv.getUint32(o, true) !== 0x02014b50) break;
+    const meth = dv.getUint16(o + 10, true), csz = dv.getUint32(o + 20, true), nl = dv.getUint16(o + 28, true), xl = dv.getUint16(o + 30, true), cl = dv.getUint16(o + 32, true), lo = dv.getUint32(o + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(o + 46, o + 46 + nl)); o += 46 + nl + xl + cl;
+    out.set(name.replace(/^\//, ''), async () => {
+      const st = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true), raw = u8.subarray(st, st + csz);
+      if (meth === 0) return raw;
+      if (meth !== 8 || typeof DecompressionStream === 'undefined') throw new Error('3MF 압축 방식을 풀 수 없습니다');
+      return new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    });
+  }
+  return out;
+}
+const MF_UNIT = { micron: 0.001, millimeter: 1, centimeter: 10, inch: 25.4, foot: 304.8, meter: 1000 };
+async function parse3MF(buf) {
+  const z = await unzipEntries(buf), dec = b => new TextDecoder().decode(b);
+  let path = null;
+  if (z.has('_rels/.rels')) { const m = /Target="\/?([^"]+\.model)"/i.exec(dec(await z.get('_rels/.rels')())); if (m && z.has(m[1])) path = m[1]; }
+  if (!path) path = [...z.keys()].find(k => /^3D\/.*\.model$/i.test(k)) || [...z.keys()].find(k => /\.model$/i.test(k));
+  if (!path) throw new Error('3MF 안에 모델(.model)이 없습니다');
+  const doc = new DOMParser().parseFromString(dec(await z.get(path)()), 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('3MF 모델 XML을 읽을 수 없습니다');
+  const all = (el, t) => [...el.getElementsByTagNameNS('*', t)], kids = (el, t) => [...el.children].filter(c => c.localName === t);
+  const model = doc.documentElement, us = MF_UNIT[model.getAttribute('unit') || 'millimeter'] || 1, objs = new Map();
+  const resEl = kids(model, 'resources')[0] || model;
+  for (const ob of kids(resEl, 'object')) objs.set(ob.getAttribute('id'), ob);
+  const mat = s => { const a = String(s || '').trim().split(/\s+/).map(Number); return a.length === 12 && a.every(isFinite) ? a : [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]; };
+  const mul = (A, B) => { // A 먼저, 그다음 B (행 벡터 p·A·B)
+    const r = []; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) r.push(A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]);
+    for (let j = 0; j < 3; j++) r.push(A[9] * B[j] + A[10] * B[3 + j] + A[11] * B[6 + j] + B[9 + j]); return r; };
+  const out = []; let guard = 0;
+  const emit = (id, M, depth) => {
+    const ob = objs.get(id); if (!ob || depth > 8 || ++guard > 10000) return;
+    for (const me of kids(ob, 'mesh')) {
+      const vs = all(me, 'vertex'), P = new Float64Array(vs.length * 3);
+      vs.forEach((v, k) => { const x = +v.getAttribute('x'), y = +v.getAttribute('y'), zz = +v.getAttribute('z');
+        P[k * 3] = (x * M[0] + y * M[3] + zz * M[6] + M[9]) * us; P[k * 3 + 1] = (x * M[1] + y * M[4] + zz * M[7] + M[10]) * us; P[k * 3 + 2] = (x * M[2] + y * M[5] + zz * M[8] + M[11]) * us; });
+      for (const t of all(me, 'triangle')) for (const a of ['v1', 'v2', 'v3']) { const n = +t.getAttribute(a); if (!(n >= 0 && n < vs.length)) throw new Error('3MF의 삼각형이 없는 꼭짓점을 가리킵니다'); out.push(P[n * 3], P[n * 3 + 1], P[n * 3 + 2]); }
+    }
+    for (const cs of kids(ob, 'components')) for (const c of kids(cs, 'component')) emit(c.getAttribute('objectid'), mul(mat(c.getAttribute('transform')), M), depth + 1);
+  };
+  const items = all(model, 'item');
+  if (items.length) for (const it of items) emit(it.getAttribute('objectid'), mat(it.getAttribute('transform')), 0);
+  else for (const id of objs.keys()) emit(id, mat(''), 0);
+  if (!out.length) throw new Error('3MF에 삼각형이 없습니다');
+  return new Float32Array(out);
+}
+// ---- 메시 다듬기 (피처 값 fill·keep → 원본에서 매번 다시 만들고 캐시. 저장은 원본만)
+// 구멍 메우기: 열린 모서리를 따라 고리를 찾아 고리마다 평면에 투영해 삼각분할(실패하면 가운데 점 부채꼴)
+function fillHoles(V0, I0) {
+  const V = Array.from(V0), I = Array.from(I0), half = new Map(), cnt = new Map(), ek = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
+  for (let t = 0; t < I0.length; t += 3) for (let e = 0; e < 3; e++) { const a = I0[t + e], b = I0[t + (e + 1) % 3], k = ek(a, b); cnt.set(k, (cnt.get(k) || 0) + 1); }
+  for (let t = 0; t < I0.length; t += 3) for (let e = 0; e < 3; e++) { const a = I0[t + e], b = I0[t + (e + 1) % 3]; if (cnt.get(ek(a, b)) === 1) { let l = half.get(a); if (!l) half.set(a, l = []); l.push(b); } }
+  let filled = 0, left = 0;
+  const P = k => [V[k * 3], V[k * 3 + 1], V[k * 3 + 2]];
+  for (const s of [...half.keys()]) {
+    while (half.get(s) && half.get(s).length) {
+      const L = [s]; let cur = half.get(s).pop(), ok = false;
+      for (let g = 0; g < 200000; g++) {
+        if (cur === s) { ok = true; break; }
+        const at = L.indexOf(cur);
+        if (at >= 0) { L.splice(0, at); ok = true; break; } // 8자 모양: 안쪽 고리만 (나머지 변은 버림)
+        L.push(cur); const l = half.get(cur); if (!l || !l.length) break; cur = l.pop();
+      }
+      if (!ok || L.length < 3) { left++; continue; }
+      const R = L.slice().reverse(); // 메운 삼각형은 경계 변을 거꾸로 지나야 감는 방향이 맞음
+      let nx = 0, ny = 0, nz = 0; const c = [0, 0, 0];
+      for (let k = 0; k < R.length; k++) { const a = P(R[k]), b = P(R[(k + 1) % R.length]); nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]); c[0] += a[0]; c[1] += a[1]; c[2] += a[2]; }
+      const nl = Math.hypot(nx, ny, nz); c[0] /= R.length; c[1] /= R.length; c[2] /= R.length;
+      let tris = null;
+      if (nl > 1e-12) {
+        const n = [nx / nl, ny / nl, nz / nl], ax = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+        const u = [n[1] * ax[2] - n[2] * ax[1], n[2] * ax[0] - n[0] * ax[2], n[0] * ax[1] - n[1] * ax[0]], ul = Math.hypot(...u); u[0] /= ul; u[1] /= ul; u[2] /= ul;
+        const w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+        const pts = R.map(k => { const p = P(k), d = [p[0] - c[0], p[1] - c[1], p[2] - c[2]]; return new THREE.Vector2(d[0] * u[0] + d[1] * u[1] + d[2] * u[2], d[0] * w[0] + d[1] * w[1] + d[2] * w[2]); });
+        const A = Math.abs(THREE.ShapeUtils.area(pts));
+        try { const f = THREE.ShapeUtils.triangulateShape(pts, []); let s2 = 0;
+          for (const [a, b, d] of f) s2 += Math.abs(THREE.ShapeUtils.area([pts[a], pts[b], pts[d]]));
+          if (f.length === R.length - 2 && A > 0 && Math.abs(s2 - A) < A * 1e-3) tris = f.map(([a, b, d]) => THREE.ShapeUtils.area([pts[a], pts[b], pts[d]]) >= 0 ? [R[a], R[b], R[d]] : [R[a], R[d], R[b]]);
+        } catch (_) {}
+      }
+      if (!tris) { const ci = V.length / 3; V.push(c[0], c[1], c[2]); tris = R.map((k, j) => [k, R[(j + 1) % R.length], ci]); }
+      for (const t of tris) I.push(...t); filled++;
+    }
+  }
+  return { v: new Float32Array(V), i: new Uint32Array(I), filled, left };
+}
+// 메시 줄이기: 이차 오차(QEM) 모서리 접기 — 열린 모서리 끝점은 그대로, 면이 뒤집히거나 비다양체가 되는 접기는 건너뜀
+function simplifyMesh(V0, I0, target) {
+  const nv = V0.length / 3, nt = I0.length / 3, P = Float64Array.from(V0), T = Int32Array.from(I0), dead = new Uint8Array(nt), gone = new Uint8Array(nv), ver = new Int32Array(nv), Q = new Float64Array(nv * 10);
+  const vt = Array.from({ length: nv }, () => []), cnt = new Map(), ek = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
+  for (let t = 0; t < nt; t++) for (let e = 0; e < 3; e++) { const a = T[t * 3 + e], b = T[t * 3 + (e + 1) % 3]; vt[a].push(t); const k = ek(a, b); cnt.set(k, (cnt.get(k) || 0) + 1); }
+  const lock = new Uint8Array(nv); for (const [k, c] of cnt) if (c !== 2) { lock[Math.floor(k / 4294967296)] = 1; lock[k % 4294967296] = 1; }
+  const nrm = (a, b, c, pa, pb, pc) => { const ux = pb[0] - pa[0], uy = pb[1] - pa[1], uz = pb[2] - pa[2], wx = pc[0] - pa[0], wy = pc[1] - pa[1], wz = pc[2] - pa[2]; return [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx]; };
+  const pt = k => [P[k * 3], P[k * 3 + 1], P[k * 3 + 2]];
+  for (let t = 0; t < nt; t++) {
+    const [a, b, c] = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]], n = nrm(a, b, c, pt(a), pt(b), pt(c)), l = Math.hypot(...n); if (l < 1e-30) continue;
+    const x = n[0] / l, y = n[1] / l, z = n[2] / l, d = -(x * P[a * 3] + y * P[a * 3 + 1] + z * P[a * 3 + 2]), w = l / 2, q = [x * x, x * y, x * z, x * d, y * y, y * z, y * d, z * z, z * d, d * d];
+    for (const v of [a, b, c]) for (let k = 0; k < 10; k++) Q[v * 10 + k] += q[k] * w;
+  }
+  const evalQ = (q, x, y, z) => q[0] * x * x + 2 * q[1] * x * y + 2 * q[2] * x * z + 2 * q[3] * x + q[4] * y * y + 2 * q[5] * y * z + 2 * q[6] * y + q[7] * z * z + 2 * q[8] * z + q[9];
+  const heap = [], hpush = o => { heap.push(o); let i = heap.length - 1; while (i) { const p = (i - 1) >> 1; if (heap[p].c <= o.c) break; heap[i] = heap[p]; i = p; } heap[i] = o; };
+  const hpop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { let i = 0; const n = heap.length; for (;;) { let m = i; const l = 2 * i + 1, r = l + 1; if (l < n && heap[l].c < (m === i ? last.c : heap[m].c)) m = l; if (r < n && heap[r].c < (m === i ? last.c : heap[m].c)) m = r; if (m === i) break; heap[i] = heap[m]; i = m; } heap[i] = last; } return top; };
+  const cost = (a, b) => {
+    if (lock[a] && lock[b]) return;
+    const q = []; for (let k = 0; k < 10; k++) q.push(Q[a * 10 + k] + Q[b * 10 + k]);
+    const pa = pt(a), pb = pt(b), cand = [];
+    if (lock[a]) cand.push(pa); else if (lock[b]) cand.push(pb);
+    else {
+      const m = [q[0], q[1], q[2], q[1], q[4], q[5], q[2], q[5], q[7]], r = [-q[3], -q[6], -q[8]];
+      const det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]), sc = Math.abs(m[0]) + Math.abs(m[4]) + Math.abs(m[8]);
+      if (Math.abs(det) > 1e-9 * sc * sc * sc && sc > 0) {
+        const x = (r[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (r[1] * m[8] - m[5] * r[2]) + m[2] * (r[1] * m[7] - m[4] * r[2])) / det;
+        const y = (m[0] * (r[1] * m[8] - m[5] * r[2]) - r[0] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * r[2] - r[1] * m[6])) / det;
+        const z = (m[0] * (m[4] * r[2] - r[1] * m[7]) - m[1] * (m[3] * r[2] - r[1] * m[6]) + r[0] * (m[3] * m[7] - m[4] * m[6])) / det;
+        const el = Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
+        if (Math.hypot(x - (pa[0] + pb[0]) / 2, y - (pa[1] + pb[1]) / 2, z - (pa[2] + pb[2]) / 2) < el * 2) cand.push([x, y, z]);
+      }
+      cand.push(pa, pb, [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2]);
+    }
+    let best = null, bc = Infinity; for (const p of cand) { const c = evalQ(q, p[0], p[1], p[2]); if (c < bc - 1e-18) { bc = c; best = p; } }
+    hpush({ c: Math.max(0, bc), a, b, va: ver[a], vb: ver[b], p: best });
+  };
+  const seenE = new Set();
+  for (let t = 0; t < nt; t++) for (let e = 0; e < 3; e++) { const a = T[t * 3 + e], b = T[t * 3 + (e + 1) % 3], k = ek(a, b); if (!seenE.has(k)) { seenE.add(k); cost(a, b); } }
+  const nbrs = v => { const s = new Set(); for (const t of vt[v]) if (!dead[t]) for (let e = 0; e < 3; e++) { const u = T[t * 3 + e]; if (u !== v) s.add(u); } return s; };
+  let live = nt;
+  while (live > target && heap.length) {
+    const h = hpop(), { a, b, p } = h;
+    if (gone[a] || gone[b] || ver[a] !== h.va || ver[b] !== h.vb) continue;
+    const both = vt[a].filter(t => !dead[t] && (T[t * 3] === b || T[t * 3 + 1] === b || T[t * 3 + 2] === b));
+    if (!both.length) continue;
+    const na = nbrs(a), nb = nbrs(b); let common = 0; for (const u of na) if (nb.has(u)) common++;
+    if (common !== both.length) continue;
+    let bad = false;
+    for (const v of [a, b]) {
+      for (const t of vt[v]) { if (dead[t] || both.includes(t)) continue;
+        const ids = [T[t * 3], T[t * 3 + 1], T[t * 3 + 2]], old = ids.map(pt), nw = ids.map(k => (k === a || k === b) ? p : pt(k));
+        const n0 = nrm(0, 0, 0, ...old), n1 = nrm(0, 0, 0, ...nw), l0 = Math.hypot(...n0), l1 = Math.hypot(...n1);
+        if (l1 < l0 * 1e-3 || n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2] < 0.2 * l0 * l1) { bad = true; break; } }
+      if (bad) break;
+    }
+    if (bad) continue;
+    for (const t of both) { dead[t] = 1; live--; }
+    for (const t of vt[b]) if (!dead[t]) { for (let e = 0; e < 3; e++) if (T[t * 3 + e] === b) T[t * 3 + e] = a; vt[a].push(t); }
+    vt[a] = vt[a].filter(t => !dead[t]); vt[b] = []; gone[b] = 1;
+    P[a * 3] = p[0]; P[a * 3 + 1] = p[1]; P[a * 3 + 2] = p[2]; for (let k = 0; k < 10; k++) Q[a * 10 + k] += Q[b * 10 + k];
+    if (lock[b]) lock[a] = 1; ver[a]++;
+    for (const u of nbrs(a)) cost(a, u);
+  }
+  const map = new Int32Array(nv).fill(-1), V = [], I = [];
+  for (let t = 0; t < nt; t++) if (!dead[t]) for (let e = 0; e < 3; e++) { const v = T[t * 3 + e]; if (map[v] < 0) { map[v] = V.length / 3; V.push(P[v * 3], P[v * 3 + 1], P[v * 3 + 2]); } I.push(map[v]); }
+  return { v: new Float32Array(V), i: new Uint32Array(I) };
+}
+const meshTuned = new Map(); // src|fill|keep → {v, i, open, filled, left}
+function meshOf(f) {
+  const m = meshStore.get(f.src); if (!m) throw new Error('메시 데이터가 없습니다 — 파일을 다시 불러오세요');
+  const keep = f.keep === undefined ? 100 : +f.keep; if (!(keep >= 1 && keep <= 100)) throw new Error('남길 삼각형은 1~100%여야 합니다');
+  if (!f.fill && keep >= 100) return m;
+  const key = f.src + '|' + (f.fill ? 1 : 0) + '|' + keep; let r = meshTuned.get(key);
+  if (!r) {
+    let v = m.v, i = m.i, filled = 0, left = 0;
+    if (f.fill) ({ v, i, filled, left } = fillHoles(v, i));
+    if (keep < 100) ({ v, i } = simplifyMesh(v, i, Math.max(4, Math.round(i.length / 3 * keep / 100))));
+    r = { v, i, name: m.name, open: openEdgeCount(i), filled, left, orig: m.i.length / 3 };
+    if (meshTuned.size > 8) meshTuned.clear(); meshTuned.set(key, r);
+  }
+  return r;
+}
 function meshBase(f) {
-  const m = meshStore.get(f.src); if (!m) throw new Error('메시 데이터가 없습니다 — STL 파일을 다시 불러오세요');
+  const m = meshOf(f);
   const s = +f.scale; if (!(s > 0) || !isFinite(s)) throw new Error('배율은 0보다 커야 합니다');
-  const key = f.src + '|' + s + '|' + (f.yup ? 1 : 0); let a = meshCache.get(key);
+  const key = f.src + '|' + s + '|' + (f.yup ? 1 : 0) + '|' + (f.fill ? 1 : 0) + '|' + (f.keep ?? 100); let a = meshCache.get(key);
   if (!a) {
     const { v, i } = m; a = new Float32Array(i.length * 3);
     for (let t = 0; t < i.length; t++) { const o = i[t] * 3, x = v[o] * s, y = v[o + 1] * s, z = v[o + 2] * s; if (f.yup) { a[t * 3] = x; a[t * 3 + 1] = -z; a[t * 3 + 2] = y; } else { a[t * 3] = x; a[t * 3 + 1] = y; a[t * 3 + 2] = z; } }
@@ -1273,23 +1464,28 @@ function meshGeom(f) { const g = new THREE.BufferGeometry(); g.setAttribute('pos
 function meshSize(f) { const a = meshBase(f); let x = 0, y = 0, z = 0; for (let k = 0; k < a.length; k += 3) { x = Math.max(x, Math.abs(a[k])); y = Math.max(y, Math.abs(a[k + 1])); z = Math.max(z, a[k + 2]); } return [2 * x, 2 * y, z]; }
 const fmtMM = v => +v.toFixed(v < 10 ? 2 : 1);
 function meshInfoText(f) {
-  const m = meshStore.get(f.src); if (!m) return '메시 데이터가 없습니다 — STL 파일을 다시 불러오세요';
-  let s = `${m.i.length / 3}개 삼각형`; try { const [x, y, z] = meshSize(f); s += ` · 크기 ${fmtMM(x)} × ${fmtMM(y)} × ${fmtMM(z)} mm`; } catch (_) {}
+  let m; try { m = meshOf(f); } catch (err) { return err.message; }
+  let s = `${m.i.length / 3}개 삼각형`;
+  if (m.orig && m.orig !== m.i.length / 3) s = `원래 ${m.orig}개 → ${m.i.length / 3}개 삼각형`;
+  if (m.filled) s += ` · 구멍 ${m.filled}개 메움`;
+  if (m.left) s += ` · 메우지 못한 구멍 ${m.left}개`; try { const [x, y, z] = meshSize(f); s += ` · 크기 ${fmtMM(x)} × ${fmtMM(y)} × ${fmtMM(z)} mm`; } catch (_) {}
   if (m.open) s += ` · 닫히지 않은 메시 (열린 모서리 ${m.open}개) — 결합·잘라내기·부피 계산이 정확하지 않을 수 있습니다`;
   return s;
 }
 async function importMeshFile(file, at) {
-  if (!/\.stl$/i.test(file.name || '')) { flash('STL 파일(.stl)만 불러올 수 있습니다'); return; }
+  const ext = (/\.(stl|obj|3mf)$/i.exec(file.name || '') || [])[1];
+  if (!ext) { flash('STL·OBJ·3MF 파일만 불러올 수 있습니다'); return; }
   try {
-    const buf = await file.arrayBuffer(), name = String(file.name).replace(/\.stl$/i, '').slice(0, 60);
-    const m = buildMesh(parseSTL(buf), name), key = 'm' + hashStr(b64Of(m.v) + '|' + b64Of(m.i));
+    const buf = await file.arrayBuffer(), fext = ext.toLowerCase(), name = String(file.name).replace(/\.(stl|obj|3mf)$/i, '').slice(0, 60);
+    const tri = fext === 'obj' ? parseOBJ(buf) : fext === '3mf' ? await parse3MF(buf) : parseSTL(buf);
+    const m = buildMesh(tri, name), key = 'm' + hashStr(b64Of(m.v) + '|' + b64Of(m.i));
     if (!meshStore.has(key)) meshStore.set(key, m);
-    askDims('mesh', { src: key, fname: name, scale: 1, yup: false }, at);
+    askDims('mesh', { src: key, fname: name, fext, scale: 1, yup: false, fill: false, keep: 100 }, at);
     if (m.dropped) flash(`넓이가 0인 삼각형 ${m.dropped}개를 뺐습니다`);
   } catch (err) { flash(err.message || String(err)); }
 }
 function pickMeshFile() {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,model/stl,application/sla';
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf,model/stl,application/sla,model/obj,model/3mf';
   inp.onchange = () => { const file = inp.files[0]; if (file) importMeshFile(file); };
   inp.click();
 }
@@ -2141,7 +2337,7 @@ function fieldDefs(f) {
     case 'nut': return [N('d', '호칭 지름'), N('s', '맞변 거리'), N('h', '높이'), N('p', '피치'), { k: 'thread', l: '나사산 만들기', t: 'chk' }, ...pos, ...opTarget];
     case 'washer': return [N('d', '안지름'), N('d2', '바깥지름'), N('h', '두께'), ...pos, ...opTarget];
     case 'gear': return [N('m', '모듈'), N('n', '잇수'), N('h', '이 폭'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), ...pos, ...opTarget];
-    case 'mesh': return [N('scale', '배율 (인치 파일이면 25.4)'), { k: 'yup', l: 'Y축이 위인 파일 (세워 놓기)', t: 'chk' }, { k: 'meshinfo', t: 'meshinfo' }, ...pos, ...opTarget];
+    case 'mesh': return [N('scale', '배율 (인치 파일이면 25.4)'), { k: 'yup', l: 'Y축이 위인 파일 (세워 놓기)', t: 'chk' }, { k: 'fill', l: '구멍 메우기 (열린 모서리 고리를 막음)', t: 'chk', rr: 1 }, N('keep', '남길 삼각형 % (줄이기)'), { k: 'meshinfo', t: 'meshinfo' }, ...pos, ...opTarget];
     case 'relief': return [N('width', '폭 (mm)'), N('base', '바닥 두께'), N('height', '최대 높이'), { k: 'invert', l: '어두운 곳을 높게', t: 'chk' }, ...pos, ...opTarget];
     case 'place': return [{ k: 'moves', t: 'moves' }];
     case 'copy': return [{ k: 'body', l: '원본 바디', t: 'body' }, N('dx', '간격 X'), N('dy', '간격 Y'), N('dz', '간격 Z')];
@@ -2504,7 +2700,7 @@ function askDims(type, extra, at) {
     : `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" inputmode="decimal" autocomplete="off" value="${esc(f[d.k])}">`;
   h += `<label for="dm-hole">구멍으로</label><input id="dm-hole" type="checkbox" style="width:auto;justify-self:start"></div>`;
   if (type === 'relief' && f.grid) h += `<p class="hint">이미지 ${f.grid.w}×${f.grid.h} 칸</p>`;
-  if (type === 'mesh') h += `<p class="hint"><span translate="no">${esc(f.fname)}</span>.stl — 원래 크기 기준: ${esc(meshInfoText({ ...f, scale: 1 }))}</p>`;
+  if (type === 'mesh') h += `<p class="hint"><span translate="no">${esc(f.fname)}.${esc(f.fext || 'stl')}</span> — 원래 크기 기준: ${esc(meshInfoText({ ...f, scale: 1 }))}</p>`;
   h += `<p class="dlg-err" id="dmErr"></p>`;
   const ok = () => {
     const nf = { ...f }, err = $('#dmErr');
