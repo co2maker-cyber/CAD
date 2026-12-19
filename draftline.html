@@ -360,7 +360,7 @@ const ANNO=new Set(['dim','dimr','dimd','dima','text','hatch']); // 치수·문�
 const PICK1=new Set(['dimr','dimd','dima']); // 먼저 대상 객체를 클릭해 고르는 도구
 const XF=new Set(['rotate','scale','mirror','array']); // 고른 객체를 변형·복사하는 도구
 const isRad=e=>e.type==='dimr'||e.type==='dimd';
-const HPATS={lines:'빗금',cross:'격자 빗금',dash:'점선 빗금',brick:'벽돌',solid:'채우기'};
+const HPATS={lines:'빗금',cross:'격자 빗금',dash:'점선 빗금',dots:'점 무늬',zigzag:'지그재그',brick:'벽돌',solid:'채우기'};
 const FS=1.4; // 문자 높이(대문자 높이) → 글꼴 크기
 const KEY='draftline.v1';
 
@@ -516,35 +516,71 @@ function textBox(e){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),n=P(-
 // 해치: loops = 경계 고리들(만들 때의 형상을 복사, 짝수-홀수 규칙이라 안쪽 고리는 구멍), pat = lines|cross|dash|brick|solid, gap = 간격(mm), ang = 각도(°)
 function inPoly(p,q){let c=false;for(let i=0,j=q.length-1;i<q.length;j=i++){const a=q[i],b=q[j];if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(p.y-a.y)*(b.x-a.x)/(b.y-a.y))c=!c;}return c;}
 const inLoops=(p,loops)=>loops.reduce((c,l)=>c!==inPoly(p,l),false);
-function hatchLines(loops,angDeg,gap,max=1500,cut){
+// lev(고리마다 단계, hatchLev)가 있으면 서로 겹친 섬: 그 점을 품은 고리 중 가장 깊은 단계가 짝수면 채움 (겹친 섬끼리는 한 구멍으로)
+function scanSpans(R,y,lev){
+  const xs=[];for(let j=0;j<R.length;j++){const l=R[j];for(let i=0;i<l.length;i++){const p=l[i],q=l[(i+1)%l.length];if((p.y<=y)!==(q.y<=y))xs.push([p.x+(y-p.y)*(q.x-p.x)/(q.y-p.y),j]);}}
+  xs.sort((m,n)=>m[0]-n[0]);const out=[];
+  if(!lev){for(let i=0;i+1<xs.length;i+=2)if(xs[i+1][0]-xs[i][0]>1e-9)out.push([xs[i][0],xs[i+1][0]]);return out;}
+  const ins=new Uint8Array(R.length);let x0=null;
+  for(let i=0;i<xs.length;i++){const j=xs[i][1];ins[j]^=1;let d=-1;for(let k=0;k<R.length;k++)if(ins[k]&&lev[k]>d)d=lev[k];const on=d>=0&&d%2===0;
+    if(on&&x0==null)x0=xs[i][0];else if(!on&&x0!=null){if(xs[i][0]-x0>1e-9)out.push([x0,xs[i][0]]);x0=null;}}
+  return out;
+}
+function hatchLines(loops,angDeg,gap,max=1500,cut,lev){
   const a=angDeg*Math.PI/180,c=Math.cos(a),s=Math.sin(a),out=[],R=loops.map(l=>l.map(p=>P(p.x*c+p.y*s,p.y*c-p.x*s)));
   let y0=Infinity,y1=-Infinity;for(const l of R)for(const p of l){y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}
   if(!(y1>y0)||!(gap>0))return out;const g=Math.max(gap,(y1-y0)/max);
-  for(let k=Math.ceil(y0/g);k*g<y1;k++){const y=k*g,xs=[];
-    for(const l of R)for(let i=0;i<l.length;i++){const p=l[i],q=l[(i+1)%l.length];if((p.y<=y)!==(q.y<=y))xs.push(p.x+(y-p.y)*(q.x-p.x)/(q.y-p.y));}
-    xs.sort((m,n)=>m-n);
-    for(let i=0;i+1<xs.length;i+=2)if(xs[i+1]-xs[i]>1e-9)for(const [m,n] of cut?cut(k,xs[i],xs[i+1],g):[[xs[i],xs[i+1]]])out.push([P(m*c-y*s,m*s+y*c),P(n*c-y*s,n*s+y*c)]);}
+  for(let k=Math.ceil(y0/g);k*g<y1;k++){const y=k*g;
+    for(const [A,B] of scanSpans(R,y,lev))for(const [m,n] of cut?cut(k,A,B,g):[[A,B]])out.push([P(m*c-y*s,m*s+y*c),P(n*c-y*s,n*s+y*c)]);}
   return out;
 }
-// 점선 빗금: 줄마다 반 칸씩 어긋난 점선. 벽돌: 가로줄(간격 g) + 줄마다 어긋난 세로 이음(벽돌 길이 2g)
-const dashCut=(k,A,B,g)=>{const per=g*2,on=g*1.2,o=(k&1)*g,r=[];for(let m=Math.floor((A-o)/per);m*per+o<B;m++){const a=Math.max(A,m*per+o),b=Math.min(B,m*per+o+on);if(b-a>1e-9)r.push([a,b]);}return r;};
+// 고리 단계 = 그 고리를 품은 고리 사슬의 가장 긴 길이(겹친 섬끼리는 같은 단계). 서로 겹친(어느 쪽도 다른 쪽을 품지 않는데 점이 들어간) 고리 쌍이 없으면 null(짝수-홀수 규칙 그대로)
+function hatchLev(loops){
+  const n=loops.length;if(n<3)return null;let ov=false;
+  const inside=(i,j)=>loops[i].every(p=>inPoly(p,loops[j])),C=loops.map(()=>[]);
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){if(i===j)continue;if(inside(i,j))C[i].push(j);else if(j>i&&!inside(j,i)&&(loops[i].some(p=>inPoly(p,loops[j]))||loops[j].some(p=>inPoly(p,loops[i]))))ov=true;}
+  if(!ov)return null;const lev=new Array(n).fill(-1),ord=[...C.keys()].sort((x,y)=>C[x].length-C[y].length);
+  for(const i of ord)lev[i]=C[i].reduce((m,j)=>Math.max(m,lev[j]+1),0);
+  return lev;
+}
+// 주기 조각: 길이 per마다 on만큼 (시작 o)
+const perCut=(A,B,per,on,o)=>{const r=[];for(let m=Math.floor((A-o)/per);m*per+o<B;m++){const a=Math.max(A,m*per+o),b=Math.min(B,m*per+o+on);if(b-a>1e-9)r.push([a,b]);}return r;};
+// 점선 빗금: 줄마다 반 칸씩 어긋난 점선. 점 무늬: 간격 g마다 짧은 점, 줄마다 반 칸 어긋남. 벽돌: 가로줄(간격 g) + 줄마다 어긋난 세로 이음(벽돌 길이 2g)
+const dashCut=(k,A,B,g)=>perCut(A,B,g*2,g*1.2,(k&1)*g);
+const dotCut=(k,A,B,g)=>perCut(A,B,g,g*0.08,(k&1)*g/2);
+// 지그재그: 줄 간격 G, 꺾임 폭 G — ±45° 방향 선(간격 g = G/√2)을 한 칸씩 걸러 잘라 이음
+const zigUp=(k,A,B,g)=>perCut(A,B,g*2,g,(k&1)*g),zigDn=(k,A,B,g)=>perCut(A,B,g*2,g,((k+1)&1)*g);
 const brickCut=(k,A,B,g)=>{const r=[];for(let j=Math.floor(A/g);j*g<B;j++){if((j-k)&1)continue;const a=Math.max(A,j*g),b=Math.min(B,(j+1)*g);if(b-a>1e-9)r.push([a,b]);}return r;};
 const hatCache=new WeakMap();
-function hatchSegs(e){
-  const key=e.pat+'|'+e.gap+'|'+e.ang+'|'+JSON.stringify(e.loops),ck=hatCache.get(e);if(ck&&ck.key===key)return ck.segs;
-  let segs=[];
-  if(e.pat==='dash'||e.pat==='brick'){
-    // 조각이 많아지는 무늬는 간격을 영역 크기에 맞춰 제한
-    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;for(const l of e.loops)for(const p of l){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);}
-    const g=Math.max(e.gap,Math.hypot(x1-x0,y1-y0)/300);
-    if(e.pat==='dash')segs=hatchLines(e.loops,e.ang,g,1500,dashCut);
-    else{segs=hatchLines(e.loops,e.ang,g);segs.push(...hatchLines(e.loops,e.ang+90,g,1500,brickCut));}
-  }else if(e.pat!=='solid'){segs=hatchLines(e.loops,e.ang,e.gap);if(e.pat==='cross')segs.push(...hatchLines(e.loops,e.ang+90,e.gap));}
-  hatCache.set(e,{key,segs});return segs;
+function hatchInfo(e){
+  const key=e.pat+'|'+e.gap+'|'+e.ang+'|'+(e.org?e.org.x+','+e.org.y:'')+'|'+JSON.stringify(e.loops),ck=hatCache.get(e);if(ck&&ck.key===key)return ck;
+  const r={key,lev:hatchLev(e.loops)};hatCache.set(e,r);return r;
 }
+const hatchLevOf=e=>hatchInfo(e).lev;
+function hatchSegs(e){
+  const H=hatchInfo(e);if(H.segs)return H.segs;
+  const lev=H.lev,o=e.org,loops=o?e.loops.map(l=>l.map(p=>P(p.x-o.x,p.y-o.y))):e.loops;let segs=[];
+  if(e.pat==='dash'||e.pat==='brick'||e.pat==='dots'||e.pat==='zigzag'){
+    // 조각이 많아지는 무늬는 간격을 영역 크기에 맞춰 제한
+    let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;for(const l of loops)for(const p of l){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y);}
+    const g=Math.max(e.gap,Math.hypot(x1-x0,y1-y0)/(e.pat==='dots'?150:300));
+    if(e.pat==='dash')segs=hatchLines(loops,e.ang,g,1500,dashCut,lev);
+    else if(e.pat==='dots')segs=hatchLines(loops,e.ang,g,1500,dotCut,lev);
+    else if(e.pat==='zigzag'){segs=hatchLines(loops,e.ang+45,g/Math.SQRT2,3000,zigUp,lev);segs.push(...hatchLines(loops,e.ang-45,g/Math.SQRT2,3000,zigDn,lev));}
+    else{segs=hatchLines(loops,e.ang,g,1500,null,lev);segs.push(...hatchLines(loops,e.ang+90,g,1500,brickCut,lev));}
+  }else if(e.pat!=='solid'){segs=hatchLines(loops,e.ang,e.gap,1500,null,lev);if(e.pat==='cross')segs.push(...hatchLines(loops,e.ang+90,e.gap,1500,null,lev));}
+  if(o)segs=segs.map(([a,b])=>[P(a.x+o.x,a.y+o.y),P(b.x+o.x,b.y+o.y)]);
+  H.segs=segs;return segs;
+}
+// 해치가 채우는 자리인지 (겹친 섬이면 단계 규칙)
+function hatchFillAt(e,p){const lev=hatchLevOf(e);if(!lev)return inLoops(p,e.loops);let d=-1;e.loops.forEach((l,i)=>{if(lev[i]>d&&inPoly(p,l))d=lev[i];});return d>=0&&d%2===0;}
 const loopEdges=e=>e.loops.flatMap(l=>l.map((p,i)=>[p,l[(i+1)%l.length]]));
 function loopArea(q){let s=0;for(let i=0;i<q.length;i++){const a=q[i],b=q[(i+1)%q.length];s+=a.x*b.y-b.x*a.y;}return Math.abs(s)/2;}
-function hatchArea(e){return Math.abs(e.loops.reduce((s,l,i)=>s+(e.loops.filter((o,j)=>j!==i&&inPoly(l[0],o)).length%2?-1:1)*loopArea(l),0));}
+function hatchArea(e){const lev=hatchLevOf(e);
+  if(lev){ // 겹친 섬: 가로 줄 4000개로 적분
+    let y0=Infinity,y1=-Infinity;for(const l of e.loops)for(const p of l){y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);}const N=4000,h=(y1-y0)/N;let A=0;
+    for(let k=0;k<N;k++)for(const [a,b] of scanSpans(e.loops,y0+(k+.5)*h,lev))A+=(b-a)*h;return A;}
+  return Math.abs(e.loops.reduce((s,l,i)=>s+(e.loops.filter((o,j)=>j!==i&&inPoly(l[0],o)).length%2?-1:1)*loopArea(l),0));}
 // 닫힌 도형(사각형·원·닫힌 폴리선·닫힌 스플라인)의 고리 점
 function closedPts(e){
   if(e.type==='rect')return rectPts(e);
@@ -975,7 +1011,7 @@ function distTo(e,p){
   if(e.type==='arc'){if(onArc(e,ang(e.c,p)))return Math.abs(dist(e.c,p)-e.r);const [a,,b]=arcPts(e);return Math.min(dist(p,a),dist(p,b));}
   if(e.type==='text'){const r=e.rot*Math.PI/180,u=P(Math.cos(r),Math.sin(r)),v=sub(p,e.p),x=dot(v,u),y=dot(v,P(-u.y,u.x)),w=textW(e);
     return Math.hypot(Math.max(0,-x,x-w),Math.max(0,textLow(e)-y,y-1.1*e.h));}
-  if(e.type==='hatch'&&e.pat==='solid')return inLoops(p,e.loops)?3.5/view.s:Infinity;
+  if(e.type==='hatch'&&e.pat==='solid')return hatchFillAt(e,p)?3.5/view.s:Infinity;
   let m=Infinity;for(const [a,b] of segsOf(e))m=Math.min(m,segDist(p,a,b));
   if(isRad(e)||e.type==='dima')m=Math.min(m,dist(p,annoGeo(e).text.p));
   if(e.type==='dim'){const g=dimGeo(e);m=Math.min(m,dist(p,add(mid(g.a2,g.b2),mul(g.n,(Math.sign(e.off)||1)*2.3))));}
@@ -992,7 +1028,7 @@ function bboxOf(e){
   const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);
   return {x0:Math.min(...xs),y0:Math.min(...ys),x1:Math.max(...xs),y1:Math.max(...ys)};
 }
-function moveEnt(e,d){for(const p of pointsOf(e)){p.x+=d.x;p.y+=d.y;}}
+function moveEnt(e,d){for(const p of pointsOf(e)){p.x+=d.x;p.y+=d.y;}if(e.type==='hatch'&&e.org){e.org.x+=d.x;e.org.y+=d.y;}}
 function lengthOf(e){if(e.type==='arc')return e.r*arcSweep(e);if(e.type==='circle')return TAU*e.r;if(hasArc(e))return plSpans(e).reduce((s,q)=>s+(q.arc?q.arc.r*Math.abs(q.arc.sw):dist(q.a,q.b)),0);return segsOf(e).reduce((s,[a,b])=>s+dist(a,b),0);}
 function polyArea(pts){let s=0;for(let i=0;i<pts.length;i++){const a=pts[i],b=pts[(i+1)%pts.length];s+=a.x*b.y-b.x*a.y;}return Math.abs(s)/2;}
 
@@ -1031,7 +1067,7 @@ function xformEnt(e,M){
       const b=textBox(e),c=tp(mid(b[0],b[2])),t1=mDir(M,r);let v=P(Math.cos(t1),Math.sin(t1));if(dot(u,v)<=1e-9)v=mul(v,-1);
       e.h*=k;e.rot=+deg(Math.atan2(v.y,v.x)).toFixed(9);
       e.p=sub(sub(c,mul(v,textW(e)/2)),mul(P(-v.y,v.x),(textLow(e)+1.1*e.h)/2));break;}
-    case 'hatch':e.loops=e.loops.map(l=>l.map(tp));if(e.pick)e.pick=tp(e.pick);e.gap*=k;e.ang=+deg(mDir(M,e.ang*Math.PI/180)).toFixed(9);break;
+    case 'hatch':e.loops=e.loops.map(l=>l.map(tp));if(e.pick)e.pick=tp(e.pick);if(e.org)e.org=tp(e.org);e.gap*=k;e.ang=+deg(mDir(M,e.ang*Math.PI/180)).toFixed(9);break;
   }
   return null;
 }
@@ -1098,7 +1134,8 @@ function gripsOf(e){
   switch(e.type){
     case 'line':return [{p:e.a,set:(e,p)=>{e.a=p}},{p:e.b,set:(e,p)=>{e.b=p}},{p:mid(e.a,e.b),set:(e,p)=>moveEnt(e,sub(p,mid(e.a,e.b)))}];
     case 'pline':case 'spline':{const g=e.pts.map((q,i)=>({p:q,set:(e,p)=>{const b=e.pts[i].b;e.pts[i]=b?{x:p.x,y:p.y,b}:p;}}));
-      if(hasArc(e))for(const s of plSpans(e))if(s.arc)g.push({p:spanMid(s),set:(e,p)=>{const a=e.pts[s.i],v=bulgeOf(a,p,e.pts[(s.i+1)%e.pts.length]);if(v)a.b=v;}});
+      // 폴리선 구간 가운데 그립: 원호는 볼록한 정도, 직선은 끌면 원호로 (현 위로 되돌리면 직선)
+      if(e.type==='pline'&&e.pts.length>1)for(const s of plSpans(e))g.push({p:spanMid(s),set:(e,p)=>{const a=e.pts[s.i],v=bulgeOf(a,p,e.pts[(s.i+1)%e.pts.length]);if(Math.abs(v)<1e-3)delete a.b;else a.b=v;}});
       return g;}
     case 'rect':{const c=rectPts(e);return [
       {p:c[0],set:(e,p)=>{e.a=p}},{p:c[1],set:(e,p)=>{e.a.y=p.y;e.b.x=p.x}},
@@ -1167,7 +1204,8 @@ function sanitize(list){
     else if(e.type==='text'){const p=pt(e.p),t=typeof e.s==='string'?cleanText(e.s):'';if(p&&t)n={type:'text',p,s:t,h:num(e.h)&&e.h>0?e.h:3.5,rot:num(e.rot)?e.rot:0};}
     else if(e.type==='hatch'&&Array.isArray(e.loops)){const loops=e.loops.slice(0,200).map(l=>Array.isArray(l)&&l.length>=3&&l.length<=5000?l.map(pt):null);
       if(loops.length&&loops.every(l=>l&&l.every(Boolean))){n={type:'hatch',loops,pat:HPATS[e.pat]?e.pat:'lines',gap:num(e.gap)&&e.gap>0?e.gap:3,ang:num(e.ang)?e.ang:45};
-        if(Array.isArray(e.src)&&e.src.length===loops.length&&e.src.every(l=>Array.isArray(l)&&l.length>=1&&l.length<=500&&l.every(pid))){n.src=e.src.map(l=>l.slice());const pk=e.pick&&pt(e.pick);if(pk)n.pick=pk;}}}
+        if(Array.isArray(e.src)&&e.src.length===loops.length&&e.src.every(l=>Array.isArray(l)&&l.length>=1&&l.length<=500&&l.every(pid))){n.src=e.src.map(l=>l.slice());const pk=e.pick&&pt(e.pick);if(pk)n.pick=pk;}
+        const og=e.org&&pt(e.org);if(og)n.org=og;}}
     if(n&&e.drv===true&&num(e.val)&&e.val>0&&(n.type==='dim'?n.ra&&n.rb:n.type==='dima'?n.s1&&e.val<180:isRad(n)&&n.src)){n.drv=true;n.val=e.val;}
     if(n&&Array.isArray(e.cn)&&!ANNO.has(n.type)){const ix=v=>Number.isInteger(v)&&v>=0&&v<100000,cn=e.cn.slice(0,200).filter(c=>c&&ix(c.n)&&((c.t==='h'||c.t==='v')&&ix(c.s)||c.t==='co'&&ix(c.p)&&ix(c.q)&&ix(c.m)&&pid(c.o)||C2.has(c.t)&&ix(c.s)&&ix(c.q)&&ix(c.m)&&pid(c.o))).map(c=>c.t==='co'?{t:'co',p:c.p,o:c.o,q:c.q,n:c.n,m:c.m}:C2.has(c.t)?{t:c.t,s:c.s,o:c.o,q:c.q,n:c.n,m:c.m}:{t:c.t,s:c.s,n:c.n});if(cn.length)n.cn=cn;}
     if(n){n.color=color;n.layer=Number.isInteger(e.layer)&&e.layer>=0?e.layer:0;n.id=Number.isInteger(e.id)&&e.id>0?e.id:0;out.push(n);}
@@ -1776,10 +1814,17 @@ function drawText(e){
   else{ctx.font=`500 ${px}px ${T.mono}`;ctx.textAlign='left';ctx.textBaseline='alphabetic';rawT(()=>ls.forEach((t,i)=>ctx.fillText(t,0,i*dy)));}
   ctx.restore();
 }
+let hOff=null;
 function drawHatch(e,lw){
   const ga=ctx.globalAlpha,loopsPath=()=>{ctx.beginPath();for(const l of e.loops){l.forEach((p,i)=>{const q=w2s(p);i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y);});ctx.closePath();}};
-  if(e.pat==='solid'||e.gap*view.s<2.5){loopsPath();ctx.globalAlpha=ga*(e.pat==='solid'?.4:.3);ctx.fill('evenodd');ctx.globalAlpha=ga;return;}
-  ctx.lineWidth=Math.max(.6,lw*.6);ctx.beginPath();for(const [a,b] of hatchSegs(e)){const p=w2s(a),q=w2s(b);ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);}ctx.stroke();
+  if(e.pat==='solid'||e.gap*view.s<2.5){const lev=hatchLevOf(e),al=ga*(e.pat==='solid'?.4:.3);
+    if(lev){ // 겹친 섬: 단계 순으로 칠하고(짝수) 지움(홀수) — 따로 그린 뒤 얹음
+      const cv=ctx.canvas;hOff=hOff||document.createElement('canvas');if(hOff.width!==cv.width||hOff.height!==cv.height){hOff.width=cv.width;hOff.height=cv.height;}
+      const o=hOff.getContext('2d');o.setTransform(1,0,0,1,0,0);o.clearRect(0,0,hOff.width,hOff.height);o.setTransform(ctx.getTransform());o.fillStyle=ctx.fillStyle;
+      e.loops.map((l,i)=>[l,lev[i]]).sort((a,b)=>a[1]-b[1]).forEach(([l,v])=>{o.globalCompositeOperation=v%2?'destination-out':'source-over';o.beginPath();l.forEach((p,i)=>{const q=w2s(p);i?o.lineTo(q.x,q.y):o.moveTo(q.x,q.y);});o.closePath();o.fill();});
+      ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=al;ctx.drawImage(hOff,0,0);ctx.restore();return;}
+    loopsPath();ctx.globalAlpha=al;ctx.fill('evenodd');ctx.globalAlpha=ga;return;}
+  if(e.pat==='dots'){ctx.save();ctx.lineCap='round';ctx.lineWidth=Math.max(2,lw*1.6);}else ctx.lineWidth=Math.max(.6,lw*.6);ctx.beginPath();for(const [a,b] of hatchSegs(e)){const p=w2s(a),q=w2s(b);ctx.moveTo(p.x,p.y);ctx.lineTo(q.x,q.y);}ctx.stroke();if(e.pat==='dots')ctx.restore();
 }
 function strokeEnt(e,col,lw,dash){
   ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=lw;ctx.setLineDash(dash||[]);
@@ -1944,8 +1989,13 @@ function fieldsFor(e){
     case 'dimr':case 'dimd':return [...dv(),fx('각도°',()=>deg(e.ang),v=>{e.ang=v*Math.PI/180;}),fx('거리',()=>e.len,v=>{if(v<=0)return false;e.len=v;})];
     case 'dima':return [...dv(),fx('R',()=>e.r,v=>{if(v<=0)return false;e.r=v;})];
     case 'text':return [fx('X',()=>e.p.x,v=>e.p.x=v),fx('Y',()=>e.p.y,v=>e.p.y=v),fx('높이',()=>e.h,v=>{if(v<=0)return false;e.h=v;}),fx('각도°',()=>e.rot,v=>{e.rot=v;})];
-    case 'hatch':return [fx('간격',()=>e.gap,v=>{if(v<=0)return false;e.gap=v;}),fx('각도°',()=>e.ang,v=>{e.ang=v;})];
-    case 'pline':case 'spline':return [];
+    case 'hatch':return [fx('간격',()=>e.gap,v=>{if(v<=0)return false;e.gap=v;}),fx('각도°',()=>e.ang,v=>{e.ang=v;}),
+      fx('무늬 원점 X',()=>e.org?e.org.x:0,v=>{e.org=P(v,e.org?e.org.y:0);}),fx('무늬 원점 Y',()=>e.org?e.org.y:0,v=>{e.org=P(e.org?e.org.x:0,v);})];
+    case 'pline':{const L=[];for(const sp of plSpans(e)){if(!sp.arc||L.length>=20)continue;const i=sp.i;
+        L.push(fx(`구간 ${i+1} R`,()=>sp.arc.r,v=>{if(v<0)return false;const a=e.pts[i],b=e.pts[(i+1)%e.pts.length];if(v===0){delete a.b;return;}
+          const c=dist(a,b);if(v<c/2-1e-9)return `반지름은 현 길이의 반(${fmt(c/2)}) 이상이어야 합니다`;const h=2*Math.asin(Math.min(1,c/(2*v))),sw=Math.abs(a.b)>1?TAU-h:h;a.b=Math.sign(a.b)*Math.tan(sw/4);}));}
+      return L;}
+    case 'spline':return [];
   }return [];
 }
 function infoFor(e){
@@ -1994,7 +2044,7 @@ function updatePanel(){
     if(e.type==='pline'||e.type==='spline')h+=`<label for="pfClosed">닫힘</label><input id="pfClosed" type="checkbox" ${e.closed?'checked':''} style="width:auto">`;
     h+=`</div>`;const inf=infoFor(e);if(inf.length)h+=`<dl class="info" style="margin-top:10px">${inf.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
     if(e.type==='rect'||e.type==='pline')h+=`<div class="row" style="margin-top:10px"><button class="btn" id="pfExplode">선으로 분해 (X)</button></div>`;
-    if(hasArc(e))h+=`<p class="hint" style="margin-top:6px">원호 구간 가운데의 그립(■)을 끌면 볼록한 정도가 바뀝니다. X로 선·원호로 분해하고, 잇기(J)로 다시 묶습니다.</p>`;
+    if(e.type==='pline')h+=`<p class="hint" style="margin-top:6px">구간 가운데의 그립(■)을 끌면 직선 구간은 원호가 되고 원호 구간은 볼록한 정도가 바뀝니다. 현 위로 되돌리거나 반지름에 0을 넣으면 직선이 됩니다. X로 선·원호로 분해하고, 잇기(J)로 다시 묶습니다.</p>`;
     if(e.type==='hatch')h+=`<p class="hint" style="margin-top:6px">${isLinked(e)?'경계 도형을 고치면 해치도 따라 바뀝니다. 해치만 따로 옮기면 연동이 끊깁니다.':'해치는 만들 때의 경계를 따릅니다. 도형을 고친 뒤에는 지우고 다시 넣으세요.'}</p>`;
     if(e.type==='dim'||isRad(e)||e.type==='dima'){if(isLinked(e))h+=`<label class="chk" style="margin-top:10px"><input id="pfDrv" type="checkbox" ${e.drv?'checked':''}> 구동 치수 (값으로 도형을 움직임)</label>`;
       h+=`<p class="hint" style="margin-top:6px">${e.drv?'치수 값을 고치면 도형이 그 값에 맞춰 움직입니다. 도형을 끌어도 이 값은 그대로 지켜집니다. 굵은 보라색 숫자가 구동 치수입니다.':isLinked(e)?'원본 도형을 고치면 치수도 따라 바뀝니다. 치수만 따로 옮기면 연동이 끊깁니다. 구동 치수로 바꾸면 거꾸로 치수 값으로 도형을 움직입니다.':'이 치수는 고정되어 있습니다. 도형에 맞추려면 지우고 다시 넣으세요.'}</p>`;}
@@ -2271,7 +2321,7 @@ function toDXF(){
       const ah=Math.min(2.5,gm.L/3),aw=ah*.32;for(const [t,d] of [[gm.a2,gm.u],[gm.b2,mul(gm.u,-1)]]){const bb=add(t,mul(d,ah));L(t,add(bb,mul(gm.n,aw)));L(t,add(bb,mul(gm.n,-aw)));}
       let ang=deg(Math.atan2(gm.u.y,gm.u.x));if(ang>90.0001)ang-=180;if(ang<=-90)ang+=180;const tp=add(mid(gm.a2,gm.b2),mul(gm.n,sg*2.3));
       g(0,'TEXT');g(8,layer);g(62,c);g(10,tp.x);g(20,tp.y);g(30,0);g(40,3);g(1,fmt(gm.L));g(50,ang);g(72,1);g(73,2);g(11,tp.x);g(21,tp.y);g(31,0);}
-    else if(e.type==='hatch'){const b=bboxOf(e),fine=Math.max(0.25,Math.hypot(b.x1-b.x0,b.y1-b.y0)/400);for(const [p,q] of e.pat==='solid'?hatchLines(e.loops,45,fine):hatchSegs(e))L(p,q);}
+    else if(e.type==='hatch'){const b=bboxOf(e),fine=Math.max(0.25,Math.hypot(b.x1-b.x0,b.y1-b.y0)/400);for(const [p,q] of e.pat==='solid'?hatchLines(e.loops,45,fine,1500,null,hatchLevOf(e)):hatchSegs(e))L(p,q);}
     else if(e.type==='text'){const r=e.rot*Math.PI/180,dn=P(Math.sin(r)*TLS*e.h,-Math.cos(r)*TLS*e.h);textLines(e).forEach((t,i)=>{g(0,'TEXT');g(8,layer);g(62,c);g(10,e.p.x+dn.x*i);g(20,e.p.y+dn.y*i);g(30,0);g(40,e.h);g(1,t);g(50,e.rot);});}
     else if(isRad(e)||e.type==='dima'){const a=annoGeo(e);for(const [p,q] of a.lines)L(p,q);
       for(const k of a.arcs){g(0,'ARC');g(8,layer);g(62,c);g(10,k.c.x);g(20,k.c.y);g(30,0);g(40,k.r);g(50,deg(k.a0));g(51,deg(k.a1));}
