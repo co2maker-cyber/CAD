@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -41,6 +41,7 @@ const DEFAULTS = {
   fillet3d: { body: '', edges: [], r: 3 },
   chamfer3d: { body: '', edges: [], d: 2 },
   shell: { body: '', t: 2, faces: [], dir: 'in' },
+  hole: { body: '', pts: [], kind: 'simple', size: 'M6', d: 6.4, depth: 10, thru: false, tip: true, cd: 11, cdepth: 6.4, cang: 90, p: 1, thread: true },
   remove: { body: '' },
   wedge: { w: 30, d: 20, h: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
   pyramid: { w: 30, h: 25, x: 0, y: 0, z: 0, op: 'new', target: '' },
@@ -93,6 +94,7 @@ function seed() {
 }
 function sanitizeState(d) {
   const feats = d.features.filter(f => f && NAMES[f.type]).map(f => ({ ...clone(DEFAULTS[f.type]), ...f }));
+  for (const f of feats) if (f.type === 'hole') { f.pts = holePts(f).map(q => q.map(Number)); if (!HOLE_KINDS.some(k => k[0] === f.kind)) f.kind = 'simple'; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
   const out = { features: feats, nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
@@ -609,6 +611,69 @@ function gearGeom(f) {
   return new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
 }
 // 이미지 밝기 → 높이. 위·아래·옆면을 모두 만들어 닫힌 솔리드로
+// ---- 구멍 피처: 바디 면의 자리마다 축 = 면 법선(안쪽으로)인 회전체 도구를 만들어 빼기
+const HOLE_KINDS = [['simple', '단순 구멍'], ['cbore', '카운터보어'], ['csink', '카운터싱크'], ['tap', '탭 (나사 구멍)']];
+// 규격을 고르면 종류에 맞는 표준 치수 (볼트 지나는 구멍 = 와셔 안지름, 카운터보어 = 소켓 머리 지름 + 1 · 머리 높이 + 0.4, 카운터싱크 = 지름 2배·90°, 탭 = 호칭·피치)
+function holeSize(kind, size) {
+  const t = STD_SIZES[size]; if (!t) return null; const d = +size.slice(1);
+  if (kind === 'tap') return { d, p: t[0] };
+  if (kind === 'cbore') return { d: t[4], cd: t[7] + 1, cdepth: Math.round((d + 0.4) * 10) / 10 };
+  if (kind === 'csink') return { d: t[4], cd: 2 * d, cang: 90 };
+  return { d: t[4] };
+}
+function holePts(f) { return (f.pts || []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))); }
+const holeOuterR = f => (f.kind === 'cbore' || f.kind === 'csink') && +f.cd > +f.d ? +f.cd / 2 : +f.d / 2;
+// 도구 한 개 (지역 좌표: z = 0이 면, 구멍은 −z 쪽으로)
+function holeToolLocal(f, L) {
+  const d = +f.d, kind = f.kind, thru = !!f.thru, depth = thru ? L : +f.depth, r = d / 2;
+  if (!(d > 0)) throw new Error('구멍 지름은 0보다 커야 합니다');
+  if (!thru && !(depth > 0)) throw new Error('구멍 깊이는 0보다 커야 합니다 (뚫으려면 관통을 켜세요)');
+  const e = Math.max(0.5, d * 0.25), rings = [];
+  const tipOn = !thru && f.tip !== false, tip = (rr) => { if (tipOn) rings.push([-depth - rr / Math.tan(59 * DEG), () => 0]); };
+  if (kind === 'tap') {
+    const p = +f.p; threadCheck(d, p, depth);
+    const r1 = (d - 1.0825 * p) / 2;
+    tip(r1); rings.push([-depth, () => r1]);
+    if (f.thread !== false) {
+      const m = Math.max(2, Math.ceil(depth / p * 8));
+      for (let i = 1; i < m; i++) { const z = -depth + depth * i / m; rings.push([z, a => threadR(z + depth, a, p, r1, r)]); }
+      rings.push([0, () => r]);
+    } else rings.push([0, () => r1]);
+    rings.push([e, rings[rings.length - 1][1]]);
+    return { g: ringsGeom(rings, f.thread !== false ? 48 : 64, false), R: r };
+  }
+  tip(r); rings.push([-depth, () => r]);
+  if (kind === 'cbore') {
+    const cd = +f.cd, cdep = +f.cdepth;
+    if (!(cd > d)) throw new Error('카운터보어 지름은 구멍 지름보다 커야 합니다');
+    if (!(cdep > 0)) throw new Error('카운터보어 깊이는 0보다 커야 합니다');
+    if (!thru && cdep >= depth) throw new Error('카운터보어 깊이는 구멍 깊이보다 얕아야 합니다');
+    rings.push([-cdep, () => r], [-cdep, () => cd / 2], [e, () => cd / 2]);
+  } else if (kind === 'csink') {
+    const cd = +f.cd, ang = +f.cang;
+    if (!(cd > d)) throw new Error('카운터싱크 지름은 구멍 지름보다 커야 합니다');
+    if (!(ang >= 30 && ang <= 150)) throw new Error('카운터싱크 각도는 30°~150° 사이로 하세요');
+    const h = (cd - d) / 2 / Math.tan(ang / 2 * DEG);
+    if (!thru && h >= depth) throw new Error('카운터싱크가 구멍 깊이보다 깊습니다 — 지름을 줄이거나 깊이를 늘리세요');
+    rings.push([-h, () => r], [0, () => cd / 2], [e, () => cd / 2 + e * Math.tan(ang / 2 * DEG)]);
+  } else rings.push([e, () => r]);
+  return { g: ringsGeom(rings, 64, false), R: r };
+}
+function holeMatrix(q) {
+  const p = V3(+q[0], +q[1], +q[2]), n = V3(+q[3], +q[4], +q[5]).normalize();
+  return new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromUnitVectors(V3(0, 0, 1), n), V3(1, 1, 1));
+}
+function holeTools(f, scale) {
+  const pts = holePts(f); if (!pts.length) throw new Error('구멍 자리를 하나 이상 고르세요 — 바디의 평평한 면을 클릭');
+  if (pts.length > 100) throw new Error('구멍은 한 피처에 100개까지 만들 수 있습니다');
+  const L = scale * 2 + 10;
+  return pts.map(q => { const { g } = holeToolLocal(f, L); let t = prep(g); if (massProps(t).V < 0) flipWinding(t); t.applyMatrix4(holeMatrix(q)); t.computeVertexNormals(); t.computeBoundingBox(); return t; });
+}
+function mergeGeoms(list) {
+  let n = 0; for (const g of list) n += g.attributes.position.array.length;
+  const a = new Float32Array(n); let o = 0; for (const g of list) { a.set(g.attributes.position.array, o); o += g.attributes.position.array.length; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.computeVertexNormals(); g.computeBoundingBox(); return g;
+}
 function reliefGeom(f) {
   const G = f.grid; if (!G || !(G.w > 1) || !(G.h > 1) || !Array.isArray(G.d) || G.d.length !== G.w * G.h) throw new Error('이미지 데이터가 없습니다 — 이미지를 다시 넣어 주세요');
   const W = +f.width, base = +f.base, H = +f.height;
@@ -748,6 +813,20 @@ function runFeature(f, ents, isDraft) {
       bodies = bodies.filter(b => !sol.includes(b) && !hol.includes(b));
       if (!triCount(t.geom)) throw new Error('결과가 비어 있습니다 — 구멍이 바디 전체를 덮습니다');
       return;
+    }
+    case 'hole': {
+      const b = targetOf(f, 'body'), base = b.geom, scale = geomScale(base);
+      if (isDraft) pickGeom = base;
+      const tools = holeTools(f, scale);
+      if (isDraft) draftTool = mergeGeoms(tools);
+      let g = base, V = massProps(base).V;
+      tools.forEach((t, i) => {
+        g = csg(g, t, 'cut'); const V2_ = massProps(g).V;
+        if (!triCount(g)) throw new Error('결과가 비어 있습니다 — 구멍이 바디 전체를 덮습니다');
+        if (Math.abs(V - V2_) < Math.max(1e-6, Math.abs(V) * 1e-7)) throw new Error(`구멍 ${i + 1}이(가) 바디에 닿지 않습니다 — 자리를 바디 면 위로 옮기세요`);
+        V = V2_;
+      });
+      b.geom = g; return;
     }
     case 'shell': {
       const b = targetOf(f, 'body'), base = b.geom, scale = geomScale(base), t = +f.t;
@@ -1183,6 +1262,17 @@ function rebuildScene() {
       const m = new THREE.Mesh(fg, new THREE.MeshBasicMaterial({ color: T.accent, transparent: true, opacity: 0.45, depthTest: false, side: THREE.DoubleSide })); m.renderOrder = 6; gBodies.add(m);
     }
   }
+  if (editing && pickGeom && editing.feat.type === 'hole') {
+    pickMesh = new THREE.Mesh(pickGeom, new THREE.MeshBasicMaterial({ visible: false })); pickMesh.userData.keepGeom = true; gBodies.add(pickMesh);
+    const f = editing.feat, R = holeOuterR(f) > 0 ? holeOuterR(f) : 1, sc = geomScale(pickGeom);
+    for (const q of holePts(f)) {
+      const M = holeMatrix(q), pts = [];
+      for (let i = 0; i <= 64; i++) { const a = TAU * i / 64; pts.push(V3(R * Math.cos(a), R * Math.sin(a), sc * 2e-4).applyMatrix4(M)); }
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 7; gBodies.add(l);
+      const c = R * 0.35, cr = [V3(-c, 0, 0), V3(c, 0, 0), V3(0, -c, 0), V3(0, c, 0)].map(v => v.applyMatrix4(M));
+      const x = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(cr), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); x.renderOrder = 7; gBodies.add(x);
+    }
+  }
   pickLines = null;
   if (editing && pickGeom && (editing.feat.type === 'fillet3d' || editing.feat.type === 'chamfer3d')) {
     const pos = []; for (const [a, b] of pickSegs) pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
@@ -1410,6 +1500,14 @@ function fieldDefs(f) {
     case 'fillet3d': return [{ k: 'body', l: '바디', t: 'body' }, N('r', '반지름'), { k: 'edges', t: 'edges' }];
     case 'chamfer3d': return [{ k: 'body', l: '바디', t: 'body' }, N('d', '거리'), { k: 'edges', t: 'edges' }];
     case 'shell': return [{ k: 'body', l: '바디', t: 'body' }, N('t', '벽 두께'), S('dir', '방향', [['in', '안쪽 (바깥 크기 유지)'], ['out', '바깥쪽 (안쪽 크기 유지)'], ['both', '양쪽 (반반)']]), { k: 'faces', t: 'faces' }];
+    case 'hole': {
+      const k = f.kind, sizes = [['', '직접 입력'], ...Object.keys(STD_SIZES).map(m => [m, m])];
+      return [{ k: 'body', l: '바디', t: 'body' }, S('kind', '종류', HOLE_KINDS), S('size', '규격', sizes), N('d', k === 'tap' ? '호칭 지름' : '구멍 지름'),
+        ...(k === 'tap' ? [N('p', '피치'), { k: 'thread', l: '나사산 만들기', t: 'chk' }] : []),
+        ...(k === 'cbore' ? [N('cd', '카운터보어 지름'), N('cdepth', '카운터보어 깊이')] : []),
+        ...(k === 'csink' ? [N('cd', '카운터싱크 지름'), N('cang', '카운터싱크 각도°')] : []),
+        { k: 'thru', l: '관통', t: 'chk', rr: 1 }, ...(f.thru ? [] : [N('depth', k === 'tap' ? '나사 깊이' : '깊이'), { k: 'tip', l: '드릴 끝 (118°)', t: 'chk' }]), { k: 'pts', t: 'holepts' }];
+    }
     case 'remove': return [{ k: 'body', l: '지울 바디', t: 'body' }];
   }
   return [];
@@ -1421,7 +1519,7 @@ function renderDialog() {
     const id = 'f-' + d.k;
     if (d.t === 'num') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" inputmode="decimal" value="${esc(f[d.k])}">`;
     else if (d.t === 'sel') h += `<label for="${id}">${d.l}</label><select id="${id}" data-k="${d.k}" data-rerender="1">${opts(d.list, f[d.k])}</select>`;
-    else if (d.t === 'chk') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" type="checkbox" ${f[d.k] ? 'checked' : ''} style="width:auto;justify-self:start">`;
+    else if (d.t === 'chk') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" type="checkbox" ${f[d.k] ? 'checked' : ''}${d.rr ? ' data-rerender="1"' : ''} style="width:auto;justify-self:start">`;
     else if (d.t === 'body') {
       const cur = f[d.k] || (before.length ? before[before.length - 1].id : '');
       if (!f[d.k] && cur) f[d.k] = cur;
@@ -1443,6 +1541,16 @@ function renderDialog() {
     else if (d.t === 'groupinfo') {
       const nm = id => (before.find(b => b.id === id) || {}).name || id;
       h += `</div><p class="hint" style="margin:10px 0 0">솔리드: ${(f.solids || []).map(nm).map(esc).join(', ') || '없음'}<br>구멍: ${(f.holes || []).map(nm).map(esc).join(', ') || '없음'}</p><div class="fields">`;
+    }
+    else if (d.t === 'holepts') {
+      const pts = holePts(f);
+      h += `</div><p class="hint" style="margin:10px 0 6px">구멍 자리 <b id="holeCount">${pts.length}</b>개 — 바디 면을 클릭해 더하고, 표시된 자리를 다시 누르면 뺍니다. 클릭한 자리는 이동 스냅 간격에 맞춰지고, 아래 칸에서 좌표를 고칠 수 있습니다. 구멍은 면에 수직으로 뚫립니다.</p>`;
+      if (pts.length) {
+        h += `<div class="fields" style="grid-template-columns:auto repeat(3,minmax(0,1fr)) auto">`;
+        pts.forEach((q, i) => { h += `<label>자리 ${i + 1}</label>` + [0, 1, 2].map(j => `<input data-hp="${i}:${j}" inputmode="decimal" aria-label="자리 ${i + 1} ${'XYZ'[j]}" value="${fmt(q[j])}">`).join('') + `<button class="btn" data-hpdel="${i}" title="이 자리 빼기" aria-label="자리 ${i + 1} 빼기">✕</button>`; });
+        h += `</div>`;
+      }
+      h += `<div class="row" style="margin-top:6px"><button class="btn" id="holeClear">자리 모두 빼기</button></div><div class="fields" style="margin-top:8px">`;
     }
     else if (d.t === 'faces') {
       h += `</div><p class="hint" style="margin:10px 0 6px">열 면 <b id="faceCount">${f.faces.length}</b>개 — 화면에서 평평한 면을 클릭해 고르거나 다시 눌러 빼세요. 고르지 않으면 속이 빈 닫힌 바디가 됩니다. 안을 보려면 표시를 반투명으로 바꾸거나 단면을 켜세요.</p><div class="row"><button class="btn" id="faceClear">열 면 모두 빼기</button></div><div class="fields" style="margin-top:8px">`;
@@ -1479,6 +1587,7 @@ function updateDlgStatus() {
   const ok = $('#dlgOk'); if (ok) ok.disabled = !!err && !editing.feat.suppressed;
   const ec = $('#edgeCount'); if (ec) ec.textContent = editing.feat.edges.length;
   const fcn = $('#faceCount'); if (fcn) fcn.textContent = editing.feat.faces.length;
+  const hcn = $('#holeCount'); if (hcn) hcn.textContent = holePts(editing.feat).length;
   panel.querySelectorAll('[data-prof]').forEach(c => { c.checked = editing.feat.profiles.includes(c.dataset.prof); });
   panel.querySelectorAll('[data-ord]').forEach(b => { const i = editing.feat.profiles.indexOf(b.dataset.ord); b.textContent = i >= 0 ? `단면 ${i + 1}` : ''; });
   panel.querySelectorAll('[data-path]').forEach(c => { c.checked = (editing.feat.path || []).map(String).includes(c.dataset.path); });
@@ -1578,7 +1687,7 @@ function startFeature(type) {
   if (PROFILED.includes(type)) {
     if (!view.sketch) { view.sketch = true; }
   }
-  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'split' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'copy') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
+  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'split' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'hole' || type === 'copy') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
   if (selBody) { if ('body' in f) f.body = selBody; if (type === 'boolean') { f.target = selBody; f.tools = [...selSet].filter(x => x !== selBody); } }
   const last = bodies.length ? bodies[bodies.length - 1].id : '';
   if ('body' in f && !f.body) f.body = last;
@@ -1967,7 +2076,8 @@ cad.revolve({ profiles, axis:'X'|'Y'|선id, angle })
 cad.sweep({ profiles, path:id 또는 [id...], plane, offset, twist, scale, anchor:'center'|'origin' })   cad.loft({ profiles:[아래, 위...], height, plane, offset })
 cad.boolean(대상, [도구...], 'cut'|'join'|'intersect')   cad.group([id...])   cad.move(id, {dx,dy,dz,rx,ry,rz})
 cad.pattern(id, {kind:'rect', nx,dx, ny,dy} 또는 {kind:'circ', n, angle, cx, cy})   cad.mirror(id, {plane, offset, merge})
-cad.shell(id, {t, dir})   cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
+cad.shell(id, {t, dir})   cad.hole(id, {pts:[[x,y,z(,nx,ny,nz)]...], kind:'simple'|'cbore'|'csink'|'tap', size:'M6', d, depth, thru, cd, cdepth, cang, p, thread, tip})  법선 기본 +Z
+cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
@@ -2012,6 +2122,16 @@ function scriptAPI(logf) {
     pattern(id, p = {}) { push({ type: 'pattern', body: id, ...p }); return id; },
     mirror(id, p = {}) { push({ type: 'mirror', body: id, ...p }); return id; },
     shell(id, p = {}) { push({ type: 'shell', body: id, ...p }); return id; },
+    hole(id, p = {}) {
+      const kind = p.kind || 'simple'; if (!HOLE_KINDS.some(k => k[0] === kind)) throw new Error(`hole.kind: ${HOLE_KINDS.map(k => k[0]).join(' | ')}`);
+      const f = { type: 'hole', body: id, kind, size: '' };
+      if (p.size != null) { const sd = holeSize(kind, p.size); if (!sd) throw new Error(`hole.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd, { size: p.size }); }
+      for (const k of ['d', 'depth', 'cd', 'cdepth', 'cang', 'p']) if (p[k] != null) { if (!isFinite(+p[k])) throw new Error(`hole.${k} 값이 숫자가 아닙니다`); f[k] = +p[k]; }
+      for (const k of ['thru', 'tip', 'thread']) if (p[k] != null) f[k] = !!p[k];
+      const pts = [].concat(p.pts || (p.at ? [p.at] : [])).map(q => { const a = (q || []).map(Number); if (a.length < 3 || a.some(v => !isFinite(v))) throw new Error('hole.pts: [x,y,z] 또는 [x,y,z,nx,ny,nz] 점 목록이어야 합니다'); const n = V3(a[3] ?? 0, a[4] ?? 0, a[5] ?? 1); if (n.lengthSq() < 1e-12) throw new Error('hole.pts: 법선 길이가 0입니다'); n.normalize(); return [a[0], a[1], a[2], n.x, n.y, n.z]; });
+      if (!pts.length) throw new Error('hole: pts에 구멍 자리를 하나 이상 넣으세요');
+      push({ ...f, pts }); return id;
+    },
     copy(id, p = {}) { const nf = push({ type: 'copy', body: id, ...p }); return 'b' + nf.id; },
     remove(id) { push({ type: 'remove', body: id }); },
     set(id, p) { props(id, p); return id; },
@@ -2977,6 +3097,8 @@ panel.addEventListener('input', ev => {
   if (t.id === 'vExp') { view.explode = +t.value; const l = t.previousElementSibling; if (l) l.textContent = `분해도 ${Math.round(view.explode * 100)}% (X)`; syncToolButtons(); rebuildScene(); return; }
   if (t.id === 'vSecPos') { view.secPos = +t.value; t.nextElementSibling && (t.nextElementSibling.textContent = `단면 위치 ${fmt(view.secPos)} mm`); rebuildScene(); return; }
   if (placing && t.dataset.pf && t.type !== 'checkbox') { if (isFinite(+t.value) && t.value !== '') { placing.f[t.dataset.pf] = +t.value; clearTimeout(panel._g); panel._g = setTimeout(updateGhost, 120); } return; }
+  if (editing && t.dataset.hp) { const [i, j] = t.dataset.hp.split(':').map(Number), v = +t.value, q = editing.feat.pts[i]; if (q && t.value.trim() !== '' && isFinite(v)) { q[j] = v; clearTimeout(panel._t); panel._t = setTimeout(regen, 160); } return; }
+  if (editing && editing.feat.type === 'hole' && ['d', 'cd', 'cdepth', 'cang', 'p'].includes(t.dataset.k)) { editing.feat.size = ''; const sz = $('#f-size'); if (sz) sz.value = ''; }
   if (editing && t.dataset.mv) { const [id, i] = t.dataset.mv.split(':'); const v = +t.value; if (isFinite(v)) { const arr = editing.feat.moves[id]; arr[(arr.length === 16 ? 12 : 0) + +i] = v; clearTimeout(panel._t); panel._t = setTimeout(regen, 160); } return; }
   if (!editing || !t.dataset.k || t.tagName !== 'INPUT' || t.type === 'checkbox') return;
   editing.feat[t.dataset.k] = t.value === '' || t.value === '-' ? t.value : +t.value;
@@ -2993,6 +3115,8 @@ panel.addEventListener('change', ev => {
       editing.feat[t.dataset.k] = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' ? t.value : (isFinite(+t.value) ? +t.value : t.value);
       if (t.dataset.k === 'body' && editing.feat.edges) editing.feat.edges = [];
       if (t.dataset.k === 'body' && editing.feat.faces) editing.feat.faces = [];
+      if (t.dataset.k === 'body' && editing.feat.type === 'hole') editing.feat.pts = [];
+      if (editing.feat.type === 'hole' && (t.dataset.k === 'size' || t.dataset.k === 'kind')) Object.assign(editing.feat, holeSize(editing.feat.kind, editing.feat.size) || {});
       regen(); if (t.dataset.rerender || t.dataset.k === 'target') renderDialog(); return;
     }
     return;
@@ -3035,6 +3159,8 @@ panel.addEventListener('click', ev => {
   if (t.dataset.editf) { editFeature(+t.dataset.editf); return; }
   if (t.id === 'edgeClear' && editing) { editing.feat.edges = []; regen(); return; }
   if (t.id === 'faceClear' && editing) { editing.feat.faces = []; regen(); return; }
+  if (t.id === 'holeClear' && editing) { editing.feat.pts = []; regen(); renderDialog(); return; }
+  if (t.dataset.hpdel && editing) { editing.feat.pts.splice(+t.dataset.hpdel, 1); regen(); renderDialog(); return; }
   if (t.dataset.eye) {
     if (t.dataset.eye === 'sketch') view.sketch = !view.sketch;
     else { const p = (state.props[t.dataset.eye] ||= {}); p.hidden = !p.hidden; }
@@ -3416,6 +3542,19 @@ renderer.domElement.addEventListener('pointerup', e => {
       editing.feat.faces.push([p.x, p.y, p.z, n.x, n.y, n.z].map(v => +v.toFixed(5)));
     }
     regen(); return;
+  }
+  if (editing && pickMesh && editing.feat.type === 'hole') {
+    const hit = ray.intersectObject(pickMesh, false)[0]; if (!hit) return;
+    const f = editing.feat, n = hit.face.normal.clone().normalize(), p = hit.point, R = Math.max(holeOuterR(f) || 0, geomScale(pickGeom) * 0.005);
+    f.pts = holePts(f);
+    const at = f.pts.findIndex(q => V3(q[0], q[1], q[2]).distanceTo(p) <= R);
+    if (at >= 0) f.pts.splice(at, 1);
+    else {
+      const sn = +view.snap > 0 ? +view.snap : 0, r = V3(...p.toArray().map(v => sn ? Math.round(v / sn) * sn : v));
+      r.addScaledVector(n, -n.dot(V3().subVectors(r, p)));
+      f.pts.push([r.x, r.y, r.z, n.x, n.y, n.z].map(v => +v.toFixed(5)));
+    }
+    regen(); renderDialog(); return;
   }
   if (editing && pickLines && (editing.feat.type === 'fillet3d' || editing.feat.type === 'chamfer3d')) {
     ray.params.Line.threshold = camera.position.distanceTo(controls.target) * 0.012;
