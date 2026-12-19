@@ -1559,4 +1559,8 @@ window.DL_I18N = {"· 두 번째 선 선택":["· Select second line","· 2本�
 "{n}MF 모델 XML을 읽을 수 없습니다":["Cannot read the {n}MF model XML", "{n}MF モデルの XML を読み込めません", "无法读取 {n}MF 模型 XML"],
 "{n}MF의 삼각형이 없는 꼭짓점을 가리킵니다":["A {n}MF triangle points to a vertex that does not exist", "{n}MF の三角形が存在しない頂点を参照しています", "{n}MF 的三角形引用了不存在的顶点"],
 "{n}MF에 삼각형이 없습니다":["The {n}MF has no triangles", "{n}MF に三角形がありません", "{n}MF 中没有三角形"],
+"메시":["Mesh","メッシュ","网格"],
+"닫힘 ✓":["Closed ✓","閉じている ✓","闭合 ✓"],
+"열린 모서리 {n}개":["{n} open edges","開いたエッジ {n} 本","{n} 条开放边"],
+"닫히지 않은 메시는 부피·질량·{n}D 프린팅 내보내기가 조금 부정확할 수 있습니다. 불리언 결과의 작은 틈은 자동으로 꿰매지만(다 꿰맬 수 없으면 그대로 둠), 불러온 메시의 구멍은 피처 편집에서 '구멍 메우기'를 켜세요.":["Volume, mass and {n}D-print export can be slightly off for a mesh that is not closed. Small gaps left by booleans are stitched automatically (left as they are if they cannot all be stitched); for holes in an imported mesh, turn on 'Fill holes' in the feature editor.","閉じていないメッシュは体積・質量・{n}D プリント用書き出しが少し不正確になることがあります。ブーリアン結果の小さな隙間は自動で縫い合わせます(すべて縫えない場合はそのまま)。読み込んだメッシュの穴はフィーチャー編集で「穴埋め」をオンにしてください。","未闭合的网格，其体积、质量和 {n}D 打印导出可能略有偏差。布尔运算留下的小缝隙会自动缝合（无法全部缝合时保持原样）；导入网格的孔洞请在特征编辑中打开“填补孔洞”。"],
 "{n}개":["{n}","{n}個","{n}个"]};

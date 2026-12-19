@@ -291,7 +291,8 @@ function flipWinding(g) {
 function transformed(g, m) { const c = g.clone(); c.applyMatrix4(m); if (m.determinant() < 0) flipWinding(c); c.computeVertexNormals(); c.computeBoundingBox(); return c; }
 const triCount = g => g.attributes.position.count / 3;
 
-const EV = new Evaluator(); EV.useGroups = false; EV.attributes = ['position', 'normal'];
+const EV = new Evaluator(); EV.useGroups = true; EV.attributes = ['position', 'normal'];
+const CSG_MA = new THREE.MeshBasicMaterial(), CSG_MB = new THREE.MeshBasicMaterial(); // 결과 삼각형이 어느 쪽에서 왔는지 가리는 표시
 const OPS = { join: ADDITION, cut: SUBTRACTION, intersect: INTERSECTION };
 // 같은 평면에 놓인 면(예: 바디와 높이가 똑같은 구멍)은 CSG가 삼각형을 수만 개로 쪼개며 몇십 초씩 걸림
 // → 도구를 중심 기준으로 아주 조금(축마다 ±CSG_EPS mm) 키워 면이 겹치지 않게 함 (치수 영향 0.001 mm)
@@ -300,27 +301,212 @@ function nudgeTool(g) {
   g.computeBoundingBox(); const bb = g.boundingBox, c = bb.getCenter(V3()), s = bb.getSize(V3());
   const k = v => v > 1e-6 ? (v + 2 * CSG_EPS) / v : 1;
   const m = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeScale(k(s.x), k(s.y), k(s.z))).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
-  const out = g.clone(); out.applyMatrix4(m); return out;
-}
-// 키운 만큼 생긴 0.001 mm 단차를 없애려고, 결과 꼭짓점 좌표가 원래 두 형상의 좌표값 가까이에 있으면 그 값으로 되돌림
-function snapBack(g, ga, gb) {
-  const sets = [[], [], []];
-  for (const src of [ga, gb]) { const a = src.attributes.position.array; for (let i = 0; i < a.length; i++) sets[i % 3].push(a[i]); }
-  const sorted = sets.map(l => Float64Array.from(new Set(l.map(v => Math.round(v * 1e6) / 1e6))).sort());
-  const a = g.attributes.position.array, tol = 2.5 * CSG_EPS;
-  for (let i = 0; i < a.length; i++) {
-    const L = sorted[i % 3], v = a[i]; let lo = 0, hi = L.length - 1;
-    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (L[m] < v) lo = m; else hi = m; }
-    const c = Math.abs(L[lo] - v) < Math.abs(L[hi] - v) ? L[lo] : L[hi];
-    if (Math.abs(c - v) < tol) a[i] = c;
-  }
-  g.attributes.position.needsUpdate = true;
-  return g;
+  const out = g.clone(); out.applyMatrix4(m); out.userData.nudge = m; return out;
 }
 function csg(ga, gb, op) {
-  const A = new Brush(ga.clone()), B = new Brush(nudgeTool(gb));
+  const ca = ga.clone(), nb = nudgeTool(gb); ca.clearGroups(); nb.clearGroups();
+  const A = new Brush(ca, CSG_MA), B = new Brush(nb, CSG_MB);
   A.updateMatrixWorld(); B.updateMatrixWorld();
-  return prep(snapBack(EV.evaluate(A, B, OPS[op]).geometry, ga, gb));
+  return prep(unNudge(EV.evaluate(A, B, OPS[op]), nb, ga)); // 틈 꿰매기는 피처를 다 계산한 뒤 바디마다 한 번 (regen 끝 healedGeom)
+}
+// 키운 만큼 되돌리기: 키우기는 축마다 따로인 배율이라 축마다 정확히 되돌릴 수 있음
+//  · 도구 쪽 삼각형의 꼭짓점은 모든 축을, 그 밖의 꼭짓점은 좌표값이 키운 도구의 좌표값과 정확히(1e-6) 같은 축만 되돌림
+//  · 단, 좌표값이 바디의 축 평면 값(x = 20 같은)과 같으면 그 축은 그대로 (이음 점은 바디 면 위에 있어야 함)
+// (예전 snapBack은 축마다 가까운(2.5e-3 안) 아무 좌표값으로 맞춰, 96각형처럼 좌표가 촘촘하면 엉뚱한 값으로 끌려가 틈이 생겼음)
+function unNudge(r, nb, ga) {
+  let g = r.geometry; if (g.index) g = g.toNonIndexed();
+  const m = nb.userData.nudge; if (!m) { g.clearGroups(); return g; }
+  const mats = Array.isArray(r.material) ? r.material : [r.material], a = g.attributes.position.array, n = a.length / 3, E = m.elements;
+  // 도구 쪽 삼각형에 쓰인 자리(같은 좌표를 쓰는 바디 쪽 꼭짓점 포함)
+  const SB = new Uint8Array(n), key = v => a[v * 3] + ',' + a[v * 3 + 1] + ',' + a[v * 3 + 2], KB = new Set();
+  for (const gr of g.groups) if (mats[gr.materialIndex] === CSG_MB) for (let v = gr.start, e = Math.min(n, gr.start + gr.count); v < e; v++) KB.add(key(v));
+  for (let v = 0; v < n; v++) if (KB.has(key(v))) SB[v] = 1;
+  const sorted = (geo, k) => { const b = geo.attributes.position.array, l = []; for (let i = k; i < b.length; i += 3) l.push(b[i]); return Float64Array.from(l).sort(); };
+  const has = (L, v) => { let lo = 0, hi = L.length - 1; if (hi < 0) return false; while (hi - lo > 1) { const md = (lo + hi) >> 1; if (L[md] < v) lo = md; else hi = md; } return Math.abs(L[lo] - v) < 1e-6 || Math.abs(L[hi] - v) < 1e-6; };
+  const LAs = [0, 1, 2].map(d => sorted(ga, d));
+  // 바디 쪽에서 따로 계산한 이음 점(도구 꼭짓점과 좌표가 조금 다름)은 키운 도구 표면 위(1e-5 mm 안)에 있는지로 찾음
+  let bvh = null; const cp = V3(), hit = {};
+  for (let v = 0; v < n; v++) {
+    if (SB[v] || [0, 1, 2].every(d => has(LAs[d], a[v * 3 + d]))) continue;
+    if (!bvh) { const c = nb.clone(); c.deleteAttribute('normal'); bvh = new MeshBVH(c); }
+    cp.fromArray(a, v * 3); const r = bvh.closestPointToPoint(cp, hit); if (r && r.distance < 1e-5) SB[v] = 1;
+  }
+  for (let d = 0; d < 3; d++) {
+    const k = E[d * 5], t = E[12 + d]; if (Math.abs(k - 1) < 1e-15) continue; // 그 축은 키우지 않았음
+    const LA = LAs[d], LB = sorted(nb, d);
+    for (let v = 0; v < n; v++) {
+      const x = a[v * 3 + d]; if (has(LA, x)) continue;
+      if (SB[v] || has(LB, x)) a[v * 3 + d] = (x - t) / k;
+    }
+  }
+  g.attributes.position.needsUpdate = true; g.clearGroups(); // 출처 표시(그룹)는 여기까지만 씀
+  return g;
+}
+// ---- 불리언 메시 틈 메우기 (꿰매기)
+// 불리언 결과는 한쪽 면은 한 변, 맞은편은 그 변 위에 꼭짓점이 더 있는 두 변(T자 이음)이거나, 0.001 mm쯤 어긋난 꼭짓점·가는 틈이 남아 닫힌 메시가 아님
+// → ① 아주 가까운 꼭짓점 합치기 ② 열린 변 위에 놓인 다른 열린 꼭짓점에서 그 변의 삼각형을 쪼갬(T자 이음 꿰매기)
+//   ③ 그래도 남은 열린 꼭짓점끼리 CSG 허용 오차 안이면 합침 ④ 남은 작은 구멍은 막음. 부피·모양은 그대로(꼭짓점을 새로 만들지 않음)
+let healStats = { open0: 0, open: 0, split: 0, merged: 0, filled: 0 };
+const healCache = new WeakMap(); // 계산 전 형상 → 꿰맨 형상 (바뀌지 않은 바디는 다시 꿰매지 않음)
+function healedGeom(g) { if (!g || !g.attributes || !g.attributes.position) return g; let h = healCache.get(g); if (!h) { h = healMesh(g, { budget: 1500, maxOpen: 8 }); healCache.set(g, h); } return h; }
+const openCache = new WeakMap();
+function openEdgesOf(g) { // 바디 패널 "메시" 줄: 맞은편이 없는 변 수 (같은 자리 꼭짓점은 0.0001 mm 격자로 합쳐 셈)
+  if (openCache.has(g)) return openCache.get(g);
+  const a = g.attributes.position.array, m = new Map(), ids = new Map(), id = i => { const k = Math.round(a[i] * 1e4) + ',' + Math.round(a[i + 1] * 1e4) + ',' + Math.round(a[i + 2] * 1e4); let v = ids.get(k); if (v === undefined) ids.set(k, v = ids.size); return v; };
+  const K = (u, v) => u * 4294967296 + v;
+  for (let i = 0; i < a.length; i += 9) { const p = [id(i), id(i + 3), id(i + 6)]; for (let e = 0; e < 3; e++) { const k = K(p[e], p[(e + 1) % 3]); m.set(k, (m.get(k) || 0) + 1); } }
+  let n = 0; for (const [k, c] of m) { const u = Math.floor(k / 4294967296), v = k - u * 4294967296; if ((m.get(K(v, u)) || 0) !== c) n++; }
+  openCache.set(g, n); return n;
+}
+function healMesh(g, o = {}) {
+  const a = g.attributes.position.array, nt0 = a.length / 9;
+  if (!nt0 || nt0 > 400000) return g;
+  g.computeBoundingBox(); const bb = g.boundingBox, s = bb.min.distanceTo(bb.max) || 1;
+  const wt = Math.max(1e-6, s * 2e-7), ttol = Math.max(2e-5, s * 2e-6), gt = o.gap !== undefined ? o.gap : 2.5 * CSG_EPS;
+  // ① 합치기 (격자 + 이웃 칸)
+  let V = []; const grid = new Map(), I = new Int32Array(nt0 * 3), cell = wt * 4, ck = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) | 0; // 칸 번호 해시 (겹쳐도 거리 검사로 걸러짐)
+  for (let i = 0; i < nt0 * 3; i++) {
+    const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2], cx = Math.round(x / cell), cy = Math.round(y / cell), cz = Math.round(z / cell);
+    let id = -1;
+    for (let dx = -1; dx <= 1 && id < 0; dx++) for (let dy = -1; dy <= 1 && id < 0; dy++) for (let dz = -1; dz <= 1 && id < 0; dz++) {
+      const l = grid.get(ck(cx + dx, cy + dy, cz + dz)); if (!l) continue;
+      for (const j of l) if (Math.abs(V[j * 3] - x) <= wt && Math.abs(V[j * 3 + 1] - y) <= wt && Math.abs(V[j * 3 + 2] - z) <= wt) { id = j; break; }
+    }
+    if (id < 0) { id = V.length / 3; V.push(x, y, z); const k = ck(cx, cy, cz), l = grid.get(k); if (l) l.push(id); else grid.set(k, [id]); }
+    I[i] = id;
+  }
+  let T = [];
+  for (let t = 0; t < nt0; t++) { const p = I[t * 3], q = I[t * 3 + 1], r = I[t * 3 + 2]; if (p !== q && q !== r && p !== r) T.push(p, q, r); }
+  const K = (u, v) => u * 4294967296 + v;
+  const boundary = () => {
+    const m = new Map();
+    for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const k = K(T[t + e], T[t + (e + 1) % 3]); const l = m.get(k); if (l) l.push(t); else m.set(k, [t]); }
+    const B = [];
+    for (const [k, l] of m) { const u = Math.floor(k / 4294967296), v = k - u * 4294967296, r = m.get(K(v, u)); if (!r || r.length < l.length) for (const t of (r ? l.slice(r.length) : l)) B.push(u, v, t); }
+    return B;
+  };
+  const st = { open0: 0, open: 0, split: 0, merged: 0, filled: 0, dropped: 0 };
+  let B = boundary(); st.open0 = B.length / 3;
+  const nrm = (p, q, r) => { const ux = V[q * 3] - V[p * 3], uy = V[q * 3 + 1] - V[p * 3 + 1], uz = V[q * 3 + 2] - V[p * 3 + 2], vx = V[r * 3] - V[p * 3], vy = V[r * 3 + 1] - V[p * 3 + 1], vz = V[r * 3 + 2] - V[p * 3 + 2]; return [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]; };
+  const tkey = (p, q, r) => { const l = [p, q, r], m = l.indexOf(Math.min(p, q, r)); return l[m] + ',' + l[(m + 1) % 3] + ',' + l[(m + 2) % 3]; };
+  const flat = (p, q, r) => { const ux = V[q * 3] - V[p * 3], uy = V[q * 3 + 1] - V[p * 3 + 1], uz = V[q * 3 + 2] - V[p * 3 + 2], vx = V[r * 3] - V[p * 3], vy = V[r * 3 + 1] - V[p * 3 + 1], vz = V[r * 3 + 2] - V[p * 3 + 2];
+    return (uy * vz - uz * vy) ** 2 + (uz * vx - ux * vz) ** 2 + (ux * vy - uy * vx) ** 2 < 1e-24; };
+  const D2 = (p, q) => (V[p * 3] - V[q * 3]) ** 2 + (V[p * 3 + 1] - V[q * 3 + 1]) ** 2 + (V[p * 3 + 2] - V[q * 3 + 2]) ** 2;
+  const t0 = performance.now(), late = () => performance.now() - t0 > (o.budget || 300); // 꿰매기는 한 번에 0.3초까지만 (넘으면 그때까지 꿰맨 것으로)
+  for (let round = 0; round < 3 && B.length && !late(); round++) {
+  for (let pass = 0; pass < 60 && B.length && !late(); pass++) {
+    // ② T자 이음: 열린 꼭짓점 w가 열린 변 u→v 안쪽에 (거리 tt 안, 없으면 CSG 허용 오차 gt 안) 놓이면 그 변의 삼각형을 w에서 쪼갬
+    const bv = [...new Set(B.filter((_, i) => i % 3 !== 2))].sort((p, q) => V[p * 3] - V[q * 3]), bx = bv.map(p => V[p * 3]);
+    const lower = x => { let lo = 0, hi = bx.length; while (lo < hi) { const m = (lo + hi) >> 1; if (bx[m] < x) lo = m + 1; else hi = m; } return lo; };
+    let cuts = [];
+    for (const tt of gt > ttol ? [ttol, gt] : [ttol]) { cuts = tjCuts(tt); if (cuts.length) break; }
+    function tjCuts(tt) {
+    const used = new Set(), cuts = [];
+    for (let i = 0; i < B.length; i += 3) {
+      const u = B[i], v = B[i + 1], t = B[i + 2]; if (used.has(t)) continue;
+      const ux = V[u * 3], uy = V[u * 3 + 1], uz = V[u * 3 + 2], dx = V[v * 3] - ux, dy = V[v * 3 + 1] - uy, dz = V[v * 3 + 2] - uz, L2 = dx * dx + dy * dy + dz * dz;
+      if (L2 < 1e-24) continue;
+      const hits = [];
+      for (let j = lower(Math.min(ux, ux + dx) - tt); j < bv.length && bx[j] <= Math.max(ux, ux + dx) + tt; j++) {
+        const w = bv[j]; if (w === u || w === v) continue;
+        const qx = V[w * 3] - ux, qy = V[w * 3 + 1] - uy, qz = V[w * 3 + 2] - uz, k = (qx * dx + qy * dy + qz * dz) / L2;
+        if (k <= 1e-9 || k >= 1 - 1e-9) continue;
+        if ((qx - k * dx) ** 2 + (qy - k * dy) ** 2 + (qz - k * dz) ** 2 > tt * tt) continue;
+        hits.push([k, w]);
+      }
+      if (!hits.length) continue;
+      hits.sort((p, q) => p[0] - q[0]);
+      // 쪼갠 조각이 원래 삼각형과 반대로 뒤집히면 원래 삼각형이 틈보다 가는 바늘 조각임
+      const tri = [T[t], T[t + 1], T[t + 2]], c = tri[(tri.indexOf(u) + 2) % 3], n0 = nrm(u, v, c), chain = [u, ...hits.map(h => h[1]), v];
+      let ok = true; for (let j = 0; j + 1 < chain.length && ok; j++) { const n1 = nrm(chain[j], chain[j + 1], c); if (n1[0] * n0[0] + n1[1] * n0[1] + n1[2] * n0[2] <= 0) ok = false; }
+      used.add(t); cuts.push(t, u, v, ok ? hits.map(h => h[1]) : null); // 뒤집히면 바늘 삼각형 → 지우고 다음 차례에 이웃을 꿰맴
+    }
+    return cuts;
+    }
+    if (cuts.length) {
+      const add = [], kill = new Set();
+      for (let i = 0; i < cuts.length; i += 4) {
+        const t = cuts[i], u = cuts[i + 1], v = cuts[i + 2], ws = cuts[i + 3], tri = [T[t], T[t + 1], T[t + 2]], e = tri.indexOf(u), c = tri[(e + 2) % 3];
+        kill.add(t); if (!ws) { st.dropped++; continue; }
+        const chain = [u, ...ws, v]; for (let j = 0; j + 1 < chain.length; j++) add.push(chain[j], chain[j + 1], c);
+        st.split += ws.length;
+      }
+      // 쪼갠 조각이 이미 있는 삼각형과 같으면(겹쳐 덮은 삼각형이었음) 넣지 않음, 넓이 없는 조각도 버림
+      const N = [], have = new Set();
+      for (let t = 0; t < T.length; t += 3) if (!kill.has(t)) { N.push(T[t], T[t + 1], T[t + 2]); have.add(tkey(T[t], T[t + 1], T[t + 2])); }
+      for (let j = 0; j < add.length; j += 3) { const k = tkey(add[j], add[j + 1], add[j + 2]); if (have.has(k) || flat(add[j], add[j + 1], add[j + 2])) continue; have.add(k); N.push(add[j], add[j + 1], add[j + 2]); }
+      T = N; B = boundary(); continue;
+    }
+    // ③ 남은 열린 꼭짓점끼리 아주 가까우면 합침 (불리언이 남긴 0.001 mm 단차)
+    if (gt > 0) {
+      const par = new Map(), find = p => { while (par.has(p)) p = par.get(p); return p; };
+      for (let i = 0; i < bv.length; i++) for (let j = i + 1; j < bv.length && bx[j] - bx[i] <= gt; j++) {
+        const p = find(bv[i]), q = find(bv[j]); if (p === q || D2(p, q) > gt * gt) continue;
+        par.set(Math.max(p, q), Math.min(p, q)); st.merged++;
+      }
+      if (par.size) {
+        const N = []; for (let t = 0; t < T.length; t += 3) { const p = find(T[t]), q = find(T[t + 1]), r = find(T[t + 2]); if (p !== q && q !== r && p !== r) N.push(p, q, r); }
+        // 합친 뒤 같은 삼각형이 앞뒤로 겹치면(넓이 없는 쌍) 둘 다 버림
+        const seen = new Set(); for (let t = 0; t < N.length; t += 3) seen.add(tkey(N[t], N[t + 1], N[t + 2]));
+        const M = [], put = new Set(); for (let t = 0; t < N.length; t += 3) { const k = tkey(N[t], N[t + 1], N[t + 2]); if (seen.has(tkey(N[t], N[t + 2], N[t + 1])) || put.has(k)) continue; put.add(k); M.push(N[t], N[t + 1], N[t + 2]); }
+        T = M; B = boundary(); continue;
+      }
+    }
+    break;
+  }
+  // ④ 남은 틈: 가는 것(평균 폭이 허용 오차의 4배 이하)만 막음 — 넓은 구멍은 원래 열린 입력이므로 그대로
+  if (o.fill !== false) {
+    const r = fillHoles(new Float32Array(V), new Uint32Array(T), 4 * Math.max(gt, ttol));
+    if (r.filled) { V = Array.from(r.v); T = Array.from(r.i); st.filled += r.filled; B = boundary(); } else break;
+  } else break;
+  }
+  // ⑤ 쌍둥이 꼭짓점 합치기: 꿰맨 자리에 0.001 mm 떨어져 남은 꼭짓점 쌍(허용 오차 안)을 하나로 → 바늘 삼각형이 사라짐 (구배 등 꼭짓점을 옮기는 피처가 안정)
+  if (gt > 0 && o.collapse !== false) {
+    const par = new Map(), find = p => { while (par.has(p)) p = par.get(p); return p; };
+    const used = [...new Set(T)].sort((p, q) => V[p * 3] - V[q * 3]);
+    for (let i = 0; i < used.length; i++) for (let j = i + 1; j < used.length && V[used[j] * 3] - V[used[i] * 3] < gt; j++) {
+      const p = find(used[i]), q = find(used[j]); if (p !== q && D2(used[i], used[j]) < gt * gt) { par.set(Math.max(p, q), Math.min(p, q)); st.collapsed = (st.collapsed || 0) + 1; }
+    }
+    if (par.size) {
+      const N = []; for (let t = 0; t < T.length; t += 3) { const p = find(T[t]), q = find(T[t + 1]), r = find(T[t + 2]); if (p !== q && q !== r && p !== r) N.push(p, q, r); }
+      const seen = new Set(); for (let t = 0; t < N.length; t += 3) seen.add(tkey(N[t], N[t + 1], N[t + 2]));
+      const M = [], put = new Set(); for (let t = 0; t < N.length; t += 3) { const k = tkey(N[t], N[t + 1], N[t + 2]); if (seen.has(tkey(N[t], N[t + 2], N[t + 1])) || put.has(k)) continue; put.add(k); M.push(N[t], N[t + 1], N[t + 2]); }
+      T = M; B = boundary();
+    }
+  }
+  // ⑥ 뒤집힌 바늘 삼각형 바로잡기: 이웃과 법선이 반대인 가는 삼각형은 맞닿은 변을 뒤집어(모서리 뒤집기) 둘 다 바른 방향으로 — 경계 변은 그대로라 닫힘 유지
+  for (let it = 0; it < 4 && o.flip !== false; it++) {
+    const em = new Map(); for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) em.set(K(T[t + e], T[t + (e + 1) % 3]), t);
+    const dead = new Set(); let fl = 0;
+    const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2], len = p => Math.hypot(p[0], p[1], p[2]);
+    for (let t = 0; t < T.length; t += 3) {
+      if (dead.has(t)) continue; const nt = nrm(T[t], T[t + 1], T[t + 2]), at = len(nt);
+      for (let e = 0; e < 3 && !dead.has(t); e++) {
+        const u = T[t + e], v = T[t + (e + 1) % 3], c = T[t + (e + 2) % 3], t2 = em.get(K(v, u)); if (t2 === undefined || t2 === t || dead.has(t2)) continue;
+        const n2 = nrm(T[t2], T[t2 + 1], T[t2 + 2]), a2 = len(n2); if (dot(nt, n2) >= -0.5 * at * a2 || at > a2 * 0.25) continue; // 거의 반대로 접힌 것만 (벽과 윗면처럼 직각인 이웃은 그대로)
+        const j = [T[t2], T[t2 + 1], T[t2 + 2]], d = j[(j.indexOf(v) + 2) % 3];
+        if (d === c) continue;
+        const nA = nrm(u, d, c), nB = nrm(d, v, c); if (dot(nA, n2) <= 0 || dot(nB, n2) <= 0) continue;
+        T[t] = u; T[t + 1] = d; T[t + 2] = c; T[t2] = d; T[t2 + 1] = v; T[t2 + 2] = c; dead.add(t); dead.add(t2); fl++;
+      }
+    }
+    st.flipped = (st.flipped || 0) + fl; if (!fl) break;
+  }
+  st.open = B.length / 3; healStats = st;
+  if (!st.open0) return g;
+  if (st.open > st.open0 || st.open > (o.maxOpen ?? Infinity)) { st.rejected = true; st.open = st.open0; return g; } // 다 꿰매지 못하고 많이 남음 → 그대로 (남은 구멍 자리 때문에 부피가 오히려 어긋남)
+  const out = new Float32Array(T.length * 3);
+  for (let i = 0; i < T.length; i++) { out[i * 3] = V[T[i] * 3]; out[i * 3 + 1] = V[T[i] * 3 + 1]; out[i * 3 + 2] = V[T[i] * 3 + 2]; }
+  const h = new THREE.BufferGeometry(); h.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  // 안전 검사: 열린 변이 늘었거나, 다 꿰매지 못하고 많이(maxOpen 넘게) 남았거나(남은 구멍 자리 때문에 부피가 오히려 어긋남), 부피가 틈 크기로 설명할 수 없을 만큼 바뀌면 꿰매기 전 그대로 씀
+  const m0 = massProps(g), m1 = massProps(h);
+  if (st.open > st.open0 || st.open > (o.maxOpen ?? Infinity) || Math.abs(m1.V - m0.V) > 1e-4 * Math.abs(m0.V) + 0.5 * 2.5 * CSG_EPS * m0.A) { // 열린 메시의 부피는 원래 조금 부정확 → 큰 어긋남만 잡음
+    h.dispose(); st.rejected = true;
+    if (gt > 0 && st.open <= st.open0 && st.open <= (o.maxOpen ?? Infinity)) { const r = healMesh(g, { ...o, gap: 0 }); if (!healStats.rejected) return r; } // 부피가 문제면 좁은 허용 오차로만 다시 (다 꿰매지 못한 거라면 좁혀도 마찬가지라 건너뜀)
+    st.open = st.open0; healStats = st; return g;
+  }
+  h.computeVertexNormals(); h.computeBoundingBox();
+  return h;
 }
 
 function revolveGeom(regs, axis, angleDeg) {
@@ -818,8 +1004,9 @@ function faceRegion(g, fc, scale) {
       segs.push(x[2] > 0 ? [pt(e0), pt(e1)] : [pt(e1), pt(e0)]); }
   }
   if (segs.length < 3) return null;
-  // 끝점끼리 이어 고리 만들기
-  const cell = tol * 50, grid = new Map(), K = P => Math.round(P.x / cell) + ',' + Math.round(P.y / cell);
+  // 끝점끼리 이어 고리 만들기 — 못 닫은 사슬이 있으면 이음 허용 거리를 불리언 오차(0.004 mm)까지 넓혀 한 번 더
+  const chain = cell => {
+  const grid = new Map(), K = P => Math.round(P.x / cell) + ',' + Math.round(P.y / cell); let bad = 0;
   segs.forEach((s, i) => { const k = K(s[0]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(i); });
   const used = new Uint8Array(segs.length), loops = [];
   const nextOf = (P, dir) => {
@@ -838,11 +1025,15 @@ function faceRegion(g, fc, scale) {
       const nx = nextOf(end, V2().subVectors(segs[cur][1], segs[cur][0]).normalize()); if (nx < 0) break;
       used[nx] = 1; L.push(segs[nx][0]); cur = nx;
     }
-    if (L.length < 3 || segs[cur][1].distanceTo(L[0]) > cell) continue;
+    if (L.length < 3 || segs[cur][1].distanceTo(L[0]) > cell) { bad++; continue; }
     // 한 직선 위의 꼭짓점 빼기
     const c = L.filter((P, i) => { const Pm = L[(i - 1 + L.length) % L.length], Pn = L[(i + 1) % L.length]; const ux = P.x - Pm.x, uy = P.y - Pm.y, wx = Pn.x - P.x, wy = Pn.y - P.y; return Math.abs(ux * wy - uy * wx) > tol * Math.hypot(ux, uy, wx, wy) * 0.5 || ux * wx + uy * wy < 0; });
     if (c.length >= 3) loops.push({ pts: c, area: THREE.ShapeUtils.area(c) });
   }
+  return { loops, bad };
+  };
+  let { loops, bad } = chain(tol * 50);
+  if (bad && 4 * CSG_EPS > tol * 50) { const r2 = chain(4 * CSG_EPS); if (r2.bad < bad) loops = r2.loops; }
   const inside = (P, L) => { let w = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const a = L[i], b = L[j]; if ((a.y > P.y) !== (b.y > P.y) && P.x < (b.x - a.x) * (P.y - a.y) / (b.y - a.y) + a.x) w = !w; } return w; };
   const outers = loops.filter(l => l.area > 0).sort((x, y) => x.area - y.area), holesL = loops.filter(l => l.area < 0);
   const P0 = to2(p), out = outers.find(l => inside(P0, l.pts)); if (!out) return null;
@@ -982,7 +1173,7 @@ function taperGeom(g, regs, Dv, h0, th, scale) {
   }
   let fin = a;
   if (flipT.size) {
-    const TOPO = {}, drop = new Set(), add = [], skey = i => key(src[i], src[i + 1], src[i + 2]);
+    const TOPO = {}, drop = new Set(), add = [], skey = i => key(src[i], src[i + 1], src[i + 2]), fail = () => { throw TOPO; }; // 경계 고리를 못 만듦(CSG 틈) → 아래 대체 경로
     for (const cg of caps.values()) {
       if (!cg.tris.some(i => flipT.has(i))) continue;
       const triLoops = (loops, rtol = 1e-6) => {
@@ -1001,7 +1192,6 @@ function taperGeom(g, regs, Dv, h0, th, scale) {
       };
       const n0add = add.length;
       try {
-      const fail = () => { throw TOPO; }; // 경계 고리를 못 만듦(CSG 틈) → 아래 대체 경로
       const pos = new Map(), org = new Map(), es0 = [], es = new Map();
       for (const i of cg.tris) for (let k = 0; k < 3; k++) { const j = i + k * 3, kk = skey(j); pos.set(kk, V3(a[j], a[j + 1], a[j + 2])); org.set(kk, V3(src[j], src[j + 1], src[j + 2])); es0.push([kk, skey(i + ((k + 1) % 3) * 3)]); }
       // CSG의 T자 이음: 다른 삼각형의 꼭짓점이 변 가운데에 놓이면 그 점에서 변을 나눔 → 안쪽 변끼리 상쇄
@@ -1325,7 +1515,7 @@ async function parse3MF(buf) {
 }
 // ---- 메시 다듬기 (피처 값 fill·keep → 원본에서 매번 다시 만들고 캐시. 저장은 원본만)
 // 구멍 메우기: 열린 모서리를 따라 고리를 찾아 고리마다 평면에 투영해 삼각분할(실패하면 가운데 점 부채꼴)
-function fillHoles(V0, I0) {
+function fillHoles(V0, I0, maxW = Infinity) { // maxW: 고리의 평균 폭(넓이 ÷ 둘레)이 이보다 크면 막지 않음 (불리언 꿰매기는 가는 틈만)
   const V = Array.from(V0), I = Array.from(I0), half = new Map(), cnt = new Map(), ek = (a, b) => a < b ? a * 4294967296 + b : b * 4294967296 + a;
   for (let t = 0; t < I0.length; t += 3) for (let e = 0; e < 3; e++) { const a = I0[t + e], b = I0[t + (e + 1) % 3], k = ek(a, b); cnt.set(k, (cnt.get(k) || 0) + 1); }
   for (let t = 0; t < I0.length; t += 3) for (let e = 0; e < 3; e++) { const a = I0[t + e], b = I0[t + (e + 1) % 3]; if (cnt.get(ek(a, b)) === 1) { let l = half.get(a); if (!l) half.set(a, l = []); l.push(b); } }
@@ -1345,6 +1535,7 @@ function fillHoles(V0, I0) {
       let nx = 0, ny = 0, nz = 0; const c = [0, 0, 0];
       for (let k = 0; k < R.length; k++) { const a = P(R[k]), b = P(R[(k + 1) % R.length]); nx += (a[1] - b[1]) * (a[2] + b[2]); ny += (a[2] - b[2]) * (a[0] + b[0]); nz += (a[0] - b[0]) * (a[1] + b[1]); c[0] += a[0]; c[1] += a[1]; c[2] += a[2]; }
       const nl = Math.hypot(nx, ny, nz); c[0] /= R.length; c[1] /= R.length; c[2] /= R.length;
+      if (maxW < Infinity) { let per = 0; for (let k = 0; k < R.length; k++) { const a = P(R[k]), b = P(R[(k + 1) % R.length]); per += Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); } if (nl / 2 > maxW * per) { left++; continue; } }
       let tris = null;
       if (nl > 1e-12) {
         const n = [nx / nl, ny / nl, nz / nl], ax = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
@@ -1968,6 +2159,8 @@ function regen() {
     nextMemo.push(isDraft ? null : { sig, bodies: bodies.map(b => ({ ...b })), counter: bodyCounter, err: errors[f.id] });
   });
   memo = nextMemo;
+  // 불리언마다 꿰매고도 남은 틈(구배·쉘 등이 바꾼 형상)은 피처를 다 계산한 뒤 바디마다 한 번 더. 편집 중에는 건너뛰고 확인 뒤에 꿰맴
+  if (!editing) for (const b of bodies) b.geom = healedGeom(b.geom);
   selSet = new Set([...selSet].filter(id => findBody(id))); if (selBody && !findBody(selBody)) selBody = [...selSet].pop() || null;
   dirty = false;
   if (clash && Object.entries(clash.geoms).some(([id, g]) => !findBody(id) || findBody(id).geom !== g)) clash = null;
@@ -2522,7 +2715,7 @@ function renderPanel() {
       <div class="swatches" style="margin-top:10px">${BODY_COLORS.map(c => `<button class="sw" data-bcolor="${c}" aria-pressed="${bodyColor(b, i) === c}" style="background:${c}" title="색상"></button>`).join('')}</div>
       <dl class="info" style="margin-top:12px"><dt>부피</dt><dd>${fmt(mp.V / 1000)} cm³</dd><dt>표면적</dt><dd>${fmt(mp.A)} mm²</dd>
       <dt>질량</dt><dd>${fmt(mp.V / 1000 * mat[2])} g</dd><dt>크기</dt><dd>${fmt(sz.x)} × ${fmt(sz.y)} × ${fmt(sz.z)}</dd>
-      <dt>무게중심</dt><dd>${fmt(mp.c.x)}, ${fmt(mp.c.y)}, ${fmt(mp.c.z)}</dd><dt>삼각형</dt><dd>${triCount(b.geom).toLocaleString()}</dd></dl><div class="row" style="margin-top:10px"><button class="btn danger" data-cmd="delete">바디 지우기 (Delete)</button></div></section>`;
+      <dt>무게중심</dt><dd>${fmt(mp.c.x)}, ${fmt(mp.c.y)}, ${fmt(mp.c.z)}</dd><dt>삼각형</dt><dd>${triCount(b.geom).toLocaleString()}</dd>${(n => `<dt>메시</dt><dd>${n ? `열린 모서리 ${n}개` : '닫힘 ✓'}</dd>`)(openEdgesOf(b.geom))}</dl>${openEdgesOf(b.geom) ? '<p class="hint" style="margin-top:6px">닫히지 않은 메시는 부피·질량·3D 프린팅 내보내기가 조금 부정확할 수 있습니다. 불리언 결과의 작은 틈은 자동으로 꿰매지만(다 꿰맬 수 없으면 그대로 둠), 불러온 메시의 구멍은 피처 편집에서 \'구멍 메우기\'를 켜세요.</p>' : ''}<div class="row" style="margin-top:10px"><button class="btn danger" data-cmd="delete">바디 지우기 (Delete)</button></div></section>`;
   }
   if (clash) {
     h += `<section><h2>간섭 검사</h2>`;
