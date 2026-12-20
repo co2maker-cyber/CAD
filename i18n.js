@@ -5,7 +5,7 @@
   var LANGS = [['ko', '한국어'], ['en', 'English'], ['ja', '日本語'], ['zh', '简体中文']];
   var IDX = { en: 0, ja: 1, zh: 2 };
   var KEY = 'draftline.lang';
-  var ONE = { '끝': 1 }; // 한 글자지만 이름 뒤에 붙어 나오는 낱말
+  var ONE = { '끝': 1, '폭 X': 1, '폭 (mm)': 1 }; // 한 글자지만 이름 뒤에 붙어 나오는 낱말
   var DICT = window.DL_I18N || {};
   var HANGUL = /[가-힣]/, NUM = /-?\d+(?:\.\d+)?/g, ATTRS = ['title', 'placeholder', 'aria-label', 'alt'];
   function detect() {

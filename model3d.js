@@ -69,7 +69,7 @@ const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['br
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
 const BODY_COLORS = ['#9aa9b5', '#c9773f', '#5b8fc7', '#6aa36f', '#c8a64a', '#8e6fc1'];
 
-const emptyState = () => ({ features: [], nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
+const emptyState = () => ({ features: [], vars: {}, nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
 let state = emptyState();
 let undoS = [], redoS = [];
 let bodies = [];             // [{id, name, geom}]
@@ -90,6 +90,144 @@ let dirty = true;
 let memo = [];
 function hashStr(str) { let h1 = 0x811c9dc5, h2 = 0x1234567; for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 16777619); h2 = Math.imul(h2 ^ c, 2246822507); } return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36) + str.length; }
 
+// ---------------------------------------------------------------- 변수 표 (치수 칸에 이름 붙은 변수·수식)
+// state.vars = {이름: 수식 문자열}. 피처의 숫자 칸(DEFAULTS 값이 숫자인 칸)에 숫자가 아닌 글자가 있으면 수식으로 보고 regen 전에 계산
+const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const VAR_FUNCS = { sin: a => Math.sin(a * DEG), cos: a => Math.cos(a * DEG), tan: a => Math.tan(a * DEG), asin: a => Math.asin(a) / DEG, acos: a => Math.acos(a) / DEG, atan: a => Math.atan(a) / DEG, atan2: (y, x) => Math.atan2(y, x) / DEG,
+  sqrt: Math.sqrt, abs: Math.abs, min: Math.min, max: Math.max, round: Math.round, floor: Math.floor, ceil: Math.ceil, pow: Math.pow, hypot: Math.hypot, exp: Math.exp, ln: Math.log, log10: Math.log10 };
+const VAR_CONSTS = { pi: Math.PI, PI: Math.PI, e: Math.E };
+const varReserved = n => n in VAR_FUNCS || n in VAR_CONSTS;
+// 수식을 토막 → 재귀 하강. get(이름)이 변수 값을 돌려줌(없으면 오류). eval·Function을 쓰지 않음
+function evalExpr(src, get) {
+  const s = String(src), toks = [], re = /\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(\*\*|[-+*/%^(),]))/y;
+  let m, at = 0;
+  while (at < s.length) {
+    if (/^\s*$/.test(s.slice(at))) break;
+    re.lastIndex = at; m = re.exec(s); if (!m) throw new Error(`수식을 읽을 수 없습니다: ${s}`);
+    toks.push(m[1] != null ? { n: +m[1] } : m[2] != null ? { id: m[2] } : { op: m[3] === '**' ? '^' : m[3] }); at = re.lastIndex;
+  }
+  if (!toks.length) throw new Error(`수식을 읽을 수 없습니다: ${s}`);
+  let i = 0;
+  const bad = () => { throw new Error(`수식을 읽을 수 없습니다: ${s}`); };
+  const peek = o => toks[i] && toks[i].op === o;
+  const expr = () => { let v = term(); while (peek('+') || peek('-')) { const o = toks[i++].op, w = term(); v = o === '+' ? v + w : v - w; } return v; };
+  const term = () => { let v = unary(); while (peek('*') || peek('/') || peek('%')) { const o = toks[i++].op, w = unary(); v = o === '*' ? v * w : o === '/' ? v / w : v % w; } return v; };
+  const unary = () => { if (peek('-')) { i++; return -unary(); } if (peek('+')) { i++; return unary(); } return power(); };
+  const power = () => { const b = atom(); if (peek('^')) { i++; return Math.pow(b, unary()); } return b; };
+  const atom = () => {
+    const t = toks[i++]; if (!t) bad();
+    if (t.n != null) return t.n;
+    if (t.op === '(') { const v = expr(); if (!peek(')')) bad(); i++; return v; }
+    if (t.id != null) {
+      if (peek('(')) {
+        const fn = VAR_FUNCS[t.id]; if (!fn) throw new Error(`없는 함수: ${t.id}`);
+        i++; const args = []; if (!peek(')')) { args.push(expr()); while (peek(',')) { i++; args.push(expr()); } }
+        if (!peek(')')) bad(); i++; return fn(...args);
+      }
+      if (t.id in VAR_CONSTS && !(state.vars && t.id in state.vars)) return VAR_CONSTS[t.id];
+      return get(t.id);
+    }
+    bad();
+  };
+  const v = expr(); if (i < toks.length) bad();
+  if (!isFinite(v)) throw new Error(`수식 결과가 숫자가 아닙니다: ${s}`);
+  return v;
+}
+let varCache = { key: null, vals: new Map(), errs: new Map() };
+// 변수 값 모두 계산 (순환 참조·없는 이름은 그 변수의 오류로)
+function varValues() {
+  const vars = state.vars || {}, key = JSON.stringify(vars);
+  if (varCache.key === key) return varCache;
+  const vals = new Map(), errs = new Map(), stack = [];
+  const get = n => {
+    if (vals.has(n)) return vals.get(n);
+    if (!(n in vars)) throw new Error(`없는 이름: ${n}`);
+    if (stack.includes(n)) throw new Error(`순환 참조: ${[...stack.slice(stack.indexOf(n)), n].join(' → ')}`);
+    if (errs.has(n)) throw new Error(errs.get(n));
+    stack.push(n);
+    try { const v = evalExpr(vars[n], get); vals.set(n, v); return v; }
+    finally { stack.pop(); }
+  };
+  for (const n of Object.keys(vars)) { try { get(n); } catch (err) { if (!vals.has(n)) errs.set(n, err.message); stack.length = 0; } }
+  varCache = { key, vals, errs }; return varCache;
+}
+// 수식 하나 계산 (피처 칸·스크립트용). 숫자면 그대로
+function exprValue(v) {
+  if (typeof v === 'number') return v;
+  const s = String(v).trim(); if (s !== '' && isFinite(+s)) return +s;
+  const vv = varValues();
+  return evalExpr(s, n => { if (vv.vals.has(n)) return vv.vals.get(n); if (vv.errs.has(n)) throw new Error(`변수 ${n}: ${vv.errs.get(n)}`); throw new Error(`없는 이름: ${n}`); });
+}
+const numOk = v => isFinite(+v) || isExpr(v), numV = v => isExpr(v) ? v.trim() : +v; // 숫자 또는 수식
+const isExpr = v => typeof v === 'string' && v.trim() !== '' && v.trim() !== '-' && !isFinite(+v);
+function exprKeys(f) { const d = DEFAULTS[f.type] || {}; return Object.keys(f).filter(k => (typeof d[k] === 'number' || k === 'frot') && isExpr(f[k])); }
+// 피처의 수식 칸을 계산한 얕은 복사본 (배열은 같은 것 — 면·자리 클릭은 원본을 고침). 오류가 있으면 throw = true일 때만 던짐
+function resolveFeat(f, thr) {
+  const ks = exprKeys(f); if (!ks.length) return f;
+  const out = { ...f };
+  for (const k of ks) {
+    try { out[k] = exprValue(f[k]); }
+    catch (err) { if (thr) { const d = fieldDefs(f).find(x => x.k === k); throw new Error(`${d && d.l ? d.l : k} = ${f[k]} — ${err.message}`); } out[k] = NaN; }
+  }
+  return out;
+}
+const rv = f => { try { return resolveFeat(f, false); } catch (_) { return f; } };
+// 대화상자 아래 안내: 수식 칸의 계산 값과 쓸 수 있는 변수
+function varHintText(f) {
+  const ks = exprKeys(f), names = Object.keys(state.vars || {}), vv = varValues(), parts = [];
+  if (ks.length) parts.push('수식 칸: ' + ks.map(k => { const d = fieldDefs(f).find(x => x.k === k); let v; try { v = fmt(+exprValue(f[k]).toFixed(6)); } catch (_) { v = '?'; } return `${d && d.l ? d.l : k} = ${v}`; }).join(' · '));
+  if (names.length) parts.push('변수 목록: ' + names.slice(0, 12).map(n => vv.vals.has(n) ? `${n} = ${fmt(+vv.vals.get(n).toFixed(6))}` : `${n} = ?`).join(', ') + (names.length > 12 ? ' …' : '') + ' — 숫자 칸에 이름이나 수식(예: L*2)을 쓸 수 있습니다');
+  return parts.join('\n');
+}
+function cleanVars(v) {
+  const out = {}; if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [n, e] of Object.entries(v).slice(0, 200)) if (VAR_NAME.test(n) && !varReserved(n) && (typeof e === 'string' || typeof e === 'number')) out[n] = String(e).slice(0, 200);
+  return out;
+}
+// 이름 바꾸기: 변수 수식과 피처 칸의 수식에서 그 이름을 모두 바꿈
+function renameVar(a, b) {
+  const re = new RegExp(`(^|[^A-Za-z0-9_.])${a}(?![A-Za-z0-9_])(?!\\s*\\()`, 'g'), sub = s => s.replace(re, (m0, p) => p + b);
+  const nv = {}; for (const [n, e] of Object.entries(state.vars)) nv[n === a ? b : n] = sub(e); state.vars = nv;
+  for (const f of state.features) for (const k of exprKeys(f)) f[k] = sub(f[k]);
+}
+const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
+let varMsg = '';
+function varsHTML() {
+  const vars = state.vars || {}, names = Object.keys(vars), vv = varValues();
+  let h = `<section><h2>변수 표</h2>`;
+  if (!names.length) h += `<p class="hint">치수 칸에 숫자 대신 변수 이름이나 수식(예: L*2)을 쓸 수 있습니다. 변수를 추가해 보세요.</p>`;
+  else {
+    h += `<div class="vars">`;
+    names.forEach((n, i) => {
+      const err = vv.errs.get(n), u = varUses(n);
+      h += `<input data-vn="${i}" value="${esc(n)}" aria-label="변수 이름" translate="no" autocomplete="off" spellcheck="false"><input data-ve="${i}" value="${esc(vars[n])}" aria-label="수식" translate="no" autocomplete="off" spellcheck="false"><button class="btn" data-vdel="${i}" aria-label="변수 지우기" title="변수 지우기">✕</button>`;
+      h += `<span class="vres${err ? ' err' : ''}">${err ? esc(err) : `= ${fmt(+vv.vals.get(n).toFixed(6))}`}${u ? ` · 피처 ${u}개에서 씀` : ''}</span>`;
+    });
+    h += `</div>`;
+  }
+  if (varMsg) h += `<p class="hint" style="color:var(--danger,#d0453a)">${esc(varMsg)}</p>`;
+  h += `<div class="row" style="margin-top:8px"><button class="btn" id="varAdd">변수 추가</button></div>
+    <p class="hint" style="margin-top:6px">쓸 수 있는 것: + − * / ^ ( ) · sin cos tan(°) sqrt abs min max round · pi — 이름은 영문자로 시작</p></section>`;
+  return h;
+}
+function varNewName() { const vars = state.vars || {}; for (const n of ['L', 'W', 'H', 'T', 'D', 'R']) if (!(n in vars)) return n; let i = 1; while (('v' + i) in vars) i++; return 'v' + i; }
+function varEdit(t) {
+  state.vars ||= {}; const names = Object.keys(state.vars); varMsg = '';
+  if (t.dataset.vn != null) {
+    const a = names[+t.dataset.vn], b = t.value.trim(); if (a == null || a === b) { renderPanel(); return; }
+    if (!VAR_NAME.test(b)) varMsg = '변수 이름은 영문자로 시작하고 영문자·숫자·_만 쓸 수 있습니다';
+    else if (varReserved(b)) varMsg = '함수·상수 이름(sin, pi 등)은 변수 이름으로 쓸 수 없습니다';
+    else if (b in state.vars) varMsg = '같은 이름의 변수가 이미 있습니다';
+    if (varMsg) { renderPanel(); return; }
+    checkpoint(); renameVar(a, b);
+  } else if (t.dataset.ve != null) {
+    const n = names[+t.dataset.ve], e = t.value.trim(); if (n == null || state.vars[n] === e) return;
+    if (e === '') { varMsg = '수식이 비어 있습니다'; renderPanel(); return; }
+    checkpoint(); state.vars[n] = e;
+  } else return;
+  persist(); regen(); renderPanel();
+}
+
 function load() {
   loadMeshes();
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
@@ -104,18 +242,18 @@ function sanitizeState(d) {
   const feats = d.features.filter(f => f && NAMES[f.type]).map(f => ({ ...clone(DEFAULTS[f.type]), ...f }));
   for (const f of feats) if (f.type === 'hole') { f.pts = holePts(f).map(q => q.map(Number)); if (!HOLE_KINDS.some(k => k[0] === f.kind)) f.kind = 'simple'; }
   for (const f of feats) if (PROFILED.includes(f.type) || (f.type === 'pattern' && f.kind === 'path' && f.plane === 'FACE')) {
-    if (f.plane === 'FACE') { const a = Array.isArray(f.face) ? f.face.map(Number) : null; f.face = a && a.length === 6 && a.every(isFinite) && Math.hypot(a[3], a[4], a[5]) > 1e-9 ? a : null; if (f.forg !== 'pick') f.forg = 'proj'; f.ffollow = f.ffollow !== false; f.frot = isFinite(+f.frot) ? +f.frot : 0; if (typeof f.fbody !== 'string') delete f.fbody; }
+    if (f.plane === 'FACE') { const a = Array.isArray(f.face) ? f.face.map(Number) : null; f.face = a && a.length === 6 && a.every(isFinite) && Math.hypot(a[3], a[4], a[5]) > 1e-9 ? a : null; if (f.forg !== 'pick') f.forg = 'proj'; f.ffollow = f.ffollow !== false; f.frot = numOk(f.frot) ? numV(f.frot) : 0; if (typeof f.fbody !== 'string') delete f.fbody; }
     else { if (!PLANES[f.plane]) f.plane = 'XY'; delete f.face; delete f.forg; delete f.ffollow; delete f.frot; delete f.fbody; }
   }
-  for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; for (const k of ['dx', 'dy']) if (!isFinite(+f[k])) f[k] = 0; if (!isFinite(+f.dz)) f.dz = 1; if (!isFinite(+f.ang)) f.ang = 3; if (!['min', 'max', 'abs', 'fmin', 'fmax'].includes(f.ref)) f.ref = 'min'; if (!isFinite(+f.h0)) f.h0 = 0; }
-  for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!isFinite(+f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
-  for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !(f.plane === 'FACE' && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = isFinite(+f.grow) ? +f.grow : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
-  for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
-  for (const f of feats) if (f.type === 'text3d') { f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; if (!TEXT_ALIGN.some(t => t[0] === f.align)) f.align = 'center'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.bold = !!f.bold; f.sink = !!f.sink; if (!isFinite(+f.rz)) f.rz = 0; }
-  for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!isFinite(+f.dist)) f.dist = 5; }
+  for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; for (const k of ['dx', 'dy']) if (!numOk(f[k])) f[k] = 0; if (!numOk(f.dz)) f.dz = 1; if (!numOk(f.ang)) f.ang = 3; if (!['min', 'max', 'abs', 'fmin', 'fmax'].includes(f.ref)) f.ref = 'min'; if (!numOk(f.h0)) f.h0 = 0; }
+  for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!numOk(f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
+  for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !(f.plane === 'FACE' && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = numOk(f.grow) ? numV(f.grow) : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
+  for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isExpr(f.keep) ? f.keep : isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
+  for (const f of feats) if (f.type === 'text3d') { f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; if (!TEXT_ALIGN.some(t => t[0] === f.align)) f.align = 'center'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.bold = !!f.bold; f.sink = !!f.sink; if (!numOk(f.rz)) f.rz = 0; }
+  for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!numOk(f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
-  const out = { features: feats, nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
+  const out = { features: feats, vars: cleanVars(d.vars), nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
 }
@@ -2417,7 +2555,9 @@ function regen() {
   list.forEach((f, i) => {
     beforeIds[f.id] = bodies.map(b => ({ id: b.id, name: b.name }));
     const isDraft = !!(editing && editing.feat === f);
-    sig = hashStr(sig + '|' + JSON.stringify(f));
+    let fr = f, rerr = null; // 변수·수식 칸 계산 (서명에는 계산한 값이 들어가 변수를 바꾸면 다시 계산됨)
+    try { fr = resolveFeat(f, true); } catch (err) { rerr = err.message; }
+    sig = hashStr(sig + '|' + JSON.stringify(fr) + (rerr || ''));
     const m = memo[i];
     if (!isDraft && m && m.sig === sig) {
       bodies = m.bodies.map(b => ({ ...b })); bodyCounter = m.counter; if (m.err) errors[f.id] = m.err;
@@ -2425,7 +2565,7 @@ function regen() {
     }
     if (!f.suppressed) {
       const snap = bodies.map(b => ({ ...b }));
-      try { runFeature(f, ents, isDraft); }
+      try { if (rerr) throw new Error(rerr); runFeature(fr, ents, isDraft); }
       catch (err) { errors[f.id] = err && err.message ? err.message : String(err); bodies = snap; }
     }
     nextMemo.push(isDraft ? null : { sig, bodies: bodies.map(b => ({ ...b })), counter: bodyCounter, err: errors[f.id] });
@@ -2540,7 +2680,7 @@ function rebuildScene() {
   }
   if (editing && pickGeom && editing.feat.type === 'hole') {
     pickMesh = new THREE.Mesh(pickGeom, new THREE.MeshBasicMaterial({ visible: false })); pickMesh.userData.keepGeom = true; gBodies.add(pickMesh);
-    const f = editing.feat, R = holeOuterR(f) > 0 ? holeOuterR(f) : 1, sc = geomScale(pickGeom);
+    const f = rv(editing.feat), R = holeOuterR(f) > 0 ? holeOuterR(f) : 1, sc = geomScale(pickGeom);
     for (const q of holePts(f)) {
       const M = holeMatrix(q), pts = [];
       for (let i = 0; i <= 64; i++) { const a = TAU * i / 64; pts.push(V3(R * Math.cos(a), R * Math.sin(a), sc * 2e-4).applyMatrix4(M)); }
@@ -2589,7 +2729,7 @@ function rebuildScene() {
     sz = Math.min(sz, camera.position.distanceTo(controls.target) * 0.05);
     for (const q of patMarks) { const sp = labelSprite(q.off ? `${q.num} ✕` : String(q.num), q.off ? '#8a8f98' : q.num === 1 ? '#3d72c8' : T.accent, sz); sp.position.copy(q.p); if (q.off) sp.material.opacity = 0.7; gBodies.add(sp); }
   }
-  const SM = picking || patPath ? sketchM(editing.feat) : null; // 면에 스케치: 스케치를 그 면 위로 옮겨 보여 줌
+  const SM = picking || patPath ? sketchM(rv(editing.feat)) : null; // 면에 스케치: 스케치를 그 면 위로 옮겨 보여 줌
   gSketch.matrixAutoUpdate = false; gSketch.matrix.identity();
   if (SM) gSketch.matrix.copy(SM).multiply(new THREE.Matrix4().makeTranslation(0, 0, 0.02));
   gSketch.updateMatrixWorld(true);
@@ -2886,11 +3026,11 @@ function renderDialog() {
   let h = `<section><h2>${ICON[f.type]} ${NAMES[f.type]}${editing.isNew ? '' : ' 편집'}</h2><div class="fields">`;
   for (const d of fieldDefs(f)) {
     const id = 'f-' + d.k;
-    if (d.t === 'num') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" inputmode="decimal" value="${esc(f[d.k])}">`;
+    if (d.t === 'num') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}"${Object.keys(state.vars || {}).length || isExpr(f[d.k]) ? ' autocomplete="off" spellcheck="false"' : ' inputmode="decimal"'} value="${esc(f[d.k])}">`;
     else if (d.t === 'txt') h += `<label for="${id}">${d.l}</label><input id="${id}" data-tk="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}"${d.nt ? ' translate="no" autocomplete="off" maxlength="80"' : ''}>`;
-    else if (d.t === 'textinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="textInfo">${esc(textInfoText(f))}</p><div class="fields" style="margin-top:8px">`;
-    else if (d.t === 'coilinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="coilInfo">${esc(coilInfoText(f))}</p><div class="fields" style="margin-top:8px">`;
-    else if (d.t === 'meshinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="meshInfo">${esc(meshInfoText(f))}</p><div class="fields" style="margin-top:8px">`;
+    else if (d.t === 'textinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="textInfo">${esc(textInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
+    else if (d.t === 'coilinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="coilInfo">${esc(coilInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
+    else if (d.t === 'meshinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="meshInfo">${esc(meshInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'pated') {
       const v = a => { const L = patLine(a); return L ? `(${[3, 4, 5].map(i => fmt(+L[i].toFixed(4))).join(', ')})` : '—'; };
       const row = (k, nm) => `<label>${nm}</label><span class="row" style="gap:6px;align-items:center"><b>${patLine(f[k]) ? v(f[k]) : '고르지 않음'}</b>${patLine(f[k]) ? ` <button class="btn" data-pe="${k}" aria-label="${nm} 빼기">✕</button>` : ''}</span>`;
@@ -2976,7 +3116,7 @@ function renderDialog() {
       h += `</div><div class="fields" style="margin-top:10px">`;
     }
   }
-  h += `</div><p class="dlg-err" id="dlgErr" role="status"></p><div class="row" style="margin-top:6px">`;
+  h += `</div><p class="hint" id="varHint" style="margin:8px 0 0">${esc(varHintText(f))}</p><p class="dlg-err" id="dlgErr" role="status"></p><div class="row" style="margin-top:6px">`;
   if (!editing.isNew) h += `<label class="prow" style="flex:1"><input type="checkbox" id="fSup" ${f.suppressed ? 'checked' : ''}> 끄기 (억제)</label>`;
   else h += `<div class="spacer"></div>`;
   h += `<button class="btn" id="dlgCancel">취소</button><button class="btn primary" id="dlgOk">확인</button></div>`;
@@ -3003,9 +3143,10 @@ function updateDlgStatus() {
   const fcn = $('#faceCount'); if (fcn) fcn.textContent = editing.feat.faces.length;
   const hcn = $('#holeCount'); if (hcn) hcn.textContent = holePts(editing.feat).length;
   const pin = $('#patInfo'); if (pin) pin.textContent = patInfoText();
-  const mi = $('#meshInfo'); if (mi && editing.feat.type === 'mesh') mi.textContent = meshInfoText(editing.feat);
-  const ci = $('#coilInfo'); if (ci && editing.feat.type === 'coil') ci.textContent = coilInfoText(editing.feat);
-  const ti = $('#textInfo'); if (ti && editing.feat.type === 'text3d') ti.textContent = textInfoText(editing.feat);
+  const vh = $('#varHint'); if (vh) { const t = varHintText(editing.feat); if (vh.textContent !== t) vh.textContent = t; }
+  const mi = $('#meshInfo'); if (mi && editing.feat.type === 'mesh') mi.textContent = meshInfoText(rv(editing.feat));
+  const ci = $('#coilInfo'); if (ci && editing.feat.type === 'coil') ci.textContent = coilInfoText(rv(editing.feat));
+  const ti = $('#textInfo'); if (ti && editing.feat.type === 'text3d') ti.textContent = textInfoText(rv(editing.feat));
   const sk = $('#f-skip'); if (sk && document.activeElement !== sk) sk.value = editing.feat.skip ?? '';
   panel.querySelectorAll('[data-prof]').forEach(c => { c.checked = editing.feat.profiles.includes(c.dataset.prof); });
   panel.querySelectorAll('[data-ord]').forEach(b => { const i = editing.feat.profiles.indexOf(b.dataset.ord); b.textContent = i >= 0 ? `단면 ${i + 1}` : ''; });
@@ -3049,7 +3190,7 @@ function renderPanel() {
     h += `<section><h2>${esc(b.name)}</h2><div class="segs" role="group" aria-label="솔리드 또는 구멍"><button data-hole="0" aria-pressed="${!p0.hole}">솔리드</button><button data-hole="1" aria-pressed="${!!p0.hole}">구멍 (H)</button></div>
       <div class="row" style="margin-top:8px"><button class="btn" data-cmd="dup">복제 (Ctrl+D)</button><button class="btn" data-cmd="drop">바닥에 (D)</button>${src ? `<button class="btn" data-editf="${src.id}">피처 편집</button>` : ''}</div>`;
     if (src && PRIMS.includes(src.type)) {
-      h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}" inputmode="decimal" value="${esc(src[d.k])}">`).join('') + `</div>`;
+      h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}"${Object.keys(state.vars || {}).length ? ' autocomplete="off"' : ' inputmode="decimal"'} value="${esc(src[d.k])}">`).join('') + `</div>`;
     }
     h += `</section>`;
     const i = bodies.indexOf(b), p = state.props[b.id] || {}, mp = massProps(b.geom), sz = mp.bb.getSize(V3(0, 0, 0));
@@ -3081,6 +3222,7 @@ function renderPanel() {
     if (measure.pts.length === 2) { const [a, c] = measure.pts, d = c.clone().sub(a); m = `<b>${fmt(d.length())} mm</b><br>ΔX ${fmt(d.x)} · ΔY ${fmt(d.y)} · ΔZ ${fmt(d.z)}`; }
     h += `<section><h2>측정</h2><p class="hint">${m}</p></section>`;
   }
+  h += varsHTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
   h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
@@ -3248,8 +3390,8 @@ function askDims(type, extra, at) {
     : `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" inputmode="decimal" autocomplete="off" value="${esc(f[d.k])}">`;
   h += `<label for="dm-hole">구멍으로</label><input id="dm-hole" type="checkbox" style="width:auto;justify-self:start"></div>`;
   if (type === 'relief' && f.grid) h += `<p class="hint">이미지 ${f.grid.w}×${f.grid.h} 칸</p>`;
-  if (type === 'coil') h += `<p class="hint" id="dmCoil">${esc(coilInfoText(f))}</p>`;
-  if (type === 'text3d') h += `<p class="hint" id="dmText">${esc(textInfoText(f))}</p><p class="hint">글자 윤곽은 이 브라우저에 깔린 글꼴로 만듭니다. 화면에서 바디 면을 누르면 그 면에 붙습니다 — 돋을새김(결합), "안쪽으로"를 켜면 새김(잘라내기).</p>`;
+  if (type === 'coil') h += `<p class="hint" id="dmCoil">${esc(coilInfoText(rv(f)))}</p>`;
+  if (type === 'text3d') h += `<p class="hint" id="dmText">${esc(textInfoText(rv(f)))}</p><p class="hint">글자 윤곽은 이 브라우저에 깔린 글꼴로 만듭니다. 화면에서 바디 면을 누르면 그 면에 붙습니다 — 돋을새김(결합), "안쪽으로"를 켜면 새김(잘라내기).</p>`;
   if (type === 'mesh') h += `<p class="hint"><span translate="no">${esc(f.fname)}.${esc(f.fext || 'stl')}</span> — 원래 크기 기준: ${esc(meshInfoText({ ...f, scale: 1 }))}</p>`;
   h += `<p class="dlg-err" id="dmErr"></p>`;
   const ok = () => {
@@ -3345,7 +3487,7 @@ function pickSketchFace(f) {
   r.addScaledVector(n, -n.dot(V3().subVectors(r, p)));
   for (const k of ['x', 'y', 'z']) { if (Math.abs(n[k]) < 1e-9) n[k] = 0; if (Math.abs(n[k] - Math.round(n[k])) < 1e-9) n[k] = Math.round(n[k]); }
   f.face = [r.x, r.y, r.z, n.x, n.y, n.z].map(v => +v.toFixed(5)); if (!f.forg) f.forg = 'proj';
-  f.fbody = b.id; if (f.ffollow == null) f.ffollow = true; if (!isFinite(+f.frot)) f.frot = 0;
+  f.fbody = b.id; if (f.ffollow == null) f.ffollow = true; if (!numOk(f.frot)) f.frot = 0;
   if (f.op === 'new' || f.type === 'rib') { f.op = 'join'; f.target = b.id; }
   regen(); renderDialog(); flash(`스케치 면: ${b.name}`);
 }
@@ -3833,6 +3975,7 @@ cad.pushpull(id, {faces:[[x,y,z(,nx,ny,nz)]...], dist})  면 위의 점 + 바깥
 cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|[x,y,z], ref:'min'|'max'|'fmin'|'fmax'|'abs', h0})  구배: 옆면(평면·곡면)을 중립 평면 기준으로 ang°만큼 기울임 (fmin·fmax = 고른 면의 아래·위 끝)
 cad.rib(id, {path:id 또는 [id...], thick, mode:'para'|'norm', side:'auto'|'pos'|'neg', plane, offset})  리브: 열린 선에서 바디까지 채움 (para = 평면에 수직 두께, norm = 평면 안 두께로 법선 방향)
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
+cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
@@ -3849,7 +3992,7 @@ function scriptAPI(logf) {
     if (p.size != null) { const sd = stdDims(type, p.size, !!p.socket); if (!sd) throw new Error(`${type}.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd); }
     if (type === 'text3d') { if (p.text != null && p.txt == null) p = { ...p, txt: p.text }; for (const k of STRS) if (p[k] != null) f[k] = k === 'txt' ? cleanTxt(p[k]) : String(p[k]);
       if (f.font && !TEXT_FONTS.some(t => t[0] === f.font)) throw new Error(`text.font: ${TEXT_FONTS.map(t => t[0]).join(', ')}`); if (f.align && !TEXT_ALIGN.some(t => t[0] === f.align)) throw new Error(`text.align: ${TEXT_ALIGN.map(t => t[0]).join(', ')}`); if (f.side && !TEXT_BASIS[f.side]) throw new Error(`text.side: ${Object.keys(TEXT_BASIS).join(', ')}`); }
-    for (const [k, v] of Object.entries(p)) if (BOOLS.has(k)) f[k] = !!v; else if (NUMS.has(k)) { if (!isFinite(+v)) throw new Error(`${type}.${k} 값이 숫자가 아닙니다`); f[k] = +v; }
+    for (const [k, v] of Object.entries(p)) if (BOOLS.has(k)) f[k] = !!v; else if (NUMS.has(k)) { if (isExpr(v)) { try { exprValue(v); } catch (err) { throw new Error(`${type}.${k}: ${err.message}`); } f[k] = v.trim(); continue; } if (!isFinite(+v)) throw new Error(`${type}.${k} 값이 숫자가 아닙니다`); f[k] = +v; }
     const nf = push(f); const id = 'b' + nf.id;
     if (f.op === 'new') { props(id, p); return id; }
     return f.target || null;
@@ -3930,6 +4073,22 @@ function scriptAPI(logf) {
     copy(id, p = {}) { const nf = push({ type: 'copy', body: id, ...p }); return 'b' + nf.id; },
     remove(id) { push({ type: 'remove', body: id }); },
     set(id, p) { props(id, p); return id; },
+    vars(p) { // 변수 표: {이름: 수 또는 수식 문자열} 넣기·바꾸기(null이면 지움) → 지금 값들
+      if (p != null) {
+        if (typeof p !== 'object' || Array.isArray(p)) throw new Error("vars: 이름과 값을 넣으세요 — 예: {L: 40, W: 'L/2'}");
+        state.vars ||= {};
+        for (const [n, e] of Object.entries(p)) {
+          if (!VAR_NAME.test(n)) throw new Error(`vars: "${n}" — 변수 이름은 영문자로 시작하고 영문자·숫자·_만 쓸 수 있습니다`);
+          if (varReserved(n)) throw new Error(`vars: "${n}" — 함수·상수 이름(sin, pi 등)은 변수 이름으로 쓸 수 없습니다`);
+          if (e == null) { delete state.vars[n]; continue; }
+          if (typeof e !== 'number' && typeof e !== 'string') throw new Error(`vars.${n}: 수 또는 수식 문자열이어야 합니다`);
+          state.vars[n] = String(e).trim();
+        }
+        stale = true;
+        const vv = varValues(); for (const n of Object.keys(p)) if (vv.errs.has(n)) throw new Error(`vars.${n}: ${vv.errs.get(n)}`);
+      }
+      const vv = varValues(); return Object.fromEntries([...vv.vals]);
+    },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
     clear() { state.features = []; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
     wire(p = {}) {
@@ -4909,11 +5068,12 @@ panel.addEventListener('input', ev => {
   if (editing && editing.feat.type === 'hole' && ['d', 'cd', 'cdepth', 'cang', 'p'].includes(t.dataset.k)) { editing.feat.size = ''; const sz = $('#f-size'); if (sz) sz.value = ''; }
   if (editing && t.dataset.mv) { const [id, i] = t.dataset.mv.split(':'); const v = +t.value; if (isFinite(v)) { const arr = editing.feat.moves[id]; arr[(arr.length === 16 ? 12 : 0) + +i] = v; clearTimeout(panel._t); panel._t = setTimeout(regen, 160); } return; }
   if (!editing || !t.dataset.k || t.tagName !== 'INPUT' || t.type === 'checkbox') return;
-  editing.feat[t.dataset.k] = t.value === '' || t.value === '-' ? t.value : +t.value;
+  editing.feat[t.dataset.k] = t.value === '' || t.value === '-' ? t.value : isFinite(+t.value) ? +t.value : t.value.trim(); // 숫자가 아니면 수식 (변수 표)
   clearTimeout(panel._t); panel._t = setTimeout(regen, 160);
 });
 panel.addEventListener('change', ev => {
   const t = ev.target;
+  if (!editing && (t.dataset.vn != null || t.dataset.ve != null)) { varEdit(t); return; }
   if (editing) {
     if (t.dataset.prof) { const s = new Set(editing.feat.profiles); t.checked ? s.add(t.dataset.prof) : s.delete(t.dataset.prof); editing.feat.profiles = [...s]; regen(); return; }
     if (t.dataset.path) { const s = new Set((editing.feat.path || []).map(String)); t.checked ? s.add(t.dataset.path) : s.delete(t.dataset.path); editing.feat.path = [...s]; regen(); return; }
@@ -4947,19 +5107,22 @@ panel.addEventListener('change', ev => {
     updateGhost(); return;
   }
   if (t.dataset.qf) {
-    const f = state.features.find(x => x.id === +t.dataset.qid), v = +t.value;
-    if (!f || !isFinite(v)) { renderPanel(); return; }
+    const f = state.features.find(x => x.id === +t.dataset.qid), raw = t.value.trim(); let v = +raw;
+    if (f && raw !== '' && !isFinite(v)) { try { exprValue(raw); v = raw; } catch (_) { v = NaN; } } // 수식 (변수 표)
+    if (!f || raw === '' || (typeof v === 'number' && !isFinite(v))) { renderPanel(); return; }
     checkpoint(); f[t.dataset.qf] = v; persist(); regen(); return;
   }
   if (t.id === 'vSec') { view.section = t.value !== 'off'; if (view.section) { view.secAxis = t.value; const bx = sceneBox(); view.secPos = +((bx.min[t.value] + bx.max[t.value]) / 2).toFixed(1); } rebuildScene(); renderPanel(); return; }
 });
 panel.addEventListener('keydown', ev => {
-  if (ev.key === 'Enter' && !editing && ev.target.dataset && ev.target.dataset.qf) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
+  if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.vn != null || ev.target.dataset.ve != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
   if (t.id === 'dlgCancel') { cancelEdit(); return; }
   if (t.id === 'dlgDel') { deleteFeature(); return; }
+  if (t.id === 'varAdd') { checkpoint(); state.vars ||= {}; const n = varNewName(); state.vars[n] = '10'; varMsg = ''; persist(); regen(); renderPanel(); const el = panel.querySelector(`[data-ve="${Object.keys(state.vars).length - 1}"]`); if (el) { el.focus(); el.select(); } return; }
+  if (t.dataset.vdel != null) { const n = Object.keys(state.vars || {})[+t.dataset.vdel]; if (n != null) { checkpoint(); delete state.vars[n]; varMsg = ''; persist(); regen(); renderPanel(); } return; }
   if (t.dataset.cmd) { command(t.dataset.cmd); return; }
   if (t.dataset.shape) {
     if (t.dataset.shape === 'relief') { pickImageFile(); return; }
@@ -5371,7 +5534,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (editing && pickMesh && editing.feat.type === 'pushpull') {
     const hit = ray.intersectObject(pickMesh, false)[0]; if (!hit) return;
-    const f = editing.feat, n = hit.face.normal.clone().normalize(), p = hit.point, sc = geomScale(pickGeom), tp = Math.max(0.01, sc * 1e-4);
+    const f = rv(editing.feat), n = hit.face.normal.clone().normalize(), p = hit.point, sc = geomScale(pickGeom), tp = Math.max(0.01, sc * 1e-4);
     const at = f.faces.findIndex(fc => { const o = faceOf(fc); if (!(o.n.dot(n) > 0.9999 && Math.abs(o.n.dot(V3().subVectors(p, o.p))) < tp)) return false; const R = faceRegion(pickGeom, fc, sc); return !R || R.has(p); });
     if (at >= 0) f.faces.splice(at, 1);
     else {
@@ -5383,7 +5546,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (editing && pickMesh && editing.feat.type === 'taper') {
     const hit = ray.intersectObject(pickMesh, false)[0]; if (!hit) return;
-    const f = editing.feat, n = hit.face.normal.clone().normalize(), p = hit.point, sc = geomScale(pickGeom), tp = Math.max(0.01, sc * 1e-4);
+    const f = rv(editing.feat), n = hit.face.normal.clone().normalize(), p = hit.point, sc = geomScale(pickGeom), tp = Math.max(0.01, sc * 1e-4);
     let Dv; try { Dv = taperDir(f); } catch (e) { flash(e.message); return; }
     const at = f.faces.findIndex(fc => { const o = faceOf(fc), R = taperRegion(pickGeom, fc, sc, Dv); if (R && R.curved) return R.has(p); if (!(o.n.dot(n) > 0.9999 && Math.abs(o.n.dot(V3().subVectors(p, o.p))) < tp)) return false; return !R || R.has(p); });
     if (at >= 0) f.faces.splice(at, 1);
@@ -5397,7 +5560,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (editing && pickMesh && editing.feat.type === 'hole') {
     const hit = ray.intersectObject(pickMesh, false)[0]; if (!hit) return;
-    const f = editing.feat, n = hit.face.normal.clone().normalize(), p = hit.point, R = Math.max(holeOuterR(f) || 0, geomScale(pickGeom) * 0.005);
+    const f = editing.feat, n = hit.face.normal.clone().normalize(), p = hit.point, R = Math.max(holeOuterR(rv(f)) || 0, geomScale(pickGeom) * 0.005);
     f.pts = holePts(f);
     const at = f.pts.findIndex(q => V3(q[0], q[1], q[2]).distanceTo(p) <= R);
     if (at >= 0) f.pts.splice(at, 1);
