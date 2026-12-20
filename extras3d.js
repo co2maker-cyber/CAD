@@ -56,14 +56,20 @@ function mergedBVH(geoms) {
 }
 
 // 한 방향에서 본 보이는 선/숨은 선 (2D 좌표 [x0,y0,x1,y1])
-function projectView(items, view, bvh, scale, hidden) {
+// clip(숫자 k)가 있으면 단면도: p·d > k 쪽(보는 사람 앞)은 잘라 낸 것으로 봄 — 그쪽 선은 버리고, 가림도 자르는 평면 뒤만 셈
+function projectView(items, view, bvh, scale, hidden, clip) {
   const { d, u, v } = view, vis = [], hid = [];
-  const eps = scale * 1e-4, minHit = scale * 4e-3, ray = new THREE.Ray(), piece = scale / 80;
+  const eps = scale * 1e-4, minHit = scale * 4e-3, ray = new THREE.Ray(), piece = scale / 80, cut = clip != null;
   const P2 = p => [p.dot(u), p.dot(v)];
   const segs = [];
   for (const it of items) { for (const s of it.edges) segs.push(s); for (const s of silhouettes(it.geom, d)) segs.push(s); }
   const raw = [];
-  for (const [A, B] of segs) {
+  for (let [A, B] of segs) {
+    if (cut) {
+      const sa = A.dot(d) - clip, sb = B.dot(d) - clip, te = scale * 1e-6;
+      if (sa > te && sb > te) continue;
+      if (sa > te || sb > te) { const t = sa / (sa - sb), X = A.clone().lerp(B, t); if (sa > te) A = X; else B = X; }
+    }
     const L = A.distanceTo(B); if (L < 1e-6) continue;
     const pa = P2(A), pb = P2(B); if (Math.hypot(pb[0] - pa[0], pb[1] - pa[1]) < 1e-6) continue; // 보는 방향과 나란한 선은 점
     const n = Math.max(1, Math.min(48, Math.ceil(L / piece)));
@@ -73,7 +79,7 @@ function projectView(items, view, bvh, scale, hidden) {
       const t0 = i / n, t1 = (i + 1) / n;
       // 조각 안 세 점의 다수결 (곡면 스침 때문에 생기는 점 같은 잡선 방지)
       let votes = 0;
-      for (const f of [0.2, 0.5, 0.8]) { const M = A.clone().lerp(B, t0 + (t1 - t0) * f); ray.origin.copy(M).addScaledVector(d, eps); ray.direction.copy(d); const hit = bvh.raycastFirst(ray, THREE.DoubleSide); if (hit && hit.distance > minHit) votes++; }
+      for (const f of [0.2, 0.5, 0.8]) { const M = A.clone().lerp(B, t0 + (t1 - t0) * f); ray.origin.copy(M).addScaledVector(d, eps); ray.direction.copy(d); const hit = bvh.raycastFirst(ray, THREE.DoubleSide); if (hit && hit.distance > minHit && (!cut || M.dot(d) + eps + hit.distance < clip - eps)) votes++; }
       const st = votes >= 2;
       if (run && run.st === st) run.t1 = t1; else { if (run) push(run.st, run.t0, run.t1); run = { st, t0, t1 }; }
     }
@@ -98,6 +104,125 @@ function projectView(items, view, bvh, scale, hidden) {
     }
   }
   return { vis, hid: dedupe(hid, scale) };
+}
+// 단면: 평면 p·d = k 와 삼각형의 교선 (바디마다 [x0,y0,x1,y1] 목록, 보기 u·v 좌표)
+export function sectionCut(items, view, k) {
+  const { d, u, v } = view, out = [];
+  for (const it of items) {
+    const a = it.geom.attributes.position.array, segs = [], P = [V3(), V3(), V3()], S = [0, 0, 0];
+    for (let i = 0; i < a.length; i += 9) {
+      let pos = 0;
+      for (let j = 0; j < 3; j++) { P[j].set(a[i + 3 * j], a[i + 3 * j + 1], a[i + 3 * j + 2]); S[j] = P[j].dot(d) - k; if (S[j] >= 0) pos++; } // 평면 위 꼭짓점은 앞쪽으로 침 (중복 없음)
+      if (pos === 0 || pos === 3) continue;
+      const pts = [];
+      for (let j = 0; j < 3; j++) { const j2 = (j + 1) % 3, s0 = S[j], s1 = S[j2]; if ((s0 >= 0) !== (s1 >= 0)) { const t = s0 / (s0 - s1), X = P[j].clone().lerp(P[j2], t); pts.push([X.dot(u), X.dot(v)]); } }
+      if (pts.length === 2 && Math.hypot(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]) > 1e-9) segs.push([...pts[0], ...pts[1]]);
+    }
+    out.push(segs);
+  }
+  return out;
+}
+// 닫힌 교선 묶음 안을 짝수-홀수 규칙으로 빗금 (ang°, 간격 gap) — 교점 수가 홀수인 줄은 건너뜀(열린 메시)
+export function hatchFill(segs, ang, gap, max = 4000) {
+  if (!segs.length || !(gap > 0)) return [];
+  const c = Math.cos(ang * Math.PI / 180), sn = Math.sin(ang * Math.PI / 180);
+  const R = (x, y) => [x * c + y * sn, -x * sn + y * c], B = (x, y) => [x * c - y * sn, x * sn + y * c];
+  const rs = segs.map(q => [...R(q[0], q[1]), ...R(q[2], q[3])]);
+  let y0 = Infinity, y1 = -Infinity; for (const q of rs) { y0 = Math.min(y0, q[1], q[3]); y1 = Math.max(y1, q[1], q[3]); }
+  const n = Math.floor((y1 - y0) / gap); if (n > max) return hatchFill(segs, ang, (y1 - y0) / max, max);
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const y = y0 + (i + 0.5) * gap; if (y >= y1) break;
+    const xs = [];
+    for (const q of rs) { const ya = q[1], yb = q[3]; if ((ya <= y) !== (yb <= y)) xs.push(q[0] + (q[2] - q[0]) * (y - ya) / (yb - ya)); }
+    if (xs.length % 2) continue;
+    xs.sort((p, q) => p - q);
+    for (let j = 0; j < xs.length; j += 2) if (xs[j + 1] - xs[j] > 1e-9) out.push([...B(xs[j], y), ...B(xs[j + 1], y)]);
+  }
+  return out;
+}
+// 단면 A-A (정면 방향, 평면 Y = y): 자른 면 뒤의 보이는 선 + 자른 면 윤곽(바디마다)
+function sectionView(items, bvh, scale, y) {
+  const V = DRAW_VIEWS.front, k = -y, pv = projectView(items, V, bvh, scale, false, k), cuts = sectionCut(items, V, k);
+  const cut = cuts.flat();
+  return { vis: pv.vis, hid: [], cut, cuts, y };
+}
+// 도면의 투상 선을 모형 좌표(1:1)로 — 스케치로 가져오기·스크립트용
+export function drawingViews(items, o = {}) {
+  const box = new THREE.Box3(); for (const it of items) { it.geom.computeBoundingBox(); box.union(it.geom.boundingBox); }
+  const scale = Math.max(1, box.getSize(V3()).length()), bvh = mergedBVH(items.map(it => it.geom)), views = {};
+  for (const k of o.views || ['front', 'top', 'right']) {
+    if (k === 'section') { const y = o.sy == null ? (box.min.y + box.max.y) / 2 : +o.sy; views.section = sectionView(items, bvh, scale, y); }
+    else views[k] = projectView(items, DRAW_VIEWS[k], bvh, scale, !!o.hidden);
+  }
+  for (const k in views) views[k].bb = bounds(views[k].vis.concat(views[k].hid, views[k].cut || []));
+  return { views, box, scale };
+}
+// 선분 목록을 끝점끼리 이어 꺾은선으로 (한 직선 위 꼭짓점은 뺌) → [{pts:[[x,y]...], closed}]
+// 한 직선 위에 겹치거나 이어진 선분을 하나로 (끝점은 원래 좌표 그대로)
+export function mergeCollinear(list, tol, gap = tol) {
+  const groups = new Map();
+  for (const s of list) {
+    let [x0, y0, x1, y1] = s, dx = x1 - x0, dy = y1 - y0; const L = Math.hypot(dx, dy); if (L < tol) continue;
+    let th = Math.atan2(dy, dx); const W = 5e-5; // 각도를 [−W, π−W)로 — 거의 수평인 선이 0과 π로 갈리지 않게
+    if (th >= Math.PI - W) { th -= Math.PI; [x0, y0, x1, y1] = [x1, y1, x0, y0]; } else if (th < -W) { th += Math.PI; [x0, y0, x1, y1] = [x1, y1, x0, y0]; }
+    const c = Math.cos(th), sn = Math.sin(th), off = -x0 * sn + y0 * c, k = Math.round(th / 1e-4) + ',' + Math.round(off / (tol * 20));
+    let g = groups.get(k); if (!g) groups.set(k, g = []);
+    g.push({ t0: x0 * c + y0 * sn, t1: x1 * c + y1 * sn, a: [x0, y0], b: [x1, y1] });
+  }
+  const out = [];
+  for (const g of groups.values()) {
+    g.sort((p, q) => p.t0 - q.t0);
+    let cur = null;
+    for (const s of g) {
+      if (cur && s.t0 <= cur.t1 + gap) { if (s.t1 > cur.t1) { cur.t1 = s.t1; cur.b = s.b; } }
+      else { if (cur) out.push([...cur.a, ...cur.b]); cur = { ...s }; }
+    }
+    if (cur) out.push([...cur.a, ...cur.b]);
+  }
+  return out;
+}
+export function chainSegs(list, tol, gap = tol) {
+  list = mergeCollinear(list, tol, gap);
+  if (gap > tol) { // 가까운 끝점끼리 한 점으로 (열린 메시 단면의 작은 틈)
+    const cell = gap, grid = new Map(), reps = [];
+    const snap = (x, y) => {
+      const cx = Math.floor(x / cell), cy = Math.floor(y / cell);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const r of grid.get((cx + i) + ',' + (cy + j)) || []) if (Math.hypot(r[0] - x, r[1] - y) <= gap) return r;
+      const r = [x, y], k = cx + ',' + cy; let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(r); reps.push(r); return r;
+    };
+    list = list.map(s => { const a = snap(s[0], s[1]), b = snap(s[2], s[3]); return [a[0], a[1], b[0], b[1]]; }).filter(s => s[0] !== s[2] || s[1] !== s[3]);
+  }
+  const q = v => Math.round(v / tol), key = (x, y) => q(x) + ',' + q(y), adj = new Map(), used = new Uint8Array(list.length);
+  const add = (k, i) => { let l = adj.get(k); if (!l) adj.set(k, l = []); l.push(i); };
+  list.forEach((s, i) => { const a = key(s[0], s[1]), b = key(s[2], s[3]); if (a === b) { used[i] = 1; return; } add(a, i); add(b, i); });
+  const other = (i, k) => { const s = list[i]; return key(s[0], s[1]) === k ? [key(s[2], s[3]), [s[2], s[3]]] : [key(s[0], s[1]), [s[0], s[1]]]; };
+  const out = [];
+  const walk = (k, pts) => { for (;;) { const all = adj.get(k) || []; if (all.length !== 2) break; const i = all.find(j => !used[j]); if (i === undefined) break; used[i] = 1; const [k2, p] = other(i, k); pts.push(p); k = k2; } return k; };
+  // 막다른 끝(차수 1)·갈림길부터 먼저, 그다음 남은 고리
+  const starts = [...adj.keys()].sort((a, b) => (adj.get(a).length === 2) - (adj.get(b).length === 2));
+  for (const k0 of starts) {
+    for (;;) {
+      const i = (adj.get(k0) || []).find(j => !used[j]); if (i === undefined) break;
+      const s = list[i], st = key(s[0], s[1]) === k0 ? [s[0], s[1]] : [s[2], s[3]];
+      used[i] = 1; const [k1, p1] = other(i, k0), pts = [st, p1];
+      const kEnd = walk(k1, pts);
+      out.push({ pts, closed: kEnd === k0 && pts.length > 3 });
+    }
+  }
+  for (const c of out) {
+    if (c.closed) c.pts.pop();
+    const P = c.pts, keep = [];
+    for (let i = 0; i < P.length; i++) {
+      if (!c.closed && (i === 0 || i === P.length - 1)) { keep.push(P[i]); continue; }
+      const a = keep.length ? keep[keep.length - 1] : P[(i - 1 + P.length) % P.length], b = P[i], n = P[(i + 1) % P.length];
+      const cr = (b[0] - a[0]) * (n[1] - a[1]) - (b[1] - a[1]) * (n[0] - a[0]), L = Math.hypot(n[0] - a[0], n[1] - a[1]);
+      if (L > 0 && Math.abs(cr) / L < tol * 0.5 && ((b[0] - a[0]) * (n[0] - b[0]) + (b[1] - a[1]) * (n[1] - b[1])) > 0) continue;
+      keep.push(b);
+    }
+    c.pts = keep; if (c.closed && keep.length < 3) c.closed = false;
+  }
+  return out.filter(c => c.pts.length >= 2);
 }
 const lerp2 = (r, t0, t1) => [r.a[0] + (r.b[0] - r.a[0]) * t0, r.a[1] + (r.b[1] - r.a[1]) * t0, r.a[0] + (r.b[0] - r.a[0]) * t1, r.a[1] + (r.b[1] - r.a[1]) * t1];
 function dedupe(list, scale) {
@@ -311,6 +436,12 @@ export function makeDrawing(items, info) {
   const views = {};
   for (const k of ['front', 'top', 'right'].concat(info.iso ? ['iso'] : [])) views[k] = projectView(items, DRAW_VIEWS[k], bvh, scale, info.hidden && k !== 'iso');
   for (const k in views) views[k].bb = bounds(views[k].vis.concat(views[k].hid));
+  let sec = null;
+  if (info.section) {
+    const sy = info.sy == null || info.sy === '' ? (box.min.y + box.max.y) / 2 : +info.sy, tol = scale * 1e-6;
+    if (!isFinite(sy) || sy < box.min.y - tol || sy > box.max.y + tol) throw new Error(`단면 위치 Y가 바디 밖입니다 (${fmt(box.min.y)} ~ ${fmt(box.max.y)})`);
+    sec = sectionView(items, bvh, scale, sy);
+  }
 
   // 원형 모서리(구멍·보스 테두리, 둥근 모서리) → 보는 방향과 축이 나란한 투상도에 지름·반지름·위치 치수
   const AX = { top: 'z', front: 'y', right: 'x' };
@@ -349,12 +480,13 @@ export function makeDrawing(items, info) {
   const SW = 420, SH = 297, M = 10, TBH = 56;
   const fb = views.front.bb, tb = views.top.bb, rb = views.right.bb;
   const Wf = fb.x1 - fb.x0, Hf = fb.y1 - fb.y0, Ht = tb.y1 - tb.y0, Wr = rb.x1 - rb.x0;
-  const left = Math.max(nFV, nTV) * SP + 10, above = nTH * SP + 8, gapTF = 16, below = Math.max(nFH, nRH) * SP + 12, gapFR = 22, rightSide = nRV * SP + 6;
-  const availW = SW - 2 * M - left - gapFR - rightSide - 8, availH = SH - 2 * M - TBH - above - gapTF - below;
-  const fit = Math.min(availW / Math.max(1e-6, Wf + Wr), availH / Math.max(1e-6, Hf + Ht));
+  const left = Math.max(nFV, nTV) * SP + 10, above = nTH * SP + 8, gapTF = 16, below = Math.max(nFH, nRH) * SP + 12, gapFR = 22, rightSide = nRV * SP + 6, gapRS = sec ? rightSide + 16 : 0;
+  const availW = SW - 2 * M - left - gapFR - rightSide - 8 - gapRS, availH = SH - 2 * M - TBH - above - gapTF - below;
+  const fit = Math.min(availW / Math.max(1e-6, Wf + Wr + (sec ? Wf : 0)), availH / Math.max(1e-6, Hf + Ht));
   const s = SCALES.find(x => x <= fit) || SCALES[SCALES.length - 1];
   const fx = M + left + 4, ty = M + above + 2, fy = ty + s * Ht + gapTF, rx = fx + s * Wf + gapFR;
   const place = { front: { ox: fx, oy: fy, bb: fb, s }, top: { ox: fx, oy: ty, bb: tb, s }, right: { ox: rx, oy: fy, bb: rb, s } };
+  if (sec) { views.sec = sec; sec.bb = fb; place.sec = { ox: rx + s * Wr + gapRS, oy: fy, bb: fb, s }; }
   if (views.iso) {
     const ib = views.iso.bb, x0 = Math.max(rx, fx + s * (tb.x1 - tb.x0) + 16), cw = SW - M - 6 - x0, ch = fy - 14 - M - 4;
     const si = Math.min(s, cw / Math.max(1e-6, ib.x1 - ib.x0), ch / Math.max(1e-6, ib.y1 - ib.y0)) * 0.9;
@@ -363,14 +495,24 @@ export function makeDrawing(items, info) {
   const tx = (p, x, y) => [p.ox + (x - p.bb.x0) * p.s, p.oy + (p.bb.y1 - y) * p.s];
 
   // 출력 모음 (종이 좌표, mm, y 아래로)
-  const out = { vis: [], hid: [], thin: [], center: [], text: [] };
+  const out = { vis: [], hid: [], thin: [], center: [], text: [], hatch: [] };
   for (const k in place) {
     const p = place[k];
     for (const l of views[k].vis) out.vis.push([...tx(p, l[0], l[1]), ...tx(p, l[2], l[3])]);
     for (const l of views[k].hid) out.hid.push([...tx(p, l[0], l[1]), ...tx(p, l[2], l[3])]);
     const [cx] = tx(p, (p.bb.x0 + p.bb.x1) / 2, 0), [, by] = tx(p, 0, p.bb.y0);
-    const ly = k === 'iso' ? tx(p, 0, p.bb.y0)[1] + 6 : k === 'top' ? by + 6 : by + (k === 'front' ? nFH : nRH) * SP + 9;
-    out.text.push({ x: cx, y: ly, s: 3, t: DRAW_VIEWS[k].label, a: 'middle' });
+    const ly = k === 'iso' ? tx(p, 0, p.bb.y0)[1] + 6 : k === 'top' ? by + 6 : k === 'sec' ? by + 9 : by + (k === 'front' ? nFH : nRH) * SP + 9;
+    out.text.push({ x: cx, y: ly, s: 3, t: k === 'sec' ? '단면 A-A' : DRAW_VIEWS[k].label, a: 'middle' });
+  }
+  let nHatch = 0;
+  if (sec) {
+    const p = place.sec, T = l => [...tx(p, l[0], l[1]), ...tx(p, l[2], l[3])];
+    for (const l of sec.cut) out.vis.push(T(l));
+    sec.cuts.forEach((c, i) => { for (const l of hatchFill(c, i % 2 ? 135 : 45, (2 + (i % 3) * 0.6) / s)) { out.hatch.push(T(l)); nHatch++; } });
+    // 평면도에 자르는 선 (일점쇄선 + 굵은 끝 + 보는 방향 화살표 A)
+    const [xa, yy] = tx(place.top, tb.x0, sec.y), [xb] = tx(place.top, tb.x1, sec.y), e = 3;
+    out.center.push([xa - e, yy, xb + e, yy]); out.vis.push([xa - e, yy, xa + 2, yy], [xb - 2, yy, xb + e, yy]);
+    for (const x of [xa - e + 0.6, xb + e - 0.6]) { out.vis.push([x, yy, x, yy - 6], [x, yy - 6, x - 0.9, yy - 3.8], [x, yy - 6, x + 0.9, yy - 3.8]); out.text.push({ x: x + (x < xa ? -2.2 : 2.2), y: yy - 5, s: 3.2, t: 'A', a: 'middle' }); }
   }
   // 치수선 (off: 종이 mm, 부호로 방향)
   const dimH = (p, x0, x1, y, off, val) => { const [a, ya] = tx(p, x0, y), [b] = tx(p, x1, y), yy = ya + off, sg = Math.sign(off); out.thin.push([a, ya + sg * 1.5, a, yy + sg * 1.5], [b, ya + sg * 1.5, b, yy + sg * 1.5]); arrowLine(out, a, yy, b, yy); out.text.push({ x: (a + b) / 2, y: yy - 1.2, s: 3, t: fmt(val), a: 'middle' }); };
@@ -448,9 +590,9 @@ export function makeDrawing(items, info) {
     prow(['번호', '부품명', '재질', '수량', '질량 (g)'], true);
     tbl.push([tbx, py + rh, tbx, tby]);
   }
-  out.text.push({ x: M + 4, y: SH - M - 4, s: 2.6, t: (info.hidden ? '굵은 실선: 보이는 선 · 파선: 숨은 선' : '굵은 실선: 보이는 선') + ' · 일점쇄선: 중심선 · 치수 단위 mm · 위치 치수는 왼쪽·아래 모서리 기준', a: 'start', muted: true });
+  out.text.push({ x: M + 4, y: SH - M - 4, s: 2.6, t: (info.hidden ? '굵은 실선: 보이는 선 · 파선: 숨은 선' : '굵은 실선: 보이는 선') + ' · 일점쇄선: 중심선 · 치수 단위 mm · 위치 치수는 왼쪽·아래 모서리 기준' + (sec ? ' · 빗금: 단면 A-A의 자른 면' : ''), a: 'start', muted: true });
 
-  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes } };
+  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null };
 }
 function arrowLine(out, x0, y0, x1, y1) {
   out.thin.push([x0, y0, x1, y1]);
@@ -464,6 +606,7 @@ function toSVG(o, frame, tbl, SW, SH) {
   h += `<path d="${frame.map(L).join('')}" stroke="#111" stroke-width="0.7" fill="none"/>`;
   h += `<path d="${tbl.map(L).join('')}" stroke="#111" stroke-width="0.35" fill="none"/>`;
   if (o.hid.length) h += `<path d="${o.hid.map(L).join('')}" stroke="#333" stroke-width="0.25" stroke-dasharray="1.6 0.8" fill="none" stroke-linecap="butt"/>`;
+  if (o.hatch && o.hatch.length) h += `<path d="${o.hatch.map(L).join('')}" stroke="#555" stroke-width="0.13" fill="none"/>`;
   h += `<path d="${o.vis.map(L).join('')}" stroke="#111" stroke-width="0.5" fill="none" stroke-linecap="round"/>`;
   if (o.center.length) h += `<path d="${o.center.map(L).join('')}" stroke="#2f7d6d" stroke-width="0.18" stroke-dasharray="4 0.8 0.8 0.8" fill="none"/>`;
   h += `<path d="${o.thin.map(L).join('')}" stroke="#2456a6" stroke-width="0.18" fill="none"/>`;
@@ -477,13 +620,13 @@ function toDXF(o, frame, tbl, SH) {
   g(0, 'LTYPE'); g(2, 'CONTINUOUS'); g(70, 0); g(3, 'Solid line'); g(72, 65); g(73, 0); g(40, 0);
   g(0, 'LTYPE'); g(2, 'HIDDEN'); g(70, 0); g(3, '_ _ _ _'); g(72, 65); g(73, 2); g(40, 2.4); g(49, 1.6); g(49, -0.8);
   g(0, 'LTYPE'); g(2, 'CENTER'); g(70, 0); g(3, '____ _ ____'); g(72, 65); g(73, 4); g(40, 6.4); g(49, 4); g(49, -0.8); g(49, 0.8); g(49, -0.8);
-  g(0, 'ENDTAB'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 5);
-  for (const [n, c, lt] of [['VISIBLE', 7, 'CONTINUOUS'], ['HIDDEN', 8, 'HIDDEN'], ['CENTER', 4, 'CENTER'], ['DIM', 5, 'CONTINUOUS'], ['BORDER', 7, 'CONTINUOUS']]) { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, lt); }
+  g(0, 'ENDTAB'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 6);
+  for (const [n, c, lt] of [['VISIBLE', 7, 'CONTINUOUS'], ['HIDDEN', 8, 'HIDDEN'], ['CENTER', 4, 'CENTER'], ['DIM', 5, 'CONTINUOUS'], ['BORDER', 7, 'CONTINUOUS'], ['HATCH', 8, 'CONTINUOUS']]) { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, lt); }
   g(0, 'ENDTAB'); g(0, 'ENDSEC');
   g(0, 'SECTION'); g(2, 'ENTITIES');
   const line = (s, layer) => { g(0, 'LINE'); g(8, layer); g(10, s[0]); g(20, SH - s[1]); g(30, 0); g(11, s[2]); g(21, SH - s[3]); g(31, 0); };
   frame.forEach(s => line(s, 'BORDER')); tbl.forEach(s => line(s, 'BORDER'));
-  o.vis.forEach(s => line(s, 'VISIBLE')); o.hid.forEach(s => line(s, 'HIDDEN')); o.center.forEach(s => line(s, 'CENTER')); o.thin.forEach(s => line(s, 'DIM'));
+  o.vis.forEach(s => line(s, 'VISIBLE')); o.hid.forEach(s => line(s, 'HIDDEN')); o.center.forEach(s => line(s, 'CENTER')); o.thin.forEach(s => line(s, 'DIM')); (o.hatch || []).forEach(s => line(s, 'HATCH'));
   for (const t of o.text) { const al = t.a === 'middle' ? 1 : 0; g(0, 'TEXT'); g(8, 'DIM'); g(10, t.x); g(20, SH - t.y); g(30, 0); g(40, t.s * 0.8); g(1, t.t); if (t.rot) g(50, -t.rot); if (al) { g(72, 1); g(11, t.x); g(21, SH - t.y); g(31, 0); } }
   g(0, 'ENDSEC'); g(0, 'EOF');
   return out.join('\n');

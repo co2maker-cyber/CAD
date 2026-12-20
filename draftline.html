@@ -2590,6 +2590,8 @@ window.Draftline={getEnts:()=>ents,onChange:f=>listeners.push(f),arcSweep,
     if(!e.drv){const sp=drvSpec(e,new Map(ents.map(x=>[x.id,x])));if(!sp)return '연동된 치수만 구동할 수 있습니다';e.drv=true;e.val=drvNow(sp,e);cSnap=new Map();solveCons();}
     const r=drvSet(e,val);if(r===false||typeof r==='string'){ents=JSON.parse(before);cPinNext=null;return r||'값을 맞출 수 없습니다';}
     if(vx)e.vx=vx;else delete e.vx;if(!drvCommit(before,id))return '다른 구속과 맞지 않아 이 값으로 맞출 수 없습니다';return ents.find(x=>x.id===id).val;},
+  // 이름으로 레이어 찾기(없으면 만듦) → id — 도면 가져오기용
+  ensureLayer(name,lt,color){name=String(name).slice(0,40);let l=layers.find(x=>x.name===name);if(!l){l={id:Math.max(-1,...layers.map(x=>x.id))+1,name,color:Number.isInteger(color)&&color>=0&&color<COLORS.length?color:0,lt:LTYPES[lt]?lt:'solid',show:true,lock:false};layers.push(l);}else{l.show=true;l.lock=false;}syncLayerSel();persist();return l.id;},
   removeEnts(ids){const rm=new Set(ids);if(!ents.some(e=>rm.has(e.id)))return 0;checkpoint();const n=ents.length;ents=ents.filter(e=>!rm.has(e.id));for(const id of rm)sel.delete(id);changed();return n-ents.length;}};
 let m3d=null;
 function setWS(ws){

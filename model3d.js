@@ -5,7 +5,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
-import { makeDrawing, make3MF } from './extras3d.js';
+import { makeDrawing, make3MF, drawingViews, chainSegs } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, voxelize, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, heat } from './sim3d.js';
@@ -4734,25 +4734,100 @@ function openBOM() {
   openSheet('부품표 (BOM)', h, [['CSV 복사·저장', () => { closeSheet(); D.openText('부품표 CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', csv(), 'draftline-bom.csv'); }]]);
 }
 let lastDrawing = null;
+const DW_SK = [['all', '3면 (정면·평면·우측면)'], ['front', '정면도'], ['top', '평면도'], ['right', '우측면도'], ['section', '단면 A-A']];
+function drawBodies() { return bodies.filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden)); }
+// 단면 위치 Y: 빈 칸 = 가운데, 변수·수식 가능 → 숫자 또는 null (잘못된 값이면 오류)
+function drawSy(v) {
+  if (v == null || String(v).trim() === '') return null;
+  const y = +exprValue(v); if (!isFinite(y)) throw new Error('단면 위치 Y는 숫자나 수식이어야 합니다');
+  return y;
+}
+function drawingOf(list, o) {
+  const parts = bomRows().map(r => ({ no: r.no, name: r.name, mat: r.mat, qty: r.qty, mass: fmt(r.mass1) }));
+  return makeDrawing(list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25) })), { title: list.length === 1 ? list[0].name : 'Draftline 조립품', parts, date: new Date().toISOString().slice(0, 10), hidden: o.hidden, iso: o.iso, detail: o.detail, section: o.section, sy: drawSy(o.sy) });
+}
+// 투상을 2D 스케치 도형으로 (1:1, 3각법 배치, 기존 스케치 오른쪽에) → {ids, lines, hatches, dx, dy}
+function entBox(list) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const pt = p => { if (p && isFinite(p.x) && isFinite(p.y)) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); } };
+  for (const e of list) {
+    if (e.a) pt(e.a); if (e.b) pt(e.b); if (e.p) pt(e.p);
+    if (e.c && isFinite(e.r)) { pt({ x: e.c.x - e.r, y: e.c.y - e.r }); pt({ x: e.c.x + e.r, y: e.c.y + e.r }); }
+    for (const q of e.pts || []) pt(q); for (const l of e.loops || []) for (const q of l) pt(q);
+  }
+  return isFinite(x0) ? { x0, y0, x1, y1 } : null;
+}
+function drawingToSketch(which, o = {}) {
+  const list = drawBodies(); if (!list.length) throw new Error('도면으로 만들 바디가 없습니다');
+  if (!DW_SK.some(w => w[0] === which)) throw new Error("가져올 투상은 'all', 'front', 'top', 'right', 'section' 중 하나여야 합니다");
+  const keys = which === 'all' ? ['front', 'top', 'right'].concat(o.section ? ['section'] : []) : [which];
+  const sy = drawSy(o.sy), items = list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25) }));
+  if (keys.includes('section')) { const bb = new THREE.Box3(); list.forEach(b => { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); }); if (sy != null && (sy < bb.min.y - 1e-6 || sy > bb.max.y + 1e-6)) throw new Error(`단면 위치 Y가 바디 밖입니다 (${fmt(bb.min.y)} ~ ${fmt(bb.max.y)})`); }
+  const { views, scale } = drawingViews(items, { views: keys, hidden: !!o.hidden, sy });
+  const G = Math.max(10, Math.round(scale * 0.15)), off = {}, V = views;
+  for (const k of keys) off[k] = [0, 0];
+  if (which === 'all') {
+    if (V.top) off.top = [0, V.front.bb.y1 + G - V.top.bb.y0];
+    if (V.right) off.right = [V.front.bb.x1 + G - V.right.bb.x0, 0];
+    if (V.section) off.section = [(V.right ? V.right.bb.x1 + off.right[0] : V.front.bb.x1) + G - V.front.bb.x0, 0];
+  }
+  let n = 0; for (const k of keys) n += V[k].vis.length + V[k].hid.length + (V[k].cut ? V[k].cut.length : 0);
+  if (!n) throw new Error(keys.includes('section') ? '단면 위치에 바디가 없습니다' : '가져올 선이 없습니다');
+  if (n > 60000) throw new Error(`선이 너무 많습니다 (${n}개)`);
+  // 모은 도형의 상자 → 기존 스케치 오른쪽으로
+  let x0 = Infinity, y0 = Infinity; for (const k of keys) { const b = V[k].bb; x0 = Math.min(x0, b.x0 + off[k][0]); y0 = Math.min(y0, b.y0 + off[k][1]); }
+  const ex = entBox(D.getEnts()); let dx = 0, dy = 0;
+  if (ex) { dx = ex.x1 + G - x0; dy = ex.y0 - y0; }
+  const tol = scale * 1e-4, lv = D.ensureLayer('외형선', 'solid', 0), lh = o.hidden ? D.ensureLayer('숨은선', 'dash', 0) : 0, lt = keys.includes('section') ? D.ensureLayer('해치', 'solid', 4) : 0;
+  const ents = []; let lines = 0, hatches = 0;
+  const put = (segs, layer, k, gap = tol) => {
+    const [ox, oy] = [off[k][0] + dx, off[k][1] + dy], P = q => ({ x: +(q[0] + ox).toFixed(6), y: +(q[1] + oy).toFixed(6) });
+    for (const c of chainSegs(segs, tol, gap)) {
+      if (c.pts.length === 2 && !c.closed) ents.push({ type: 'line', a: P(c.pts[0]), b: P(c.pts[1]), layer });
+      else ents.push({ type: 'pline', pts: c.pts.map(P), closed: c.closed, layer });
+      lines++;
+    }
+  };
+  for (const k of keys) {
+    if (V[k].cut) put(V[k].vis.concat(V[k].cut), lv, k, tol * 10); else put(V[k].vis, lv, k);
+    if (o.hidden && V[k].hid.length) put(V[k].hid, lh, k);
+    if (V[k].cuts) {
+      const [ox, oy] = [off[k][0] + dx, off[k][1] + dy], gap = +Math.max(0.5, scale / 60).toPrecision(2);
+      V[k].cuts.forEach((c, i) => {
+        const loops = chainSegs(c, tol, tol * 10).filter(l => l.closed && l.pts.length >= 3).map(l => l.pts.map(q => ({ x: +(q[0] + ox).toFixed(6), y: +(q[1] + oy).toFixed(6) })));
+        if (loops.length) { ents.push({ type: 'hatch', loops: loops.slice(0, 200), pat: 'lines', gap, ang: i % 2 ? 135 : 45, layer: lt }); hatches++; }
+      });
+    }
+  }
+  const ids = D.addEnts(ents);
+  return { ids, lines, hatches, dx: +dx.toFixed(6), dy: +dy.toFixed(6) };
+}
 function openDrawing(opt) {
   if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
-  const list = bodies.filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden));
+  const list = drawBodies();
   if (!list.length) { flash('도면으로 만들 바디가 없습니다'); return; }
-  const o = Object.assign({ hidden: true, iso: true, detail: true }, lastDrawing && lastDrawing.opt, opt);
+  const o = Object.assign({ hidden: true, iso: true, detail: true, section: false, sy: '', sk: 'all' }, lastDrawing && lastDrawing.opt, opt);
   flash('도면을 만드는 중…');
   setTimeout(() => {
     let d;
-    try {
-      const parts = bomRows().map(r => ({ no: r.no, name: r.name, mat: r.mat, qty: r.qty, mass: fmt(r.mass1) }));
-      d = makeDrawing(list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25) })), { title: list.length === 1 ? list[0].name : 'Draftline 조립품', parts, date: new Date().toISOString().slice(0, 10), hidden: o.hidden, iso: o.iso, detail: o.detail });
-    } catch (err) { flash('도면을 만들지 못했습니다: ' + (err && err.message || err)); return; }
+    try { d = drawingOf(list, o); }
+    catch (err) { flash('도면을 만들지 못했습니다: ' + (err && err.message || err)); return; }
     lastDrawing = { opt: o, d };
-    const body = `<div class="row" style="font-size:13px"><label><input type="checkbox" id="dwHid" ${o.hidden ? 'checked' : ''}> 숨은 선 (파선)</label><label><input type="checkbox" id="dwIso" ${o.iso ? 'checked' : ''}> 등각도</label><label><input type="checkbox" id="dwDet" ${o.detail ? 'checked' : ''}> 상세 치수 (구멍 Ø·R·위치)</label><span class="muted">척도 ${d.scale} · A3 · 3각법 · 선 ${d.counts.vis + d.counts.hid}개</span></div><div class="drawing">${d.svg}</div>
-      <p class="hint">보이는 바디(구멍 제외)를 정면(앞) · 평면(위) · 우측면에서 투상하고 전체 치수, 구멍·보스 지름(Ø)과 둥근 모서리 반지름(R), 중심선, 구멍 위치 치수(왼쪽·아래 모서리 기준)와 부품표를 넣었습니다. 모델을 고친 뒤 다시 [도면]을 누르면 새로 그립니다.</p>`;
-    openSheet('2D 도면', body, [['SVG', () => { closeSheet(); D.openText('도면 SVG', '브라우저·일러스트레이터·잉크스케이프에서 열 수 있습니다. 실제 크기(mm)로 인쇄됩니다.', d.svg, 'draftline-drawing.svg'); }], ['DXF', () => { closeSheet(); D.openText('도면 DXF', 'AutoCAD R12 형식 (도면 종이 좌표, mm). 레이어: VISIBLE / HIDDEN / DIM / BORDER.', d.dxf, 'draftline-drawing.dxf'); }], ['인쇄', () => printSVG(d.svg), true]]);
+    const body = `<div class="row" style="font-size:13px"><label><input type="checkbox" id="dwHid" ${o.hidden ? 'checked' : ''}> 숨은 선 (파선)</label><label><input type="checkbox" id="dwIso" ${o.iso ? 'checked' : ''}> 등각도</label><label><input type="checkbox" id="dwDet" ${o.detail ? 'checked' : ''}> 상세 치수 (구멍 Ø·R·위치)</label><label><input type="checkbox" id="dwSec" ${o.section ? 'checked' : ''}> 단면도 A-A</label>${o.section ? `<label>단면 위치 Y <input id="dwSy" value="${esc(o.sy)}" placeholder="${fmt(d.sy)}" style="width:6em" aria-label="단면 위치 Y (mm)"></label>` : ''}<span class="muted">척도 ${d.scale} · A3 · 3각법 · 선 ${d.counts.vis + d.counts.hid}개</span></div><div class="drawing">${d.svg}</div>
+      <div class="row" style="font-size:13px;margin-top:6px"><label>스케치로 가져오기 <select id="dwSk" aria-label="스케치로 가져올 투상">${DW_SK.filter(w => w[0] !== 'section' || o.section).map(w => `<option value="${w[0]}" ${w[0] === o.sk ? 'selected' : ''}>${w[1]}</option>`).join('')}</select></label><button id="dwToSk" class="btn">스케치에 넣기</button></div>
+      <p class="hint">보이는 바디(구멍 제외)를 정면(앞) · 평면(위) · 우측면에서 투상하고 전체 치수, 구멍·보스 지름(Ø)과 둥근 모서리 반지름(R), 중심선, 구멍 위치 치수(왼쪽·아래 모서리 기준)와 부품표를 넣었습니다. 모델을 고친 뒤 다시 [도면]을 누르면 새로 그립니다.</p>
+      <p class="hint">단면도 A-A: 평면도의 자르는 선(정면과 나란한 평면, 위치 Y)에서 앞쪽을 잘라 내고 본 정면 — 자른 면에 빗금(바디마다 방향이 엇갈림). 스케치로 가져오기: 투상 선을 1:1 크기 2D 도형(외형선·숨은선 레이어, 단면은 해치)으로 기존 스케치 오른쪽에 넣습니다 — 스케치 화면에서 치수를 달거나 다듬을 수 있습니다.</p>`;
+    openSheet('2D 도면', body, [['SVG', () => { closeSheet(); D.openText('도면 SVG', '브라우저·일러스트레이터·잉크스케이프에서 열 수 있습니다. 실제 크기(mm)로 인쇄됩니다.', d.svg, 'draftline-drawing.svg'); }], ['DXF', () => { closeSheet(); D.openText('도면 DXF', 'AutoCAD R12 형식 (도면 종이 좌표, mm). 레이어: VISIBLE / HIDDEN / DIM / BORDER / HATCH.', d.dxf, 'draftline-drawing.dxf'); }], ['인쇄', () => printSVG(d.svg), true]]);
     $('#dwHid').onchange = e => openDrawing({ hidden: e.target.checked });
     $('#dwIso').onchange = e => openDrawing({ iso: e.target.checked });
     $('#dwDet').onchange = e => openDrawing({ detail: e.target.checked });
+    $('#dwSec').onchange = e => openDrawing({ section: e.target.checked });
+    const sy = $('#dwSy'); if (sy) { sy.onchange = e => openDrawing({ sy: e.target.value.trim() }); sy.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); sy.blur(); } }; }
+    $('#dwSk').onchange = e => { o.sk = e.target.value; };
+    $('#dwToSk').onclick = () => {
+      try { const r = drawingToSketch(o.sk, o); flash(`스케치에 선 ${r.lines}개${r.hatches ? ` · 해치 ${r.hatches}개` : ''}를 넣었습니다 — 스케치 화면에서 실행 취소`); }
+      catch (err) { flash(String(err && err.message || err)); }
+    };
   }, 30);
 }
 function printSVG(svg) {
@@ -4817,6 +4892,8 @@ cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id:
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
 cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
+cad.drawing({hidden, iso, detail, section, sy}) → {scale, counts:{vis,hid,notes,hatch,cut}, sy, svg, dxf}  A3 2D 도면 (section: 단면도 A-A, sy = 자르는 평면 Y, 생략 = 가운데)
+sketch.fromDrawing('all'|'front'|'top'|'right'|'section', {hidden, section, sy}) → {ids, lines, hatches, dx, dy}  투상을 1:1 스케치 도형으로 (3각법 배치, 기존 스케치 오른쪽)
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
@@ -5047,6 +5124,12 @@ function scriptAPI(logf) {
       c.pairs.forEach(p => p.geom.dispose());
       return { overlaps: c.pairs.map(p => ({ a: p.a, b: p.b, volume: rd(p.V), center: A(p.c), size: A(p.size), ratio: rd(p.ratio) })), near: c.near.map(p => ({ a: p.a, b: p.b, distance: rd(p.d), pa: A(p.pa), pb: A(p.pb) })), contacts: c.contact.map(p => ({ a: p.a, b: p.b, point: A(p.p) })), skipped: c.skipped };
     },
+    drawing(o) {
+      o = o || {}; sync();
+      const list = drawBodies(); if (!list.length) throw new Error('cad.drawing: 도면으로 만들 바디가 없습니다');
+      let d; try { d = drawingOf(list, { hidden: o.hidden !== false, iso: o.iso !== false, detail: o.detail !== false, section: !!o.section, sy: o.sy }); } catch (e) { throw new Error('cad.drawing: ' + e.message); }
+      return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf };
+    },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
     clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
     wire(p = {}) {
@@ -5068,6 +5151,7 @@ function scriptAPI(logf) {
     polyline: (pts, closed = false) => sk([{ type: 'pline', pts: pts.map(([x, y, b]) => (b ? { x, y, b } : P(x, y))), closed }]),
     arc: (cx, cy, r, a0, a1) => sk([{ type: 'arc', c: P(cx, cy), r: +r, a0: a0 * DEG, a1: a1 * DEG }]),
     spline: (pts, closed = false) => sk([{ type: 'spline', pts: pts.map(([x, y]) => P(x, y)), closed }]),
+    fromDrawing: (which = 'all', o = {}) => { sync(); try { const r = drawingToSketch(which, o || {}); stale = true; return r; } catch (e) { throw new Error('sketch.fromDrawing: ' + e.message); } },
     clear: () => { D.clearEnts(); stale = true; },
     drive: (id, v) => { const r = D.driveDim(+id, typeof v === 'number' ? v : String(v)); if (typeof r === 'string') throw new Error(`sketch.drive: ${r}`); stale = true; return r; },
     project: (id, p = {}, plane) => {
