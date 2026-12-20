@@ -592,7 +592,74 @@ export function makeDrawing(items, info) {
   }
   out.text.push({ x: M + 4, y: SH - M - 4, s: 2.6, t: (info.hidden ? '굵은 실선: 보이는 선 · 파선: 숨은 선' : '굵은 실선: 보이는 선') + ' · 일점쇄선: 중심선 · 치수 단위 mm · 위치 치수는 왼쪽·아래 모서리 기준' + (sec ? ' · 빗금: 단면 A-A의 자른 면' : ''), a: 'start', muted: true });
 
-  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null };
+  // 상세도 (부분 확대): 투상도의 원 안을 k배로 키워 빈 자리에 — 원과 글자(B, C, D)는 원래 투상도에
+  const details = [], zl = [].concat(info.zoom || []).filter(Boolean).slice(0, 3);
+  let zoomErr = '';
+  if (zl.length) {
+    const occ = new Uint8Array(SW * SH);
+    const mark = (x0, y0, x1, y1) => { const a = Math.max(0, Math.floor(Math.min(x0, x1))), b = Math.min(SW - 1, Math.floor(Math.max(x0, x1))), c = Math.max(0, Math.floor(Math.min(y0, y1))), d = Math.min(SH - 1, Math.floor(Math.max(y0, y1))); for (let y = c; y <= d; y++) occ.fill(1, y * SW + a, y * SW + b + 1); };
+    const markSeg = q => { const n = Math.ceil(Math.hypot(q[2] - q[0], q[3] - q[1])) + 1; for (let i = 0; i <= n; i++) { const x = Math.floor(q[0] + (q[2] - q[0]) * i / n), y = Math.floor(q[1] + (q[3] - q[1]) * i / n); if (x >= 0 && y >= 0 && x < SW && y < SH) occ[y * SW + x] = 1; } };
+    const markText = t => { const w = tw(t.t) * t.s / 3, h = t.s; if (t.rot) mark(t.x - h, t.y - w / 2, t.x + 0.3 * h, t.y + w / 2); else { const x0 = t.a === 'middle' ? t.x - w / 2 : t.x; mark(x0, t.y - h, x0 + w, t.y + 0.3 * h); } };
+    for (const k of ['vis', 'hid', 'thin', 'center', 'hatch']) out[k].forEach(markSeg);
+    out.text.forEach(markText);
+    for (const k in place) { const p = place[k]; mark(p.ox - 1, p.oy - 1, p.ox + (p.bb.x1 - p.bb.x0) * p.s + 1, p.oy + (p.bb.y1 - p.bb.y0) * p.s + 1); }
+    mark(tbx - 2, py - 2, SW, SH);
+    // 합 표 (빈 사각형 검사를 상수 시간에)
+    const W1 = SW + 1, sat = new Int32Array(W1 * (SH + 1));
+    const build = () => { for (let y = 0; y < SH; y++) { let run = 0; for (let x = 0; x < SW; x++) { run += occ[y * SW + x]; sat[(y + 1) * W1 + x + 1] = sat[y * W1 + x + 1] + run; } } };
+    const free = (x0, y0, x1, y1) => { const a = Math.max(0, Math.floor(x0)), b = Math.min(SW, Math.floor(x1) + 1), c = Math.max(0, Math.floor(y0)), d = Math.min(SH, Math.floor(y1) + 1); return sat[d * W1 + b] - sat[c * W1 + b] - sat[d * W1 + a] + sat[c * W1 + a] === 0; };
+    // 선분을 원 안쪽만 남기기
+    const clipC = (l, cx, cy, r) => {
+      const dx = l[2] - l[0], dy = l[3] - l[1], fx = l[0] - cx, fy = l[1] - cy, A = dx * dx + dy * dy, B = 2 * (fx * dx + fy * dy), C = fx * fx + fy * fy - r * r;
+      if (A < 1e-18) return C <= 0 ? l : null;
+      const D = B * B - 4 * A * C; if (D <= 0) return null;
+      const sq = Math.sqrt(D), t0 = Math.max(0, (-B - sq) / (2 * A)), t1 = Math.min(1, (-B + sq) / (2 * A));
+      return t1 - t0 > 1e-9 ? [l[0] + dx * t0, l[1] + dy * t0, l[0] + dx * t1, l[1] + dy * t1] : null;
+    };
+    const circ = (cx, cy, R, n = 96) => { for (let i = 0; i < n; i++) { const a0 = i / n * 2 * Math.PI, a1 = (i + 1) / n * 2 * Math.PI; out.thin.push([cx + R * Math.cos(a0), cy + R * Math.sin(a0), cx + R * Math.cos(a1), cy + R * Math.sin(a1)]); } };
+    zl.forEach((z, zi) => {
+      if (zoomErr) return;
+      const L = 'BCD'[zi], vk = z.view === 'section' ? 'sec' : z.view || 'front', x = +z.x, y = +z.y, r = +z.r, k = +(z.k == null ? 2 : z.k);
+      const p = place[vk];
+      if (!['front', 'top', 'right', 'sec'].includes(vk)) { zoomErr = `상세도 ${L}: 투상은 'front', 'top', 'right', 'section' 중 하나여야 합니다`; return; }
+      if (!p) { zoomErr = `상세도 ${L}: 단면도 A-A를 켜야 단면을 확대할 수 있습니다`; return; }
+      if (!isFinite(x) || !isFinite(y)) { zoomErr = `상세도 ${L}: 중심 X·Y는 숫자여야 합니다`; return; }
+      if (!(r > 0)) { zoomErr = `상세도 ${L}: 반지름은 0보다 커야 합니다`; return; }
+      if (!(k > 1 && k <= 50)) { zoomErr = `상세도 ${L}: 배율은 1보다 크고 50 이하여야 합니다`; return; }
+      const V = views[vk], vis = [], hid = [], hat = [];
+      for (const l of vk === 'sec' ? V.vis.concat(V.cut) : V.vis) { const c = clipC(l, x, y, r); if (c) vis.push(c); }
+      for (const l of V.hid || []) { const c = clipC(l, x, y, r); if (c) hid.push(c); }
+      if (vk === 'sec') sec.cuts.forEach((c, i) => { for (const l of hatchFill(c, i % 2 ? 135 : 45, (2 + (i % 3) * 0.6) / (s * k))) { const q = clipC(l, x, y, r); if (q) hat.push(q); } });
+      if (!vis.length && !hid.length) { zoomErr = `상세도 ${L}: 원 안에 선이 없습니다 — 중심이나 반지름을 바꾸세요`; return; }
+      const R = r * s * k, pr = r * s, [pcx, pcy] = tx(p, x, y), pad = 3, lab = 8;
+      if (2 * R + 2 * pad > SH - 2 * M - lab) { zoomErr = `상세도 ${L}: 확대한 원이 종이보다 큽니다 — 반지름이나 배율을 줄이세요`; return; }
+      // 원래 투상도: 가는 원 + 글자 B (원 바깥 대각선 네 자리 중 비어 있는 곳, 없으면 오른쪽 위) — 상세도 자리를 찾기 전에 차지
+      build();
+      let lt = null;
+      for (const [sx, sy] of [[1, -1], [-1, -1], [1, 1], [-1, 1]]) { const q = { x: pcx + sx * (pr * 0.72 + 2.6), y: pcy + sy * (pr * 0.72 + 1.2) + 1.6, s: 3.4, t: L, a: 'middle' }; if (free(q.x - 1.6, q.y - 3.6, q.x + 1.6, q.y + 0.8)) { lt = q; break; } }
+      lt = lt || { x: pcx + pr * 0.72 + 2.6, y: pcy - pr * 0.72 + 0.4, s: 3.4, t: L, a: 'middle' }; out.text.push(lt);
+      const n0 = out.thin.length; circ(pcx, pcy, pr, 72); for (let i = n0; i < out.thin.length; i++) markSeg(out.thin[i]);
+      markText(lt);
+      let best = null; build();
+      for (let cy = M + pad + R + 1; cy <= SH - M - pad - lab - R - 1; cy += 2) for (let cx = M + pad + R + 1; cx <= SW - M - pad - R - 1; cx += 2) {
+        const dd = (cx - pcx) ** 2 + (cy - pcy) ** 2; if (best && dd >= best.dd) continue;
+        if (free(cx - R - pad, cy - R - pad, cx + R + pad, cy + R + pad + lab)) best = { cx, cy, dd };
+      }
+      if (!best) { out.text.pop(); out.thin.length = n0; zoomErr = `상세도 ${L}: 놓을 빈 자리가 없습니다 — 반지름이나 배율을 줄이거나 등각도를 끄세요`; return; }
+      const { cx, cy } = best, T = l => [cx + (l[0] - x) * s * k, cy - (l[1] - y) * s * k, cx + (l[2] - x) * s * k, cy - (l[3] - y) * s * k];
+      // 상세도
+      vis.forEach(l => out.vis.push(T(l))); hid.forEach(l => out.hid.push(T(l))); hat.forEach(l => out.hatch.push(T(l)));
+      circ(cx, cy, R);
+      const label = { x: cx, y: cy + R + 6, s: 3, t: `상세 ${L} (${scaleLabel(s * k)})`, a: 'middle' }; out.text.push(label);
+      mark(cx - R - pad, cy - R - pad, cx + R + pad, cy + R + pad + lab);
+      details.push({ label: L, view: vk === 'sec' ? 'section' : vk, x, y, r, k, scale: scaleLabel(s * k), cx: +cx.toFixed(3), cy: +cy.toFixed(3), R: +R.toFixed(3), pcx: +pcx.toFixed(3), pcy: +pcy.toFixed(3), pr: +pr.toFixed(3), lines: vis.length + hid.length, hatch: hat.length });
+    });
+  }
+  // 투상도 자리 (도면 클릭 → 모델 좌표)
+  const vrects = {};
+  for (const k of ['front', 'top', 'right', 'sec']) if (place[k]) { const p = place[k]; vrects[k === 'sec' ? 'section' : k] = { ox: p.ox, oy: p.oy, x0: p.bb.x0, y0: p.bb.y0, x1: p.bb.x1, y1: p.bb.y1, s: p.s }; }
+
+  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects };
 }
 function arrowLine(out, x0, y0, x1, y1) {
   out.thin.push([x0, y0, x1, y1]);
