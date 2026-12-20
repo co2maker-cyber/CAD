@@ -77,7 +77,7 @@ const densOk = v => isFinite(+v) && +v > 0 && +v <= DENS_MAX;
 function matOfP(p) { p = p || {}; if (p.mat === 'custom') return ['custom', '직접 입력', densOk(p.dens) ? +p.dens : 1]; return MATERIALS.find(m => m[0] === p.mat) || MATERIALS[0]; }
 const BODY_COLORS = ['#9aa9b5', '#c9773f', '#5b8fc7', '#6aa36f', '#c8a64a', '#8e6fc1'];
 
-const emptyState = () => ({ features: [], vars: {}, configs: [], cfg: '', nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
+const emptyState = () => ({ features: [], vars: {}, configs: [], wplanes: [], nextWp: 1, cfg: '', nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
 let state = emptyState();
 let undoS = [], redoS = [];
 let bodies = [];             // [{id, name, geom}]
@@ -199,6 +199,7 @@ function renameVar(a, b) {
   const nv = {}; for (const [n, e] of Object.entries(state.vars)) nv[n === a ? b : n] = sub(e); state.vars = nv;
   for (const f of state.features) for (const k of exprKeys(f)) f[k] = sub(f[k]);
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
+  for (const w of state.wplanes || []) { for (const k of ['off', 'ang']) if (isExpr(w[k])) w[k] = sub(w[k]); w.pts = w.pts.map(x => isExpr(x) ? sub(x) : x); }
   if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
@@ -262,7 +263,7 @@ function applyConfig(c) { state.vars ||= {}; for (const [n, e] of Object.entries
 function delVar(n) { delete state.vars[n]; for (const c of state.configs || []) delete c.vals[n]; }
 // 구성별 부피·크기: 구성마다 변수를 바꿔 모델을 다시 계산한 뒤 화면 상태를 그대로 되돌림
 let cfgStat = { key: null, rows: new Map(), ms: 0 }, cfgMsg = '';
-const cfgKey = () => hashStr(JSON.stringify(D.getEnts()) + '|' + JSON.stringify(state.features) + '|' + JSON.stringify(state.vars) + '|' + JSON.stringify(state.configs) + '|' + JSON.stringify(Object.entries(state.props).map(([k, v]) => [k, !!(v && v.hole)])));
+const cfgKey = () => hashStr(JSON.stringify(D.getEnts()) + '|' + JSON.stringify(state.features) + '|' + JSON.stringify(state.vars) + '|' + JSON.stringify(state.configs) + '|' + JSON.stringify(state.wplanes || []) + '|' + JSON.stringify(Object.entries(state.props).map(([k, v]) => [k, !!(v && v.hole)])));
 function modelSummary() {
   let V = 0, n = 0; const bb = new THREE.Box3();
   for (const b of bodies) { if (state.props[b.id] && state.props[b.id].hole) continue; const mp = massProps(b.geom); V += Math.abs(mp.V); bb.union(mp.bb); n++; }
@@ -325,6 +326,100 @@ function cfgEdit(t) {
   persist(); renderPanel();
 }
 
+// ---------------------------------------------------------------- 작업 평면 패널
+let wpMsg = '', wpPick = null; // wpPick = {id, pts:[V3…]} 화면에서 세 점 고르는 중
+function wpInfo(w) {
+  try {
+    const M = wpMatrix(w), o = V3().setFromMatrixPosition(M), n = V3(0, 0, 1).transformDirection(M), u = wpUses(w), r = v => fmt(+v.toFixed(3));
+    return { ok: true, t: `원점 (${r(o.x)}, ${r(o.y)}, ${r(o.z)}) · 법선 (${r(n.x)}, ${r(n.y)}, ${r(n.z)})${u ? ` · 피처 ${u}개에서 씀` : ''}` };
+  } catch (err) { return { ok: false, t: err.message }; }
+}
+function wpHTML() {
+  const ws = state.wplanes || [], ex = Object.keys(state.vars || {}).length ? ' autocomplete="off" spellcheck="false"' : ' inputmode="decimal"';
+  let h = `<section><h2>작업 평면</h2>`;
+  if (!ws.length) h += `<p class="hint">기준 평면(XY·XZ·YZ)에서 띄우거나, 축 둘레로 기울이거나, 세 점으로 평면을 만들어 돌출·회전·스윕·로프트·리브·판금의 스케치 평면으로 고를 수 있습니다.</p>`;
+  ws.forEach((w, i) => {
+    const inf = wpInfo(w), num = (f, l, j) => `<label>${l}</label><input data-wp="${i}" data-wpf="${f}"${j != null ? ` data-wpi="${j}"` : ''} value="${esc(j != null ? w.pts[j] : w[f])}"${ex}>`;
+    h += `<div class="wpbox"><div class="wphead"><input data-wp="${i}" data-wpf="name" value="${esc(w.name)}" aria-label="작업 평면 이름" autocomplete="off" spellcheck="false"><label class="chk"><input type="checkbox" data-wp="${i}" data-wpf="show" ${w.show ? 'checked' : ''}> 화면에 표시</label><button class="btn" data-wpdel="${i}" aria-label="작업 평면 지우기" title="작업 평면 지우기">✕</button></div>`;
+    h += `<div class="fields"><label>종류</label><select data-wp="${i}" data-wpf="kind">${opts(WP_KINDS, w.kind)}</select>`;
+    if (w.kind !== '3pt') h += `<label>기준 평면</label><select data-wp="${i}" data-wpf="base">${opts(Object.entries(PLANE_LABEL), w.base)}</select>`;
+    if (w.kind === 'angle') h += `<label>기울일 축</label><select data-wp="${i}" data-wpf="axis">${opts(WP_AXES, w.axis)}</select>` + num('ang', '각도°');
+    if (w.kind === '3pt') for (let k = 0; k < 3; k++) h += `<label>점 ${k + 1}</label><span class="wp3">${[0, 1, 2].map(c => `<input data-wp="${i}" data-wpf="pts" data-wpi="${k * 3 + c}" value="${esc(w.pts[k * 3 + c])}" aria-label="점 ${k + 1} ${'XYZ'[c]}"${ex}>`).join('')}</span>`;
+    h += num('off', '띄우기 (mm)') + `</div>`;
+    if (w.kind === '3pt') h += `<div class="row" style="margin-top:4px"><button class="btn${wpPick && wpPick.id === w.id ? ' primary' : ''}" data-wppick="${i}">${wpPick && wpPick.id === w.id ? `점 ${wpPick.pts.length + 1} 클릭 중… (Esc 취소)` : '화면에서 세 점 클릭'}</button></div>`;
+    h += `<p class="hint wpres${inf.ok ? '' : ' err'}">${esc(inf.t)}</p></div>`;
+  });
+  if (wpMsg) h += `<p class="hint" style="color:var(--danger,#d0453a)">${esc(wpMsg)}</p>`;
+  h += `<div class="row" style="margin-top:8px"><button class="btn" id="wpAdd">작업 평면 추가</button></div>`;
+  if (ws.length) h += `<p class="hint" style="margin-top:6px">돌출 등의 대화상자에서 스케치 평면을 "작업 평면: 이름"으로 고르면 스케치가 그 평면 위에 놓입니다 (점 1이 원점, 점 1 → 점 2가 스케치 X). 칸에 변수 수식도 됩니다.</p>`;
+  return h + `</section>`;
+}
+function wpAdd() {
+  if ((state.wplanes || []).length >= WP_MAX) { wpMsg = `작업 평면은 ${WP_MAX}개까지입니다`; renderPanel(); return; }
+  checkpoint(); state.wplanes ||= [];
+  const n = state.nextWp = Math.max(state.nextWp | 0, ...state.wplanes.map(w => +w.id.slice(1) + 1), 1);
+  let name = 'WP' + n, k = n; while (state.wplanes.some(w => w.name === name)) name = 'WP' + (++k);
+  state.wplanes.push(cleanWPlanes([{ id: 'w' + n, name, kind: 'offset', base: 'XY', off: 10 }])[0]); state.nextWp = n + 1;
+  wpMsg = ''; persist(); rebuildScene(); renderPanel();
+}
+function wpEdit(t) {
+  const w = (state.wplanes || [])[+t.dataset.wp], f = t.dataset.wpf; if (!w || !f) return; wpMsg = '';
+  let v;
+  if (f === 'show') v = t.checked;
+  else if (f === 'name') { v = t.value.trim().slice(0, 40); if (!v) { wpMsg = '작업 평면 이름이 비어 있습니다'; renderPanel(); return; } if (state.wplanes.some(x => x !== w && x.name === v)) { wpMsg = '같은 이름의 작업 평면이 이미 있습니다'; renderPanel(); return; } }
+  else if (['kind', 'base', 'axis'].includes(f)) v = t.value;
+  else { const s = t.value.trim(); if (s === '' || (!isFinite(+s) && !isExpr(s))) { wpMsg = '숫자나 수식을 넣으세요'; renderPanel(); return; } v = isFinite(+s) ? +s : s; }
+  const cur = f === 'pts' ? w.pts[+t.dataset.wpi] : w[f]; if (cur === v) return;
+  checkpoint();
+  if (f === 'pts') w.pts[+t.dataset.wpi] = v; else w[f] = v;
+  if (f === 'kind' && v === '3pt' && w.pts.every((x, i) => x === WP_PTS0[i])) { const M = (() => { try { return wpMatrix({ ...w, kind: 'offset' }); } catch (_) { return null; } })(); if (M) w.pts = [V3(0, 0, 0), V3(10, 0, 0), V3(0, 10, 0)].flatMap(q => q.applyMatrix4(M).toArray().map(x => +x.toFixed(6))); } // 지금 평면 위 세 점으로 시작
+  persist(); if (f === 'show') { rebuildScene(); renderPanel(); } else regen();
+}
+// 화면에서 세 점: 바디 표면 클릭 (꼭짓점 가까이면 꼭짓점에 붙음)
+function wpPickPoint(hit) {
+  let P = hit.point.clone();
+  const g = hit.object.geometry, fi = hit.faceIndex;
+  if (g && fi != null && g.attributes.position) {
+    const a = g.attributes.position, ex = hit.object.userData.ex || V3(), tol = camera.position.distanceTo(P) * 0.02; let best = null;
+    for (let k = 0; k < 3; k++) { const q = V3().fromBufferAttribute(a, (g.index ? g.index.getX(fi * 3 + k) : fi * 3 + k)).add(ex), d = q.distanceTo(P); if (d < tol && (!best || d < best.d)) best = { d, q }; }
+    if (best) P = best.q;
+  }
+  return P;
+}
+function wpPickClick(hit) {
+  const w = wpById(wpPick.id); if (!w) { wpPick = null; renderPanel(); return; }
+  if (!hit) { flash('바디 위의 점을 클릭하세요'); return; }
+  const P = wpPickPoint(hit); wpPick.pts.push(P);
+  if (wpPick.pts.length < 3) { rebuildScene(); renderPanel(); flash(`점 ${wpPick.pts.length}: (${fmt(P.x)}, ${fmt(P.y)}, ${fmt(P.z)}) — 다음 점을 클릭하세요`); return; }
+  const old = w.pts.slice(), oldK = w.kind; w.kind = '3pt'; w.pts = wpPick.pts.flatMap(q => q.toArray().map(x => +x.toFixed(4))); wpPick = null;
+  try { wpMatrix(w); } catch (err) { w.pts = old; w.kind = oldK; flash(err.message); rebuildScene(); renderPanel(); return; }
+  const np = w.pts; w.pts = old; w.kind = oldK; checkpoint(); w.kind = '3pt'; w.pts = np;
+  persist(); regen(); flash('세 점을 지나는 작업 평면을 만들었습니다');
+}
+function wpPickStop() { if (wpPick) { wpPick = null; rebuildScene(); renderPanel(); } }
+// 3D 화면: 보이는 작업 평면을 반투명 사각형 + 테두리 + 이름표로 (바디들을 덮는 크기, 바디 가운데를 평면에 내린 자리)
+const gWP = new THREE.Group();
+function rebuildWP() {
+  disposeGroup(gWP);
+  const ws = (state.wplanes || []).filter(w => w.show || (editing && editing.feat.plane === 'W:' + w.id) || (wpPick && wpPick.id === w.id));
+  if (wpPick) for (const P of wpPick.pts) { const s = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.6, camera.position.distanceTo(P) * 0.006), 12, 8), new THREE.MeshBasicMaterial({ color: '#3d72c8', depthTest: false })); s.position.copy(P); s.renderOrder = 12; gWP.add(s); }
+  if (!ws.length) return;
+  const box = new THREE.Box3(); bodies.forEach(b => { if (!(state.props[b.id] && state.props[b.id].hidden)) { b.geom.computeBoundingBox(); box.union(b.geom.boundingBox); } });
+  const c = box.isEmpty() ? V3() : box.getCenter(V3()), half = Math.max(20, box.isEmpty() ? 30 : box.getSize(V3()).length() * 0.6);
+  for (const w of ws) {
+    let M; try { M = wpMatrix(w); } catch (_) { continue; }
+    const on = editing && editing.feat.plane === 'W:' + w.id, lc = c.clone().applyMatrix4(M.clone().invert()), col = on ? T.accent : '#3d72c8';
+    const T0 = new THREE.Matrix4().multiplyMatrices(M, new THREE.Matrix4().makeTranslation(lc.x, lc.y, 0));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(half * 2, half * 2), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: on ? 0.16 : 0.09, side: THREE.DoubleSide, depthWrite: false }));
+    m.applyMatrix4(T0); m.renderOrder = 8; m.userData.wp = w.id; gWP.add(m);
+    const q = [[-1, -1], [1, -1], [1, 1], [-1, 1], [-1, -1]].map(([x, y]) => V3(x * half, y * half, 0).applyMatrix4(T0));
+    gWP.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(q), new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: 0.7 })));
+    const o = V3().setFromMatrixPosition(M), ax = V3(half * 0.25, 0, 0).applyMatrix4(M), ay = V3(0, half * 0.25, 0).applyMatrix4(M);
+    const al = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([o, ax, o, ay]), new THREE.LineBasicMaterial({ color: col })); gWP.add(al); // 스케치 X·Y 방향
+    const sp = labelSprite(w.name, col, Math.max(3, half * 0.08)); sp.position.copy(q[2]); gWP.add(sp);
+  }
+}
+
 function load() {
   loadMeshes();
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
@@ -340,12 +435,12 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'hole') { f.pts = holePts(f).map(q => q.map(Number)); if (!HOLE_KINDS.some(k => k[0] === f.kind)) f.kind = 'simple'; }
   for (const f of feats) if (PROFILED.includes(f.type) || (f.type === 'pattern' && f.kind === 'path' && f.plane === 'FACE')) {
     if (f.plane === 'FACE') { const a = Array.isArray(f.face) ? f.face.map(Number) : null; f.face = a && a.length === 6 && a.every(isFinite) && Math.hypot(a[3], a[4], a[5]) > 1e-9 ? a : null; if (f.forg !== 'pick') f.forg = 'proj'; f.ffollow = f.ffollow !== false; f.frot = numOk(f.frot) ? numV(f.frot) : 0; if (typeof f.fbody !== 'string') delete f.fbody; }
-    else { if (!PLANES[f.plane]) f.plane = 'XY'; delete f.face; delete f.forg; delete f.ffollow; delete f.frot; delete f.fbody; }
+    else { if (!PLANES[f.plane] && !isWP(f.plane)) f.plane = 'XY'; delete f.face; delete f.forg; delete f.ffollow; delete f.frot; delete f.fbody; }
   }
   for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; for (const k of ['dx', 'dy']) if (!numOk(f[k])) f[k] = 0; if (!numOk(f.dz)) f.dz = 1; if (!numOk(f.ang)) f.ang = 3; if (!['min', 'max', 'abs', 'fmin', 'fmax'].includes(f.ref)) f.ref = 'min'; if (!numOk(f.h0)) f.h0 = 0; }
   for (const f of feats) if (f.type === 'sheet') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; for (const [k, v] of [['thick', 2], ['width', 40], ['br', 2], ['kf', 0.44]]) if (!numOk(f[k])) f[k] = v; if (!SHEET_SIDES.includes(f.side)) f.side = 'pos'; if (f.dir !== 'sym') f.dir = 'one'; }
   for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!numOk(f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
-  for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !(f.plane === 'FACE' && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = numOk(f.grow) ? numV(f.grow) : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
+  for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !((f.plane === 'FACE' || isWP(f.plane)) && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = numOk(f.grow) ? numV(f.grow) : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
   for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isExpr(f.keep) ? f.keep : isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
   for (const f of feats) if (f.type === 'text3d') { f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; if (!TEXT_ALIGN.some(t => t[0] === f.align)) f.align = 'center'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.bold = !!f.bold; f.sink = !!f.sink; if (!numOk(f.rz)) f.rz = 0; }
   for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; }
@@ -355,7 +450,8 @@ function sanitizeState(d) {
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
   const configs = cleanConfigs(d.configs);
-  const out = { features: feats, vars: cleanVars(d.vars), configs, cfg: typeof d.cfg === 'string' && configs.some(c => c.name === d.cfg) ? d.cfg : '', nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
+  const wplanes = cleanWPlanes(d.wplanes);
+  const out = { features: feats, vars: cleanVars(d.vars), configs, wplanes, nextWp: Math.max(d.nextWp | 0, ...wplanes.map(w => +w.id.slice(1) + 1), 1), cfg: typeof d.cfg === 'string' && configs.some(c => c.name === d.cfg) ? d.cfg : '', nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
   if (Number.isInteger(d.roll) && d.roll >= 0 && d.roll < feats.length) out.roll = d.roll;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
@@ -376,7 +472,7 @@ function persist() {
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
-function undo() { if (!undoS.length) return; redoS.push(JSON.stringify(state)); state = JSON.parse(undoS.pop()); editing = null; persist(); regen(); renderPanel(); }
+function undo() { if (!undoS.length) return; redoS.push(JSON.stringify(state)); state = JSON.parse(undoS.pop()); wpMsg = ''; wpPick = null; editing = null; persist(); regen(); renderPanel(); }
 function redo() { if (!redoS.length) return; undoS.push(JSON.stringify(state)); state = JSON.parse(redoS.pop()); editing = null; persist(); regen(); renderPanel(); }
 const clone = o => JSON.parse(JSON.stringify(o));
 
@@ -461,7 +557,7 @@ const PLANES = {
   YZ: new THREE.Matrix4().makeBasis(V3(0, 1, 0), V3(0, 0, 1), V3(1, 0, 0)),
 };
 const PLANE_LABEL = { XY: 'XY (위)', XZ: 'XZ (앞)', YZ: 'YZ (오른쪽)' };
-const planeMatrix = (plane, off) => new THREE.Matrix4().multiplyMatrices(PLANES[plane] || PLANES.XY, new THREE.Matrix4().makeTranslation(0, 0, +off || 0));
+const planeMatrix = (plane, off) => new THREE.Matrix4().multiplyMatrices(isWP(plane) ? wpMatrixFor(plane) : PLANES[plane] || PLANES.XY, new THREE.Matrix4().makeTranslation(0, 0, +off || 0));
 // 바디 면에 스케치: plane 'FACE' + f.face = [px,py,pz,nx,ny,nz] (면 위의 점 + 바깥 법선)
 // 스케치 X·Y = 면 위의 두 방향 (옆면은 Y가 위쪽, 윗면은 XY와 같음), 원점 = 전체 원점을 면에 투영(proj) 또는 고른 점(pick)
 function faceBasis(n) { const x = Math.abs(n.z) < 0.999 ? V3(0, 0, 1).cross(n).normalize() : V3(1, 0, 0); return { x, y: V3().crossVectors(n, x) }; }
@@ -515,11 +611,61 @@ function followFace(f) {
   liveFace.set(f.id, { src, face: null, st: 'lost', d: 0 });
 }
 function planeMatrixOf(f) {
+  if (isWP(f.plane)) return planeMatrix(f.plane, f.offset); // 작업 평면 (없으면 오류)
   if (f.plane !== 'FACE') return planeMatrix(f.plane, f.offset);
   const M = faceMatrix(f); if (!M) throw new Error('스케치할 면을 고르세요 — 화면에서 바디의 평평한 면을 클릭합니다');
   return M.multiply(new THREE.Matrix4().makeTranslation(0, 0, +f.offset || 0));
 }
-const sketchM = f => f && f.plane === 'FACE' && faceMatrix(f) ? planeMatrixOf(f) : null; // 3D 화면에서 스케치를 옮겨 보여 줄 행렬
+const sketchM = f => { // 3D 화면에서 스케치를 옮겨 보여 줄 행렬 (면·작업 평면)
+  if (!f) return null;
+  if (isWP(f.plane)) { try { return planeMatrixOf(f); } catch (_) { return null; } }
+  return f.plane === 'FACE' && faceMatrix(f) ? planeMatrixOf(f) : null;
+};
+
+// ---------------------------------------------------------------- 작업 평면 (기준 평면)
+// state.wplanes = [{id:'w1', name, kind:'offset'|'angle'|'3pt', base:'XY'|'XZ'|'YZ', off, ang, axis:'x'|'y', pts:[x1,y1,z1,x2,y2,z2,x3,y3,z3], show}]
+// 피처의 plane 값 'W:w1' = 그 작업 평면에 스케치 (스케치 X·Y = 평면의 두 방향, 원점 = 평면 원점, offset = 법선 방향). 숫자 칸은 변수 수식도 됨
+// offset = 기준 평면을 법선으로 띄움, angle = 기준 평면을 그 평면의 X/Y축 둘레로 기울인 뒤 띄움, 3pt = 점 1 원점·점 2 쪽이 X·점 3이 평면 위
+const WP_MAX = 50, WP_PTS0 = [0, 0, 0, 10, 0, 0, 0, 10, 0];
+const WP_KINDS = [['offset', '평면에서 띄우기'], ['angle', '평면을 축 둘레로 기울이기'], ['3pt', '세 점을 지나는 평면']];
+const WP_AXES = [['x', '평면의 X축 둘레'], ['y', '평면의 Y축 둘레']];
+const isWP = p => typeof p === 'string' && p.startsWith('W:');
+const wpById = id => (state.wplanes || []).find(w => w.id === id);
+const wpOf = p => isWP(p) ? wpById(p.slice(2)) : null;
+function cleanWPlanes(v) {
+  const out = [], seen = new Set(); if (!Array.isArray(v)) return out;
+  const nv = (x, d) => numOk(x) && x !== '' && x != null ? numV(x) : d;
+  for (const w of v.slice(0, WP_MAX)) {
+    if (!w || typeof w !== 'object') continue;
+    const id = String(w.id ?? ''); if (!/^w\d+$/.test(id) || seen.has(id)) continue; seen.add(id);
+    const pts = Array.from({ length: 9 }, (_, i) => nv(Array.isArray(w.pts) ? w.pts[i] : null, WP_PTS0[i]));
+    out.push({ id, name: String(w.name ?? '').trim().slice(0, 40) || id.toUpperCase(), kind: WP_KINDS.some(k => k[0] === w.kind) ? w.kind : 'offset', base: PLANES[w.base] ? w.base : 'XY', off: nv(w.off, 0), ang: nv(w.ang, 30), axis: w.axis === 'y' ? 'y' : 'x', pts, show: w.show !== false });
+  }
+  return out;
+}
+function wpMatrix(w) {
+  const v = (x, lab) => { let r; try { r = exprValue(x); } catch (err) { throw new Error(`작업 평면 ${w.name}: ${lab} — ${err.message}`); } if (!isFinite(r)) throw new Error(`작업 평면 ${w.name}: ${lab} 값이 숫자가 아닙니다`); return r; };
+  const off = v(w.off, '띄우기'); let M;
+  if (w.kind === '3pt') {
+    const P = [0, 1, 2].map(i => V3(v(w.pts[i * 3], '세 점 좌표'), v(w.pts[i * 3 + 1], '세 점 좌표'), v(w.pts[i * 3 + 2], '세 점 좌표')));
+    const x = V3().subVectors(P[1], P[0]), u = V3().subVectors(P[2], P[0]), sc = Math.max(1, P[0].length(), P[1].length(), P[2].length());
+    if (x.length() < 1e-9 * sc) throw new Error(`작업 평면 ${w.name}: 점 1과 점 2가 같은 자리입니다`);
+    const n = V3().crossVectors(x, u); if (u.length() < 1e-9 * sc || n.length() < 1e-6 * x.length() * u.length()) throw new Error(`작업 평면 ${w.name}: 세 점이 한 직선 위에 있습니다 — 평면을 정할 수 없습니다`);
+    x.normalize(); n.normalize();
+    M = new THREE.Matrix4().makeBasis(x, V3().crossVectors(n, x), n).setPosition(P[0]);
+  } else {
+    M = (PLANES[w.base] || PLANES.XY).clone();
+    if (w.kind === 'angle') { const a = v(w.ang, '각도') * DEG; M.multiply(w.axis === 'y' ? new THREE.Matrix4().makeRotationY(a) : new THREE.Matrix4().makeRotationX(a)); }
+  }
+  return M.multiply(new THREE.Matrix4().makeTranslation(0, 0, off));
+}
+function wpMatrixFor(p) { const w = wpOf(p); if (!w) throw new Error('작업 평면이 없습니다 — 지운 평면입니다. 스케치 평면을 다시 고르세요'); return wpMatrix(w); }
+const wpSig = p => { try { return wpMatrixFor(p).elements.map(x => +x.toFixed(9)).join(','); } catch (err) { return 'E' + err.message; } };
+const wpLabel = w => `작업 평면: ${w.name}`;
+const wpPlaneOpts = cur => [...(state.wplanes || []).map(w => ['W:' + w.id, wpLabel(w)]), ...(isWP(cur) && !wpOf(cur) ? [[cur, '(지운 작업 평면)']] : [])];
+const wpUses = w => state.features.filter(f => f.plane === 'W:' + w.id).length;
+// 스크립트·이름으로 평면 찾기: 'w1', 'W:w1', 이름 → 'W:w1' (없으면 그대로)
+function wpResolve(pl) { if (pl == null) return pl; const s = String(pl); if (isWP(s) || PLANES[s.toUpperCase()] || s.toUpperCase() === 'FACE') return s; const w = (state.wplanes || []).find(x => x.id === s || x.name === s); return w ? 'W:' + w.id : pl; }
 
 function prep(g) {
   if (g.index) g = g.toNonIndexed();
@@ -1017,7 +1163,7 @@ function patternMats(f, ents) {
     const step = pd > 0 ? pd : closed ? L / n : L / (n - 1);
     if (pd > 0 && (closed ? n * pd : (n - 1) * pd) > L + 1e-6) throw new Error(`경로가 짧습니다 — 간격 × 개수가 경로 길이 ${fmt(L)} mm를 넘습니다`);
     const at = s => { let i = 0; while (i < segN - 1 && cum[i + 1] <= s + 1e-9) i++; const a = Q[i], b = Q[(i + 1) % Q.length], t = cum[i + 1] - cum[i] > 1e-12 ? (s - cum[i]) / (cum[i + 1] - cum[i]) : 0; return { p: a.clone().lerp(b, Math.min(1, Math.max(0, t))), th: Math.atan2(b.y - a.y, b.x - a.x) }; };
-    const PM = f.plane === 'FACE' ? planeMatrixOf(f) : PLANES[f.plane] || PLANES.XY, PI = PM.clone().invert(), s0 = at(0); // 면 위 경로: 스케치를 그 면으로 옮긴 행렬
+    const PM = f.plane === 'FACE' || isWP(f.plane) ? planeMatrixOf(f) : PLANES[f.plane] || PLANES.XY, PI = PM.clone().invert(), s0 = at(0); // 면 위 경로: 스케치를 그 면으로 옮긴 행렬
     for (let i = 1; i < n; i++) {
       const q = at(Math.min(L, i * step)), m = new THREE.Matrix4().makeTranslation(q.p.x, q.p.y, 0);
       if (f.align) m.multiply(new THREE.Matrix4().makeRotationZ(q.th - s0.th));
@@ -3120,7 +3266,7 @@ function buildModel() {
     const isDraft = !!(editing && editing.feat === f);
     let fr = f, rerr = null; // 변수·수식 칸 계산 (서명에는 계산한 값이 들어가 변수를 바꾸면 다시 계산됨)
     try { fr = resolveFeat(f, true); } catch (err) { rerr = err.message; }
-    sig = hashStr(sig + '|' + JSON.stringify(fr) + (rerr || ''));
+    sig = hashStr(sig + '|' + JSON.stringify(fr) + (rerr || '') + (isWP(fr.plane) ? '|' + wpSig(fr.plane) : '')); // 작업 평면을 고치면 그 평면을 쓰는 피처부터 다시
     const m = memo[i];
     if (!isDraft && m && m.sig === sig) {
       bodies = m.bodies.map(b => ({ ...b })); bodyCounter = m.counter; if (m.err) errors[f.id] = m.err;
@@ -3160,7 +3306,7 @@ const sun = new THREE.DirectionalLight(0xffffff, 1.6); sun.castShadow = true; su
 let envTex = null;
 function envMap() { if (!envTex) { const pm = new THREE.PMREMGenerator(renderer); const room = new RoomEnvironment(); room.rotation.x = Math.PI / 2; room.updateMatrixWorld(true); envTex = pm.fromScene(room, 0.04).texture; pm.dispose(); } return envTex; }
 const gBodies = new THREE.Group(), gSketch = new THREE.Group(), gMeasure = new THREE.Group(), gHelpers = new THREE.Group();
-scene.add(gHelpers, gBodies, gSketch, gMeasure);
+scene.add(gHelpers, gBodies, gSketch, gMeasure, gWP);
 const clipPlane = new THREE.Plane(V3(0, 0, -1), 0);
 let T = {};
 
@@ -3362,6 +3508,7 @@ function rebuildScene() {
     }
   }
   rebuildMeasure();
+  rebuildWP();
   rebuildRefImage();
   rebuildGizmo();
   rebuildWires();
@@ -3430,7 +3577,7 @@ const gGizmo = new THREE.Group(); scene.add(gGizmo);
 const AXC = ['#d0453a', '#3f9a4b', '#3d72c8'];
 function rebuildGizmo() {
   disposeGroup(gGizmo);
-  if (editing || measure.on || proj.on || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0 || sim.open) return;
+  if (editing || measure.on || proj.on || wpPick || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0 || sim.open) return;
   const b = findBody(selBody); if (!b || (state.props[b.id] && state.props[b.id].hidden)) return;
   b.geom.computeBoundingBox();
   const bb = b.geom.boundingBox, c = bb.getCenter(V3()), sz = bb.getSize(V3()), d = Math.max(sz.x, sz.y, sz.z, 1), hs = Math.max(0.8, d * 0.04);
@@ -3617,7 +3764,7 @@ function fieldDefs(f) {
   const N = (k, l) => ({ k, l, t: 'num' }), S = (k, l, list) => ({ k, l, t: 'sel', list });
   const opTarget = [S('op', '작업', OPLIST), ...(f.op !== 'new' ? [{ k: 'target', l: '대상 바디', t: 'body' }] : [])];
   const pos = [N('x', '위치 X'), N('y', '위치 Y'), N('z', '위치 Z')];
-  const planes = Object.entries(PLANE_LABEL), planesF = [...planes, ['FACE', '바디 면 (화면에서 클릭)']];
+  const planes = Object.entries(PLANE_LABEL), planesF = [...planes, ...wpPlaneOpts(f.plane), ['FACE', '바디 면 (화면에서 클릭)']];
   const pl = lab => [S('plane', lab, planesF), ...(f.plane === 'FACE' ? [{ k: 'face', t: 'facepick' }, S('forg', '스케치 원점', [['proj', '전체 원점을 면에 투영'], ['pick', '고른 점']]), N('frot', '스케치 회전°'), { k: 'ffollow', l: '바디가 바뀌면 면 따라가기', t: 'chk', rr: 1 }] : []), N('offset', f.plane === 'FACE' ? '면에서 띄우기' : '평면 간격')];
   switch (f.type) {
     case 'extrude': return [{ k: 'profiles', t: 'profiles' }, ...pl('스케치 평면'), N('distance', '거리'), S('dir', '방향', [['one', '한 방향 (음수면 반대)'], ['sym', '대칭 (양쪽)']]), ...opTarget];
@@ -3907,7 +4054,7 @@ function renderPanel() {
   if (proj.on) {
     const sec = proj.what === 'section';
     const guide = proj.what === 'edge' ? '바디 모서리를 클릭하면 그 선(직선·원·원호)이 스케치에 들어갑니다' : sec ? (proj.plane === 'FACE' ? '바디의 평평한 면을 클릭하면 그 면에서 깊이만큼 안쪽을 자른 단면 윤곽이 스케치에 들어갑니다' : '자를 바디를 클릭하거나 [단면 만들기](고른 바디, 없으면 보이는 바디 모두)를 누르면 평면으로 자른 단면 윤곽이 스케치에 들어갑니다') : '바디의 평평한 면을 클릭하면 그 윤곽(바깥과 구멍)이 스케치에 들어갑니다';
-    const planes = sec ? [...PROJ_PLANES.slice(0, 3), ['FACE', '바디 면에서 안쪽으로 (화면에서 클릭)']] : PROJ_PLANES;
+    const planes = [...PROJ_PLANES.slice(0, 3), ...wpPlaneOpts(proj.plane), sec ? ['FACE', '바디 면에서 안쪽으로 (화면에서 클릭)'] : PROJ_PLANES[3]];
     h += `<section><h2>스케치로 투영</h2><div class="fields"><label for="pjWhat">고를 것</label><select id="pjWhat">${opts([['face', '면 윤곽'], ['edge', '모서리'], ['section', '바디 단면']], proj.what)}</select><label for="pjPlane">${sec ? '단면 평면' : '투영 평면'}</label><select id="pjPlane">${opts(planes, proj.plane)}</select>${sec ? `<label for="pjOff2">${proj.plane === 'FACE' ? '깊이 (mm)' : '평면 간격 (mm)'}</label><input id="pjOff2" type="text" inputmode="decimal" value="${esc(String(proj.off))}">` : ''}</div>
       <p class="hint" style="margin-top:6px">${guide}</p>${sec ? (proj.plane === 'FACE' ? '<p class="hint">돌출 대화상자에서 같은 면을 고르고 "면에서 띄우기"를 −깊이로 두면 단면 자리에 맞습니다.</p>' : '<p class="hint">스케치 평면을 같은 평면으로, 간격을 같은 값으로 두면 단면 자리에 그대로 돌출할 수 있습니다.</p>') : proj.plane === 'FACE' ? '<p class="hint">돌출 대화상자에서 같은 면을 스케치 평면으로 고르면(스케치 원점 = 전체 원점을 면에 투영) 바로 그 자리에 맞습니다.</p>' : '<p class="hint">스케치 평면을 같은 평면으로, 간격을 면 높이로 두면 바디에 맞게 돌출할 수 있습니다.</p>'}
       ${sec && proj.plane !== 'FACE' ? '<div class="row" style="margin-top:6px"><button class="btn primary" id="pjSec">단면 만들기</button></div>' : ''}
@@ -3919,7 +4066,7 @@ function renderPanel() {
     if (measure.pts.length === 2) { const [a, c] = measure.pts, d = c.clone().sub(a); m = `<b>${fmt(d.length())} mm</b><br>ΔX ${fmt(d.x)} · ΔY ${fmt(d.y)} · ΔZ ${fmt(d.z)}`; }
     h += `<section><h2>측정</h2><p class="hint">${m}</p></section>`;
   }
-  h += varsHTML() + configsHTML();
+  h += varsHTML() + configsHTML() + wpHTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
   h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
@@ -4219,7 +4366,7 @@ function projBasis(plane, fc) {
     if (!M) throw new Error('면 좌표로 투영하려면 평평한 면을 고르세요');
     return { M: M.clone().invert(), pn: V3(+fc[3], +fc[4], +fc[5]).normalize() };
   }
-  const P = PLANES[plane]; if (!P) throw new Error('투영 평면은 XY·XZ·YZ·face 가운데 하나입니다');
+  const P = isWP(plane) ? wpMatrixFor(plane) : PLANES[plane]; if (!P) throw new Error('투영 평면은 XY·XZ·YZ·face 가운데 하나입니다');
   return { M: P.clone().invert(), pn: V3(0, 0, 1).transformDirection(P) };
 }
 const r6 = v => +(+v).toFixed(6) || 0;
@@ -4537,7 +4684,7 @@ function sectionBasis(plane, off, fc) {
     const F = faceMatrix({ face: [p.x, p.y, p.z, n.x, n.y, n.z], forg: 'proj' });
     return { M: F.clone().invert(), O: p, n };
   }
-  const P = PLANES[plane]; if (!P) throw new Error('단면 평면은 XY·XZ·YZ·face 가운데 하나입니다');
+  const P = isWP(plane) ? wpMatrixFor(plane) : PLANES[plane]; if (!P) throw new Error('단면 평면은 XY·XZ·YZ·face 가운데 하나입니다');
   const W = planeMatrix(plane, off);
   return { M: W.clone().invert(), O: V3(0, 0, 0).applyMatrix4(W), n: V3(0, 0, 1).transformDirection(P) };
 }
@@ -4996,6 +5143,8 @@ cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g,
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id: [x,y,z] 또는 null}}) → {id: 지금 이동량 [x,y,z]} (배율 0 = 끄기)
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
+cad.workplane({offset, base:'XY'|'XZ'|'YZ'} 또는 {angle, axis:'x'|'y', base, offset} 또는 {pts:[[x,y,z],[x,y,z],[x,y,z]], offset}) → 'w1'  작업 평면 — 돌출·회전·스윕·로프트·리브·판금·경로 패턴의 plane:'w1', sketch.section·project에도
+cad.workplanes() → [{id, name, kind, origin, normal, x, uses}]  작업 평면 목록 (원점·법선·스케치 X 방향, 쓰는 피처 수)
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
 cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
 cad.drawing({hidden, iso, detail, section, sy}) → {scale, counts:{vis,hid,notes,hatch,cut}, sy, svg, dxf}  A3 2D 도면 (section: 단면도 A-A, sy = 자르는 평면 Y, 생략 = 가운데)
@@ -5046,6 +5195,9 @@ function scriptAPI(logf) {
   };
   // plane:'face' + face:[x,y,z(,nx,ny,nz)] → 그 점을 지나는 면에 스케치 (법선 생략 = +Z), origin:'pick'이면 그 점이 스케치 원점
   const fp = p => {
+    if (p && p.plane != null && wpResolve(p.plane) !== p.plane) p = { ...p, plane: wpResolve(p.plane) }; // 작업 평면 id·이름
+    if (p && isWP(p.plane) && !wpOf(p.plane)) throw new Error('작업 평면이 없습니다 — ' + p.plane.slice(2));
+    if (p && typeof p.plane === 'string' && !isWP(p.plane) && String(p.plane).toUpperCase() !== 'FACE') { const u = p.plane.toUpperCase(); if (!PLANES[u]) throw new Error(`plane: 'XY' | 'XZ' | 'YZ' | 'face' | 작업 평면 id·이름 — ${p.plane}`); if (u !== p.plane) p = { ...p, plane: u }; }
     if (!p || p.plane == null || String(p.plane).toUpperCase() !== 'FACE') return p;
     const a = [].concat(p.face || p.at || []).map(Number); if (a.length < 3 || a.some(v => !isFinite(v))) throw new Error('plane:"face" — face에 면 위의 점 [x,y,z] 또는 [x,y,z,nx,ny,nz]를 넣으세요');
     const n = V3(a[3] ?? 0, a[4] ?? 0, a[5] ?? 1); if (n.lengthSq() < 1e-12) throw new Error('face: 법선 길이가 0입니다'); n.normalize();
@@ -5054,6 +5206,22 @@ function scriptAPI(logf) {
     delete q.at; delete q.origin; delete q.rot; delete q.follow; return q;
   };
   const cad = {
+    // 작업 평면: {offset} = XY에서 띄우기, {base:'XZ', offset}, {angle, axis:'x'|'y', base}, {pts:[[x,y,z],[x,y,z],[x,y,z]]} = 세 점 → 'w1' (돌출 등의 plane에 그 id)
+    workplane(p = {}) {
+      const kind = p.kind ?? (p.pts || p.p1 ? '3pt' : p.angle != null || p.ang != null ? 'angle' : 'offset');
+      if (!WP_KINDS.some(k => k[0] === kind)) throw new Error("workplane.kind: 'offset' | 'angle' | '3pt'");
+      const base = String(p.base ?? 'XY').toUpperCase(); if (!PLANES[base]) throw new Error("workplane.base: 'XY' | 'XZ' | 'YZ'");
+      const axis = p.axis ?? 'x'; if (!['x', 'y'].includes(axis)) throw new Error("workplane.axis: 'x' | 'y'");
+      const num = (v, k) => { if (v == null) return undefined; if (typeof v === 'string' && isExpr(v)) { exprValue(v); return v.trim(); } if (!isFinite(+v)) throw new Error(`workplane.${k} 값이 숫자가 아닙니다`); return +v; };
+      let pts = WP_PTS0.slice();
+      if (kind === '3pt') { const raw = p.pts ? [].concat(...p.pts.map(q => [].concat(q))) : [p.p1, p.p2, p.p3].flatMap(q => [].concat(q ?? [])); if (raw.length !== 9) throw new Error('workplane.pts: 세 점 [[x,y,z],[x,y,z],[x,y,z]]이 필요합니다'); pts = raw.map((v, i) => num(v, 'pts')); }
+      const id = 'w' + (state.nextWp = Math.max(state.nextWp | 0, ...(state.wplanes || []).map(w => +w.id.slice(1) + 1), 1));
+      const w = cleanWPlanes([{ id, name: p.name != null ? String(p.name) : id.toUpperCase(), kind, base, axis, off: num(p.offset ?? p.off, 'offset') ?? 0, ang: num(p.angle ?? p.ang, 'angle') ?? 30, pts, show: p.show !== false }])[0];
+      wpMatrix(w); // 잘못된 평면이면 여기서 오류 (추가 안 함)
+      if ((state.wplanes || []).some(x => x.name === w.name)) throw new Error('workplane: 같은 이름의 작업 평면이 이미 있습니다 — ' + w.name);
+      (state.wplanes ||= []).push(w); state.nextWp++; return id;
+    },
+    workplanes: () => (state.wplanes || []).map(w => { let M = null, err = null; try { M = wpMatrix(w); } catch (e) { err = e.message; } const r = v => +v.toFixed(6) || 0; return { id: w.id, name: w.name, kind: w.kind, ...(M ? { origin: V3().setFromMatrixPosition(M).toArray().map(r), normal: V3(0, 0, 1).transformDirection(M).toArray().map(r), x: V3(1, 0, 0).transformDirection(M).toArray().map(r) } : { error: err }), uses: wpUses(w) }; }),
     feature: f => { if (!f || !DEFAULTS[f.type] || f.type === 'place') throw new Error('알 수 없는 피처 종류: ' + (f && f.type)); return 'b' + push(clone(f)).id; },
     extrude(p = {}) {
       sync(); let keys = p.profiles;
@@ -5074,13 +5242,13 @@ function scriptAPI(logf) {
       const thick = p.thick ?? p.t ?? 3; if (!isFinite(+thick)) throw new Error('rib.thick 값이 숫자가 아닙니다');
       const mode = p.mode ?? 'para'; if (!['para', 'norm'].includes(mode)) throw new Error("rib.mode: 'para' | 'norm'");
       const side = p.side ?? 'auto'; if (!['auto', 'pos', 'neg'].includes(side)) throw new Error("rib.side: 'auto' | 'pos' | 'neg'");
-      const q = fp(p); if (q.plane != null && q.plane !== 'FACE' && !PLANES[q.plane]) throw new Error("rib.plane: 'XY' | 'XZ' | 'YZ' | 'face'"); push({ type: 'rib', plane: q.plane ?? 'XZ', offset: +(q.offset ?? 0) || 0, ...(q.face ? { face: q.face, forg: q.forg } : {}), path, thick: +thick, mode, side, target: id }); return id;
+      const q = fp(p); if (q.plane != null && q.plane !== 'FACE' && !PLANES[q.plane] && !isWP(q.plane)) throw new Error("rib.plane: 'XY' | 'XZ' | 'YZ' | 'face' | 작업 평면 id"); push({ type: 'rib', plane: q.plane ?? 'XZ', offset: +(q.offset ?? 0) || 0, ...(q.face ? { face: q.face, forg: q.forg } : {}), path, thick: +thick, mode, side, target: id }); return id;
     },
     sheet(p = {}) {
       sync(); const path = [].concat(p.path == null ? [] : p.path).map(String); if (!path.length) throw new Error('sheet: path(열린 선 객체 id)가 필요합니다');
       const side = p.side ?? 'pos'; if (!SHEET_SIDES.includes(side)) throw new Error("sheet.side: 'pos' | 'neg' | 'mid'");
       const dir = p.dir ?? 'one'; if (!['one', 'sym'].includes(dir)) throw new Error("sheet.dir: 'one' | 'sym'");
-      const q = fp(p); if (q.plane != null && q.plane !== 'FACE' && !PLANES[q.plane]) throw new Error("sheet.plane: 'XY' | 'XZ' | 'YZ' | 'face'");
+      const q = fp(p); if (q.plane != null && q.plane !== 'FACE' && !PLANES[q.plane] && !isWP(q.plane)) throw new Error("sheet.plane: 'XY' | 'XZ' | 'YZ' | 'face' | 작업 평면 id");
       const nf = { type: 'sheet', plane: q.plane ?? 'XZ', offset: +(q.offset ?? 0) || 0, ...(q.face ? { face: q.face, forg: q.forg } : {}), path, side, dir };
       for (const [k, a] of [['thick', ['thick', 't']], ['width', ['width', 'w']], ['br', ['br', 'r']], ['kf', ['kf', 'k']]]) { const v = a.map(x => p[x]).find(x => x != null); if (v != null) { if (typeof v !== 'string' && !isFinite(+v)) throw new Error(`sheet.${k} 값이 숫자가 아닙니다`); nf[k] = typeof v === 'string' ? v : +v; } }
       if (p.op) { if (!['new', 'join', 'cut', 'intersect'].includes(p.op)) throw new Error("sheet.op: 'new' | 'join' | 'cut' | 'intersect'"); nf.op = p.op; nf.target = p.target ?? ''; }
@@ -5250,7 +5418,7 @@ function scriptAPI(logf) {
       return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf };
     },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
-    clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
+    clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; state.wplanes = []; delete state.propLock; delete state.propLast; stale = true; },
     wire(p = {}) {
       const pts = (p.pts || []).map(q => [+q[0], +q[1], +q[2] || 0]); if (pts.length < 2 || pts.flat().some(v => !isFinite(v))) throw new Error('wire: pts에 [x,y,z] 점이 두 개 이상 있어야 합니다');
       const sq = GAUGES.some(g => g[0] === +p.sq) ? +p.sq : 0.5, color = WIRE_COLORS.some(c => c[0] === p.color) ? p.color : 'red';
@@ -5276,7 +5444,7 @@ function scriptAPI(logf) {
     drive: (id, v) => { const r = D.driveDim(+id, typeof v === 'number' ? v : String(v)); if (typeof r === 'string') throw new Error(`sketch.drive: ${r}`); stale = true; return r; },
     project: (id, p = {}, plane) => {
       sync(); const b = findBody(id); if (!b) throw new Error(`sketch.project: 바디 ${id}이(가) 없습니다`);
-      const pl = String(plane || p.plane || 'XY').toUpperCase(), arr = (v, n, w) => { const a = [].concat(v).map(Number); if (a.length < n || a.slice(0, w).some(x => !isFinite(x))) throw new Error(`sketch.project: ${n === 6 ? 'face는 [x,y,z,nx,ny,nz]' : 'edge는 [x,y,z]'} 형식이어야 합니다`); return a; };
+      const pl0 = wpResolve(plane || p.plane || 'XY'), pl = isWP(pl0) ? pl0 : String(pl0).toUpperCase(), arr = (v, n, w) => { const a = [].concat(v).map(Number); if (a.length < n || a.slice(0, w).some(x => !isFinite(x))) throw new Error(`sketch.project: ${n === 6 ? 'face는 [x,y,z,nx,ny,nz]' : 'edge는 [x,y,z]'} 형식이어야 합니다`); return a; };
       const fc = p.face != null ? arr(p.face.length === 3 ? [...p.face, 0, 0, 1] : p.face, 6, 6) : null;
       if (fc && Math.hypot(fc[3], fc[4], fc[5]) < 1e-12) throw new Error('sketch.project: 법선 길이가 0입니다');
       let r;
@@ -5294,7 +5462,7 @@ function scriptAPI(logf) {
         const dep = p.depth == null ? 0 : exprValue(p.depth); if (!isFinite(dep)) throw new Error('sketch.section: depth는 숫자여야 합니다');
         r = sectionBody(b, 'FACE', dep, fc);
       } else {
-        const pl = String(p.plane || 'XY').toUpperCase(); if (!PLANES[pl]) throw new Error('sketch.section: plane은 XY·XZ·YZ 가운데 하나입니다');
+        const pl0 = wpResolve(p.plane || 'XY'), pl = isWP(pl0) ? pl0 : String(pl0).toUpperCase(); if (!PLANES[pl] && !wpOf(pl)) throw new Error('sketch.section: plane은 XY·XZ·YZ 또는 작업 평면 id 가운데 하나입니다');
         const off = p.offset == null ? 0 : exprValue(p.offset); if (!isFinite(off)) throw new Error('sketch.section: offset은 숫자여야 합니다');
         r = sectionBody(b, pl, off, null);
       }
@@ -6253,6 +6421,7 @@ panel.addEventListener('change', ev => {
   const t = ev.target;
   if (!editing && (t.dataset.vn != null || t.dataset.ve != null)) { varEdit(t); return; }
   if (!editing && (t.dataset.cname != null || t.dataset.cv != null)) { cfgEdit(t); return; }
+  if (!editing && t.dataset.wp != null) { wpEdit(t); return; }
   if (editing) {
     if (t.dataset.prof) { const s = new Set(editing.feat.profiles); t.checked ? s.add(t.dataset.prof) : s.delete(t.dataset.prof); editing.feat.profiles = [...s]; regen(); return; }
     if (t.dataset.path) { const s = new Set((editing.feat.path || []).map(String)); t.checked ? s.add(t.dataset.path) : s.delete(t.dataset.path); editing.feat.path = [...s]; regen(); return; }
@@ -6291,7 +6460,7 @@ panel.addEventListener('change', ev => {
   if (t.id === 'clGap') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v) && v >= 0 && v <= CL_GAP_MAX) { view.clGap = v; persist(); runClash(); } else { flash(`틈새 기준은 0 ~ ${CL_GAP_MAX} mm 숫자여야 합니다`); renderPanel(); } return; }
   if (t.id === 'clTouch') { view.clTouch = t.checked; persist(); runClash(); return; }
   if (t.id === 'pjOff2') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v)) { proj.off = v; rebuildMeasure(); draw(); } else flash('간격은 숫자여야 합니다'); renderPanel(); return; }
-  if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
+  if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) || wpOf(t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'vDDir') { view.draftDir = t.value; persist(); rebuildScene(); return; }
   if (t.id === 'vDAng') { const v = +t.value; if (isFinite(v) && v >= 0 && v < 90) { view.draftAng = v; persist(); rebuildScene(); renderPanel(); } return; }
   if (placing && t.dataset.pf) {
@@ -6307,7 +6476,7 @@ panel.addEventListener('change', ev => {
   if (t.id === 'vSec') { view.section = t.value !== 'off'; if (view.section) { view.secAxis = t.value; const bx = sceneBox(); view.secPos = +((bx.min[t.value] + bx.max[t.value]) / 2).toFixed(1); } rebuildScene(); renderPanel(); return; }
 });
 panel.addEventListener('keydown', ev => {
-  if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.vn != null || ev.target.dataset.ve != null || ev.target.dataset.cname != null || ev.target.dataset.cv != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
+  if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.vn != null || ev.target.dataset.ve != null || ev.target.dataset.cname != null || ev.target.dataset.cv != null || ev.target.dataset.wp != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
@@ -6321,6 +6490,9 @@ panel.addEventListener('click', ev => {
   if (t.dataset.cuse != null) { const c = (state.configs || [])[+t.dataset.cuse]; if (c) { checkpoint(); applyConfig(c); cfgMsg = ''; persist(); regen(); renderPanel(); } return; }
   if (t.dataset.cfdel != null) { const cs = state.configs || [], c = cs[+t.dataset.cfdel]; if (c) { checkpoint(); cs.splice(+t.dataset.cfdel, 1); if (state.cfg === c.name) state.cfg = ''; cfgMsg = ''; persist(); renderPanel(); } return; }
   if (t.id === 'cfgSave') { const c = cfgOf(state.cfg); if (c) { checkpoint(); c.vals = { ...c.vals, ...state.vars }; cfgMsg = ''; persist(); renderPanel(); } return; }
+  if (t.id === 'wpAdd') { wpAdd(); return; }
+  if (t.dataset.wpdel != null) { const ws = state.wplanes || [], w = ws[+t.dataset.wpdel]; if (w) { const u = wpUses(w); checkpoint(); ws.splice(+t.dataset.wpdel, 1); if (wpPick && wpPick.id === w.id) wpPick = null; wpMsg = u ? `작업 평면을 지웠습니다 — 이 평면을 쓰던 피처 ${u}개에 오류가 납니다 (실행 취소로 되돌릴 수 있음)` : ''; persist(); regen(); } return; }
+  if (t.dataset.wppick != null) { const w = (state.wplanes || [])[+t.dataset.wppick]; if (w) { wpPick = wpPick && wpPick.id === w.id ? null : { id: w.id, pts: [] }; if (wpPick) { if (measure.on) command('measure'); projectOff(); flash('바디 위의 점 세 개를 차례로 클릭하세요 (꼭짓점 가까이면 꼭짓점에 붙음)'); } rebuildScene(); renderPanel(); } return; }
   if (t.id === 'cfgCalc') { cfgMsg = configStats(); renderPanel(); return; }
   if (t.dataset.vdel != null) { const n = Object.keys(state.vars || {})[+t.dataset.vdel]; if (n != null) { checkpoint(); delVar(n); varMsg = ''; persist(); regen(); renderPanel(); } return; }
   if (t.dataset.cmd) { command(t.dataset.cmd); return; }
@@ -6713,7 +6885,7 @@ renderer.domElement.addEventListener('pointerdown', e => {
     if (hh && findWire(wireUI.sel)) { wireUI.drag = { i: hh.object.userData.wh, moved: false, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(V3()).negate(), hh.object.position.clone()) }; controls.enabled = false; }
     return;
   }
-  if (e.button !== 0 || editing || measure.on || proj.on || placing || sim.open) return;
+  if (e.button !== 0 || editing || measure.on || proj.on || wpPick || placing || sim.open) return;
   setNdc(e);
   // 겹치면 크기 손잡이를 회전 고리보다 먼저 잡음
   const ghs = gGizmo.visible ? ray.intersectObjects(gGizmo.children.filter(o => o.userData.handle), false) : [];
@@ -6890,6 +7062,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (sim.open) { if (sim.pick) simPick(); return; }
   const hits = ray.intersectObjects(gBodies.children.filter(o => o.userData.bid), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6);
+  if (wpPick && !editing) { wpPickClick(hits[0] || null); return; }
   if (proj.on && !editing) { if (hits.length) (proj.what === 'section' ? sectionClick : projectClick)(hits[0]); else flash(proj.what === 'edge' ? '바디 모서리 가까이를 클릭하세요' : proj.what === 'section' ? (proj.plane === 'FACE' ? '바디의 평평한 면을 클릭하세요' : '자를 바디를 클릭하거나 [단면 만들기]를 누르세요') : '바디의 평평한 면을 클릭하세요'); return; }
   if (measure.on) {
     if (!hits.length) return;
@@ -6931,7 +7104,7 @@ addEventListener('keydown', e => {
   if (k === 'w' && !editing) { openWires(); return; }
   if (e.key === 'Escape' && placing) { endPlace(); return; }
   if (e.key === 'Escape' && sim.open) { if (sim.pick) { sim.pick = null; renderPanel(); } else closeSim(); return; }
-  if (e.key === 'Escape') { if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (proj.on) { projectOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
+  if (e.key === 'Escape') { if (wpPick && !editing) wpPickStop(); else if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (proj.on) { projectOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
   if (e.key === 'Enter' && editing) { commitEdit(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !editing) { e.preventDefault(); deleteBody(); return; }
   if (k === 'd' && !editing) { dropToPlane(); return; }
