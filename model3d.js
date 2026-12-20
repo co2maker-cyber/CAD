@@ -89,7 +89,7 @@ let selBody = null, selSet = new Set();
 function selectOnly(id) { selBody = id || null; selSet = new Set(id ? [id] : []); }
 function toggleSel(id) { if (selSet.has(id)) { selSet.delete(id); if (selBody === id) selBody = [...selSet].pop() || null; } else { selSet.add(id); selBody = id; } }
 let regions = [], regionsByKey = new Map(), sketchLinesCache = [];
-let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, draftDir: 'z', draftAng: 1 };
+let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, draftDir: 'z', draftAng: 1, clGap: 0, clTouch: false };
 let clash = null;            // 간섭 검사 결과 {pairs:[{a,b,V,geom}], geoms:{id:geom}}
 let measure = { on: false, pts: [] };
 let dirty = true;
@@ -367,7 +367,7 @@ let varsSeen = null;
 function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, com: !!view.com })); } catch (_) {}
+  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch })); } catch (_) {}
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
@@ -2987,9 +2987,21 @@ function rebuildScene() {
     ground.position.set(c.x, c.y, bx.min.z - 0.02); ground.receiveShadow = true; gBodies.add(ground);
   }
   if (sim.open) simOverlays();
-  if (clash) for (const p of clash.pairs) {
-    const m = new THREE.Mesh(p.geom, new THREE.MeshBasicMaterial({ color: T.c1, transparent: true, opacity: 0.75, depthTest: false, side: THREE.DoubleSide }));
-    m.userData.keepGeom = true; m.renderOrder = 8; gBodies.add(m);
+  if (clash) { // 간섭: 겹친 부분(빨강 + 번호), 가까운 곳(주황 선 + 거리), 맞닿은 곳(초록 점)
+    let sz = 4; for (const b of bodies) { b.geom.computeBoundingBox(); sz = Math.max(sz, b.geom.boundingBox.getSize(V3()).length() * 0.03); }
+    sz = Math.min(sz, camera.position.distanceTo(controls.target) * 0.04);
+    clash.pairs.forEach((p, i) => {
+      const m = new THREE.Mesh(p.geom, new THREE.MeshBasicMaterial({ color: T.c1, transparent: true, opacity: 0.75, depthTest: false, side: THREE.DoubleSide }));
+      m.userData.keepGeom = true; m.renderOrder = 8; gBodies.add(m);
+      const sp = labelSprite(String(i + 1), T.c1, sz); sp.position.copy(p.c); gBodies.add(sp);
+    });
+    const dot = (q, col) => { const m = new THREE.Mesh(new THREE.SphereGeometry(sz * 0.12, 12, 8), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); m.position.copy(q); m.renderOrder = 9; gBodies.add(m); };
+    for (const p of clash.near) {
+      const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([p.pa, p.pb]), new THREE.LineBasicMaterial({ color: '#e8891c', depthTest: false })); ln.renderOrder = 9; gBodies.add(ln);
+      dot(p.pa, '#e8891c'); dot(p.pb, '#e8891c');
+      const sp = labelSprite(`${fmtS(p.d)} mm`, '#e8891c', sz * 0.8); sp.position.copy(p.pa).add(p.pb).multiplyScalar(0.5); gBodies.add(sp);
+    }
+    for (const p of clash.contact) dot(p.p, '#3fa34d');
   }
   pickMesh = null; mateMeshes = [];
   if (editing && editing.feat.type === 'mate' && mateDraft) { // 맞춤: 바디마다 클릭용 메시(움직일 바디는 옮기기 전 형상에 행렬), 옮기기 전 자리는 흐리게, 고른 면·축은 화살표
@@ -3626,11 +3638,24 @@ function renderPanel() {
       ${list.length ? `<dl class="info" style="margin-top:8px"><dt>부피</dt><dd>${fmt(r.V / 1000)} cm³</dd>${massDL(r)}</dl>${MASS_HINT}` : ''}${comChk()}<p class="hint" style="margin-top:6px">재질·밀도는 바디를 하나 골라 바꿉니다.</p></section>`;
   }
   if (clash) {
-    h += `<section><h2>간섭 검사</h2>`;
-    if (!clash.pairs.length) h += `<p class="hint">검사한 바디 ${clash.n}개 사이에 겹치는 부분이 없습니다 ✓</p>`;
-    else { h += `<p class="hint" style="margin-bottom:6px">겹친 곳 ${clash.pairs.length}군데 — 빨간색으로 표시했습니다. 누르면 두 바디를 고릅니다.</p>`;
-      for (const [i, p] of clash.pairs.entries()) h += `<div class="clash" data-clash="${i}"><span>${esc(p.an)} ↔ ${esc(p.bn)}</span><b>${fmt(p.V)} mm³</b></div>`; }
-    if (clash.skipped) h += `<p class="hint">계산하지 못한 쌍 ${clash.skipped}개</p>`;
+    const c = clash, rowB = (k, i, nm, val, sub) => `<button class="clash" data-clk="${k}:${i}"><span>${nm}${sub ? `<small>${sub}</small>` : ''}</span><b>${val}</b></button>`;
+    h += `<section><h2>간섭 검사</h2><div class="fields"><label for="clGap">틈새 기준 (mm)</label><input id="clGap" type="text" inputmode="decimal" value="${esc(String(view.clGap || 0))}"></div>
+      <label class="chk" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="clTouch" ${view.clTouch ? 'checked' : ''}> 맞닿은 곳도 찾기</label>
+      <p class="hint" style="margin-top:4px">틈새 기준이 0보다 크면 그 거리보다 가까이 붙은 바디 쌍도 찾습니다.</p>`;
+    if (!c.pairs.length) h += `<p class="hint" style="margin-top:6px">검사한 바디 ${c.n}개 사이에 겹치는 부분이 없습니다 ✓</p>`;
+    else { h += `<p class="hint" style="margin:6px 0">겹친 곳 ${c.pairs.length}군데 — 빨간색으로 표시했습니다. 누르면 두 바디를 고르고 그 자리로 화면을 옮깁니다.</p>`;
+      for (const [i, p] of c.pairs.entries()) h += rowB('o', i, `${i + 1}. ${esc(p.an)} ↔ ${esc(p.bn)}`, `${fmt(p.V)} mm³`, `위치 (${fmt(p.c.x)}, ${fmt(p.c.y)}, ${fmt(p.c.z)}) · 크기 ${fmt(p.size.x)} × ${fmt(p.size.y)} × ${fmt(p.size.z)} mm · 작은 바디의 ${fmtS(p.ratio * 100)}%`); }
+    if (c.gap > 0) {
+      if (!c.near.length) h += `<p class="hint" style="margin-top:6px">틈새 ${fmt(c.gap)} mm보다 가까운 곳이 없습니다 ✓</p>`;
+      else { h += `<p class="hint" style="margin:6px 0">틈새 ${fmt(c.gap)} mm보다 가까운 곳 ${c.near.length}군데 — 주황 선이 가장 가까운 두 점입니다.</p>`;
+        for (const [i, p] of c.near.entries()) h += rowB('n', i, `${esc(p.an)} ↔ ${esc(p.bn)}`, `${fmtS(p.d)} mm`, ''); }
+    }
+    if (c.touch) {
+      if (!c.contact.length) h += `<p class="hint" style="margin-top:6px">맞닿은 곳이 없습니다</p>`;
+      else { h += `<p class="hint" style="margin:6px 0">맞닿은 곳 ${c.contact.length}군데 (겹친 부피 없음) — 초록 점</p>`;
+        for (const [i, p] of c.contact.entries()) h += rowB('t', i, `${esc(p.an)} ↔ ${esc(p.bn)}`, '맞닿음', ''); }
+    }
+    if (c.skipped) h += `<p class="hint">계산하지 못한 쌍 ${c.skipped}개</p>`;
     h += `<div class="row" style="margin-top:8px"><button class="btn" data-cmd="clash">다시 검사</button><button class="btn" id="clashOff">결과 지우기</button></div></section>`;
   }
   if (proj.on) {
@@ -4412,24 +4437,67 @@ function draftGeom(g) {
   return out;
 }
 const isHole = b => !!(state.props[b.id] && state.props[b.id].hole);
+const CL_TOUCH = 1e-3; // 두 바디 표면이 이만큼(mm) 안이면 맞닿음
+const CL_GAP_MAX = 1000;
+// 검사할 바디: 2개 이상 골랐으면 고른 것, 아니면 모든 바디 (구멍·숨긴 바디 제외)
+const clashPool = list => (list || (selSet.size >= 2 ? selected() : bodies)).filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden));
+// 두 메시 표면 사이 최소 거리와 가장 가까운 두 점 (max 넘으면 null)
+function meshDist(ga, gb, max) {
+  const A = bvhOf(ga), B = bvhOf(gb); B.geometry.boundsTree = B;
+  const t1 = {}, t2 = {}, r = A.closestPointToGeometry(B.geometry, new THREE.Matrix4(), t1, t2, 0, max);
+  return r && isFinite(t1.distance) ? { d: t1.distance, pa: t1.point.clone(), pb: t2.point.clone() } : null;
+}
+// 간섭 계산 (화면 상태는 안 건드림): 겹침 = 교집합 부피·무게중심·크기·작은 바디 대비 비율, 틈새 기준 안의 가까운 쌍 = 최소 거리·가장 가까운 두 점, 맞닿음 = 부피 없이 표면이 닿음
+function clashCompute(pool, o = {}) {
+  const gap = Math.min(CL_GAP_MAX, Math.max(0, +o.gap || 0)), touch = !!o.touch, reach = Math.max(gap, CL_TOUCH);
+  const pairs = [], near = [], contact = [], geoms = {}, vol = new Map(); let skipped = 0;
+  const volOf = b => { let v = vol.get(b.id); if (v === undefined) vol.set(b.id, v = Math.abs(massProps(b.geom).V)); return v; };
+  pool.forEach(b => { b.geom.computeBoundingBox(); geoms[b.id] = b.geom; });
+  for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
+    const A = pool[i], B = pool[j], ba = A.geom.boundingBox, bb = B.geom.boundingBox, nm = { a: A.id, b: B.id, an: A.name, bn: B.name };
+    const box = ba.clone().intersect(bb); let over = false;
+    if (!box.isEmpty() && Math.min(...box.getSize(V3()).toArray()) >= 1e-4) {
+      try {
+        const g = csg(A.geom, B.geom, 'intersect'), mp = triCount(g) ? massProps(g) : null, V = mp ? Math.abs(mp.V) : 0, gs = mp ? mp.bb.getSize(V3()) : V3();
+        if (V > 1e-3 && Math.min(gs.x, gs.y, gs.z) > 10 * CSG_EPS) { over = true; pairs.push({ ...nm, V, c: mp.c.clone(), size: gs.clone(), ratio: V / Math.max(1e-12, Math.min(volOf(A), volOf(B))), geom: g }); } /* 맞닿기만 한 면은 간섭 아님 */
+        else g.dispose();
+      } catch (_) { skipped++; continue; }
+    }
+    if (over || !(gap > 0 || touch) || !ba.clone().expandByScalar(reach).intersectsBox(bb)) continue;
+    let d = null; try { d = meshDist(A.geom, B.geom, reach); } catch (_) { skipped++; continue; }
+    if (!d) continue;
+    if (d.d <= CL_TOUCH) { if (touch) contact.push({ ...nm, p: box.isEmpty() ? d.pa.clone().add(d.pb).multiplyScalar(0.5) : box.getCenter(V3()) }); } /* 닿은 점은 라이브러리가 안 채울 수 있어 두 상자가 겹친 곳 가운데 */
+    else if (d.d <= gap) near.push({ ...nm, d: d.d, pa: d.pa, pb: d.pb });
+  }
+  near.sort((x, y) => x.d - y.d);
+  return { pairs, near, contact, geoms, n: pool.length, skipped, gap, touch };
+}
+function clashMsg(c) {
+  const parts = [];
+  if (c.pairs.length) parts.push(`겹친 곳 ${c.pairs.length}군데`);
+  if (c.near.length) parts.push(`가까운 곳 ${c.near.length}군데`);
+  if (c.contact.length) parts.push(`맞닿은 곳 ${c.contact.length}군데`);
+  return parts.length ? parts.join(' · ') : '겹치는 바디가 없습니다';
+}
 function runClash() {
   if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
-  const pool = (selSet.size >= 2 ? selected() : bodies).filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden));
-  if (pool.length < 2) { flash('간섭 검사는 바디가 2개 이상 있어야 합니다'); return; }
+  const pool = clashPool(); if (pool.length < 2) { flash('간섭 검사는 바디가 2개 이상 있어야 합니다'); return; }
   flash('간섭 검사 중…');
   setTimeout(() => {
-    const pairs = [], geoms = {}; let skipped = 0;
-    pool.forEach(b => { b.geom.computeBoundingBox(); geoms[b.id] = b.geom; });
-    for (let i = 0; i < pool.length; i++) for (let j = i + 1; j < pool.length; j++) {
-      const A = pool[i], B = pool[j], bb = A.geom.boundingBox.clone().intersect(B.geom.boundingBox);
-      if (bb.isEmpty()) continue; const s = bb.getSize(V3()); if (Math.min(s.x, s.y, s.z) < 1e-4) continue;
-      try { const g = csg(A.geom, B.geom, 'intersect'); const V = triCount(g) ? massProps(g).V : 0, gs = triCount(g) ? g.boundingBox.getSize(V3()) : V3(); if (V > 1e-3 && Math.min(gs.x, gs.y, gs.z) > 10 * CSG_EPS) /* 맞닿기만 한 면은 간섭 아님 */ pairs.push({ a: A.id, b: B.id, an: A.name, bn: B.name, V, geom: g }); else g.dispose(); }
-      catch (_) { skipped++; }
-    }
-    clash = { pairs, geoms, n: pool.length, skipped };
-    flash(pairs.length ? `겹친 곳 ${pairs.length}군데를 찾았습니다` : '겹치는 바디가 없습니다');
-    rebuildScene(); renderPanel();
+    if (clash) clash.pairs.forEach(p => p.geom.dispose());
+    clash = clashCompute(pool, { gap: view.clGap, touch: view.clTouch });
+    flash(clashMsg(clash)); rebuildScene(); renderPanel();
   }, 30);
+}
+// 결과 줄 누르기: 두 바디를 고르고 그 자리로 화면을 옮김
+function clashFocus(kind, i) {
+  const L = !clash ? null : kind === 'o' ? clash.pairs : kind === 'n' ? clash.near : clash.contact, p = L && L[i]; if (!p) return;
+  selSet = new Set([p.a, p.b]); selBody = p.b;
+  const at = kind === 'o' ? p.c : kind === 'n' ? p.pa.clone().add(p.pb).multiplyScalar(0.5) : p.p, box = new THREE.Box3();
+  for (const id of [p.a, p.b]) { const b = findBody(id); if (b) { b.geom.computeBoundingBox(); box.union(b.geom.boundingBox); } }
+  const size = Math.max(kind === 'o' ? p.size.length() * 3 : 0, box.isEmpty() ? 20 : box.getSize(V3()).length() * 0.6, 5), dir = camera.position.clone().sub(controls.target).normalize();
+  controls.target.copy(at); camera.position.copy(at).addScaledVector(dir, size); camera.near = size / 200; camera.far = size * 100; camera.updateProjectionMatrix(); controls.update();
+  rebuildScene(); renderPanel();
 }
 
 // ---------------------------------------------------------------- 큰 창 (도면 · 부품표 · 스크립트 · 이미지)
@@ -4547,6 +4615,7 @@ cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|
 cad.rib(id, {path:id 또는 [id...], thick, mode:'para'|'norm', side:'auto'|'pos'|'neg', plane, offset})  리브: 열린 선에서 바디까지 채움 (para = 평면에 수직 두께, norm = 평면 안 두께로 법선 방향)
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,dens,hole,hidden})  dens = 밀도 g/cm³ 직접 입력 (mat:'custom')
 cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g, density, com:[x,y,z], inertia:{xx,yy,zz,xy,yz,xz} kg·mm² (무게중심 기준, xy… = ∫xy dm), principal, axes}
+cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
 cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
@@ -4735,6 +4804,16 @@ function scriptAPI(logf) {
       const r = massOf(list), mt = list.length === 1 ? matOf(list[0]) : null, rd = v => +v.toPrecision(10);
       return { bodies: list.map(b => b.id), volume: rd(r.V), mass: rd(r.m), ...(mt ? { material: mt[0], density: mt[2] } : {}), com: r.c.toArray().map(rd),
         inertia: r.I ? { xx: rd(r.I.xx), yy: rd(r.I.yy), zz: rd(r.I.zz), xy: rd(r.P.xy), yz: rd(r.P.yz), xz: rd(r.P.xz) } : null, principal: r.I ? r.pr.map(rd) : null, axes: r.I ? r.ax.map(e => e.map(rd)) : null };
+    },
+    interference(ids, o) {
+      if (ids != null && !Array.isArray(ids) && typeof ids === 'object') { o = ids; ids = null; }
+      o = o || {}; sync();
+      const list = ids == null ? null : (Array.isArray(ids) ? ids : [ids]).map(String).map(i => { const b = findBody(i); if (!b) throw new Error(`cad.interference: 바디 ${i}이(가) 없습니다`); return b; });
+      const gap = o.gap == null ? 0 : +exprValue(o.gap); if (!(gap >= 0 && gap <= CL_GAP_MAX)) throw new Error(`cad.interference: gap은 0 ~ ${CL_GAP_MAX} mm여야 합니다`);
+      const pool = clashPool(list || bodies); if (pool.length < 2) throw new Error('cad.interference: 검사할 바디가 2개 이상 있어야 합니다 (구멍·숨긴 바디 제외)');
+      const c = clashCompute(pool, { gap, touch: !!o.touch }), rd = v => +v.toPrecision(10), A = v => v.toArray().map(rd);
+      c.pairs.forEach(p => p.geom.dispose());
+      return { overlaps: c.pairs.map(p => ({ a: p.a, b: p.b, volume: rd(p.V), center: A(p.c), size: A(p.size), ratio: rd(p.ratio) })), near: c.near.map(p => ({ a: p.a, b: p.b, distance: rd(p.d), pa: A(p.pa), pb: A(p.pb) })), contacts: c.contact.map(p => ({ a: p.a, b: p.b, point: A(p.p) })), skipped: c.skipped };
     },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
     clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
@@ -5766,6 +5845,8 @@ panel.addEventListener('change', ev => {
   if (t.id === 'vDisp') { view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
   if (t.id === 'pjWhat') { proj.what = ['edge', 'section'].includes(t.value) ? t.value : 'face'; rebuildMeasure(); draw(); renderPanel(); return; }
+  if (t.id === 'clGap') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v) && v >= 0 && v <= CL_GAP_MAX) { view.clGap = v; persist(); runClash(); } else { flash(`틈새 기준은 0 ~ ${CL_GAP_MAX} mm 숫자여야 합니다`); renderPanel(); } return; }
+  if (t.id === 'clTouch') { view.clTouch = t.checked; persist(); runClash(); return; }
   if (t.id === 'pjOff2') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v)) { proj.off = v; rebuildMeasure(); draw(); } else flash('간격은 숫자여야 합니다'); renderPanel(); return; }
   if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'vDDir') { view.draftDir = t.value; persist(); rebuildScene(); return; }
@@ -5806,7 +5887,7 @@ panel.addEventListener('click', ev => {
   if (t.id === 'pjUndo') { projectUndo(); return; }
   if (t.id === 'pjSec') { sectionRun(); return; }
   if (t.id === 'pjOff') { projectOff(); renderPanel(); return; }
-  if (t.dataset.clash) { const p = clash && clash.pairs[+t.dataset.clash]; if (p) { selSet = new Set([p.a, p.b]); selBody = p.b; rebuildScene(); renderPanel(); } return; }
+  if (t.dataset.clk) { const [k, i] = t.dataset.clk.split(':'); clashFocus(k, +i); return; }
   if (t.dataset.align) { const [ax, w] = t.dataset.align.split(':'); alignSel(ax, w); return; }
   if (t.dataset.hole) { setHole(t.dataset.hole === '1'); return; }
   if (t.dataset.editf) { editFeature(+t.dataset.editf); return; }
