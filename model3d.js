@@ -27,7 +27,7 @@ const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
   sweep: { profiles: [], path: [], plane: 'XY', offset: 0, anchor: 'center', twist: 0, scale: 1, op: 'new', target: '' },
-  loft: { profiles: [], plane: 'XY', offset: 0, height: 30, op: 'new', target: '' },
+  loft: { profiles: [], plane: 'XY', offset: 0, height: 30, spine: [], guide: [], gflip: false, gaxis: 'xy', op: 'new', target: '' },
   box: { w: 40, d: 30, h: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
   cylinder: { r: 15, h: 30, x: 0, y: 0, z: 0, op: 'new', target: '' },
   sphere: { r: 20, x: 0, y: 0, z: 20, op: 'new', target: '' },
@@ -88,6 +88,7 @@ let draftTool = null;        // 편집 중인 잘라내기/교차 도구 형상 
 let mateDraft = null, mateMeshes = []; // 맞춤 편집 중: 움직일 바디의 옮기기 전 형상·행렬, 화면 클릭용 메시
 let pickGeom = null, pickSegs = [], draftEdges = [], pickLines = null, draftFaces = [], pickMesh = null; // 모깎기·모따기 모서리 고르기
 let editing = null;          // {feat, isNew}
+let loftPick = 'spine';      // 로프트 편집 중 화면에서 선을 누르면 넣을 곳 (중심선 | 가이드)
 let selBody = null, selSet = new Set();
 function selectOnly(id) { selBody = id || null; selSet = new Set(id ? [id] : []); }
 function toggleSel(id) { if (selSet.has(id)) { selSet.delete(id); if (selBody === id) selBody = [...selSet].pop() || null; } else { selSet.add(id); selBody = id; } }
@@ -439,6 +440,7 @@ function sanitizeState(d) {
   }
   for (const f of feats) if (f.type === 'taper') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; for (const k of ['dx', 'dy']) if (!numOk(f[k])) f[k] = 0; if (!numOk(f.dz)) f.dz = 1; if (!numOk(f.ang)) f.ang = 3; if (!['min', 'max', 'abs', 'fmin', 'fmax'].includes(f.ref)) f.ref = 'min'; if (!numOk(f.h0)) f.h0 = 0; }
   for (const f of feats) if (f.type === 'sheet') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; for (const [k, v] of [['thick', 2], ['width', 40], ['br', 2], ['kf', 0.44]]) if (!numOk(f[k])) f[k] = v; if (!SHEET_SIDES.includes(f.side)) f.side = 'pos'; if (f.dir !== 'sym') f.dir = 'one'; }
+  for (const f of feats) if (f.type === 'loft') { for (const k of ['spine', 'guide']) f[k] = (Array.isArray(f[k]) ? f[k] : []).map(String); f.gflip = !!f.gflip; if (!['xy', 'x', 'y'].includes(f.gaxis)) f.gaxis = 'xy'; }
   for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!numOk(f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
   for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !((f.plane === 'FACE' || isWP(f.plane)) && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = numOk(f.grow) ? numV(f.grow) : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
   for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isExpr(f.keep) ? f.keep : isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
@@ -1286,22 +1288,99 @@ function loftLoop(r) {
   if (best) { const s = V2(best.x, cy), rot = [s]; for (let k = 1; k <= m; k++) rot.push(L[(best.i + k) % m]); L = rot.filter((p, i) => i === 0 || p.distanceTo(rot[i - 1]) > 1e-7); if (L.length > 1 && L[L.length - 1].distanceTo(L[0]) < 1e-7) L.pop(); }
   const cum = [0]; for (let i = 0; i < L.length; i++) cum.push(cum[i] + L[i].distanceTo(L[(i + 1) % L.length]));
   const total = cum[L.length];
-  return { L, t: cum.slice(0, -1).map(v => v / total), at(u) { let i = this.t.length - 1; while (i > 0 && this.t[i] > u) i--; const t0 = this.t[i], t1 = i + 1 < this.t.length ? this.t[i + 1] : 1; return L[i].clone().lerp(L[(i + 1) % L.length], t1 > t0 ? (u - t0) / (t1 - t0) : 0); } };
+  return { L, c: V2(cx, cy), t: cum.slice(0, -1).map(v => v / total), at(u) { let i = this.t.length - 1; while (i > 0 && this.t[i] > u) i--; const t0 = this.t[i], t1 = i + 1 < this.t.length ? this.t[i + 1] : 1; return L[i].clone().lerp(L[(i + 1) % L.length], t1 > t0 ? (u - t0) / (t1 - t0) : 0); } };
+}
+// 가이드 곡선: 양 끝을 잇는 직선(현)에서 곡선이 벗어난 거리 e(u)를 진행 비율 u(현 위 위치, 0~1)로 돌려줌.
+// 가장 크게 벗어난 쪽이 + (단면이 커짐), flip이면 반대
+function loftGuideFn(path, flip) {
+  if (path.closed) throw new Error('가이드 곡선은 열린 선이어야 합니다');
+  let P = path.pts.map(p => V2(p.x, p.y));
+  let A = P[0], B = P[P.length - 1];
+  if (B.y < A.y - 1e-9 || (Math.abs(B.y - A.y) <= 1e-9 && B.x < A.x)) { P = P.reverse(); [A, B] = [B, A]; }
+  const c = B.clone().sub(A), L = c.length();
+  if (L < 1e-6) throw new Error('가이드 곡선의 양 끝이 같은 점입니다 — 양 끝이 떨어진 열린 선을 고르세요');
+  c.divideScalar(L);
+  const T = [], E = [];
+  for (const p of P) { const q = p.clone().sub(A); T.push((q.x * c.x + q.y * c.y) / L); E.push(c.y * q.x - c.x * q.y); }
+  for (let i = 1; i < T.length; i++) if (T[i] < T[i - 1] - 1e-6) throw new Error('가이드 곡선이 되돌아갑니다 — 한쪽 끝에서 다른 끝으로 한 방향으로만 나아가게 그리세요');
+  let big = 0; for (const e of E) if (Math.abs(e) > Math.abs(big)) big = e;
+  const sg = (big < 0 ? -1 : 1) * (flip ? -1 : 1);
+  return u => {
+    if (u <= T[0]) return E[0] * sg;
+    for (let i = 1; i < T.length; i++) if (u <= T[i]) { const d = T[i] - T[i - 1]; return (d > 1e-12 ? E[i - 1] + (E[i] - E[i - 1]) * (u - T[i - 1]) / d : E[i]) * sg; }
+    return E[E.length - 1] * sg;
+  };
 }
 // 고른 순서대로 단면을 쌓아 그 사이를 이음 (프로파일의 구멍은 무시하고 바깥 윤곽만 씀)
-function loftGeom(regs, gap) {
+// o.spine: 중심선 경로(sweepPath) — 있으면 단면 중심을 중심선 위에 두고 중심선에 수직으로 세워 따라감(단면 k = 길이 비율 k/(n−1) 자리)
+// o.guide: 가이드 곡선 경로 — 단면 사이에서 폭이 현에서 벗어난 거리 × 2만큼 바뀜(gaxis 'xy' 고르게 | 'x' | 'y')
+function loftGeom(regs, gap, o = {}) {
   if (regs.length < 2) throw new Error('프로파일을 두 개 이상 고르세요 — 고른 순서대로 단면이 쌓입니다');
-  if (!isFinite(gap) || Math.abs(gap) < 1e-6) throw new Error('단면 간격은 0이 아니어야 합니다');
+  const spine = o.spine || null;
+  if (!spine && (!isFinite(gap) || Math.abs(gap) < 1e-6)) throw new Error('단면 간격은 0이 아니어야 합니다');
+  if (spine && spine.closed) throw new Error('중심선은 열린 선이어야 합니다');
+  const gfn = o.guide ? loftGuideFn(o.guide, o.gflip) : null, gaxis = o.gaxis === 'x' || o.gaxis === 'y' ? o.gaxis : 'xy';
   const loops = regs.map(loftLoop);
   let ts = [].concat(...loops.map(l => l.t)).sort((a, b) => a - b); ts = ts.filter((v, i) => i === 0 || v - ts[i - 1] > 1e-6);
-  const base = loops.map((l, k) => ts.map(u => { const p = l.at(u); return V3(p.x, p.y, k * gap); }));
-  // 단면 사이를 여러 층으로 나눔: 사각→원처럼 면이 비틀리는 곳도 매끈하게 보이고 모서리 선이 생기지 않음
-  const LAYERS = 8, rings = [base[0]];
-  for (let k = 1; k < base.length; k++) for (let j = 1; j <= LAYERS; j++) rings.push(j === LAYERS ? base[k] : base[k - 1].map((p, i) => p.clone().lerp(base[k][i], j / LAYERS)));
-  const m = ts.length, out = [], push = (a, b, c) => out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-  for (let k = 0; k < rings.length - 1; k++) { const A = rings[k], B = rings[k + 1]; for (let i = 0; i < m; i++) { const j = (i + 1) % m; push(A[i], A[j], B[j]); push(A[i], B[j], B[i]); } }
-  const cap = (R, flip) => { for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(R.map(p => V2(p.x, p.y)), [])) flip ? push(R[i], R[k], R[j]) : push(R[i], R[j], R[k]); };
-  cap(rings[0], true); cap(rings[rings.length - 1], false);
+  const base = loops.map(l => ts.map(u => l.at(u)));   // 2D 단면 고리 (스케치 좌표)
+  const ns = base.length - 1, m = ts.length;
+  // 층: 단면 사이를 나눔 (사각→원처럼 면이 비틀리는 곳도 매끈하게). 가이드·중심선이 있으면 더 잘게
+  const LAYERS = gfn || spine ? 24 : 8;
+  let us = [0]; for (let k = 0; k < ns; k++) for (let j = 1; j <= LAYERS; j++) us.push((k + j / LAYERS) / ns);
+  const cen = loops.map(l => l.c);
+  const ring2 = u => {   // 진행 비율 u의 2D 고리 (중심선이 있으면 단면 중심 기준 좌표)
+    const x = u * ns, k = Math.min(ns - 1, Math.floor(x + 1e-9)), j = Math.min(1, Math.max(0, x - k));
+    const c = cen[k].clone().lerp(cen[k + 1], j);
+    let R = base[k].map((p, i) => p.clone().lerp(base[k + 1][i], j));
+    if (gfn) {
+      const e = gfn(u);
+      if (Math.abs(e) > 1e-12) {
+        let lo = Infinity, hi = -Infinity; for (const p of R) { const v = gaxis === 'y' ? p.y : p.x; lo = Math.min(lo, v); hi = Math.max(hi, v); }
+        const W = hi - lo; if (W < 1e-9) throw new Error('단면 폭이 0이라 가이드 곡선을 쓸 수 없습니다');
+        const s = 1 + 2 * e / W; if (!(s > 0.02)) throw new Error('가이드 곡선 때문에 단면이 너무 작아집니다 — 가이드를 단면 쪽으로 덜 휘게 하거나 "가이드 반대로"를 바꾸세요');
+        const sx = gaxis === 'y' ? 1 : s, sy = gaxis === 'x' ? 1 : s;
+        R = R.map(p => V2(c.x + (p.x - c.x) * sx, c.y + (p.y - c.y) * sy));
+      }
+    }
+    return spine ? R.map(p => V2(p.x - c.x, p.y - c.y)) : R;
+  };
+  let SP = null;   // 중심선: 꼭짓점(마이터) + 층 자리 점
+  if (spine) {
+    const P = spine.pts, cum = [0]; for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + P[i].distanceTo(P[i - 1]));
+    const total = cum[cum.length - 1]; if (total < 1e-6) throw new Error('중심선의 길이가 0입니다');
+    // 꺾인 곳 가까이의 층은 뺌 (마이터 단면과 겹치지 않게) — 거리 = 단면 최대 반지름 × tan(꺾인 각/2)
+    let Rm = 0; for (const u of us) for (const p of ring2(u)) Rm = Math.max(Rm, p.length());
+    const vs = [];
+    for (let i = 1; i < P.length - 1; i++) {
+      const d0 = P[i].clone().sub(P[i - 1]).normalize(), d1 = P[i + 1].clone().sub(P[i]).normalize(), t = d0.clone().add(d1);
+      if (t.length() < 1e-6) throw new Error('중심선이 제자리에서 되돌아갑니다 — 중심선을 다시 그리세요');
+      t.normalize(); const cs = Math.max(0.2, t.dot(d0));
+      vs.push({ u: cum[i] / total, i, t, mt: 1 / cs, d: d1, guard: Rm * Math.sqrt(Math.max(0, 1 - cs * cs)) / cs * 1.05 / total });
+    }
+    const keep = us.filter((u, k) => k === 0 || k === us.length - 1 || vs.every(v => Math.abs(u - v.u) > Math.max(v.guard, 1e-9)));
+    const pts = keep.map(u => ({ u })).concat(vs).sort((x, y) => x.u - y.u);
+    us = pts.map(q => q.u);
+    SP = pts.map(q => {
+      if (q.i != null) return { p: P[q.i].clone(), t: q.t, mt: q.mt, d: q.d };
+      const s = q.u * total; let i = 0; while (i < P.length - 2 && cum[i + 1] < s) i++;
+      const L = cum[i + 1] - cum[i], d = P[i + 1].clone().sub(P[i]).normalize();
+      return { p: P[i].clone().lerp(P[i + 1], L > 0 ? (s - cum[i]) / L : 0), t: d, mt: 1, d };
+    });
+  }
+  const R2 = us.map(ring2);
+  const rings = R2.map((R, k) => {
+    if (!spine) return R.map(p => V3(p.x, p.y, us[k] * ns * gap));
+    const f = SP[k], nx = f.t.y * f.mt, ny = -f.t.x * f.mt;
+    return R.map(p => V3(f.p.x + nx * p.x, f.p.y + ny * p.x, p.y));
+  });
+  const out = [], push = (a, b, c) => out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  for (let k = 0; k < rings.length - 1; k++) {
+    const A = rings[k], B = rings[k + 1];
+    if (spine) { const d = SP[k].d; for (let i = 0; i < m; i++) if ((B[i].x - A[i].x) * d.x + (B[i].y - A[i].y) * d.y <= 1e-9) throw new Error('중심선이 단면 폭보다 급하게 휩니다 — 단면을 줄이거나 중심선을 완만하게 하세요'); }
+    for (let i = 0; i < m; i++) { const j = (i + 1) % m; push(A[i], A[j], B[j]); push(A[i], B[j], B[i]); }
+  }
+  const cap = (k, flip) => { const R = rings[k]; for (const [i, j, l] of THREE.ShapeUtils.triangulateShape(R2[k], [])) flip ? push(R[i], R[l], R[j]) : push(R[i], R[j], R[l]); };
+  cap(0, true); cap(rings.length - 1, false);
   const g = prep(geomFrom(out)); if (massProps(g).V < 0) flipWinding(g);
   return g;
 }
@@ -1321,7 +1400,7 @@ function toolGeom(f, ents) {
       g = new THREE.ExtrudeGeometry(regs.map(regionShape), { depth: Math.abs(dist), bevelEnabled: false, curveSegments: 1 });
       g.translate(0, 0, f.dir === 'sym' ? -Math.abs(dist) / 2 : dist < 0 ? dist : 0);
     } else if (f.type === 'sweep') g = sweepGeom(regs, sweepPath(f.path, ents), f);
-    else if (f.type === 'loft') g = loftGeom(regs, num('height'));
+    else if (f.type === 'loft') { const ids = k => (Array.isArray(f[k]) ? f[k] : []).map(String); g = loftGeom(regs, ids('spine').length ? 1 : num('height'), { spine: ids('spine').length ? sweepPath(ids('spine'), ents) : null, guide: ids('guide').length ? sweepPath(ids('guide'), ents) : null, gflip: !!f.gflip, gaxis: f.gaxis }); }
     else g = revolveGeom(regs, axisOf(f, ents), num('angle'));
     g.applyMatrix4(planeMatrixOf(f));
     return prep(g);
@@ -1902,6 +1981,15 @@ function sheetGeom(f, ents) {
   const g = new THREE.ExtrudeGeometry(new THREE.Shape(ring), { depth: pl.w, bevelEnabled: false, curveSegments: 1 });
   if (f.dir === 'sym') g.translate(0, 0, -pl.w / 2);
   return g;
+}
+function loftInfoText(f) {
+  try {
+    const ents = D.getEnts(), ids = k => (Array.isArray(f[k]) ? f[k] : []).map(String), n = (f.profiles || []).length, parts = [`단면 ${n}개`];
+    if (ids('spine').length) { const sp = sweepPath(ids('spine'), ents); if (sp.closed) return '중심선은 열린 선이어야 합니다'; let L = 0; for (let i = 1; i < sp.pts.length; i++) L += sp.pts[i].distanceTo(sp.pts[i - 1]); parts.push(`중심선 길이 ${fmt(L)} mm`); }
+    else parts.push(`높이 ${fmt(Math.abs(+f.height) * Math.max(0, n - 1))} mm`);
+    if (ids('guide').length) { const gp = sweepPath(ids('guide'), ents), fn = loftGuideFn(gp, f.gflip); let big = 0; for (let i = 0; i <= 200; i++) { const e = fn(i / 200); if (Math.abs(e) > Math.abs(big)) big = e; } parts.push(`가이드 최대 ${big >= 0 ? '+' : '−'}${fmt(Math.abs(big))} mm (폭 ${big >= 0 ? '+' : '−'}${fmt(Math.abs(2 * big))} mm)`); }
+    return parts.join(' · ');
+  } catch (e) { return e.message; }
 }
 function sheetInfoText(f) {
   try {
@@ -3496,8 +3584,8 @@ function rebuildScene() {
         const m = new THREE.Mesh(new THREE.ShapeGeometry(regionShape(r), 1), new THREE.MeshBasicMaterial({ color: on ? T.accent : T.c4, transparent: true, opacity: on ? 0.45 : 0.12, side: THREE.DoubleSide, depthWrite: false, depthTest: !SM }));
         m.position.z = 0.03; m.userData.region = r.key; if (SM) m.renderOrder = 4; gSketch.add(m);
       });
-      if (editing.feat.type === 'sweep' || pathOnly(editing.feat.type)) {
-        const on = new Set((editing.feat.path || []).map(String)), ps = [];
+      if (editing.feat.type === 'sweep' || editing.feat.type === 'loft' || pathOnly(editing.feat.type)) {
+        const ef = editing.feat, on = new Set((ef.type === 'loft' ? [...(ef.spine || []), ...(ef.guide || [])] : ef.path || []).map(String)), ps = [];
         for (const c of pathCandidates(ents)) if (on.has(c.id)) for (let i = 0; i < c.pts.length - (c.closed ? 0 : 1); i++) { const a = c.pts[i], b = c.pts[(i + 1) % c.pts.length]; ps.push(a.x, a.y, 0.06, b.x, b.y, 0.06); }
         if (ps.length) { const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(ps, 3)); const pl = new THREE.LineSegments(pg, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); pl.renderOrder = 6; gSketch.add(pl); }
       }
@@ -3775,7 +3863,7 @@ function fieldDefs(f) {
     case 'sweep': return [{ k: 'profiles', t: 'profiles' }, { k: 'path', t: 'path' }, ...pl('경로 평면'), S('anchor', '프로파일 기준점', [['center', '프로파일 중심'], ['origin', '스케치 원점']]), N('twist', '비틀림°'), N('scale', '끝 배율'), ...opTarget];
     case 'rib': return [{ k: 'path', t: 'path' }, ...pl('스케치 평면'), N('thick', '두께'), S('mode', '두께 방향', [['para', '스케치 평면에 수직 (거셋)'], ['norm', '스케치 평면 안 (벽)']]),
       S('side', '채울 쪽', f.mode === 'norm' ? [['auto', '자동 (바디가 있는 쪽)'], ['pos', '평면 법선 쪽 (+)'], ['neg', '법선 반대쪽 (−)']] : [['auto', '자동 (바디가 있는 쪽)'], ['pos', '선의 왼쪽 (시작→끝 기준)'], ['neg', '선의 오른쪽']]), { k: 'target', l: '대상 바디', t: 'body' }];
-    case 'loft': return [{ k: 'profiles', t: 'profiles' }, ...pl('스케치 평면'), N('height', '단면 간격'), ...opTarget];
+    case 'loft': return [{ k: 'profiles', t: 'profiles' }, ...pl('스케치 평면'), ...((f.spine || []).length ? [] : [N('height', '단면 간격')]), { k: 'spine', t: 'path' }, { k: 'guide', t: 'path' }, ...((f.guide || []).length ? [S('gaxis', '가이드가 바꿀 폭', [['xy', '고르게 (X·Y 함께)'], ['x', '스케치 X 폭만'], ['y', '스케치 Y 폭만']]), { k: 'gflip', l: '가이드 반대로', t: 'chk', rr: 1 }] : []), { k: 'loftinfo', t: 'loftinfo' }, ...opTarget];
     case 'sheet': return [{ k: 'path', t: 'path' }, ...pl('스케치 평면'), N('thick', '두께'), N('width', '판 폭'), N('br', '안쪽 굽힘 반지름'), N('kf', 'K 계수'), S('side', '두께 쪽', [['pos', '선의 왼쪽 (시작→끝 기준)'], ['neg', '선의 오른쪽'], ['mid', '선 가운데']]), S('dir', '폭 방향', [['one', '평면 법선 쪽 (+)'], ['sym', '대칭 (양쪽)']]), { k: 'sheetinfo', t: 'sheetinfo' }, ...opTarget];
     case 'box': return [N('w', '폭 X'), N('d', '깊이 Y'), N('h', '높이 Z'), ...pos, ...opTarget];
     case 'cylinder': return [N('r', '반지름'), N('h', '높이'), ...pos, ...opTarget];
@@ -3840,6 +3928,7 @@ function renderDialog() {
     else if (d.t === 'txt') h += `<label for="${id}">${d.l}</label><input id="${id}" data-tk="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}"${d.nt ? ' translate="no" autocomplete="off" maxlength="80"' : ''}>`;
     else if (d.t === 'textinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="textInfo">${esc(textInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'wrapinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="wrapInfo">${esc(wrapInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
+    else if (d.t === 'loftinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="loftInfo">${esc(loftInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'sheetinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="sheetInfo">${esc(sheetInfoText(rv(f)))}</p><p style="margin:0 0 8px"><button class="btn" id="shFlat">전개도를 스케치로</button></p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'coilinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="coilInfo">${esc(coilInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'meshinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="meshInfo">${esc(meshInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
@@ -3923,11 +4012,12 @@ function renderDialog() {
       h += `</div><p class="hint" style="margin:10px 0 6px">고른 모서리 <b id="edgeCount">${f.edges.length}</b>개 — 화면의 파란 모서리를 클릭해 고르거나 다시 눌러 빼세요. 직선과 원형 모서리를 고를 수 있습니다.</p><div class="row"><button class="btn" id="edgeClear">모서리 모두 빼기</button></div><div class="fields" style="margin-top:8px">`;
     }
     else if (d.t === 'path') {
-      const cands = pathCandidates(D.getEnts()).filter(c => !pathOnly(f.type) || !c.closed), on = new Set((f.path || []).map(String));
-      h += f.type === 'pattern' ? `</div><p class="hint" style="margin:10px 0 6px">경로 — 화면의 선을 클릭하거나 체크하세요. 끝점이 맞닿은 선·원호는 여러 개를 이어 고를 수 있습니다. 원본은 경로 시작점 자리이고, 복사본은 경로 시작점에서 각 자리까지 옮겨집니다.</p><div class="plist">` : f.type === 'sheet' ? `</div><p class="hint" style="margin:10px 0 6px">판금 선 — 화면의 선을 클릭하거나 체크하세요. 끝점이 맞닿은 선·열린 폴리선의 직선 구간이 판의 단면이 되고, 꺾인 곳마다 굽힘 반지름으로 굽혀집니다.</p><div class="plist">` : f.type === 'rib' ? `</div><p class="hint" style="margin:10px 0 6px">리브 선 — 화면의 선을 클릭하거나 체크하세요. 끝점이 맞닿은 선·원호는 여러 개를 이어 고를 수 있습니다. 선에서 바디까지 빈 곳이 두께만큼 채워져 바디에 붙습니다. 스케치 평면이 바디를 지나도록 고르세요 (예: L자 브래킷의 거셋은 XZ 평면, 상자 안 칸막이 벽은 벽 높이의 XY 평면 + 두께 방향 "평면 안").</p><div class="plist">`
+      const pk = d.k, cands = pathCandidates(D.getEnts()).filter(c => !(pathOnly(f.type) || f.type === 'loft') || !c.closed), on = new Set((f[pk] || []).map(String));
+      h += f.type === 'loft' ? (pk === 'spine' ? `</div><p class="hint" style="margin:10px 0 6px">중심선 (선택) — 고르면 단면 중심이 이 선을 따라가고 단면이 선에 수직으로 세워집니다 (단면 간격 대신 중심선 길이에 고르게: 스케치 X → 진행 방향의 오른쪽, Y → 위).${loftPick === 'spine' ? ' <b>화면 클릭 → 중심선</b>' : ` <button class="btn" data-lpick="spine" style="padding:2px 8px">화면 클릭으로 고르기</button>`}</p><div class="plist">` : `</div><p class="hint" style="margin:10px 0 6px">가이드 곡선 (선택) — 양 끝을 잇는 직선에서 곡선이 벗어난 만큼 단면 사이의 폭이 바뀝니다 (아래 끝 = 첫 단면, 위 끝 = 마지막 단면, 가장 크게 휜 쪽이 바깥).${loftPick === 'guide' ? ' <b>화면 클릭 → 가이드</b>' : ` <button class="btn" data-lpick="guide" style="padding:2px 8px">화면 클릭으로 고르기</button>`}</p><div class="plist">`)
+        : f.type === 'pattern' ? `</div><p class="hint" style="margin:10px 0 6px">경로 — 화면의 선을 클릭하거나 체크하세요. 끝점이 맞닿은 선·원호는 여러 개를 이어 고를 수 있습니다. 원본은 경로 시작점 자리이고, 복사본은 경로 시작점에서 각 자리까지 옮겨집니다.</p><div class="plist">` : f.type === 'sheet' ? `</div><p class="hint" style="margin:10px 0 6px">판금 선 — 화면의 선을 클릭하거나 체크하세요. 끝점이 맞닿은 선·열린 폴리선의 직선 구간이 판의 단면이 되고, 꺾인 곳마다 굽힘 반지름으로 굽혀집니다.</p><div class="plist">` : f.type === 'rib' ? `</div><p class="hint" style="margin:10px 0 6px">리브 선 — 화면의 선을 클릭하거나 체크하세요. 끝점이 맞닿은 선·원호는 여러 개를 이어 고를 수 있습니다. 선에서 바디까지 빈 곳이 두께만큼 채워져 바디에 붙습니다. 스케치 평면이 바디를 지나도록 고르세요 (예: L자 브래킷의 거셋은 XZ 평면, 상자 안 칸막이 벽은 벽 높이의 XY 평면 + 두께 방향 "평면 안").</p><div class="plist">`
         : `</div><p class="hint" style="margin:10px 0 6px">경로 — 화면의 선을 클릭하거나 체크하세요. 끝점이 맞닿은 선·원호는 여러 개를 이어 고를 수 있습니다. 프로파일은 경로 시작점에 수직으로 세워집니다 (스케치 X → 진행 방향의 오른쪽, Y → 위).</p><div class="plist">`;
-      h += cands.length ? cands.map(c => `<label class="prow"><input type="checkbox" data-path="${esc(c.id)}" ${on.has(c.id) ? 'checked' : ''}> ${esc(c.label)}${c.closed ? ' · 닫힘' : ''}<span>${fmt(c.len)} mm</span></label>`).join('')
-        : pathOnly(f.type) ? '<p class="hint">스케치에 열린 선이 없습니다. 스케치 작업공간에서 선·원호·열린 폴리선을 그리세요.</p>' : '<p class="hint">스케치에 경로로 쓸 선이 없습니다. 스케치 작업공간에서 선·원호·폴리선·스플라인을 그리세요.</p>';
+      h += cands.length ? cands.map(c => `<label class="prow"><input type="checkbox" data-path="${esc(c.id)}" data-pk="${pk}" ${on.has(c.id) ? 'checked' : ''}> ${esc(c.label)}${c.closed ? ' · 닫힘' : ''}<span>${fmt(c.len)} mm</span></label>`).join('')
+        : pathOnly(f.type) || f.type === 'loft' ? '<p class="hint">스케치에 열린 선이 없습니다. 스케치 작업공간에서 선·원호·열린 폴리선을 그리세요.</p>' : '<p class="hint">스케치에 경로로 쓸 선이 없습니다. 스케치 작업공간에서 선·원호·폴리선·스플라인을 그리세요.</p>';
       h += `</div><div class="fields" style="margin-top:10px">`;
     }
     else if (d.t === 'profiles') {
@@ -3974,7 +4064,8 @@ function updateDlgStatus() {
   const sk = $('#f-skip'); if (sk && document.activeElement !== sk) sk.value = editing.feat.skip ?? '';
   panel.querySelectorAll('[data-prof]').forEach(c => { c.checked = editing.feat.profiles.includes(c.dataset.prof); });
   panel.querySelectorAll('[data-ord]').forEach(b => { const i = editing.feat.profiles.indexOf(b.dataset.ord); b.textContent = i >= 0 ? `단면 ${i + 1}` : ''; });
-  panel.querySelectorAll('[data-path]').forEach(c => { c.checked = (editing.feat.path || []).map(String).includes(c.dataset.path); });
+  panel.querySelectorAll('[data-path]').forEach(c => { c.checked = (editing.feat[c.dataset.pk || 'path'] || []).map(String).includes(c.dataset.path); });
+  const li = $('#loftInfo'); if (li && editing.feat.type === 'loft') li.textContent = loftInfoText(rv(editing.feat));
 }
 function renderPanel() {
   if (editing) { renderDialog(); return; }
@@ -4101,6 +4192,7 @@ function renderTimeline() {
 // ---------------------------------------------------------------- 명령
 function startFeature(type) {
   if (editing) cancelEdit(false);
+  loftPick = 'spine';
   measureOff();
   const f = { id: state.nextFid, type, ...clone(DEFAULTS[type]) };
   if (PROFILED.includes(type)) {
@@ -5125,7 +5217,7 @@ const SCRIPT_HELP = `cad.<도형>({...})  상자 box{w,d,h} 원통 cylinder{r,h}
 cad.extrude({ profiles:'all' 또는 ['1'], distance, plane:'XY'|'XZ'|'YZ', offset, dir:'one'|'sym', op })
   면에 스케치: plane:'face', face:[x,y,z,nx,ny,nz] (면 위의 점 + 바깥 법선, 생략 = +Z), origin:'pick'(그 점이 스케치 원점), rot:30(면 안에서 스케치 회전°), follow:false(바디가 바뀌어도 면을 따라가지 않음) — revolve·sweep·loft·rib·경로 패턴도 같음
 cad.revolve({ profiles, axis:'X'|'Y'|선id, angle })
-cad.sweep({ profiles, path:id 또는 [id...], plane, offset, twist, scale, anchor:'center'|'origin' })   cad.loft({ profiles:[아래, 위...], height, plane, offset })
+cad.sweep({ profiles, path:id 또는 [id...], plane, offset, twist, scale, anchor:'center'|'origin' })   cad.loft({ profiles:[아래, 위...], height, plane, offset, spine:중심선 id 또는 [id...], guide:가이드 곡선 id 또는 [id...], gflip, gaxis:'xy'|'x'|'y' })
 cad.boolean(대상, [도구...], 'cut'|'join'|'intersect')   cad.group([id...])   cad.move(id, {dx,dy,dz,rx,ry,rz})
 cad.mate(id, 기준id, {kind:'face'|'align'|'axis', fa, fb, gap, rot, flip})  조립 맞춤 — fa·fb: 면 위 점 + 바깥 법선 또는 축 위 점 + 축 방향 [x,y,z,nx,ny,nz], 또는 바디 상자의 면 '+x'|'-x'|'+y'|'-y'|'+z'|'-z'
   face: 두 면을 마주 보게 붙임 · align: 같은 방향으로 한 평면 · axis: 두 축을 한 줄로 (gap = 간격 또는 축 방향 이동, rot = 법선·축 둘레 회전°)
@@ -5267,7 +5359,7 @@ function scriptAPI(logf) {
       if (p.sink != null) q.sink = !!p.sink;
       push(q); return id;
     },
-    loft(p = {}) { sync(); const keys = [].concat(p.profiles || []).map(String); if (keys.length < 2) throw new Error('loft: profiles에 단면 id를 두 개 이상 넣으세요'); const nf = push({ type: 'loft', ...fp(p), profiles: keys }); props('b' + nf.id, p); return 'b' + nf.id; },
+    loft(p = {}) { sync(); const keys = [].concat(p.profiles || []).map(String); if (keys.length < 2) throw new Error('loft: profiles에 단면 id를 두 개 이상 넣으세요'); const L = k => [].concat(p[k] == null || p[k] === '' ? [] : p[k]).map(String); if (p.gaxis != null && !['xy', 'x', 'y'].includes(p.gaxis)) throw new Error("loft: gaxis는 'xy', 'x', 'y' 중 하나입니다"); const nf = push({ type: 'loft', ...fp(p), profiles: keys, spine: L('spine'), guide: L('guide'), gflip: !!p.gflip, gaxis: p.gaxis || 'xy' }); props('b' + nf.id, p); return 'b' + nf.id; },
     boolean(target, tools, op = 'cut', keep = false) { push({ type: 'boolean', target, tools: [].concat(tools), op, keep }); return target; },
     group(ids) {
       sync(); const list = [].concat(ids).map(findBody).filter(Boolean), sol = list.filter(b => !isHole(b)), hol = list.filter(isHole);
@@ -6424,7 +6516,7 @@ panel.addEventListener('change', ev => {
   if (!editing && t.dataset.wp != null) { wpEdit(t); return; }
   if (editing) {
     if (t.dataset.prof) { const s = new Set(editing.feat.profiles); t.checked ? s.add(t.dataset.prof) : s.delete(t.dataset.prof); editing.feat.profiles = [...s]; regen(); return; }
-    if (t.dataset.path) { const s = new Set((editing.feat.path || []).map(String)); t.checked ? s.add(t.dataset.path) : s.delete(t.dataset.path); editing.feat.path = [...s]; regen(); return; }
+    if (t.dataset.path) { const pk = t.dataset.pk || 'path', s = new Set((editing.feat[pk] || []).map(String)); t.checked ? s.add(t.dataset.path) : s.delete(t.dataset.path); editing.feat[pk] = [...s]; if (editing.feat.type === 'loft') { renderDialog(); } regen(); return; }
     if (t.dataset.pfeat) { const s = new Set((editing.feat.feats || []).map(String)); t.checked ? s.add(t.dataset.pfeat) : s.delete(t.dataset.pfeat); editing.feat.feats = [...s]; regen(); return; }
     if (t.dataset.pmore) { const s = new Set((editing.feat.more || []).map(String)); t.checked ? s.add(t.dataset.pmore) : s.delete(t.dataset.pmore); editing.feat.more = [...s]; regen(); return; }
     if (t.dataset.tool) { const s = new Set(editing.feat.tools); t.checked ? s.add(t.dataset.tool) : s.delete(t.dataset.tool); editing.feat.tools = [...s]; regen(); return; }
@@ -6510,6 +6602,7 @@ panel.addEventListener('click', ev => {
   if (t.dataset.hole) { setHole(t.dataset.hole === '1'); return; }
   if (t.dataset.editf) { editFeature(+t.dataset.editf); return; }
   if (t.dataset.mx && editing) { editing.feat[t.dataset.mx] = null; regen(); renderDialog(); return; }
+  if (t.dataset.lpick && editing) { loftPick = t.dataset.lpick === 'guide' ? 'guide' : 'spine'; renderDialog(); return; }
   if (t.id === 'shFlat' && editing) { try { const r = sheetFlat(editing.feat); flash(`전개도를 스케치에 넣었습니다 — 길이 ${fmt(r.length)} mm, 굽힘선 ${r.bends.length}개`); } catch (e) { flash(e.message); } return; }
   if (t.id === 'mateSwap' && editing) { const mf = editing.feat; [mf.body, mf.ref] = [mf.ref, mf.body]; [mf.fa, mf.fb] = [mf.fb, mf.fa]; regen(); renderDialog(); return; }
   if (t.dataset.pe && editing) { editing.feat[t.dataset.pe] = null; regen(); renderDialog(); return; }
@@ -7037,16 +7130,20 @@ renderer.domElement.addEventListener('pointerup', e => {
     const ff = editing.feat;
     if (ff.plane === 'FACE' && !faceMatrix(ff)) { pickSketchFace(ff); return; }
     const SM = sketchM(ff);
-    if (editing.feat.type === 'sweep' || pathOnly(editing.feat.type)) {
-      // 스케치 선 가까이를 누르면 경로로 고름 (면 안쪽을 누르면 프로파일)
+    if (editing.feat.type === 'sweep' || editing.feat.type === 'loft' || pathOnly(editing.feat.type)) {
+      // 스케치 선 가까이를 누르면 경로로 고름 (면 안쪽을 누르면 프로파일). 로프트는 중심선·가이드 중 loftPick 쪽 (이미 고른 선이면 그 목록에서 뺌)
       let hp = ray.ray.intersectPlane(SM ? new THREE.Plane(V3(0, 0, 1), 0).applyMatrix4(SM) : new THREE.Plane(V3(0, 0, 1), 0), V3());
       const tol = hp ? camera.position.distanceTo(hp) * 0.012 : 0;
       if (hp && SM) hp.applyMatrix4(SM.clone().invert());
       if (hp) {
         const q = V2(hp.x, hp.y), cp = V2(); let best = null;
-        for (const c of pathCandidates(D.getEnts())) if (!pathOnly(editing.feat.type) || !c.closed) for (let i = 0; i < c.pts.length - (c.closed ? 0 : 1); i++) {
+        for (const c of pathCandidates(D.getEnts())) if (!(pathOnly(editing.feat.type) || editing.feat.type === 'loft') || !c.closed) for (let i = 0; i < c.pts.length - (c.closed ? 0 : 1); i++) {
           const d = new THREE.Line3(V3(c.pts[i].x, c.pts[i].y, 0), V3(c.pts[(i + 1) % c.pts.length].x, c.pts[(i + 1) % c.pts.length].y, 0)).closestPointToPoint(V3(q.x, q.y, 0), true, V3()).distanceTo(V3(q.x, q.y, 0));
           if (d < tol && (!best || d < best.d)) best = { d, id: c.id };
+        }
+        if (best && !editing.feat.profiles.includes(best.id) && editing.feat.type === 'loft') {
+          const ef = editing.feat, has = k => (ef[k] || []).map(String).includes(best.id), pk = has('spine') ? 'spine' : has('guide') ? 'guide' : loftPick;
+          const s = new Set((ef[pk] || []).map(String)); s.has(best.id) ? s.delete(best.id) : s.add(best.id); ef[pk] = [...s]; renderDialog(); regen(); return;
         }
         if (best && !editing.feat.profiles.includes(best.id)) { const s = new Set((editing.feat.path || []).map(String)); s.has(best.id) ? s.delete(best.id) : s.add(best.id); editing.feat.path = [...s]; regen(); return; }
       }
