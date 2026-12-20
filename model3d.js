@@ -70,7 +70,7 @@ const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['br
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
 const BODY_COLORS = ['#9aa9b5', '#c9773f', '#5b8fc7', '#6aa36f', '#c8a64a', '#8e6fc1'];
 
-const emptyState = () => ({ features: [], vars: {}, nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
+const emptyState = () => ({ features: [], vars: {}, configs: [], cfg: '', nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
 let state = emptyState();
 let undoS = [], redoS = [];
 let bodies = [];             // [{id, name, geom}]
@@ -191,6 +191,7 @@ function renameVar(a, b) {
   const re = new RegExp(`(^|[^A-Za-z0-9_.])${a}(?![A-Za-z0-9_])(?!\\s*\\()`, 'g'), sub = s => s.replace(re, (m0, p) => p + b);
   const nv = {}; for (const [n, e] of Object.entries(state.vars)) nv[n === a ? b : n] = sub(e); state.vars = nv;
   for (const f of state.features) for (const k of exprKeys(f)) f[k] = sub(f[k]);
+  for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
 let varMsg = '';
@@ -202,7 +203,7 @@ function varsHTML() {
     h += `<div class="vars">`;
     names.forEach((n, i) => {
       const err = vv.errs.get(n), u = varUses(n);
-      h += `<input data-vn="${i}" value="${esc(n)}" aria-label="변수 이름" translate="no" autocomplete="off" spellcheck="false"><input data-ve="${i}" value="${esc(vars[n])}" aria-label="수식" translate="no" autocomplete="off" spellcheck="false"><button class="btn" data-vdel="${i}" aria-label="변수 지우기" title="변수 지우기">✕</button>`;
+      h += `<input data-vn="${i}" value="${esc(n)}" aria-label="변수 이름" autocomplete="off" spellcheck="false"><input data-ve="${i}" value="${esc(vars[n])}" aria-label="수식" autocomplete="off" spellcheck="false"><button class="btn" data-vdel="${i}" aria-label="변수 지우기" title="변수 지우기">✕</button>`;
       h += `<span class="vres${err ? ' err' : ''}">${err ? esc(err) : `= ${fmt(+vv.vals.get(n).toFixed(6))}`}${u ? ` · 피처 ${u}개에서 씀` : ''}</span>`;
     });
     h += `</div>`;
@@ -228,6 +229,92 @@ function varEdit(t) {
     checkpoint(); state.vars[n] = e;
   } else return;
   persist(); regen(); renderPanel();
+}
+
+// ---------------------------------------------------------------- 설계 표 (변수 값 묶음 = 구성)
+// state.configs = [{name, vals:{변수 이름: 수식}}], state.cfg = 지금 적용한 구성 이름('' = 없음). 구성에 없는 변수는 지금 값 그대로
+const CFG_MAX = 50;
+function cleanConfigs(v) {
+  const out = [], seen = new Set(); if (!Array.isArray(v)) return out;
+  for (const c of v.slice(0, CFG_MAX)) {
+    if (!c || typeof c !== 'object') continue;
+    const name = String(c.name ?? '').trim().slice(0, 40); if (!name || seen.has(name)) continue; seen.add(name);
+    out.push({ name, vals: cleanVars(c.vals) });
+  }
+  return out;
+}
+const cfgOf = n => (state.configs || []).find(c => c.name === n);
+const cfgVars = c => { const v = state.vars || {}, out = { ...v }; for (const [n, e] of Object.entries(c.vals)) if (n in v) out[n] = e; return out; };
+function withVars(vars, fn) { const keep = state.vars; state.vars = vars; try { return fn(); } finally { state.vars = keep; } }
+const cfgValues = c => withVars(cfgVars(c), () => varValues());
+// 지금 변수 값이 그 구성과 같은가 (구성에 없는 변수는 따지지 않음)
+const cfgSame = c => { const v = state.vars || {}; return Object.entries(c.vals).every(([n, e]) => !(n in v) || String(v[n]) === String(e)); };
+function cfgNewName() { const L = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'; for (const a of L) if (!cfgOf(a)) return a; let i = 2; for (;;) { for (const a of L) if (!cfgOf(a + i)) return a + i; i++; } }
+function applyConfig(c) { state.vars ||= {}; for (const [n, e] of Object.entries(c.vals)) if (n in state.vars) state.vars[n] = e; state.cfg = c.name; }
+function delVar(n) { delete state.vars[n]; for (const c of state.configs || []) delete c.vals[n]; }
+// 구성별 부피·크기: 구성마다 변수를 바꿔 모델을 다시 계산한 뒤 화면 상태를 그대로 되돌림
+let cfgStat = { key: null, rows: new Map(), ms: 0 }, cfgMsg = '';
+const cfgKey = () => hashStr(JSON.stringify(D.getEnts()) + '|' + JSON.stringify(state.features) + '|' + JSON.stringify(state.vars) + '|' + JSON.stringify(state.configs) + '|' + JSON.stringify(Object.entries(state.props).map(([k, v]) => [k, !!(v && v.hole)])));
+function modelSummary() {
+  let V = 0, n = 0; const bb = new THREE.Box3();
+  for (const b of bodies) { if (state.props[b.id] && state.props[b.id].hole) continue; const mp = massProps(b.geom); V += Math.abs(mp.V); bb.union(mp.bb); n++; }
+  return { V, n, size: n ? bb.getSize(V3()).toArray() : [0, 0, 0], err: Object.keys(errors).length };
+}
+function configStats() {
+  if (editing) return '피처 편집 중에는 계산할 수 없습니다';
+  if (!(state.configs || []).length) return '구성이 없습니다';
+  const save = { regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo }, lf = new Map(liveFace), ho = new Map(holderOf);
+  const t0 = performance.now(), rows = new Map();
+  try {
+    for (const c of state.configs) { memo = save.memo; withVars(cfgVars(c), () => { buildModel(); rows.set(c.name, modelSummary()); }); }
+  } finally {
+    ({ regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo } = save);
+    liveFace.clear(); lf.forEach((v, k) => liveFace.set(k, v)); holderOf.clear(); ho.forEach((v, k) => holderOf.set(k, v));
+  }
+  cfgStat = { key: cfgKey(), rows, ms: performance.now() - t0 }; return '';
+}
+function configsHTML() {
+  const names = Object.keys(state.vars || {}), cs = state.configs || [];
+  if (!names.length && !cs.length) return '';
+  if (state.cfg && !cfgOf(state.cfg)) state.cfg = '';
+  let h = `<section><h2>설계 표</h2>`;
+  if (!cs.length) h += `<p class="hint">지금 변수 값을 구성으로 저장해 두고 골라서 모델을 바꿀 수 있습니다 (예: 작은 것·큰 것).</p>`;
+  else {
+    const fresh = cfgStat.key === cfgKey();
+    h += `<div class="cfgwrap"><table class="cfgt"><thead><tr><th></th><th>구성</th>${names.map(n => `<th translate="no">${esc(n)}</th>`).join('')}<th></th></tr></thead><tbody>`;
+    cs.forEach((c, i) => {
+      const on = state.cfg === c.name, vv = cfgValues(c);
+      h += `<tr${on ? ' class="on"' : ''}><td><button class="btn${on ? ' primary' : ''}" data-cuse="${i}" aria-pressed="${on}" title="이 구성 적용" aria-label="이 구성 적용">${on ? '●' : '○'}</button></td><td><input data-cname="${i}" value="${esc(c.name)}" aria-label="구성 이름" autocomplete="off" spellcheck="false"></td>`;
+      for (const n of names) {
+        const has = n in c.vals, err = vv.errs.get(n), val = vv.vals.get(n);
+        h += `<td><input data-cv="${i}" data-cvn="${esc(n)}"${err ? ' class="err"' : ''} value="${has ? esc(c.vals[n]) : ''}" placeholder="${esc(String(state.vars[n]))}" title="${err ? esc(err) : val != null ? '= ' + fmt(+val.toFixed(6)) : ''}" aria-label="${esc(n)}" autocomplete="off" spellcheck="false"></td>`;
+      }
+      h += `<td><button class="btn" data-cfdel="${i}" aria-label="구성 지우기" title="구성 지우기">✕</button></td></tr>`;
+    });
+    h += `</tbody></table></div>`;
+    if (fresh) h += `<ul class="cfgres">` + cs.map(c => { const st = cfgStat.rows.get(c.name); return st ? `<li${state.cfg === c.name ? ' class="on"' : ''}><b translate="no">${esc(c.name)}</b> <span>부피 ${fmt(+st.V.toFixed(2))} mm³ · 크기 ${st.size.map(v => fmt(+v.toFixed(2))).join(' × ')} mm</span>${st.err ? ` <span class="err">오류 난 피처 ${st.err}개</span>` : ''}</li>` : ''; }).join('') + `</ul>`;
+    h += `<p class="hint" style="margin-top:4px">빈 칸 = 지금 변수 값 그대로 · 칸에 수식도 됩니다 · ○를 누르면 그 구성으로 모델이 바뀝니다</p>`;
+    const cur = cfgOf(state.cfg);
+    if (cur && !cfgSame(cur)) h += `<p class="hint" style="color:var(--c1)">적용한 구성 <b translate="no">${esc(cur.name)}</b> — 변수 값이 바뀌었습니다 <button class="btn" id="cfgSave">구성에 저장</button></p>`;
+    h += `<p class="hint">${fresh ? `구성 ${cs.length}개 계산 · ${Math.round(cfgStat.ms)} ms` : '부피·크기는 [구성별 부피 계산]을 누르면 채워집니다'}</p>`;
+  }
+  if (cfgMsg) h += `<p class="hint" style="color:var(--danger,#d0453a)">${esc(cfgMsg)}</p>`;
+  h += `<div class="row" style="margin-top:8px"><button class="btn" id="cfgAdd" ${names.length ? '' : 'disabled'}>지금 값으로 구성 추가</button>${cs.length ? '<button class="btn" id="cfgCalc">구성별 부피 계산</button>' : ''}</div></section>`;
+  return h;
+}
+function cfgEdit(t) {
+  const cs = state.configs || []; cfgMsg = '';
+  if (t.dataset.cname != null) {
+    const c = cs[+t.dataset.cname], b = t.value.trim().slice(0, 40); if (!c || c.name === b) { renderPanel(); return; }
+    if (!b) cfgMsg = '구성 이름이 비어 있습니다'; else if (cfgOf(b)) cfgMsg = '같은 이름의 구성이 이미 있습니다';
+    if (cfgMsg) { renderPanel(); return; }
+    checkpoint(); if (state.cfg === c.name) state.cfg = b; c.name = b; persist(); renderPanel(); return;
+  }
+  const c = cs[+t.dataset.cv], n = t.dataset.cvn, e = t.value.trim(); if (!c || !(n in (state.vars || {}))) return;
+  if ((c.vals[n] ?? '') === e) return;
+  checkpoint(); if (e === '') delete c.vals[n]; else c.vals[n] = e;
+  if (state.cfg === c.name && e !== '') { state.vars[n] = e; persist(); regen(); renderPanel(); return; }
+  persist(); renderPanel();
 }
 
 function load() {
@@ -256,7 +343,8 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!numOk(f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
-  const out = { features: feats, vars: cleanVars(d.vars), nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
+  const configs = cleanConfigs(d.configs);
+  const out = { features: feats, vars: cleanVars(d.vars), configs, cfg: typeof d.cfg === 'string' && configs.some(c => c.name === d.cfg) ? d.cfg : '', nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
 }
@@ -2603,6 +2691,15 @@ function featureList() {
   return list;
 }
 function regen() {
+  buildModel();
+  selSet = new Set([...selSet].filter(id => findBody(id))); if (selBody && !findBody(selBody)) selBody = [...selSet].pop() || null;
+  dirty = false;
+  if (clash && Object.entries(clash.geoms).some(([id, g]) => !findBody(id) || findBody(id).geom !== g)) clash = null;
+  rebuildScene(); renderTimeline();
+  if (editing) updateDlgStatus(); else renderPanel();
+}
+// 피처를 차례로 계산해 bodies·errors를 만듦 (장면은 건드리지 않음 — 설계 표 계산도 씀)
+function buildModel() {
   const ents = D.getEnts();
   regions = sketchRegions(ents); regionsByKey = new Map(regions.map(r => [r.key, r]));
   bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
@@ -2630,11 +2727,6 @@ function regen() {
   memo = nextMemo;
   // 불리언마다 꿰매고도 남은 틈(구배·쉘 등이 바꾼 형상)은 피처를 다 계산한 뒤 바디마다 한 번 더. 편집 중에는 건너뛰고 확인 뒤에 꿰맴
   if (!editing) for (const b of bodies) b.geom = healedGeom(b.geom);
-  selSet = new Set([...selSet].filter(id => findBody(id))); if (selBody && !findBody(selBody)) selBody = [...selSet].pop() || null;
-  dirty = false;
-  if (clash && Object.entries(clash.geoms).some(([id, g]) => !findBody(id) || findBody(id).geom !== g)) clash = null;
-  rebuildScene(); renderTimeline();
-  if (editing) updateDlgStatus(); else renderPanel();
 }
 
 // ---------------------------------------------------------------- three.js 장면
@@ -3308,7 +3400,7 @@ function renderPanel() {
     if (measure.pts.length === 2) { const [a, c] = measure.pts, d = c.clone().sub(a); m = `<b>${fmt(d.length())} mm</b><br>ΔX ${fmt(d.x)} · ΔY ${fmt(d.y)} · ΔZ ${fmt(d.z)}`; }
     h += `<section><h2>측정</h2><p class="hint">${m}</p></section>`;
   }
-  h += varsHTML();
+  h += varsHTML() + configsHTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
   h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
@@ -4197,6 +4289,7 @@ cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|
 cad.rib(id, {path:id 또는 [id...], thick, mode:'para'|'norm', side:'auto'|'pos'|'neg', plane, offset})  리브: 열린 선에서 바디까지 채움 (para = 평면에 수직 두께, norm = 평면 안 두께로 법선 방향)
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
+cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
@@ -4307,7 +4400,7 @@ function scriptAPI(logf) {
         for (const [n, e] of Object.entries(p)) {
           if (!VAR_NAME.test(n)) throw new Error(`vars: "${n}" — 변수 이름은 영문자로 시작하고 영문자·숫자·_만 쓸 수 있습니다`);
           if (varReserved(n)) throw new Error(`vars: "${n}" — 함수·상수 이름(sin, pi 등)은 변수 이름으로 쓸 수 없습니다`);
-          if (e == null) { delete state.vars[n]; continue; }
+          if (e == null) { delVar(n); continue; }
           if (typeof e !== 'number' && typeof e !== 'string') throw new Error(`vars.${n}: 수 또는 수식 문자열이어야 합니다`);
           state.vars[n] = String(e).trim();
         }
@@ -4316,6 +4409,31 @@ function scriptAPI(logf) {
       }
       const vv = varValues(); return Object.fromEntries([...vv.vals]);
     },
+    configs(p) { // 설계 표: {구성 이름: {변수: 값}} 넣기·바꾸기(구성 값이 null이면 그 구성, p가 null이면 모두 지움) → 구성 이름 목록
+      if (p === null) { state.configs = []; state.cfg = ''; }
+      else if (p !== undefined) {
+        if (typeof p !== 'object' || Array.isArray(p)) throw new Error("configs: 구성마다 변수 값을 넣으세요 — 예: {small: {L: 20}, big: {L: 80}}");
+        state.configs ||= [];
+        for (const [name0, vals] of Object.entries(p)) {
+          const name = name0.trim().slice(0, 40); if (!name) throw new Error('configs: 구성 이름이 비어 있습니다');
+          const i = state.configs.findIndex(c => c.name === name);
+          if (vals == null) { if (i >= 0) state.configs.splice(i, 1); if (state.cfg === name) state.cfg = ''; continue; }
+          if (typeof vals !== 'object' || Array.isArray(vals)) throw new Error(`configs.${name}: 변수 값 객체여야 합니다 — 예: {L: 20}`);
+          const out = {};
+          for (const [n, e] of Object.entries(vals)) {
+            if (!(n in (state.vars || {}))) throw new Error(`configs.${name}: 변수 표에 없는 이름: ${n}`);
+            if (typeof e !== 'number' && typeof e !== 'string') throw new Error(`configs.${name}.${n}: 수 또는 수식 문자열이어야 합니다`);
+            out[n] = String(e).trim();
+          }
+          if (i >= 0) state.configs[i].vals = { ...state.configs[i].vals, ...out };
+          else { if (state.configs.length >= CFG_MAX) throw new Error(`configs: 구성은 ${CFG_MAX}개까지입니다`); state.configs.push({ name, vals: out }); }
+          const vv = cfgValues(cfgOf(name)); for (const n of Object.keys(out)) if (vv.errs.has(n)) throw new Error(`configs.${name}.${n}: ${vv.errs.get(n)}`);
+        }
+      }
+      return (state.configs || []).map(c => c.name);
+    },
+    useConfig(name) { const c = cfgOf(String(name)); if (!c) throw new Error(`useConfig: 없는 구성: ${name}`); applyConfig(c); stale = true; const vv = varValues(); return Object.fromEntries([...vv.vals]); },
+    configTable() { sync(); const m = configStats(); if (m) throw new Error('configTable: ' + m); return state.configs.map(c => { const r = cfgStat.rows.get(c.name); return { name: c.name, volume: r.V, size: r.size, bodies: r.n, errors: r.err }; }); },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
     clear() { state.features = []; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
     wire(p = {}) {
@@ -5316,6 +5434,7 @@ panel.addEventListener('input', ev => {
 panel.addEventListener('change', ev => {
   const t = ev.target;
   if (!editing && (t.dataset.vn != null || t.dataset.ve != null)) { varEdit(t); return; }
+  if (!editing && (t.dataset.cname != null || t.dataset.cv != null)) { cfgEdit(t); return; }
   if (editing) {
     if (t.dataset.prof) { const s = new Set(editing.feat.profiles); t.checked ? s.add(t.dataset.prof) : s.delete(t.dataset.prof); editing.feat.profiles = [...s]; regen(); return; }
     if (t.dataset.path) { const s = new Set((editing.feat.path || []).map(String)); t.checked ? s.add(t.dataset.path) : s.delete(t.dataset.path); editing.feat.path = [...s]; regen(); return; }
@@ -5359,14 +5478,19 @@ panel.addEventListener('change', ev => {
   if (t.id === 'vSec') { view.section = t.value !== 'off'; if (view.section) { view.secAxis = t.value; const bx = sceneBox(); view.secPos = +((bx.min[t.value] + bx.max[t.value]) / 2).toFixed(1); } rebuildScene(); renderPanel(); return; }
 });
 panel.addEventListener('keydown', ev => {
-  if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.vn != null || ev.target.dataset.ve != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
+  if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.vn != null || ev.target.dataset.ve != null || ev.target.dataset.cname != null || ev.target.dataset.cv != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
   if (t.id === 'dlgCancel') { cancelEdit(); return; }
   if (t.id === 'dlgDel') { deleteFeature(); return; }
   if (t.id === 'varAdd') { checkpoint(); state.vars ||= {}; const n = varNewName(); state.vars[n] = '10'; varMsg = ''; persist(); regen(); renderPanel(); const el = panel.querySelector(`[data-ve="${Object.keys(state.vars).length - 1}"]`); if (el) { el.focus(); el.select(); } return; }
-  if (t.dataset.vdel != null) { const n = Object.keys(state.vars || {})[+t.dataset.vdel]; if (n != null) { checkpoint(); delete state.vars[n]; varMsg = ''; persist(); regen(); renderPanel(); } return; }
+  if (t.id === 'cfgAdd') { state.vars ||= {}; if (!Object.keys(state.vars).length) return; checkpoint(); state.configs ||= []; if (state.configs.length >= CFG_MAX) { cfgMsg = `구성은 ${CFG_MAX}개까지입니다`; renderPanel(); return; } const name = cfgNewName(); state.configs.push({ name, vals: { ...state.vars } }); state.cfg = name; cfgMsg = ''; persist(); renderPanel(); return; }
+  if (t.dataset.cuse != null) { const c = (state.configs || [])[+t.dataset.cuse]; if (c) { checkpoint(); applyConfig(c); cfgMsg = ''; persist(); regen(); renderPanel(); } return; }
+  if (t.dataset.cfdel != null) { const cs = state.configs || [], c = cs[+t.dataset.cfdel]; if (c) { checkpoint(); cs.splice(+t.dataset.cfdel, 1); if (state.cfg === c.name) state.cfg = ''; cfgMsg = ''; persist(); renderPanel(); } return; }
+  if (t.id === 'cfgSave') { const c = cfgOf(state.cfg); if (c) { checkpoint(); c.vals = { ...c.vals, ...state.vars }; cfgMsg = ''; persist(); renderPanel(); } return; }
+  if (t.id === 'cfgCalc') { cfgMsg = configStats(); renderPanel(); return; }
+  if (t.dataset.vdel != null) { const n = Object.keys(state.vars || {})[+t.dataset.vdel]; if (n != null) { checkpoint(); delVar(n); varMsg = ''; persist(); regen(); renderPanel(); } return; }
   if (t.dataset.cmd) { command(t.dataset.cmd); return; }
   if (t.dataset.shape) {
     if (t.dataset.shape === 'relief') { pickImageFile(); return; }
