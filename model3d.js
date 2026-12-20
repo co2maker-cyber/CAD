@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', taper: '구배', rib: '리브', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', pushpull: '⇕', taper: '⟋', rib: '◿', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mirror: '대칭', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', pushpull: '밀기·당기기', taper: '구배', rib: '리브', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', coil: '스프링', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mirror: '⇋', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', pushpull: '⇕', taper: '⟋', rib: '◿', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', coil: '➰', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -55,13 +55,14 @@ const DEFAULTS = {
   nut: { d: 6, s: 10, h: 5.2, p: 1, thread: true, x: 0, y: 0, z: 0, op: 'new', target: '' },
   washer: { d: 6.4, d2: 12, h: 1.6, x: 0, y: 0, z: 0, op: 'new', target: '' },
   gear: { m: 2, n: 20, h: 8, bore: 6, pa: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  coil: { d: 20, wd: 2, p: 5, turns: 6, left: false, sq: false, closed: false, ground: false, x: 0, y: 0, z: 0, op: 'new', target: '' },
   mesh: { src: '', fname: '', fext: 'stl', scale: 1, yup: false, fill: false, keep: 100, x: 0, y: 0, z: 0, op: 'new', target: '' },
   place: { moves: {} },
   copy: { body: '', dx: 10, dy: 10, dz: 0 },
   group: { target: '', solids: [], holes: [] },
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib'];   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'mesh'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'coil', 'mesh'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -907,6 +908,7 @@ function toolGeom(f, ents) {
     case 'washer': { const d = num('d', 0), d2 = num('d2', 0), h = num('h', 0); if (d >= d2) throw new Error('안지름은 바깥지름보다 작아야 합니다');
       g = ringsGeom([[0, () => d2 / 2], [h, () => d2 / 2], [h, () => d / 2], [0, () => d / 2]], 72, true); g.translate(+f.x, +f.y, +f.z); break; }
     case 'gear': g = gearGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'coil': g = coilGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'mesh': g = meshGeom(f); g.translate(+f.x, +f.y, +f.z); break;
   }
   return prep(g);
@@ -1008,6 +1010,60 @@ function gearGeom(f) {
   const sh = new THREE.Shape(pts);
   if (bore > 0) { const hole = new THREE.Path(); hole.absarc(0, 0, bore / 2, 0, TAU, true); sh.holes.push(hole); }
   return new THREE.ExtrudeGeometry(sh, { depth: h, bevelEnabled: false, curveSegments: 48 });
+}
+// 나선 스프링(코일): 나선 중심선을 따라 선 단면(원 또는 정사각형)을 밀어 닫힌 메시로
+//  d = 코일 지름(선 중심), wd = 선 지름(사각 단면이면 한 변), p = 피치, turns = 감은 수
+//  closed = 양 끝 한 바퀴씩 피치를 선 지름(+4% 틈)으로 줄임, ground = 양 끝을 평평하게 깎음(선 반 굵기), left = 왼감기
+function coilPlan(f) {
+  const d = +f.d, wd = +f.wd, p = +f.p, turns = +f.turns;
+  if (!(d > 0) || !(wd > 0)) throw new Error('코일 지름과 선 지름은 0보다 커야 합니다');
+  if (!(d >= wd * 1.5)) throw new Error('코일 지름은 선 지름의 1.5배 이상이어야 합니다');
+  if (!(turns >= 0.25 && turns <= 200)) throw new Error('감은 수는 0.25 ~ 200 사이여야 합니다');
+  const al = Math.atan(p / (Math.PI * d)), side = f.sq ? wd * (Math.cos(al) + Math.sin(al)) : wd;   // 사각 단면은 나선각만큼 기울어 축 방향 폭이 조금 커짐
+  if (!(p > side * 1.02)) throw new Error(`피치는 선 굵기보다 커야 합니다 (${+(side * 1.02).toFixed(3)} 초과) — 선끼리 겹칩니다`);
+  const closed = !!f.closed;
+  if (closed && turns < 2.5) throw new Error('끝 감김을 닫으려면 감은 수가 2.5 이상이어야 합니다');
+  const R = d / 2, pe = side * 1.04, per = Math.max(12, Math.min(64, Math.floor(3000 / turns))), n = Math.max(4, Math.ceil(turns * per));
+  const sm = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+  const P = u => !closed ? p : pe + (p - pe) * Math.min(sm((u - 0.75) / 0.5), sm((turns - u - 0.75) / 0.5));
+  const zs = new Float64Array(n + 1); let L = 0;
+  for (let i = 1; i <= n; i++) { const u0 = turns * (i - 1) / n, u1 = turns * i / n, dz = (P(u0) + P(u1)) / 2 * (u1 - u0); zs[i] = zs[i - 1] + dz; L += Math.hypot(TAU * R * (u1 - u0), dz); }
+  const H = zs[n] + wd;
+  return { R, wd, n, turns, zs, L, H, Hg: f.ground ? H - wd : H, closed };
+}
+function coilGeom(f) {
+  const c = coilPlan(f), { R, wd, n, turns, zs } = c, a = wd / 2, M = f.sq ? 4 : 24;
+  const rings = [], ctr = [];
+  for (let i = 0; i <= n; i++) {
+    const th = TAU * turns * i / n, cs = Math.cos(th), sn = Math.sin(th);
+    const dz = (zs[Math.min(n, i + 1)] - zs[Math.max(0, i - 1)]) / ((Math.min(n, i + 1) - Math.max(0, i - 1)) * TAU * turns / n);
+    const Pc = V3(R * cs, R * sn, zs[i] + a), T = V3(-R * sn, R * cs, dz).normalize(), N = V3(-cs, -sn, 0), B = V3().crossVectors(T, N).normalize();
+    const ring = [];
+    for (let j = 0; j < M; j++) {
+      const ph = f.sq ? Math.PI / 4 + TAU * j / 4 : TAU * j / M, r = f.sq ? a * Math.SQRT2 : a;
+      ring.push(Pc.clone().addScaledVector(N, r * Math.cos(ph)).addScaledVector(B, r * Math.sin(ph)));
+    }
+    rings.push(ring); ctr.push(Pc);
+  }
+  const out = [], push = (p, q, r) => out.push(p.x, p.y, p.z, q.x, q.y, q.z, r.x, r.y, r.z);
+  for (let i = 0; i < n; i++) { const A = rings[i], Bb = rings[i + 1]; for (let j = 0; j < M; j++) { const k = (j + 1) % M; push(A[j], A[k], Bb[k]); push(A[j], Bb[k], Bb[j]); } }
+  for (let j = 0; j < M; j++) { const k = (j + 1) % M; push(ctr[0], rings[0][k], rings[0][j]); push(ctr[n], rings[n][j], rings[n][k]); }
+  let g = geomFrom(out);
+  if (massProps(g).V < 0) flipWinding(g);
+  if (f.left) { g.scale(-1, 1, 1); flipWinding(g); }
+  // 연삭: 바닥 z = a, 꼭대기 z = H − a 밖으로 나간 꼭짓점을 그 평면으로 눌러 붙임 — 선의 아래(위)쪽 면은 평면 위에서 겹치지 않는
+  //   그래프 모양이라 반공간과의 교집합과 같고, 위상이 그대로라 닫힌 메시가 유지됨 (불리언 교집합은 가는 조각 때문에 틈이 남았음)
+  if (f.ground) {
+    const P = g.attributes.position.array, z0 = a, z1 = c.H - a;
+    for (let i = 2; i < P.length; i += 3) P[i] = Math.min(z1, Math.max(z0, P[i])) - a;
+    g.attributes.position.needsUpdate = true;
+  }
+  return g;
+}
+// 치수 창·편집 창 안내: 자유 길이·선 길이·감김 방향
+function coilInfoText(f) {
+  try { const c = coilPlan(f); return `자유 길이 ${+c.Hg.toFixed(2)} mm · 선 길이 ${+c.L.toFixed(1)} mm · 바깥지름 ${+(2 * c.R + (+f.wd)).toFixed(2)} mm`; }
+  catch (e) { return e.message; }
 }
 // 이미지 밝기 → 높이. 위·아래·옆면을 모두 만들어 닫힌 솔리드로
 // ---- 구멍 피처: 바디 면의 자리마다 축 = 면 법선(안쪽으로)인 회전체 도구를 만들어 빼기
@@ -2685,6 +2741,7 @@ function fieldDefs(f) {
     case 'bolt': return [N('d', '호칭 지름'), N('l', '길이 (머리 아래)'), N('s', '머리 폭 (맞변·지름)'), N('k', '머리 높이'), N('p', '피치'), { k: 'socket', l: '소켓 머리 (육각 구멍)', t: 'chk' }, { k: 'thread', l: '나사산 만들기', t: 'chk' }, { k: 'flip', l: '머리를 위로', t: 'chk' }, ...pos, ...opTarget];
     case 'nut': return [N('d', '호칭 지름'), N('s', '맞변 거리'), N('h', '높이'), N('p', '피치'), { k: 'thread', l: '나사산 만들기', t: 'chk' }, ...pos, ...opTarget];
     case 'washer': return [N('d', '안지름'), N('d2', '바깥지름'), N('h', '두께'), ...pos, ...opTarget];
+    case 'coil': return [N('d', '코일 지름 (선 중심)'), N('wd', '선 지름'), N('p', '피치'), N('turns', '감은 수'), { k: 'left', l: '왼감기', t: 'chk' }, { k: 'sq', l: '사각 단면 선', t: 'chk' }, { k: 'closed', l: '끝 감김 닫기', t: 'chk', rr: 1 }, { k: 'ground', l: '양 끝 평평하게 (연삭)', t: 'chk', rr: 1 }, { k: 'coilinfo', t: 'coilinfo' }, ...pos, ...opTarget];
     case 'gear': return [N('m', '모듈'), N('n', '잇수'), N('h', '이 폭'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), ...pos, ...opTarget];
     case 'mesh': return [N('scale', '배율 (인치 파일이면 25.4)'), { k: 'yup', l: 'Y축이 위인 파일 (세워 놓기)', t: 'chk' }, { k: 'fill', l: '구멍 메우기 (열린 모서리 고리를 막음)', t: 'chk', rr: 1 }, N('keep', '남길 삼각형 % (줄이기)'), { k: 'meshinfo', t: 'meshinfo' }, ...pos, ...opTarget];
     case 'relief': return [N('width', '폭 (mm)'), N('base', '바닥 두께'), N('height', '최대 높이'), { k: 'invert', l: '어두운 곳을 높게', t: 'chk' }, ...pos, ...opTarget];
@@ -2727,6 +2784,7 @@ function renderDialog() {
     const id = 'f-' + d.k;
     if (d.t === 'num') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" inputmode="decimal" value="${esc(f[d.k])}">`;
     else if (d.t === 'txt') h += `<label for="${id}">${d.l}</label><input id="${id}" data-tk="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}">`;
+    else if (d.t === 'coilinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="coilInfo">${esc(coilInfoText(f))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'meshinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="meshInfo">${esc(meshInfoText(f))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'pated') {
       const v = a => { const L = patLine(a); return L ? `(${[3, 4, 5].map(i => fmt(+L[i].toFixed(4))).join(', ')})` : '—'; };
@@ -2841,6 +2899,7 @@ function updateDlgStatus() {
   const hcn = $('#holeCount'); if (hcn) hcn.textContent = holePts(editing.feat).length;
   const pin = $('#patInfo'); if (pin) pin.textContent = patInfoText();
   const mi = $('#meshInfo'); if (mi && editing.feat.type === 'mesh') mi.textContent = meshInfoText(editing.feat);
+  const ci = $('#coilInfo'); if (ci && editing.feat.type === 'coil') ci.textContent = coilInfoText(editing.feat);
   const sk = $('#f-skip'); if (sk && document.activeElement !== sk) sk.value = editing.feat.skip ?? '';
   panel.querySelectorAll('[data-prof]').forEach(c => { c.checked = editing.feat.profiles.includes(c.dataset.prof); });
   panel.querySelectorAll('[data-ord]').forEach(b => { const i = editing.feat.profiles.indexOf(b.dataset.ord); b.textContent = i >= 0 ? `단면 ${i + 1}` : ''; });
@@ -2856,12 +2915,13 @@ function renderPanel() {
     for (const d of defs) h += d.t === 'chk' ? `<label for="p-${d.k}">${d.l}</label><input id="p-${d.k}" data-pf="${d.k}" type="checkbox" ${placing.f[d.k] ? 'checked' : ''} style="width:auto;justify-self:start">`
       : `<label for="p-${d.k}">${d.l}</label><input id="p-${d.k}" data-pf="${d.k}" inputmode="decimal" value="${esc(placing.f[d.k])}">`;
     if (placing.type === 'mesh') h += `</div><p class="hint" style="margin:10px 0 6px">${esc(meshInfoText(placing.f))}</p><div class="fields">`;
+    if (placing.type === 'coil') h += `</div><p class="hint" style="margin:10px 0 6px">${esc(coilInfoText(placing.f))}</p><div class="fields">`;
     if (placing.type === 'relief' && placing.f.grid) h += `<label>이미지</label><span class="muted">${placing.f.grid.w}×${placing.f.grid.h} 칸</span>`;
     h += `<label for="p-hole">구멍으로</label><input id="p-hole" data-pf="__hole" type="checkbox" ${placing.hole ? 'checked' : ''} style="width:auto;justify-self:start"></div>
       <p class="hint" style="margin-top:10px">화면에서 놓을 자리를 클릭하세요. 다른 바디 윗면을 누르면 그 위에 올라갑니다.</p><div class="row"><button class="btn" id="placeCancel">취소 (Esc)</button></div></section>`;
     panel.innerHTML = h; return;
   }
-  let h = `<section><h2>도형</h2><div class="shapes"><button class="shape" draggable="true" data-shape="box" title="상자 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 7l7-4 7 4v7l-7 4-7-4z"/><path d="M3 7l7 4 7-4M10 11v7"/></svg><span>상자</span></button><button class="shape" draggable="true" data-shape="cylinder" title="원통 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>원통</span></button><button class="shape" draggable="true" data-shape="sphere" title="구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><ellipse cx="10" cy="10" rx="7" ry="2.5"/></svg><span>구</span></button><button class="shape" draggable="true" data-shape="cone" title="원뿔 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L4 15M10 3l6 12"/><ellipse cx="10" cy="15" rx="6" ry="2"/></svg><span>원뿔</span></button><button class="shape" draggable="true" data-shape="torus" title="토러스 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5"/><ellipse cx="10" cy="9.5" rx="3" ry="1.4"/></svg><span>토러스</span></button><button class="shape" draggable="true" data-shape="wedge" title="쐐기 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 16h14L3 5z"/><path d="M3 5l4-2 10 11"/></svg><span>쐐기</span></button><button class="shape" draggable="true" data-shape="pyramid" title="피라미드 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L3 15l7 2 7-2z"/><path d="M10 3v14"/></svg><span>피라미드</span></button><button class="shape" draggable="true" data-shape="tube" title="튜브 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><ellipse cx="10" cy="5" rx="3" ry="1.1"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>튜브</span></button><button class="shape" draggable="true" data-shape="hemisphere" title="반구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 13a7 7 0 0114 0z"/><ellipse cx="10" cy="13" rx="7" ry="2"/></svg><span>반구</span></button><button class="shape" data-shape="relief" title="이미지 입체 — 사진의 밝기를 높이로 바꾼 부조(리소페인)"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1"/><circle cx="7.5" cy="8.5" r="1.5"/><path d="M3 14l4-4 3 3 3-3 4 4"/></svg><span>이미지</span></button></div><p class="hint" style="margin-top:6px">누르거나 화면으로 끌어다 놓으면 먼저 치수를 묻습니다. 치수를 입력하고 Enter → 화면을 클릭해 놓습니다 (끌어다 놓았으면 그 자리에 바로).</p></section>`;
+  let h = `<section><h2>도형</h2><div class="shapes"><button class="shape" draggable="true" data-shape="box" title="상자 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 7l7-4 7 4v7l-7 4-7-4z"/><path d="M3 7l7 4 7-4M10 11v7"/></svg><span>상자</span></button><button class="shape" draggable="true" data-shape="cylinder" title="원통 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>원통</span></button><button class="shape" draggable="true" data-shape="sphere" title="구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><ellipse cx="10" cy="10" rx="7" ry="2.5"/></svg><span>구</span></button><button class="shape" draggable="true" data-shape="cone" title="원뿔 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L4 15M10 3l6 12"/><ellipse cx="10" cy="15" rx="6" ry="2"/></svg><span>원뿔</span></button><button class="shape" draggable="true" data-shape="torus" title="토러스 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5"/><ellipse cx="10" cy="9.5" rx="3" ry="1.4"/></svg><span>토러스</span></button><button class="shape" draggable="true" data-shape="wedge" title="쐐기 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 16h14L3 5z"/><path d="M3 5l4-2 10 11"/></svg><span>쐐기</span></button><button class="shape" draggable="true" data-shape="pyramid" title="피라미드 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L3 15l7 2 7-2z"/><path d="M10 3v14"/></svg><span>피라미드</span></button><button class="shape" draggable="true" data-shape="tube" title="튜브 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><ellipse cx="10" cy="5" rx="3" ry="1.1"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>튜브</span></button><button class="shape" draggable="true" data-shape="hemisphere" title="반구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 13a7 7 0 0114 0z"/><ellipse cx="10" cy="13" rx="7" ry="2"/></svg><span>반구</span></button><button class="shape" draggable="true" data-shape="coil" title="스프링 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M5 4h10M5 16h10M15 4L5 7l10 3-10 3 10 3"/></svg><span>스프링</span></button><button class="shape" data-shape="relief" title="이미지 입체 — 사진의 밝기를 높이로 바꾼 부조(리소페인)"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1"/><circle cx="7.5" cy="8.5" r="1.5"/><path d="M3 14l4-4 3 3 3-3 4 4"/></svg><span>이미지</span></button></div><p class="hint" style="margin-top:6px">누르거나 화면으로 끌어다 놓으면 먼저 치수를 묻습니다. 치수를 입력하고 Enter → 화면을 클릭해 놓습니다 (끌어다 놓았으면 그 자리에 바로).</p></section>`;
   h += `<section><h2>브라우저</h2><div class="plist">`;
   h += `<div class="brow"><button class="eye" data-eye="sketch" aria-pressed="${view.sketch}" title="스케치 보이기/숨기기">${view.sketch ? '◉' : '○'}</button><span>스케치 (XY)</span><span class="muted">${regions.length}개 프로파일</span></div>`;
   bodies.forEach((b, i) => {
@@ -3077,6 +3137,7 @@ function askDims(type, extra, at) {
     : `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" inputmode="decimal" autocomplete="off" value="${esc(f[d.k])}">`;
   h += `<label for="dm-hole">구멍으로</label><input id="dm-hole" type="checkbox" style="width:auto;justify-self:start"></div>`;
   if (type === 'relief' && f.grid) h += `<p class="hint">이미지 ${f.grid.w}×${f.grid.h} 칸</p>`;
+  if (type === 'coil') h += `<p class="hint" id="dmCoil">${esc(coilInfoText(f))}</p>`;
   if (type === 'mesh') h += `<p class="hint"><span translate="no">${esc(f.fname)}.${esc(f.fext || 'stl')}</span> — 원래 크기 기준: ${esc(meshInfoText({ ...f, scale: 1 }))}</p>`;
   h += `<p class="dlg-err" id="dmErr"></p>`;
   const ok = () => {
@@ -3099,6 +3160,7 @@ function askDims(type, extra, at) {
   xsheet.querySelector('.sheet').classList.add('sm');
   const body = $('#xsBody');
   body.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } else if (e.key === 'Escape') { e.preventDefault(); closeSheet(); } e.stopPropagation(); };
+  if (type === 'coil') body.oninput = body.onchange = () => { const q = { ...f }; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); const t = $('#dmCoil'); if (t) t.textContent = coilInfoText(q); };
   const first = body.querySelector('input[data-dm]:not([type=checkbox])'); if (first) setTimeout(() => { first.focus(); first.select(); }, 0);
 }
 // 표준 부품: 규격을 고르고 종류를 누르면 치수가 채워진 치수 창으로 넘어감
@@ -3107,9 +3169,9 @@ function openStdPart() {
   if (editing) cancelEdit(false); if (placing) endPlace();
   let cur = 'M6'; try { const v = localStorage.getItem(STD_KEY); if (STD_SIZES[v]) cur = v; } catch (_) {}
   const B = (k, name, svg) => `<button class="shape" data-sp="${k}"><svg viewBox="0 0 20 20">${svg}</svg><span>${name}</span></button>`;
-  const h = `<p class="hint">규격을 고르고 부품을 누르면 표준 치수가 채워진 치수 창이 열립니다. 평기어는 모듈·잇수로 정합니다.</p>
+  const h = `<p class="hint">규격을 고르고 부품을 누르면 표준 치수가 채워진 치수 창이 열립니다. 평기어는 모듈·잇수로, 압축 스프링은 지름·피치·감은 수로 정합니다.</p>
     <div class="fields" style="margin-bottom:10px"><label for="spSize">규격 (ISO 미터 나사)</label><select id="spSize">${opts(Object.keys(STD_SIZES).map(k => [k, `${k} · 피치 ${STD_SIZES[k][0]}`]), cur)}</select></div>
-    <div class="shapes">${B('bolt', '육각 볼트', '<path d="M4 3h12v4H4zM8 7v10l2 1 2-1V7M8 10h4M8 13h4"/>')}${B('socket', '소켓 볼트', '<path d="M5 3h10v5H5zM8 8v9l2 1 2-1V8M8 11h4M8 14h4M8.5 3v2h3V3"/>')}${B('nut', '육각 너트', '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><circle cx="10" cy="10" r="3.2"/>')}${B('washer', '평와셔', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3.5"/>')}${B('gear', '평기어', '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="1.8"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.2 2.2M13.5 13.5l2.2 2.2M4.3 15.7l2.2-2.2M13.5 6.5l2.2-2.2"/>')}</div>`;
+    <div class="shapes">${B('bolt', '육각 볼트', '<path d="M4 3h12v4H4zM8 7v10l2 1 2-1V7M8 10h4M8 13h4"/>')}${B('socket', '소켓 볼트', '<path d="M5 3h10v5H5zM8 8v9l2 1 2-1V8M8 11h4M8 14h4M8.5 3v2h3V3"/>')}${B('nut', '육각 너트', '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><circle cx="10" cy="10" r="3.2"/>')}${B('washer', '평와셔', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3.5"/>')}${B('gear', '평기어', '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="1.8"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.2 2.2M13.5 13.5l2.2 2.2M4.3 15.7l2.2-2.2M13.5 6.5l2.2-2.2"/>')}${B('coil', '압축 스프링', '<path d="M5 3h10M5 17h10M15 3L5 6.5l10 3.5-10 3.5L15 17"/>')}</div>`;
   openSheet('표준 부품', h, [['닫기', closeSheet]]);
   xsheet.querySelector('.sheet').classList.add('sm');
   $('#xsBody').onclick = ev => {
@@ -3630,6 +3692,7 @@ log('바디', cad.bodies().length, '개', cad.bodies().map(b => b.name + ' ' + b
 const SCRIPT_HELP = `cad.<도형>({...})  상자 box{w,d,h} 원통 cylinder{r,h} 구 sphere{r} 원뿔 cone{r1,r2,h} 토러스 torus{R,r}
                    쐐기 wedge{w,d,h} 피라미드 pyramid{w,h} 튜브 tube{r,r2,h} 반구 hemisphere{r}
                    볼트 bolt{size:'M6', l, socket, thread, flip 또는 d,s,k,p} 너트 nut{size 또는 d,s,h,p} 와셔 washer{size 또는 d,d2,h} 평기어 gear{m,n,h,bore,pa}
+                   스프링 coil{d(코일 지름), wd(선 지름), p(피치), turns(감은 수), left(왼감기), sq(사각 단면), closed(끝 감김 닫기), ground(양 끝 평평하게)}
                    + 공통 x, y, z, op:'new'|'join'|'cut'|'intersect', target, hole, color:'#hex', mat, name  → 바디 id
 cad.extrude({ profiles:'all' 또는 ['1'], distance, plane:'XY'|'XZ'|'YZ', offset, dir:'one'|'sym', op })
   면에 스케치: plane:'face', face:[x,y,z,nx,ny,nz] (면 위의 점 + 바깥 법선, 생략 = +Z), origin:'pick'(그 점이 스케치 원점), rot:30(면 안에서 스케치 회전°), follow:false(바디가 바뀌어도 면을 따라가지 않음) — revolve·sweep·loft·rib·경로 패턴도 같음
@@ -3652,7 +3715,7 @@ function scriptAPI(logf) {
   const sync = () => { if (stale) { stale = false; regen(); } };
   const push = f => { const nf = { ...clone(DEFAULTS[f.type] || {}), ...f, id: state.nextFid++ }; state.features.push(nf); stale = true; return nf; };
   const props = (id, p) => { if (!p) return; const o = (state.props[id] ||= {}); for (const k of ['name', 'color', 'mat', 'hole', 'hidden', 'tag']) if (p[k] !== undefined) o[k] = p[k]; stale = true; };
-  const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa']), BOOLS = new Set(['socket', 'thread', 'flip']);
+  const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa', 'wd', 'turns']), BOOLS = new Set(['socket', 'thread', 'flip', 'left', 'sq', 'closed', 'ground']);
   const prim = type => (p = {}) => {
     const f = { type, op: p.op || 'new', target: p.target || '' };
     if (p.size != null) { const sd = stdDims(type, p.size, !!p.socket); if (!sd) throw new Error(`${type}.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd); }
