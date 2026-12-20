@@ -5,7 +5,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
-import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX } from './extras3d.js';
+import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, voxelize, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, heat } from './sim3d.js';
@@ -436,7 +436,19 @@ function seed() {
 const DW_DIM_KINDS = [['auto', '자동 (수평·수직)'], ['h', '수평'], ['v', '수직'], ['a', '정렬 (기울어짐)']];
 function cleanDwDims(v) {
   const pt = a => Array.isArray(a) && a.length === 2 && a.every(x => x !== null && x !== '' && isFinite(+x)) ? a.map(x => +(+x).toFixed(6)) : null;
-  return (Array.isArray(v) ? v : []).map(q => q && typeof q === 'object' && ['front', 'top', 'right', 'section'].includes(q.view) && DW_DIM_KINDS.some(k => k[0] === (q.kind ?? 'auto')) ? { view: q.view, a: pt(q.a), b: pt(q.b), at: pt(q.at), kind: q.kind ?? 'auto' } : null).filter(q => q && q.a && q.b && q.at).slice(0, DIM_MAX);
+  return (Array.isArray(v) ? v : []).map(q => q && typeof q === 'object' && ['front', 'top', 'right', 'section'].includes(q.view) && DW_DIM_KINDS.some(k => k[0] === (q.kind ?? 'auto')) ? Object.assign({ view: q.view, a: pt(q.a), b: pt(q.b), at: pt(q.at), kind: q.kind ?? 'auto' }, cleanTol(q.tol) ? { tol: cleanTol(q.tol) } : {}, q.dia ? { dia: true } : {}) : null).filter(q => q && q.a && q.b && q.at).slice(0, DIM_MAX);
+}
+// 치수 공차 {t:'pm', v} | {t:'dev', up, lo} | {t:'fit', fit:'H7'|'H7/g6'} (+ show 'dev'|'lim'|'code') — 값 검사는 도면을 그릴 때(오류 문구)
+const DW_TOL_KINDS = [['none', '없음'], ['pm', '± 대칭'], ['dev', '위·아래 따로'], ['fit', '끼워맞춤 (ISO 286)']];
+const DW_TOL_SHOW = [['dev', '치수 허용차'], ['lim', '한계 치수'], ['code', '기호만']];
+function cleanTol(t) {
+  if (!t || typeof t !== 'object' || !['pm', 'dev', 'fit'].includes(t.t)) return null;
+  const n = x => x !== null && x !== '' && isFinite(+x) ? +(+x).toFixed(6) : null, o = { t: t.t };
+  if (t.t === 'pm') { o.v = n(t.v); if (o.v === null) return null; }
+  else if (t.t === 'dev') { o.up = n(t.up); o.lo = n(t.lo); if (o.up === null || o.lo === null) return null; }
+  else { o.fit = String(t.fit ?? '').replace(/\s+/g, '').slice(0, 12); if (!o.fit) return null; }
+  if (DW_TOL_SHOW.some(k => k[0] === t.show) && !(t.show === 'code' && t.t !== 'fit')) o.show = t.show;
+  return o;
 }
 function sanitizeState(d) {
   const feats = d.features.filter(f => f && NAMES[f.type]).map(f => ({ ...clone(DEFAULTS[f.type]), ...f }));
@@ -5204,8 +5216,50 @@ function dwModelAt(d, q, only) {
 function dwDimsHTML(d, o) {
   const L = state.dwdims || [], nd = L.length;
   const info = dwPick ? DW_HINT[!dwPick.a ? 'a' : !dwPick.b ? 'b' : 'at'] : d.dimErr ? d.dimErr : nd ? '' : '[치수 추가]를 누르고 도면에서 두 점과 치수선 자리를 차례로 클릭하면 치수가 더해집니다';
-  const chips = L.map((q, i) => { const u = d.dims.find(x => x.n === i + 1); return `<button class="btn sm" data-dd="${i}" aria-label="치수 ${i + 1} 지우기" title="치수 ${i + 1} 지우기">${i + 1}. ${DW_VNAME[q.view]} ${u ? fmt(u.value) : '—'} ✕</button>`; }).join('');
-  return `<div class="row dwdims" style="font-size:13px"><button id="dwDimAdd" class="btn${dwPick ? ' on' : ''}" aria-pressed="${dwPick ? 'true' : 'false'}">${dwPick ? '치수 추가 끝내기' : '치수 추가'}</button><label>치수 종류 <select id="dwDk" aria-label="더할 치수 종류">${DW_DIM_KINDS.map(k => `<option value="${k[0]}" ${k[0] === o.dk ? 'selected' : ''}>${k[1]}</option>`).join('')}</select></label>${nd ? `<span class="muted">더한 치수 ${nd}개</span><button id="dwDimUndo" class="btn">마지막 치수 지우기</button><button id="dwDimClr" class="btn">치수 모두 지우기</button>` : ''}</div>${nd ? `<div class="row dwdlist">${chips}</div>` : ''}<p class="hint${!dwPick && d.dimErr ? ' err' : ''}" id="dwDimInfo">${esc(info)}</p>`;
+  const chips = L.map((q, i) => { const u = d.dims.find(x => x.n === i + 1); return `<button class="btn sm" data-dd="${i}" aria-label="치수 ${i + 1} 지우기" title="치수 ${i + 1} 지우기">${i + 1}. ${DW_VNAME[q.view]} <span translate="no">${u ? esc(u.label || fmt(u.value)) : '—'}</span> ✕</button>`; }).join('');
+  return `<div class="row dwdims" style="font-size:13px"><button id="dwDimAdd" class="btn${dwPick ? ' on' : ''}" aria-pressed="${dwPick ? 'true' : 'false'}">${dwPick ? '치수 추가 끝내기' : '치수 추가'}</button><label>치수 종류 <select id="dwDk" aria-label="더할 치수 종류">${DW_DIM_KINDS.map(k => `<option value="${k[0]}" ${k[0] === o.dk ? 'selected' : ''}>${k[1]}</option>`).join('')}</select></label>${nd ? `<span class="muted">더한 치수 ${nd}개</span><button id="dwDimUndo" class="btn">마지막 치수 지우기</button><button id="dwDimClr" class="btn">치수 모두 지우기</button>` : ''}</div>${nd ? `<div class="row dwdlist">${chips}</div>${dwTolHTML(d, L)}` : ''}<p class="hint${!dwPick && d.dimErr ? ' err' : ''}" id="dwDimInfo">${esc(info)}</p>`;
+}
+// 도면 치수 공차 편집 줄 — 고른 치수(dwTolN) 하나의 공차 종류·값·표기·Ø
+let dwTolN = 0;
+const dwN = v => String(+(+v).toFixed(4));
+function dwTolInfo(u) {
+  if (!u || !u.tol) return '';
+  const T = u.tol, sp = t => `<span>${t}</span>`;
+  if (!T.fit) return `${sp('한계 치수')} <span translate="no">${dwN(T.min)} ~ ${dwN(T.max)}</span>`;
+  const zs = T.zones.map(z => `<span translate="no">${z.code}: ${fmtDevS(z.up)} / ${fmtDevS(z.lo)} → ${dwN(z.min)} ~ ${dwN(z.max)}</span>`).join(' · ');
+  if (!T.pair) return `${sp(T.zones[0].code === T.zones[0].code.toUpperCase() ? '구멍' : '축')} ${zs}`;
+  const P = T.pair, c = v => `<span translate="no">${dwN(Math.abs(v))}</span>`;
+  const gap = P.kind === 'c' ? `${sp('틈새 최대')} ${c(P.maxC)} · ${sp('최소')} ${c(P.minC)}` : P.kind === 'i' ? `${sp('죔새 최대')} ${c(P.minC)} · ${sp('최소')} ${c(P.maxC)}` : `${sp('틈새 최대')} ${c(P.maxC)} · ${sp('죔새 최대')} ${c(P.minC)}`;
+  return `${zs} — ${sp(P.name)} · ${gap}`;
+}
+const fmtDevS = v => { const r = Math.round(v * 1e4) / 1e4; return r ? (r > 0 ? '+' : '-') + String(+Math.abs(r).toFixed(4)) : '0'; };
+function dwTolHTML(d, L) {
+  dwTolN = Math.max(0, Math.min(L.length - 1, dwTolN));
+  const q = L[dwTolN], T = q.tol || { t: 'none' }, u = d.dims.find(x => x.n === dwTolN + 1);
+  const opt = (list, cur) => list.map(k => `<option value="${k[0]}" ${k[0] === cur ? 'selected' : ''}>${k[1]}</option>`).join('');
+  const inp = (id, lab, v, ph) => `<label>${lab} <input id="${id}" class="num" value="${v ?? ''}" ${ph ? `placeholder="${ph}"` : 'inputmode="decimal"'} style="width:${ph ? 7.5 : 5}em" aria-label="${lab}"></label>`;
+  let f = '';
+  if (T.t === 'pm') f = inp('dwTv', '± 값 (mm)', T.v);
+  else if (T.t === 'dev') f = inp('dwTu', '위 치수 허용차', T.up) + inp('dwTl', '아래 치수 허용차', T.lo);
+  else if (T.t === 'fit') f = `${inp('dwTf', '기호', T.fit, 'H7, g6, H7/g6')}<datalist id="dwFitList">${['H7', 'H8', 'H9', 'H11', 'G7', 'F8', 'JS7', 'K7', 'M7', 'N7', 'P7', 'h6', 'h7', 'h9', 'g6', 'f7', 'e8', 'd9', 'js6', 'k6', 'm6', 'n6', 'p6', 'H7/g6', 'H7/h6', 'H7/k6', 'H7/n6', 'H7/p6', 'H8/f7', 'H9/d9'].map(c => `<option value="${c}">`).join('')}</datalist>`;
+  if (T.t !== 'none') f += `<label>표기 <select id="dwTs" aria-label="공차 표기">${opt(DW_TOL_SHOW.filter(k => k[0] !== 'code' || T.t === 'fit'), T.show || 'dev')}</select></label>`;
+  const err = u && u.err ? `치수 ${dwTolN + 1}: ${u.err}` : '';
+  return `<div class="row dwtol" style="font-size:13px"><label>공차 대상 <select id="dwTn" aria-label="공차를 줄 치수">${L.map((x, i) => `<option value="${i}" ${i === dwTolN ? 'selected' : ''}>치수 ${i + 1}</option>`).join('')}</select></label><label>공차 <select id="dwTt" aria-label="공차 종류">${opt(DW_TOL_KINDS, T.t)}</select></label>${f}<label><input type="checkbox" id="dwTd" ${q.dia ? 'checked' : ''}> 지름 기호 Ø</label></div>${err || u?.tol ? `<p class="hint${err ? ' err' : ''}" id="dwTolInfo">${err ? esc(err) : dwTolInfo(u)}</p>` : ''}`;
+}
+function dwTolWire() {
+  const L = state.dwdims || []; if (!L.length || !$('#dwTt')) return;
+  const set = (patch) => { const M = clone(L), q = M[dwTolN]; Object.assign(q, patch); if (q.tol === null) delete q.tol; if (!q.dia) delete q.dia; dwSetDims(M); openDrawing({ keepPick: 1 }); };
+  const T = () => clone(L[dwTolN].tol || { t: 'none' });
+  const num = (el, k) => { let v = NaN; try { v = exprValue(el.value); } catch (e) { v = NaN; } if (!isFinite(v)) { flash('숫자나 변수 수식을 넣으세요'); el.value = T()[k] ?? ''; return; } const t = T(); t[k] = v; set({ tol: t }); };
+  $('#dwTn').onchange = e => { dwTolN = +e.target.value; openDrawing({ keepPick: 1 }); };
+  $('#dwTt').onchange = e => { const k = e.target.value, old = T(); const t = k === 'none' ? null : k === 'pm' ? { t: 'pm', v: 0.1 } : k === 'dev' ? { t: 'dev', up: 0.1, lo: 0 } : { t: 'fit', fit: 'H7' }; if (t && old.show && (old.show !== 'code' || k === 'fit')) t.show = old.show; set(k === 'fit' && old.t !== 'fit' ? { tol: t, dia: true } : { tol: t }); };
+  const tv = $('#dwTv'); if (tv) tv.onchange = () => num(tv, 'v');
+  const tu = $('#dwTu'); if (tu) tu.onchange = () => num(tu, 'up');
+  const tl = $('#dwTl'); if (tl) tl.onchange = () => num(tl, 'lo');
+  const tf = $('#dwTf'); if (tf) { tf.setAttribute('list', 'dwFitList'); tf.onchange = () => { const v = tf.value.replace(/\s+/g, ''); if (!v) { tf.value = T().fit; return; } const t = T(); t.fit = v; set({ tol: t }); }; }
+  const ts = $('#dwTs'); if (ts) ts.onchange = () => { const t = T(); if (ts.value === 'dev') delete t.show; else t.show = ts.value; set({ tol: t }); };
+  $('#dwTd').onchange = e => set({ dia: e.target.checked });
+  document.querySelectorAll('.dwtol input').forEach(el => el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }));
 }
 function dwDimsWire(d, o) {
   const svg = document.querySelector('.drawing svg');
@@ -5213,7 +5267,8 @@ function dwDimsWire(d, o) {
   const dk = $('#dwDk'); if (dk) dk.onchange = e => { o.dk = e.target.value; };
   const un = $('#dwDimUndo'); if (un) un.onclick = () => { dwSetDims((state.dwdims || []).slice(0, -1)); openDrawing({ keepPick: 1 }); };
   const cl = $('#dwDimClr'); if (cl) cl.onclick = () => { dwSetDims([]); openDrawing({ keepPick: 1 }); };
-  document.querySelectorAll('.dwdlist [data-dd]').forEach(b => { b.onclick = () => { const L = (state.dwdims || []).slice(); L.splice(+b.dataset.dd, 1); dwSetDims(L); openDrawing({ keepPick: 1 }); }; });
+  document.querySelectorAll('.dwdlist [data-dd]').forEach(b => { b.onclick = () => { const L = (state.dwdims || []).slice(), i = +b.dataset.dd; L.splice(i, 1); if (dwTolN >= i && dwTolN > 0) dwTolN--; dwSetDims(L); openDrawing({ keepPick: 1 }); }; });
+  dwTolWire();
   if (!svg) return;
   if (dwPick || o.zm) svg.style.cursor = 'crosshair';
   const NS = 'http://www.w3.org/2000/svg';
@@ -5228,7 +5283,7 @@ function dwDimsWire(d, o) {
         const c = dwModelAt(d, q, dwPick.a.view);
         const L = (state.dwdims || []).slice(); if (L.length >= DIM_MAX) { flash(`치수는 ${DIM_MAX}개까지입니다`); return; }
         L.push({ view: dwPick.a.view, a: [dwPick.a.x, dwPick.a.y], b: [dwPick.b.x, dwPick.b.y], at: [c.x, c.y], kind: o.dk });
-        dwSetDims(L); dwPick = { a: null, b: null }; openDrawing({ keepPick: 1 }); return;
+        dwSetDims(L); dwTolN = L.length - 1; dwPick = { a: null, b: null }; openDrawing({ keepPick: 1 }); return;
       }
       const p = dwModelAt(d, q); if (!p) { flash('투상도(정면도·평면도·우측면도·단면) 안을 클릭하세요'); return; }
       const v = d.vrects[p.view]; p.px = v.ox + (p.x - v.x0) * v.s; p.py = v.oy + (v.y1 - p.y) * v.s;
@@ -5349,6 +5404,7 @@ function openDrawing(opt) {
       <p class="hint">보이는 바디(구멍 제외)를 정면(앞) · 평면(위) · 우측면에서 투상하고 전체 치수, 구멍·보스 지름(Ø)과 둥근 모서리 반지름(R), 중심선, 구멍 위치 치수(왼쪽·아래 모서리 기준)와 부품표를 넣었습니다. 모델을 고친 뒤 다시 [도면]을 누르면 새로 그립니다.</p>
       <p class="hint">상세도 B: 고른 투상도에서 (중심 X, Y) 둘레 반지름 원 안을 배율만큼 키워 도면의 빈 자리(원래 원과 가까운 곳)에 "상세 B (척도)"로 넣습니다 — 원래 투상도에는 가는 원과 글자 B. 중심은 그 투상도의 가로·세로 모델 좌표(정면도 = X·Z, 평면도 = X·Y, 우측면도 = Y·Z)이고 변수 수식도 됩니다.</p>
       <p class="hint">도면 위 치수: [치수 추가]를 누른 뒤 투상도에서 두 점(선 끝점·원 중심 가까이면 거기에 붙음)과 치수선 자리를 클릭하면 치수를 더합니다 — 자동은 치수선 자리에 따라 수평·수직, 정렬은 두 점을 잇는 방향의 거리. 더한 치수는 모델과 함께 저장되고 SVG·DXF·인쇄에 들어가며, 아래 목록의 단추로 하나씩 지웁니다.</p>
+      <p class="hint">치수 공차: "공차 대상"에서 치수를 고르고 ± 대칭, 위·아래 치수 허용차, ISO 286 끼워맞춤(구멍 대문자 H7·축 소문자 g6, 짝은 H7/g6 — IT5~IT11, 500 mm까지)을 고르면 치수 글자 옆에 작게 붙습니다. 표기는 치수 허용차·한계 치수(최대·최소 치수를 위아래로)·기호만, 끼워맞춤 짝은 틈새·죔새와 헐거운·중간·억지 끼워맞춤을 알려 줍니다.</p>
       <p class="hint">단면도 A-A: 평면도의 자르는 선(정면과 나란한 평면, 위치 Y)에서 앞쪽을 잘라 내고 본 정면 — 자른 면에 빗금(바디마다 방향이 엇갈림). 스케치로 가져오기: 투상 선을 1:1 크기 2D 도형(외형선·숨은선 레이어, 단면은 해치)으로 기존 스케치 오른쪽에 넣습니다 — 스케치 화면에서 치수를 달거나 다듬을 수 있습니다.</p>`;
     openSheet('2D 도면', body, [['SVG', () => { closeSheet(); D.openText('도면 SVG', '브라우저·일러스트레이터·잉크스케이프에서 열 수 있습니다. 실제 크기(mm)로 인쇄됩니다.', d.svg, 'draftline-drawing.svg'); }], ['DXF', () => { closeSheet(); D.openText('도면 DXF', 'AutoCAD R12 형식 (도면 종이 좌표, mm). 레이어: VISIBLE / HIDDEN / DIM / BORDER / HATCH.', d.dxf, 'draftline-drawing.dxf'); }], ['인쇄', () => printSVG(d.svg), true]]);
     $('#dwHid').onchange = e => openDrawing({ hidden: e.target.checked });
@@ -5439,6 +5495,7 @@ cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에
 cad.drawing({hidden, iso, detail, section, sy, zoom}) → {scale, counts:{vis,hid,notes,hatch,cut}, sy, svg, dxf, details}  A3 2D 도면 (section: 단면도 A-A, sy = 자르는 평면 Y, 생략 = 가운데)
   zoom: {view:'front'|'top'|'right'|'section', x, y, r, k} 또는 그 배열(3개까지) = 상세도 B·C·D — 그 투상도 좌표 (x, y) 둘레 반지름 r 원 안을 k배(기본 2)로 키워 빈 자리에
   dims: [{view, a:[x,y], b:[x,y], at:[x,y], kind:'auto'|'h'|'v'|'a'}] = 도면 위 치수 (생략 = 도면 창에서 더한 치수)   cad.drawingDims(목록 | null) → 저장한 도면 치수 (인자 없으면 지금 목록)
+  치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
 sketch.fromDrawing('all'|'front'|'top'|'right'|'section', {hidden, section, sy}) → {ids, lines, hatches, dx, dy}  투상을 1:1 스케치 도형으로 (3각법 배치, 기존 스케치 오른쪽)
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
@@ -5717,14 +5774,19 @@ function scriptAPI(logf) {
       let d; try { d = drawingOf(list, { hidden: o.hidden !== false, iso: o.iso !== false, detail: o.detail !== false, section: !!o.section, sy: o.sy, zm: !!o.zoom, zoom: o.zoom, dims: o.dims }); } catch (e) { throw new Error('cad.drawing: ' + e.message); }
       if (d.zoomErr) throw new Error('cad.drawing: ' + d.zoomErr);
       if (d.dimErr) throw new Error('cad.drawing: ' + d.dimErr);
-      return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => ({ n: q.n, view: q.view, kind: q.kind, value: q.value })) };
+      return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})) };
+    },
+    fit(size, code) {
+      const v = exprValue(size); if (!isFinite(v)) throw new Error('cad.fit: 치수는 숫자여야 합니다');
+      const f = isoFit(v, code); if (typeof f === 'string') throw new Error('cad.fit: ' + f);
+      return Object.assign({ size: v, code: f.code, zones: f.zones.map(z => ({ code: z.code, hole: z.hole, up: z.up, lo: z.lo, max: +(v + z.up).toFixed(6), min: +(v + z.lo).toFixed(6) })) }, f.pair ? { fit: f.pair.kind === 'c' ? 'clearance' : f.pair.kind === 'i' ? 'interference' : 'transition', maxClearance: f.pair.maxC, minClearance: f.pair.minC } : {});
     },
     drawingDims(list) {
       if (list === undefined) return clone(state.dwdims || []);
       if (list !== null && !Array.isArray(list)) throw new Error('cad.drawingDims: 치수 목록은 배열이어야 합니다 (null = 모두 지우기)');
       const L = list || [];
       if (L.length > DIM_MAX) throw new Error(`cad.drawingDims: 치수는 ${DIM_MAX}개까지입니다`);
-      const C = cleanDwDims(L); if (C.length !== L.length) throw new Error("cad.drawingDims: 치수는 {view:'front'|'top'|'right'|'section', a:[x,y], b:[x,y], at:[x,y], kind:'auto'|'h'|'v'|'a'} 형식이어야 합니다");
+      const C = cleanDwDims(L); if (C.length !== L.length || L.some((q, i) => q && q.tol != null && !C[i]?.tol)) throw new Error("cad.drawingDims: 치수는 {view:'front'|'top'|'right'|'section', a:[x,y], b:[x,y], at:[x,y], kind:'auto'|'h'|'v'|'a', tol?, dia?} 형식이어야 합니다 (tol = {t:'pm', v} | {t:'dev', up, lo} | {t:'fit', fit:'H7'})");
       dwSetDims(C); return clone(state.dwdims || []);
     },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },

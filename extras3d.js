@@ -423,6 +423,113 @@ function findCircles(items) {
 const SCALES = [50, 20, 10, 5, 2, 1, 1 / 2, 1 / 5, 1 / 10, 1 / 20, 1 / 50, 1 / 100, 1 / 200, 1 / 500];
 const scaleLabel = s => s >= 1 ? `${fmt(s)}:1` : `1:${fmt(1 / s)}`;
 
+// ---------------------------------------------------------------- ISO 286 공차 (치수 구간 3~500 mm, IT5~IT11)
+// 구간: 초과 ~ 이하 (0~3, 3~6, …, 400~500) — 값은 µm
+const ISO_R = [3, 6, 10, 18, 30, 50, 80, 120, 180, 250, 315, 400, 500];
+const ISO_IT = {
+  4: [3, 4, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20],
+  5: [4, 5, 6, 8, 9, 11, 13, 15, 18, 20, 23, 25, 27],
+  6: [6, 8, 9, 11, 13, 16, 19, 22, 25, 29, 32, 36, 40],
+  7: [10, 12, 15, 18, 21, 25, 30, 35, 40, 46, 52, 57, 63],
+  8: [14, 18, 22, 27, 33, 39, 46, 54, 63, 72, 81, 89, 97],
+  9: [25, 30, 36, 43, 52, 62, 74, 87, 100, 115, 130, 140, 155],
+  10: [40, 48, 58, 70, 84, 100, 120, 140, 160, 185, 210, 230, 250],
+  11: [60, 75, 90, 110, 130, 160, 190, 220, 250, 290, 320, 360, 400]
+};
+// 축 기초 편차: d~h = 위 치수 허용차 es, k~p = 아래 치수 허용차 ei
+const ISO_ES = {
+  d: [-20, -30, -40, -50, -65, -80, -100, -120, -145, -170, -190, -210, -230],
+  e: [-14, -20, -25, -32, -40, -50, -60, -72, -85, -100, -110, -125, -135],
+  f: [-6, -10, -13, -16, -20, -25, -30, -36, -43, -50, -56, -62, -68],
+  g: [-2, -4, -5, -6, -7, -9, -10, -12, -14, -15, -17, -18, -20],
+  h: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+};
+const ISO_EI = {
+  k: [0, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 4, 5],
+  m: [2, 4, 6, 7, 8, 9, 11, 13, 15, 17, 20, 21, 23],
+  n: [4, 8, 10, 12, 15, 17, 20, 23, 27, 31, 34, 37, 40],
+  p: [6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68]
+};
+export const FIT_LETTERS = { hole: ['D', 'E', 'F', 'G', 'H', 'JS', 'K', 'M', 'N', 'P'], shaft: ['d', 'e', 'f', 'g', 'h', 'js', 'k', 'm', 'n', 'p'] };
+// 공차역 하나 ("H7", "g6", "js8") → {code, hole, up, lo} (mm) 또는 오류 문구 문자열
+export function isoZone(size, code) {
+  const m = /^\s*(JS|js|[A-Za-z])\s*(\d{1,2})\s*$/.exec(String(code || ''));
+  if (!m) return `끼워맞춤 기호를 알 수 없습니다: ${code} (기호 예: H7, g6, H7/g6)`;
+  const L = m[1], it = +m[2], hole = L === L.toUpperCase(), l = L.toLowerCase();
+  if (!(hole ? FIT_LETTERS.hole : FIT_LETTERS.shaft).includes(L)) return `끼워맞춤 기호를 알 수 없습니다: ${code} (구멍 기호 ${FIT_LETTERS.hole.join('·')}, 축 기호 ${FIT_LETTERS.shaft.join('·')})`;
+  if (!(it >= 5 && it <= 11)) return `공차 등급은 IT5 ~ IT11만 됩니다: ${code}`;
+  if (!(size > 0 && size <= 500)) return `끼워맞춤 표는 0 초과 500 mm 이하 치수만 됩니다 (지금 ${fmt(size)})`;
+  const r = ISO_R.findIndex(v => size <= v + 1e-9), IT = ISO_IT[it][r];
+  let up, lo;
+  if (l === 'js') { const h = it >= 7 && IT % 2 ? (IT - 1) / 2 : IT / 2; up = h; lo = -h; }
+  else if (!hole) {
+    if (ISO_ES[l]) { up = ISO_ES[l][r]; lo = up - IT; }
+    else { lo = l === 'k' && it > 7 ? 0 : ISO_EI[l][r]; up = lo + IT; }
+  } else {
+    // 구멍: D~H는 축 기호를 뒤집음, K·M·N(IT8 이하)·P(IT7 이하)는 Δ = ITn − ITn−1 보정
+    if (ISO_ES[l]) { lo = -ISO_ES[l][r]; up = lo + IT; }
+    else {
+      const d = r === 0 ? 0 : IT - ISO_IT[it - 1][r], ei = ISO_EI[l][r];
+      up = l === 'k' ? (it <= 8 ? -ei + d : 0) : l === 'm' ? (it <= 8 ? -ei + d : -ei) : l === 'n' ? (it <= 8 ? -ei + d : 0) : (it <= 7 ? -ei + d : -ei);
+      lo = up - IT;
+    }
+  }
+  return { code: L + it, hole, up: up / 1000, lo: lo / 1000 };
+}
+const FIT_KIND = { c: '헐거운 끼워맞춤', t: '중간 끼워맞춤', i: '억지 끼워맞춤' };
+// "H7", "g6" 또는 "H7/g6" → {size, zones:[…], pair?:{kind, maxC, minC}} 또는 오류 문구
+export function isoFit(size, code) {
+  const parts = String(code || '').split('/');
+  if (parts.length > 2) return `끼워맞춤 기호를 알 수 없습니다: ${code} (기호 예: H7, g6, H7/g6)`;
+  const zones = [];
+  for (const p of parts) { const z = isoZone(size, p); if (typeof z === 'string') return z; zones.push(z); }
+  const out = { size, code: zones.map(z => z.code).join('/'), zones };
+  if (zones.length === 2) {
+    const [h, s] = zones;
+    if (!h.hole || s.hole) return `끼워맞춤 짝은 구멍/축 순서입니다 (대문자/소문자, 예: H7/g6): ${code}`;
+    const maxC = h.up - s.lo, minC = h.lo - s.up;
+    out.pair = { kind: minC >= -1e-12 ? 'c' : maxC <= 1e-12 ? 'i' : 't', name: '', maxC: +maxC.toFixed(4), minC: +minC.toFixed(4) };
+    out.pair.name = FIT_KIND[out.pair.kind];
+  }
+  return out;
+}
+// 치수 허용차 글자: 0 → "0", 그 밖은 부호 + 소수 셋째 자리까지 (끝 0 지움)
+export const fmtDev = v => { const r = Math.round(v * 1e4) / 1e4; if (!r) return '0'; return (r > 0 ? '+' : '-') + String(+Math.abs(r).toFixed(4)); };
+// 치수 하나의 공차 → {main(본 글자 뒤에 붙일 것), up, lo(쌓아 쓸 위·아래 글자 — 없으면 null), info, err}
+export function tolText(val, tol, dia) {
+  const base = (dia ? 'Ø' : '') + fmt(val), res = { main: base, up: null, lo: null, info: null, err: '' };
+  if (!tol || !tol.t || tol.t === 'none') return res;
+  const lim = (u, l) => { res.main = dia ? 'Ø' : ''; res.up = (val + u).toFixed(3); res.lo = (val + l).toFixed(3); res.limOnly = true; };
+  if (tol.t === 'pm') {
+    const v = +tol.v; if (!(v > 0 && v < 1000)) { res.err = '± 공차는 0보다 큰 값이어야 합니다'; return res; }
+    res.info = { up: v, lo: -v, max: +(val + v).toFixed(6), min: +(val - v).toFixed(6) };
+    if (tol.show === 'lim') lim(v, -v); else res.main = base + ' ±' + String(+v.toFixed(4));
+    return res;
+  }
+  if (tol.t === 'dev') {
+    const u = +tol.up, l = +tol.lo;
+    if (![u, l].every(x => isFinite(x) && Math.abs(x) < 1000)) { res.err = '위·아래 치수 허용차는 숫자여야 합니다'; return res; }
+    if (u < l) { res.err = '위 치수 허용차가 아래 치수 허용차보다 작습니다'; return res; }
+    if (u === l) { res.err = '위·아래 치수 허용차가 같습니다'; return res; }
+    res.info = { up: u, lo: l, max: +(val + u).toFixed(6), min: +(val + l).toFixed(6) };
+    if (tol.show === 'lim') lim(u, l);
+    else if (Math.abs(u + l) < 1e-9) res.main = base + ' ±' + String(+u.toFixed(4));
+    else { res.up = fmtDev(u); res.lo = fmtDev(l); }
+    return res;
+  }
+  if (tol.t === 'fit') {
+    const f = isoFit(val, tol.fit); if (typeof f === 'string') { res.err = f; return res; }
+    res.info = { fit: f.code, zones: f.zones.map(z => ({ code: z.code, up: z.up, lo: z.lo, max: +(val + z.up).toFixed(6), min: +(val + z.lo).toFixed(6) })) };
+    if (f.pair) res.info.pair = f.pair;
+    if (f.pair || tol.show === 'code') res.main = base + ' ' + f.code;
+    else if (tol.show === 'lim') { lim(f.zones[0].up, f.zones[0].lo); res.main = (dia ? 'Ø' : ''); res.tail = ' ' + f.code; }
+    else { res.main = base + ' ' + f.code; res.up = fmtDev(f.zones[0].up); res.lo = fmtDev(f.zones[0].lo); res.paren = true; }
+    return res;
+  }
+  res.err = "공차 종류는 'none', 'pm', 'dev', 'fit' 중 하나여야 합니다";
+  return res;
+}
+
 /**
  * 도면 만들기
  * items: [{ geom, edges }]   (edges: 날카로운 모서리 선분 [[V3,V3]...])
@@ -604,8 +711,22 @@ export function makeDrawing(items, info) {
     }
     ext(pax, pay, l0[0], l0[1]); ext(pbx, pby, l1[0], l1[1]); arrowLine(out, l0[0], l0[1], l1[0], l1[1]);
     const th = rot * Math.PI / 180, mx = (l0[0] + l1[0]) / 2 + Math.sin(th) * 1.2, my = (l0[1] + l1[1]) / 2 - Math.cos(th) * 1.2;
-    out.text.push(Object.assign({ x: mx, y: my, s: 3, t: fmt(val), a: 'middle' }, rot ? { rot: +rot.toFixed(3) } : {}));
-    udims.push({ n, view: q.view, kind, value: +val.toFixed(6), line: [...l0, ...l1].map(v => +v.toFixed(3)), at: [+mx.toFixed(3), +my.toFixed(3)] });
+    // 공차: 본 글자(값 ±t, 값 H7) + 쌓은 작은 글자(위·아래 치수 허용차 또는 한계 치수) + 꼬리(기호)
+    const T = tolText(val, q.tol, q.dia); if (T.err) bad(T.err);
+    const RO = rot ? { rot: +rot.toFixed(3) } : {}, dx = Math.cos(th), dy = Math.sin(th), ux = Math.sin(th), uy = -Math.cos(th);
+    if (T.up == null) out.text.push(Object.assign({ x: mx, y: my, s: 3, t: T.main, a: 'middle' }, RO));
+    else {
+      const S2 = T.limOnly ? 2.4 : 2.2, up = T.paren ? `(${T.up})` : T.up, lo = T.paren ? `(${T.lo})` : T.lo, tail = T.tail || '';
+      const wM = T.main ? tw(T.main) + 0.4 : 0, wS = Math.max(tw(up), tw(lo)) * S2 / 3, wT = tail ? tw(tail) : 0, W = wM + wS + wT;
+      let x0 = mx - dx * W / 2, y0 = my - dy * W / 2;
+      if (T.main) out.text.push(Object.assign({ x: x0, y: y0, s: 3, t: T.main, a: 'start' }, RO));
+      const sx = x0 + dx * wM, sy2 = y0 + dy * wM, hu = T.limOnly ? 1.9 : 1.5, hl = T.limOnly ? 0.55 : 0.35;
+      out.text.push(Object.assign({ x: sx + ux * hu, y: sy2 + uy * hu, s: S2, t: up, a: 'start' }, RO));
+      out.text.push(Object.assign({ x: sx - ux * hl, y: sy2 - uy * hl, s: S2, t: lo, a: 'start' }, RO));
+      if (tail) out.text.push(Object.assign({ x: sx + dx * wS, y: sy2 + dy * wS, s: 3, t: tail, a: 'start' }, RO));
+    }
+    const label = T.up == null ? T.main : T.limOnly ? `${T.main}${T.lo}~${T.up}${T.tail || ''}` : `${T.main} ${T.up}/${T.lo}`;
+    udims.push(Object.assign({ n, view: q.view, kind, value: +val.toFixed(6), line: [...l0, ...l1].map(v => +v.toFixed(3)), at: [+mx.toFixed(3), +my.toFixed(3)], label }, T.info && !T.err ? { tol: T.info } : {}, T.err ? { err: T.err } : {}));
   });
   // 클릭으로 치수 점을 고를 때 붙을 자리: 투상도마다 선 끝점 + 원 중심 (모델 좌표 [x, y, …])
   const snaps = {};
