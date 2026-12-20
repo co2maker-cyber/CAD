@@ -346,6 +346,7 @@ function sanitizeState(d) {
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
   const configs = cleanConfigs(d.configs);
   const out = { features: feats, vars: cleanVars(d.vars), configs, cfg: typeof d.cfg === 'string' && configs.some(c => c.name === d.cfg) ? d.cfg : '', nextFid, props: d.props && typeof d.props === 'object' ? d.props : {}, wires, nextWid: Math.max(d.nextWid | 0, ...wires.map(w => w.id + 1), 1), sig: sanitizeSig(d.sig) };
+  if (Number.isInteger(d.roll) && d.roll >= 0 && d.roll < feats.length) out.roll = d.roll;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
 }
@@ -2690,10 +2691,80 @@ function edgeTool(ed, kind, val, scale) {
   const out = prep(g); if (massProps(out).V < 0) flipWinding(out);
   return out;
 }
+// 롤백 막대: state.roll = 계산할 앞쪽 피처 수 (없으면 끝까지). 막대 뒤 피처는 회색, 계산 안 함
+const rollN = () => Number.isInteger(state.roll) && state.roll >= 0 && state.roll < state.features.length ? state.roll : state.features.length;
+const isRolled = fid => { const i = state.features.findIndex(f => f.id === fid); return i >= 0 && i >= rollN(); };
 function featureList() {
   const list = state.features.slice();
-  if (editing) { const i = list.findIndex(f => f.id === editing.feat.id); if (i >= 0) list[i] = editing.feat; else list.push(editing.feat); }
+  if (editing) { const i = list.findIndex(f => f.id === editing.feat.id); if (i >= 0) list[i] = editing.feat; else list.splice(rollN(), 0, editing.feat); }
   return list;
+}
+// 계산할 피처 (새로 만드는 중인 피처는 롤백 막대 바로 앞에 끼움)
+function activeList() {
+  let n = rollN(); if (editing && !state.features.some(f => f.id === editing.feat.id)) n++;
+  return featureList().slice(0, n);
+}
+// 새 피처를 롤백 막대 자리에 넣음 (막대는 새 피처 뒤로)
+function insertFeat(f) {
+  const n = rollN(); state.features.splice(n, 0, f);
+  state.roll = n < state.features.length - 1 ? n + 1 : null; if (state.roll == null) delete state.roll;
+  return f;
+}
+function setRoll(n) { n = Math.round(n); if (!(n >= 0 && n < state.features.length)) delete state.roll; else state.roll = n; }
+// 피처가 쓰는 바디·피처 (바디 id 'bN' = 피처 N이 만든 바디)
+function featRefs(f) {
+  const ids = new Set(), add = v => { if (typeof v === 'string' && /^b\d+$/.test(v)) ids.add(+v.slice(1)); };
+  for (const k of ['target', 'body', 'ref', 'fbody']) add(f[k]);
+  for (const k of ['tools', 'solids', 'holes', 'more']) if (Array.isArray(f[k])) f[k].forEach(add);
+  if (f.type === 'place' && f.moves) Object.keys(f.moves).forEach(add);
+  if (f.type === 'pattern' && f.src === 'feat' && Array.isArray(f.feats)) for (const x of f.feats) ids.add(+x);
+  return ids;
+}
+// 순서를 바꿨을 때 앞 피처에 기대는 피처가 그 앞으로 가는지 → 문구 (없으면 '')
+function orderRefProblem(feats) {
+  const pos = new Map(feats.map((f, i) => [f.id, i])), nm = f => featChipIn(f, state.features);
+  for (const [i, f] of feats.entries()) for (const r of featRefs(f)) {
+    if (r === f.id || !pos.has(r) || pos.get(r) < i) continue;
+    const g = feats[pos.get(r)];
+    return `앞 피처의 결과를 쓰는 피처는 그보다 앞에 둘 수 없습니다: ${nm(f)} → ${nm(g)}`;
+  }
+  return '';
+}
+function featChipIn(x, list) { let c = 0; for (const y of list) { if (y.type === x.type) c++; if (y.id === x.id) break; } return NAMES[x.type] + c; }
+// 피처 순서·롤백 바꾸기: 앞 피처 참조 검사 → 새 순서로 계산해 보고, 예전에 멀쩡하던 피처에 오류가 나면 되돌림
+function applyOrder(feats, roll) {
+  if (editing) return '먼저 편집 중인 피처를 확인하거나 취소하세요';
+  const msg = orderRefProblem(feats); if (msg) return msg;
+  const before = JSON.stringify(state), ok = new Set(activeList().filter(f => !errors[f.id] && !f.suppressed).map(f => f.id));
+  const names = new Map(state.features.map(f => [f.id, featChipIn(f, state.features)]));
+  const save = { regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo }, lf = new Map(liveFace), ho = new Map(holderOf);
+  state.features = feats; if (roll == null) delete state.roll; else setRoll(roll);
+  let bad = null;
+  try { buildModel(); bad = activeList().find(f => ok.has(f.id) && errors[f.id]); } catch (err) { bad = { id: -1, err: String(err && err.message || err) }; }
+  if (bad) {
+    const why = bad.err || errors[bad.id];
+    state = JSON.parse(before);
+    ({ regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo } = save);
+    liveFace.clear(); lf.forEach((v, k) => liveFace.set(k, v)); holderOf.clear(); ho.forEach((v, k) => holderOf.set(k, v));
+    return `이 순서로는 오류가 나는 피처가 있습니다: ${names.get(bad.id) || ''} — ${why}`;
+  }
+  undoS.push(before); if (undoS.length > 100) undoS.shift(); redoS = [];
+  persist(); regen(); return '';
+}
+// 피처 하나를 i번째 자리(롤백 막대를 뺀 피처 목록 기준)로. 막대 앞뒤를 건너면 막대 위치도 그대로 피처 수로 셈
+function moveFeat(fid, to, keepActive = true) {
+  const i = state.features.findIndex(f => f.id === fid); if (i < 0) return '없는 피처입니다';
+  const feats = state.features.slice(), n = rollN(), [f] = feats.splice(i, 1);
+  to = Math.max(0, Math.min(feats.length, Math.round(to))); feats.splice(to, 0, f);
+  let roll = n; if (keepActive) { if (i < n && to >= n) roll = n - 1; if (i >= n && to < n) roll = n + 1; }
+  if (to === i) return '';
+  return applyOrder(feats, roll >= feats.length ? null : roll);
+}
+function rollTo(n) {
+  if (editing) return '먼저 편집 중인 피처를 확인하거나 취소하세요';
+  n = Math.max(0, Math.min(state.features.length, Math.round(n)));
+  if (n === rollN()) return '';
+  checkpoint(); setRoll(n); persist(); regen(); return '';
 }
 function regen() {
   buildModel();
@@ -2710,7 +2781,7 @@ function buildModel() {
   bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
   // 바뀌지 않은 앞쪽 피처는 저장해 둔 결과를 다시 씀 (서명 = 스케치 + 이름 + 지금까지의 피처)
   let sig = hashStr(JSON.stringify(ents) + '|' + JSON.stringify(Object.entries(state.props).map(([k, v]) => [k, v && v.name])));
-  const list = featureList(), nextMemo = [];
+  const list = activeList(), nextMemo = [];
   list.forEach((f, i) => {
     beforeIds[f.id] = bodies.map(b => ({ id: b.id, name: b.name }));
     const isDraft = !!(editing && editing.feat === f);
@@ -3422,11 +3493,17 @@ function renderPanel() {
 function renderTimeline() {
   const counts = {};
   let h = `<span class="tl-label">타임라인</span>`;
-  for (const f of featureList()) {
+  const list = featureList(), na = activeList().length, bar = `<button class="tl-bar" data-roll aria-label="롤백 막대" title="롤백 막대 — 끌면 그 앞 피처까지만 계산합니다 (←/→)"></button>`;
+  list.forEach((f, i) => {
     counts[f.type] = (counts[f.type] || 0) + 1;
-    const cls = ['chip', errors[f.id] ? 'err' : '', f.suppressed ? 'sup' : '', editing && editing.feat.id === f.id ? 'on' : ''].join(' ');
-    h += `<button class="${cls}" data-fid="${f.id}" title="${esc(errors[f.id] || NAMES[f.type])}">${ICON[f.type]} ${NAMES[f.type]}${counts[f.type]}</button>`;
-  }
+    if (i === na && list.length) h += bar;
+    const rolled = i >= na;
+    const cls = ['chip', errors[f.id] && !rolled ? 'err' : '', f.suppressed ? 'sup' : '', rolled ? 'rolled' : '', editing && editing.feat.id === f.id ? 'on' : ''].join(' ');
+    const tip = rolled ? '롤백 막대 뒤 — 계산하지 않습니다' : errors[f.id] || NAMES[f.type];
+    h += `<button class="${cls}" data-fid="${f.id}" title="${esc(tip + ' · 끌어서 순서 바꾸기')}">${ICON[f.type]} ${NAMES[f.type]}${counts[f.type]}</button>`;
+  });
+  if (list.length && na === list.length) h += bar;
+  if (na < list.length) h += `<button class="btn tl-end" data-rollend title="롤백 막대를 끝으로 — 모든 피처 계산">끝으로 ⏭</button>`;
   if (!state.features.length && !editing) h += `<span class="muted">피처가 여기에 순서대로 쌓입니다</span>`;
   tl.innerHTML = h;
 }
@@ -3455,6 +3532,7 @@ function startFeature(type) {
 }
 function editFeature(fid) {
   const f = state.features.find(x => x.id === fid); if (!f) return;
+  if (isRolled(fid)) { flash('롤백 막대 뒤의 피처입니다 — 막대를 이 피처 뒤로 끌면 편집할 수 있습니다'); return; }
   if (editing) cancelEdit(false);
   editing = { feat: clone(f), isNew: false }; regen(); renderDialog();
 }
@@ -3463,13 +3541,15 @@ function commitEdit() {
   if (errors[editing.feat.id] && !editing.feat.suppressed) return;
   checkpoint();
   const f = editing.feat, i = state.features.findIndex(x => x.id === f.id);
-  if (i >= 0) state.features[i] = f; else { state.features.push(f); state.nextFid = f.id + 1; }
+  if (i >= 0) state.features[i] = f; else { insertFeat(f); state.nextFid = f.id + 1; }
   editing = null; persist(); regen();
 }
 function cancelEdit(re = true) { editing = null; if (re) regen(); }
 function deleteFeature() {
   if (!editing || editing.isNew) return;
-  checkpoint(); state.features = state.features.filter(x => x.id !== editing.feat.id); editing = null; persist(); regen();
+  checkpoint(); const n = rollN(), i = state.features.findIndex(x => x.id === editing.feat.id);
+  state.features = state.features.filter(x => x.id !== editing.feat.id); if (i >= 0 && i < n && state.roll != null) setRoll(n - 1); else if (state.roll != null) setRoll(state.roll);
+  editing = null; persist(); regen();
 }
 function selected() { return [...selSet].map(findBody).filter(Boolean); }
 function needSel(min = 1) {
@@ -3480,15 +3560,15 @@ function needSel(min = 1) {
 function deleteBody() {
   const list = needSel(); if (!list) return;
   checkpoint();
-  for (const b of list) state.features.push({ id: state.nextFid++, type: 'remove', body: b.id });
+  for (const b of list) insertFeat({ id: state.nextFid++, type: 'remove', body: b.id });
   selectOnly(null); persist(); regen();
   flash(`${list.map(b => b.name).join(', ')}을(를) 지웠습니다 — Ctrl+Z로 되돌리거나 타임라인의 지우기 피처를 삭제하면 돌아옵니다`);
 }
 // 끌기·방향키·정렬·바닥에 놓기는 맨 끝의 '배치' 피처 하나에 모아 기록 (타임라인이 어지럽지 않게)
 const toMat = v => v.length === 16 ? new THREE.Matrix4().fromArray(v.map(Number)) : new THREE.Matrix4().makeTranslation(+v[0] || 0, +v[1] || 0, +v[2] || 0);
 function placeFeature() {
-  let f = state.features[state.features.length - 1];
-  if (!f || f.type !== 'place' || f.suppressed) { f = { id: state.nextFid++, type: 'place', moves: {} }; state.features.push(f); }
+  let f = state.features[rollN() - 1];
+  if (!f || f.type !== 'place' || f.suppressed) { f = insertFeat({ id: state.nextFid++, type: 'place', moves: {} }); }
   return f;
 }
 // 크기·회전 손잡이로 바꾼 변환을 배치 피처에 합침
@@ -3502,8 +3582,8 @@ function addXform(bid, M) {
 function addPlace(map) {
   const ent = Object.entries(map).filter(([, d]) => Math.abs(d[0]) + Math.abs(d[1]) + Math.abs(d[2]) > 1e-9); if (!ent.length) return;
   checkpoint();
-  let f = state.features[state.features.length - 1];
-  if (!f || f.type !== 'place' || f.suppressed) { f = { id: state.nextFid++, type: 'place', moves: {} }; state.features.push(f); }
+  let f = state.features[rollN() - 1];
+  if (!f || f.type !== 'place' || f.suppressed) { f = insertFeat({ id: state.nextFid++, type: 'place', moves: {} }); }
   for (const [id, d] of ent) {
     const v = f.moves[id] || [0, 0, 0];
     f.moves[id] = v.length === 16 ? new THREE.Matrix4().makeTranslation(...d).multiply(toMat(v)).toArray().map(x => +x.toFixed(8)) : v.map((x, i) => +(x + d[i]).toFixed(6));
@@ -3523,7 +3603,7 @@ function alignSel(ax, where) {
 function duplicateSel() {
   const list = needSel(); if (!list) return;
   checkpoint(); const ns = [];
-  for (const b of list) { const f = { id: state.nextFid++, type: 'copy', body: b.id, dx: 10, dy: 10, dz: 0 }; state.features.push(f); const nid = 'b' + f.id; const p = { ...(state.props[b.id] || {}) }; delete p.name; state.props[nid] = p; ns.push(nid); }
+  for (const b of list) { const f = { id: state.nextFid++, type: 'copy', body: b.id, dx: 10, dy: 10, dz: 0 }; insertFeat(f); const nid = 'b' + f.id; const p = { ...(state.props[b.id] || {}) }; delete p.name; state.props[nid] = p; ns.push(nid); }
   selSet = new Set(ns); selBody = ns[ns.length - 1]; persist(); regen();
 }
 function groupSel() {
@@ -3533,7 +3613,7 @@ function groupSel() {
   if (!solids.length) { flash('구멍만으로는 그룹을 만들 수 없습니다 — 솔리드를 하나 이상 함께 고르세요'); return; }
   checkpoint();
   const t = solids[0];
-  state.features.push({ id: state.nextFid++, type: 'group', target: t.id, solids: solids.slice(1).map(b => b.id), holes: holes.map(b => b.id) });
+  insertFeat({ id: state.nextFid++, type: 'group', target: t.id, solids: solids.slice(1).map(b => b.id), holes: holes.map(b => b.id) });
   selectOnly(t.id); persist(); regen();
 }
 function setHole(on) { const list = needSel(); if (!list) return; checkpoint(); for (const b of list) (state.props[b.id] ||= {}).hole = on; persist(); regen(); }
@@ -3546,7 +3626,7 @@ function quickAdd(type, at, params, hole) {
   f.z = +((at && at.z ? at.z : 0) + baseZ(type, f)).toFixed(4);
   if (at && at.exact) { f.x = at.x; f.y = at.y; f.z = at.z; }
   if (type === 'text3d' && at && at.body && findBody(at.body)) { f.op = f.sink ? 'cut' : 'join'; f.target = at.body; }
-  checkpoint(); state.features.push(f);
+  checkpoint(); insertFeat(f);
   if (hole) (state.props['b' + f.id] ||= {}).hole = true;
   if (type === 'mesh' && f.fname) (state.props['b' + f.id] ||= {}).name = f.fname;
   selectOnly(f.op === 'new' ? 'b' + f.id : f.target); persist(); regen();
@@ -4295,6 +4375,7 @@ cad.rib(id, {path:id 또는 [id...], thick, mode:'para'|'norm', side:'auto'|'pos
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
+cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
@@ -4305,7 +4386,7 @@ log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
 function scriptAPI(logf) {
   let stale = false;
   const sync = () => { if (stale) { stale = false; regen(); } };
-  const push = f => { const nf = { ...clone(DEFAULTS[f.type] || {}), ...f, id: state.nextFid++ }; state.features.push(nf); stale = true; return nf; };
+  const push = f => { const nf = { ...clone(DEFAULTS[f.type] || {}), ...f, id: state.nextFid++ }; insertFeat(nf); stale = true; return nf; };
   const props = (id, p) => { if (!p) return; const o = (state.props[id] ||= {}); for (const k of ['name', 'color', 'mat', 'hole', 'hidden', 'tag']) if (p[k] !== undefined) o[k] = p[k]; stale = true; };
   const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa', 'wd', 'turns', 'ch', 'rz']), BOOLS = new Set(['socket', 'thread', 'flip', 'left', 'sq', 'closed', 'ground', 'bold', 'sink']), STRS = new Set(['txt', 'font', 'align', 'side']);
   const prim = type => (p = {}) => {
@@ -4438,10 +4519,22 @@ function scriptAPI(logf) {
       }
       return (state.configs || []).map(c => c.name);
     },
+    rollback(n) {
+      if (n == null || n === 'end') n = state.features.length;
+      if (!Number.isFinite(+n)) throw new Error('rollback: 계산할 피처 수(0 ~ 피처 수) 또는 \'end\'');
+      n = +n < 0 ? state.features.length + +n : +n;
+      const m = rollTo(n); if (m) throw new Error('rollback: ' + m); stale = true; return rollN();
+    },
+    reorder(fid, pos) {
+      const i = state.features.findIndex(f => f.id === +fid); if (i < 0) throw new Error(`reorder: 없는 피처: ${fid}`);
+      if (!Number.isFinite(+pos)) throw new Error('reorder: 자리(0부터)가 숫자여야 합니다');
+      sync(); const m = moveFeat(+fid, +pos); if (m) throw new Error('reorder: ' + m); return state.features.map(f => f.id);
+    },
+    features() { return state.features.map((f, i) => ({ id: f.id, type: f.type, name: featChipIn(f, state.features), rolled: i >= rollN(), error: errors[f.id] || '', suppressed: !!f.suppressed })); },
     useConfig(name) { const c = cfgOf(String(name)); if (!c) throw new Error(`useConfig: 없는 구성: ${name}`); applyConfig(c); stale = true; const vv = varValues(); return Object.fromEntries([...vv.vals]); },
     configTable() { sync(); const m = configStats(); if (m) throw new Error('configTable: ' + m); return state.configs.map(c => { const r = cfgStat.rows.get(c.name); return { name: c.name, volume: r.V, size: r.size, bodies: r.n, errors: r.err }; }); },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
-    clear() { state.features = []; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
+    clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
     wire(p = {}) {
       const pts = (p.pts || []).map(q => [+q[0], +q[1], +q[2] || 0]); if (pts.length < 2 || pts.flat().some(v => !isFinite(v))) throw new Error('wire: pts에 [x,y,z] 점이 두 개 이상 있어야 합니다');
       const sq = GAUGES.some(g => g[0] === +p.sq) ? +p.sq : 0.5, color = WIRE_COLORS.some(c => c[0] === p.color) ? p.color : 'red';
@@ -5540,7 +5633,71 @@ host.addEventListener('drop', ev => {
   if (type === 'text3d') { askDims(type); return; }   // 면을 골라 붙이려면 화면을 클릭해 놓기
   askDims(type, null, p || controls.target.clone());
 });
-tl.addEventListener('click', ev => { const c = ev.target.closest('[data-fid]'); if (c) editFeature(+c.dataset.fid); });
+// 타임라인: 칩 누르기 = 편집, 칩·롤백 막대 끌기 = 순서 바꾸기·롤백 (마우스·터치 공통 포인터 이벤트)
+let tlDrag = null;
+function tlSlot(x, skip) { // 끌어 놓을 자리: 끄는 것을 뺀 칩·막대 가운데 x보다 왼쪽에 있는 수
+  const els = [...tl.querySelectorAll('[data-fid],[data-roll]')].filter(e => e !== skip);
+  let k = 0; for (const e of els) { const r = e.getBoundingClientRect(); if (r.left + r.width / 2 < x) k++; }
+  return { els, k };
+}
+function tlDropOrder(el, x) { // 놓았을 때의 피처 순서와 롤백 위치
+  const { els, k } = tlSlot(x, el); els.splice(k, 0, el);
+  const feats = [], byId = new Map(state.features.map(f => [f.id, f])); let roll = null;
+  for (const e of els) { if (e.dataset.roll != null) roll = feats.length; else { const f = byId.get(+e.dataset.fid); if (f) feats.push(f); } }
+  return { feats, roll: roll == null || roll >= feats.length ? null : roll };
+}
+function tlMark(x) { // 놓을 자리 표시선
+  let m = tl.querySelector('.tl-drop'); if (!m) { m = document.createElement('i'); m.className = 'tl-drop'; tl.appendChild(m); }
+  const { els, k } = tlSlot(x, tlDrag.el), tr = tl.getBoundingClientRect();
+  const at = k < els.length ? els[k].getBoundingClientRect().left - 3 : (els.length ? els[els.length - 1].getBoundingClientRect().right + 1 : tr.left);
+  m.style.left = (at - tr.left + tl.scrollLeft) + 'px';
+}
+tl.addEventListener('pointerdown', ev => {
+  const el = ev.target.closest('[data-fid],[data-roll]'); if (!el || ev.button !== 0) return;
+  tlDrag = { el, x0: ev.clientX, on: false, id: ev.pointerId };
+});
+tl.addEventListener('pointermove', ev => {
+  if (!tlDrag || ev.pointerId !== tlDrag.id) return;
+  if (!tlDrag.on && Math.abs(ev.clientX - tlDrag.x0) > 6) {
+    if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); tlDrag = null; return; }
+    tlDrag.on = true; tlDrag.el.classList.add('dragging'); tl.classList.add('drag'); try { tl.setPointerCapture(ev.pointerId); } catch (_) {}
+  }
+  if (tlDrag.on) {
+    const r = tl.getBoundingClientRect(); if (ev.clientX < r.left + 20) tl.scrollLeft -= 8; else if (ev.clientX > r.right - 20) tl.scrollLeft += 8;
+    tlMark(ev.clientX);
+  }
+});
+function tlEnd(ev, cancel) {
+  const d = tlDrag; tlDrag = null; if (!d) return;
+  tl.classList.remove('drag'); d.el.classList.remove('dragging'); const m = tl.querySelector('.tl-drop'); if (m) m.remove();
+  if (!d.on) return;
+  tl.dataset.noclick = '1'; setTimeout(() => delete tl.dataset.noclick, 0);
+  if (cancel) return;
+  const o = tlDropOrder(d.el, ev.clientX);
+  const msg = d.el.dataset.roll != null ? rollTo(o.roll == null ? state.features.length : o.roll) : applyOrder(o.feats, o.roll);
+  if (msg) { flash(msg); renderTimeline(); }
+}
+tl.addEventListener('pointerup', ev => tlEnd(ev, false));
+tl.addEventListener('pointercancel', ev => tlEnd(ev, true));
+tl.addEventListener('click', ev => {
+  if (tl.dataset.noclick) return;
+  if (ev.target.closest('[data-rollend]')) { const m = rollTo(state.features.length); if (m) flash(m); return; }
+  const c = ev.target.closest('[data-fid]'); if (c) editFeature(+c.dataset.fid);
+});
+// 키보드: 막대에서 ←/→ = 한 칸, Home/End; 칩에서 Alt+←/→ = 순서 바꾸기
+tl.addEventListener('keydown', ev => {
+  const bar = ev.target.closest('[data-roll]'), chip = ev.target.closest('[data-fid]'); let msg = '', focus = null;
+  if (bar && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(ev.key)) {
+    const n = rollN(), to = ev.key === 'Home' ? 0 : ev.key === 'End' ? state.features.length : n + (ev.key === 'ArrowLeft' ? -1 : 1);
+    msg = rollTo(to); focus = '[data-roll]';
+  } else if (chip && ev.altKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
+    const fid = +chip.dataset.fid, i = state.features.findIndex(f => f.id === fid); if (i < 0) return;
+    msg = moveFeat(fid, i + (ev.key === 'ArrowLeft' ? -1 : 1)); focus = `[data-fid="${fid}"]`;
+  } else return;
+  ev.preventDefault(); ev.stopPropagation();
+  if (msg) flash(msg);
+  const f = focus && tl.querySelector(focus); if (f) f.focus();
+});
 document.querySelectorAll('[data-cmd3d]').forEach(b => b.addEventListener('click', () => command(b.dataset.cmd3d)));
 // ---------------------------------------------------------------- 전선 배치 (3D 배선) · 신호
 const gWires = new THREE.Group(); scene.add(gWires);
