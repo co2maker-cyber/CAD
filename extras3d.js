@@ -429,6 +429,7 @@ const scaleLabel = s => s >= 1 ? `${fmt(s)}:1` : `1:${fmt(1 / s)}`;
  * info: { title, parts:[{no,name,mat,qty,mass}], date, hidden, iso }
  * 반환: { svg, dxf, scale }
  */
+export const DIM_MAX = 40;
 export function makeDrawing(items, info) {
   const box = new THREE.Box3(); for (const it of items) { it.geom.computeBoundingBox(); box.union(it.geom.boundingBox); }
   const size = box.getSize(V3()), scale = Math.max(1, size.length());
@@ -573,8 +574,52 @@ export function makeDrawing(items, info) {
     }
   }
 
+  // 사용자가 더한 치수: 투상도 모델 좌표의 두 점 a·b + 치수선 자리 at, 종류 auto(수평·수직 자동)·h·v·a(정렬)
+  const udims = []; let dimErr = '';
+  [].concat(info.dims || []).filter(Boolean).slice(0, DIM_MAX).forEach((q, i) => {
+    const n = i + 1, bad = m => { if (!dimErr) dimErr = `치수 ${n}: ${m}`; };
+    const vk = q.view === 'section' ? 'sec' : q.view, p = ['front', 'top', 'right', 'sec'].includes(vk) ? place[vk] : null;
+    if (!['front', 'top', 'right', 'section'].includes(q.view)) return bad("투상은 'front', 'top', 'right', 'section' 중 하나여야 합니다");
+    if (!p) return bad('단면도 A-A를 켜야 단면에 단 치수가 보입니다');
+    const pt = a => Array.isArray(a) && a.length === 2 && a.every(v => v !== null && v !== '' && isFinite(+v));
+    if (!pt(q.a) || !pt(q.b) || !pt(q.at)) return bad('a·b·at은 [x, y] 숫자여야 합니다');
+    const [ax, ay] = q.a.map(Number), [bx, by] = q.b.map(Number), [cx, cy] = q.at.map(Number);
+    let kind = q.kind == null ? 'auto' : q.kind;
+    if (!['auto', 'h', 'v', 'a'].includes(kind)) return bad("종류는 'auto', 'h', 'v', 'a' 중 하나여야 합니다");
+    const ex = Math.max(Math.min(ax, bx) - cx, cx - Math.max(ax, bx), 0), ey = Math.max(Math.min(ay, by) - cy, cy - Math.max(ay, by), 0), tiny = scale * 1e-7;
+    if (Math.hypot(bx - ax, by - ay) <= tiny) return bad('두 점이 같은 자리입니다');
+    if (kind === 'auto') kind = Math.abs(bx - ax) < tiny ? 'v' : Math.abs(by - ay) < tiny ? 'h' : ex > ey ? 'v' : ey > ex ? 'h' : Math.abs(bx - ax) >= Math.abs(by - ay) ? 'h' : 'v';
+    const val = kind === 'h' ? Math.abs(bx - ax) : kind === 'v' ? Math.abs(by - ay) : Math.hypot(bx - ax, by - ay);
+    if (!(val > tiny)) return bad(kind === 'h' ? '두 점의 가로 거리가 0입니다' : kind === 'v' ? '두 점의 세로 거리가 0입니다' : '두 점이 같은 자리입니다');
+    const [pax, pay] = tx(p, ax, ay), [pbx, pby] = tx(p, bx, by), [pcx, pcy] = tx(p, cx, cy);
+    // 보조선: 점에서 1 mm 띄워 치수선 너머 1.5 mm까지
+    const ext = (x, y, x2, y2) => { const L = Math.hypot(x2 - x, y2 - y); if (L < 1.2) return; const ux = (x2 - x) / L, uy = (y2 - y) / L; out.thin.push([x + ux, y + uy, x2 + ux * 1.5, y2 + uy * 1.5]); };
+    let l0, l1, rot;
+    if (kind === 'h') { l0 = [pax, pcy]; l1 = [pbx, pcy]; rot = 0; }
+    else if (kind === 'v') { l0 = [pcx, pay]; l1 = [pcx, pby]; rot = -90; }
+    else {
+      const L = Math.hypot(pbx - pax, pby - pay), nx = -(pby - pay) / L, ny = (pbx - pax) / L, off = (pcx - pax) * nx + (pcy - pay) * ny;
+      l0 = [pax + nx * off, pay + ny * off]; l1 = [pbx + nx * off, pby + ny * off];
+      rot = Math.atan2(pby - pay, pbx - pax) * 180 / Math.PI; if (rot > 90) rot -= 180; if (rot <= -90) rot += 180;
+    }
+    ext(pax, pay, l0[0], l0[1]); ext(pbx, pby, l1[0], l1[1]); arrowLine(out, l0[0], l0[1], l1[0], l1[1]);
+    const th = rot * Math.PI / 180, mx = (l0[0] + l1[0]) / 2 + Math.sin(th) * 1.2, my = (l0[1] + l1[1]) / 2 - Math.cos(th) * 1.2;
+    out.text.push(Object.assign({ x: mx, y: my, s: 3, t: fmt(val), a: 'middle' }, rot ? { rot: +rot.toFixed(3) } : {}));
+    udims.push({ n, view: q.view, kind, value: +val.toFixed(6), line: [...l0, ...l1].map(v => +v.toFixed(3)), at: [+mx.toFixed(3), +my.toFixed(3)] });
+  });
+  // 클릭으로 치수 점을 고를 때 붙을 자리: 투상도마다 선 끝점 + 원 중심 (모델 좌표 [x, y, …])
+  const snaps = {};
+  for (const k of ['front', 'top', 'right', 'sec']) {
+    if (!place[k]) continue;
+    const V = views[k], seen = new Set(), arr = [], q = scale * 1e-5;
+    const add = (x, y) => { const key = Math.round(x / q) + ',' + Math.round(y / q); if (seen.has(key) || arr.length >= 40000) return; seen.add(key); arr.push(+x.toFixed(5), +y.toFixed(5)); };
+    for (const l of V.vis.concat(V.hid || [], V.cut || [])) { add(l[0], l[1]); add(l[2], l[3]); }
+    if (feats[k]) for (const h of feats[k].holes.concat(feats[k].arcs)) add(h.x, h.y);
+    snaps[k === 'sec' ? 'section' : k] = arr;
+  }
+
   // 테두리 · 표제란 · 부품표
-  const frame = [[M, M, SW - M, M], [SW - M, M, SW - M, SH - M], [SW - M, SH - M, M, SH - M], [M, SH - M, M, M]];
+  const frame =[[M, M, SW - M, M], [SW - M, M, SW - M, SH - M], [SW - M, SH - M, M, SH - M], [M, SH - M, M, M]];
   const tbx = SW - M - 180, tby = SH - M - 28;
   const tbl = [[tbx, tby, SW - M, tby], [tbx, tby, tbx, SH - M], [tbx, tby + 14, SW - M, tby + 14], [tbx + 60, tby, tbx + 60, SH - M], [tbx + 100, tby, tbx + 100, SH - M], [tbx + 140, tby, tbx + 140, SH - M]];
   const cellT = (x, y, label, val) => { out.text.push({ x: x + 2, y: y + 4.2, s: 2.2, t: label, a: 'start', muted: true }); out.text.push({ x: x + 2, y: y + 11, s: 3.4, t: val, a: 'start' }); };
@@ -659,7 +704,7 @@ export function makeDrawing(items, info) {
   const vrects = {};
   for (const k of ['front', 'top', 'right', 'sec']) if (place[k]) { const p = place[k]; vrects[k === 'sec' ? 'section' : k] = { ox: p.ox, oy: p.oy, x0: p.bb.x0, y0: p.bb.y0, x1: p.bb.x1, y1: p.bb.y1, s: p.s }; }
 
-  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects };
+  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects, dims: udims, dimErr, snaps };
 }
 function arrowLine(out, x0, y0, x1, y1) {
   out.thin.push([x0, y0, x1, y1]);
