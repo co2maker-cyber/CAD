@@ -39,7 +39,7 @@ const DEFAULTS = {
   mate: { body: '', ref: '', kind: 'face', fa: null, fb: null, gap: 0, rot: 0, flip: false },
   mirror: { body: '', plane: 'YZ', offset: 0, merge: true },
   split: { body: '', plane: 'XY', offset: 10 },
-  fillet3d: { body: '', edges: [], r: 3 },
+  fillet3d: { body: '', edges: [], r: 3, vr: false, r2: 1, vpts: '', vmode: 'lin', vflip: false },
   chamfer3d: { body: '', edges: [], d: 2 },
   shell: { body: '', t: 2, faces: [], dir: 'in' },
   hole: { body: '', pts: [], kind: 'simple', size: 'M6', d: 6.4, depth: 10, thru: false, tip: true, cd: 11, cdepth: 6.4, cang: 90, p: 1, thread: true },
@@ -345,6 +345,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isExpr(f.keep) ? f.keep : isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
   for (const f of feats) if (f.type === 'text3d') { f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; if (!TEXT_ALIGN.some(t => t[0] === f.align)) f.align = 'center'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.bold = !!f.bold; f.sink = !!f.sink; if (!numOk(f.rz)) f.rz = 0; }
   for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; }
+  for (const f of feats) if (f.type === 'fillet3d') { f.vr = !!f.vr; if (!numOk(f.r2)) f.r2 = 1; f.vpts = String(f.vpts ?? '').slice(0, 200); if (f.vmode !== 'smooth') f.vmode = 'lin'; f.vflip = !!f.vflip; }
   for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!numOk(f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
   const wires = Array.isArray(d.wires) ? d.wires.filter(w => w && Array.isArray(w.pts) && w.pts.length >= 2).map(w => ({ ...clone(WIRE_DEFAULT), ...w, id: w.id | 0 })) : [];
@@ -2321,10 +2322,11 @@ function runFeature(f, ents, isDraft) {
       const kind = f.type === 'fillet3d' ? 'fillet' : 'chamfer', val = +(kind === 'fillet' ? f.r : f.d);
       if (!(val > 0)) throw new Error(kind === 'fillet' ? '반지름은 0보다 커야 합니다' : '거리는 0보다 커야 합니다');
       if (!f.edges.length) throw new Error('모서리를 하나 이상 고르세요 — 화면의 파란 모서리를 클릭');
-      const res = f.edges.map((m, i) => { const r = resolveEdge(base, segs, m, scale); if (!r) throw new Error(`모서리 ${i + 1}을(를) 찾을 수 없습니다 — 앞 피처가 바뀌었다면 모서리를 다시 고르세요`); return r; });
+      const rf = kind === 'fillet' && f.vr ? varRadiusFn(f) : null;
+      const res = f.edges.map((m, i) => { const r = resolveEdge(base, segs, m, scale); if (!r) throw new Error(`모서리 ${i + 1}을(를) 찾을 수 없습니다 — 앞 피처가 바뀌었다면 모서리를 다시 고르세요`); r.m0 = V3(m[0], m[1], m[2]); if (rf) r.vmarks = varMarks(r, rf); return r; });
       if (isDraft) draftEdges = res;
       let g = base;
-      for (const ed of res) g = csg(g, edgeTool(ed, kind, val, scale), ed.convex ? 'cut' : 'join');
+      for (const ed of res) g = csg(g, rf ? varEdgeTool(ed, rf, scale) : edgeTool(ed, kind, val, scale), ed.convex ? 'cut' : 'join');
       if (!triCount(g)) throw new Error('결과가 비어 있습니다 — 크기를 줄여 보세요');
       b.geom = g; return;
     }
@@ -2660,13 +2662,18 @@ function resolveEdge(g, segs, m, scale) {
   return { type: 'line', P0, P1, e, t1: f1.t, t2: f2.t, convex, key: 'l' + k };
 }
 // 모서리 단면(모서리 점 E, 두 면 방향 t1·t2) → 깎거나 채울 영역 다각형을 직선은 밀고 원형은 회전
-function edgeTool(ed, kind, val, scale) {
+// 모서리 단면 틀: t1(첫 면 안쪽), w(단면 평면에서 t1에 수직), al(두 면 사이 각)
+function edgeFrame(ed) {
   const t1 = ed.t1, w = V3().copy(ed.t2).addScaledVector(t1, -ed.t2.dot(t1));
   if (w.length() < 1e-6) throw new Error('두 면이 거의 평평하게 이어진 모서리라 처리할 수 없습니다');
   w.normalize();
   const al = Math.acos(clamp1(t1.dot(ed.t2)));
   if (al > Math.PI * 0.97) throw new Error('두 면이 거의 평평하게 이어진 모서리라 처리할 수 없습니다');
-  const eps = Math.max(0.01, scale * 1e-4), ca = Math.cos(al), sa = Math.sin(al), bis = V2(Math.cos(al / 2), Math.sin(al / 2));
+  return { t1, w, al };
+}
+// 단면 다각형 (t1·w 좌표): 모서리 바깥 꼭짓점 → 첫 면 → 원호/빗변 → 둘째 면
+function edgeProfile(al, kind, val, eps, noTan) {
+  const ca = Math.cos(al), sa = Math.sin(al), bis = V2(Math.cos(al / 2), Math.sin(al / 2));
   const pts = [bis.clone().multiplyScalar(-eps / Math.sin(al / 2))];
   if (kind === 'chamfer') {
     pts.push(V2(val, -eps), V2(val, 0), V2(val * ca, val * sa), V2(val * ca - sa * eps, val * sa + ca * eps));
@@ -2679,7 +2686,14 @@ function edgeTool(ed, kind, val, scale) {
     const n = Math.max(8, Math.ceil(Math.abs(d) / TAU * 96));
     for (let i = 0; i <= n; i++) { const a = a0 + d * i / n; pts.push(V2(C.x + val * Math.cos(a), C.y + val * Math.sin(a))); }
     pts.push(V2(k * ca - sa * eps, k * sa + ca * eps));
+    // 가변 반지름: 면에 딱 접하는 원호 끝점을 빼서 도구가 면을 비스듬히 가로지르게 함 (접선 위 T자 이음 → 불리언 틈 방지)
+    if (noTan) { pts.splice(pts.length - 2, 1); pts.splice(2, 1); }
   }
+  return pts;
+}
+function edgeTool(ed, kind, val, scale) {
+  const { t1, w, al } = edgeFrame(ed), eps = Math.max(0.01, scale * 1e-4);
+  const pts = edgeProfile(al, kind, val, eps);
   if (ed.type === 'line') {
     const ext = Math.max(0.02, scale * 1e-4), z = V3().crossVectors(t1, w);
     const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts), { depth: ed.P0.distanceTo(ed.P1) + 2 * ext, bevelEnabled: false, curveSegments: 1 });
@@ -2692,6 +2706,84 @@ function edgeTool(ed, kind, val, scale) {
   const g = new THREE.LatheGeometry(prof, 128);
   const u = Math.abs(ed.ax.x) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0); u.addScaledVector(ed.ax, -u.dot(ed.ax)).normalize();
   g.applyMatrix4(new THREE.Matrix4().makeBasis(u, ed.ax, V3().crossVectors(u, ed.ax)).setPosition(ed.c));
+  const out = prep(g); if (massProps(out).V < 0) flipWinding(out);
+  return out;
+}
+// 가변 반지름 모깎기: f.r(시작)·f.r2(끝)·f.vpts("위치%:R, …")·f.vmode('lin'|'smooth')·f.vflip → t(0 = 시작, 1 = 끝) → 반지름
+function varKnots(f) {
+  const r1 = +f.r, r2 = +f.r2;
+  if (!(r2 > 0)) throw new Error('끝 반지름은 0보다 커야 합니다');
+  const ks = [[0, r1], [1, r2]], src = String(f.vpts ?? '').trim();
+  if (src) for (const part of src.split(/[,;]+/).map(x => x.trim()).filter(Boolean)) {
+    const m = part.match(/^([^:]+):(.+)$/); if (!m) throw new Error('중간 반지름은 "위치%:반지름"을 쉼표로 나눠 적으세요 (예: 50:1.5)');
+    let t, r; try { t = exprValue(m[1].trim()); r = exprValue(m[2].trim()); } catch (e) { throw new Error('중간 반지름 — ' + e.message); }
+    if (!(t > 0 && t < 100)) throw new Error('중간 반지름의 위치는 0과 100 사이여야 합니다');
+    if (!(r > 0)) throw new Error('중간 반지름은 0보다 커야 합니다');
+    ks.push([t / 100, r]);
+  }
+  ks.sort((a, b) => a[0] - b[0]);
+  for (let i = 1; i < ks.length; i++) if (ks[i][0] - ks[i - 1][0] < 1e-6) throw new Error('중간 반지름의 위치가 겹칩니다');
+  return ks;
+}
+function varRadiusFn(f) {
+  const ks = varKnots(f), smooth = f.vmode === 'smooth', flip = !!f.vflip;
+  const fn = t => {
+    t = Math.min(1, Math.max(0, flip ? 1 - t : t));
+    let i = 1; while (i < ks.length - 1 && t > ks[i][0]) i++;
+    const [ta, ra] = ks[i - 1], [tb, rb] = ks[i]; let s = (t - ta) / (tb - ta); if (smooth) s = s * s * (3 - 2 * s);
+    return ra + (rb - ra) * s;
+  };
+  fn.knots = ks.map(([t, r]) => [flip ? 1 - t : t, r]); fn.smooth = smooth;
+  return fn;
+}
+// 직선 모서리: 시작 = 고른 점에 가까운 끝 (가운데면 P0), 원형 모서리: 시작 = 고른 점, 끝 = 맞은편
+function varEdgeParam(ed) {
+  if (ed.type === 'line') { const rev = ed.m0 && ed.m0.distanceTo(ed.P1) < ed.m0.distanceTo(ed.P0) - 1e-6; return { A: rev ? ed.P1 : ed.P0, B: rev ? ed.P0 : ed.P1 }; }
+  const U = V3().subVectors(ed.M, ed.c); U.addScaledVector(ed.ax, -U.dot(ed.ax)).normalize(); const V = V3().crossVectors(ed.ax, U);
+  const q = V3().subVectors(ed.m0 || ed.M, ed.c); return { U, V, phi0: Math.atan2(q.dot(V), q.dot(U)) };
+}
+// 화면 표시용: 반지름 매듭 자리와 값
+function varMarks(ed, rf) {
+  const P = varEdgeParam(ed);
+  return rf.knots.map(([t, r]) => {
+    if (ed.type === 'line') return { p: P.A.clone().lerp(P.B, t), r };
+    const a = P.phi0 + Math.PI * t; return { p: ed.c.clone().addScaledVector(P.U, ed.R * Math.cos(a)).addScaledVector(P.V, ed.R * Math.sin(a)), r };
+  });
+}
+// 반지름이 바뀌는 깎기/채우기 도형: 모서리를 따라 단면을 여러 자리에 세워 이음 (원형은 한 바퀴: 고른 점 → 맞은편 → 고른 점)
+function varEdgeTool(ed, rf, scale) {
+  const { t1, w, al } = edgeFrame(ed), eps = Math.max(0.01, scale * 1e-4);
+  const rings = [];
+  if (ed.type === 'line') {
+    const P = varEdgeParam(ed), e = V3().subVectors(P.B, P.A), L = e.length(); e.normalize();
+    // 매듭 사이를 12등분 (단면이 너무 촘촘하면 불리언 결과의 T자 이음이 늘어 꿰매기가 실패함)
+    const ext = Math.max(0.02, scale * 1e-4), ts = new Set([0, 1]), kn = rf.knots.map(q => q[0]).sort((a, b) => a - b);
+    for (let j = 0; j < kn.length; j++) { ts.add(kn[j]); if (j + 1 < kn.length) for (let i = 1; i < 12; i++) ts.add(kn[j] + (kn[j + 1] - kn[j]) * i / 12); }
+    const list = [...ts].sort((a, b) => a - b), at = (s, t) => { const pts = edgeProfile(al, 'fillet', rf(t), eps, true); const o = P.A.clone().addScaledVector(e, s); return pts.map(p => o.clone().addScaledVector(t1, p.x).addScaledVector(w, p.y)); };
+    rings.push(at(-ext, 0)); for (const t of list) rings.push(at(t * L, t)); rings.push(at(L + ext, 1));
+  } else {
+    const P = varEdgeParam(ed), N = 144;
+    for (let i = 0; i < N; i++) {
+      const phi = TAU * i / N, t = phi / TAU, u = 1 - Math.abs(1 - 2 * t), a = P.phi0 + phi;
+      const pts = edgeProfile(al, 'fillet', rf(u), eps, true), Ru = V3().copy(P.U).multiplyScalar(Math.cos(a)).addScaledVector(P.V, Math.sin(a));
+      rings.push(pts.map(p => { const Q = ed.M.clone().addScaledVector(t1, p.x).addScaledVector(w, p.y).sub(ed.c); const h = Q.dot(ed.ax); const rho = Q.addScaledVector(ed.ax, -h).length(); return ed.c.clone().addScaledVector(ed.ax, h).addScaledVector(Ru, rho); }));
+    }
+  }
+  const m = rings[0].length, pos = [], idx = [];
+  for (const R of rings) { if (R.length !== m) throw new Error('모깎기 단면을 만들 수 없습니다'); for (const p of R) pos.push(p.x, p.y, p.z); }
+  const closed = ed.type !== 'line', nr = rings.length;
+  for (let j = 0; j < (closed ? nr : nr - 1); j++) { const a = j * m, b = ((j + 1) % nr) * m; for (let i = 0; i < m; i++) { const i2 = (i + 1) % m; idx.push(a + i, b + i, b + i2, a + i, b + i2, a + i2); } }
+  if (!closed) {
+    // 옆면과 감는 방향을 맞춤: 첫 고리는 점 순서(i → i+1)대로, 끝 고리는 반대로
+    const cap = (j, rev) => {
+      const P2 = edgeProfile(al, 'fillet', rf(j ? 1 : 0), eps, true), tr = THREE.ShapeUtils.triangulateShape(P2, []); if (tr.length !== m - 2) throw new Error('모깎기 단면을 만들 수 없습니다');
+      const ar = (A, B, C) => (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x); let A0 = 0; for (let i = 0; i < m; i++) { const p = P2[i], q = P2[(i + 1) % m]; A0 += p.x * q.y - q.x * p.y; }
+      const o = j ? (nr - 1) * m : 0;
+      for (const [x, y, z] of tr) { const same = (ar(P2[x], P2[y], P2[z]) > 0) === (A0 > 0); (same !== rev) ? idx.push(o + x, o + y, o + z) : idx.push(o + x, o + z, o + y); }
+    };
+    cap(0, false); cap(1, true);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
   const out = prep(g); if (massProps(out).V < 0) flipWinding(out);
   return out;
 }
@@ -2959,6 +3051,10 @@ function rebuildScene() {
       if (ed.type === 'line') p = [ed.P0, ed.P1];
       else { const u = V3().subVectors(ed.M, ed.c); u.addScaledVector(ed.ax, -u.dot(ed.ax)).normalize(); const v = V3().crossVectors(ed.ax, u); p = []; for (let i = 0; i <= 96; i++) { const a = TAU * i / 96; p.push(ed.c.clone().addScaledVector(u, ed.R * Math.cos(a)).addScaledVector(v, ed.R * Math.sin(a))); } }
       const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(p), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 6; gBodies.add(l);
+      if (ed.vmarks) { // 가변 반지름: 자리마다 반지름 (시작 = 파랑)
+        pickGeom.computeBoundingBox(); const sz = Math.min(Math.max(3, pickGeom.boundingBox.getSize(V3()).length() * 0.03), camera.position.distanceTo(controls.target) * 0.045);
+        ed.vmarks.forEach((q, i) => { const sp = labelSprite('R' + (+q.r.toFixed(2)), i === 0 ? '#3d72c8' : T.accent, sz); sp.position.copy(q.p); gBodies.add(sp); });
+      }
     }
   }
   if (draftTool) {
@@ -3315,7 +3411,8 @@ function fieldDefs(f) {
       ...(f.src === 'feat' ? [] : [N('grow', '복사본마다 크기 변화 %')]), { k: 'skip', l: '뺄 번호', t: 'txt', ph: '예: 2, 5-7' }, { k: 'patinfo', t: 'patinfo' }, ...(f.src === 'feat' ? [] : [{ k: 'more', t: 'patmore' }])];
     case 'mirror': return [{ k: 'body', l: '바디', t: 'body' }, S('plane', '대칭 평면', planes), N('offset', '평면 위치'), { k: 'merge', l: '원본과 합치기', t: 'chk' }];
     case 'split': return [{ k: 'body', l: '바디', t: 'body' }, S('plane', '분할 평면', planes), N('offset', '평면 위치')];
-    case 'fillet3d': return [{ k: 'body', l: '바디', t: 'body' }, N('r', '반지름'), { k: 'edges', t: 'edges' }];
+    case 'fillet3d': return [{ k: 'body', l: '바디', t: 'body' }, N('r', f.vr ? '시작 반지름' : '반지름'), { k: 'vr', l: '가변 반지름', t: 'chk', rr: 1 },
+      ...(f.vr ? [N('r2', '끝 반지름'), { k: 'vpts', l: '중간 반지름', t: 'txt', ph: '예: 50:1.5' }, S('vmode', '바뀌는 모양', [['lin', '고르게 (직선)'], ['smooth', '부드럽게']]), { k: 'vflip', l: '시작·끝 바꾸기', t: 'chk' }, { k: 'vrinfo', t: 'vrinfo' }] : []), { k: 'edges', t: 'edges' }];
     case 'chamfer3d': return [{ k: 'body', l: '바디', t: 'body' }, N('d', '거리'), { k: 'edges', t: 'edges' }];
     case 'shell': return [{ k: 'body', l: '바디', t: 'body' }, N('t', '벽 두께'), S('dir', '방향', [['in', '안쪽 (바깥 크기 유지)'], ['out', '바깥쪽 (안쪽 크기 유지)'], ['both', '양쪽 (반반)']]), { k: 'faces', t: 'faces' }];
     case 'hole': {
@@ -3370,6 +3467,7 @@ function renderDialog() {
       h += list.length ? list.map(x => `<label class="prow"><input type="checkbox" data-pfeat="${esc(String(x.id))}" ${on.has(String(x.id)) ? 'checked' : ''}> ${ICON[x.type]} ${esc(featChip(x))}</label>`).join('') : '<p class="hint">앞에 구멍·밀기·당기기 피처가 없습니다</p>';
       h += `</div><div class="fields" style="margin-top:8px">`;
     }
+    else if (d.t === 'vrinfo') h += `</div><p class="hint" style="margin:10px 0 6px">시작 반지름은 직선 모서리에서 클릭한 점에 가까운 끝, 원형 모서리는 클릭한 점입니다 (끝 반지름은 맞은편). 중간 반지름은 시작에서 끝까지의 위치 %와 반지름을 쉼표로 나눠 적습니다. 화면에 자리마다 반지름이 표시됩니다.</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'patinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="patInfo">${patInfoText()}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'sel') h += `<label for="${id}">${d.l}</label><select id="${id}" data-k="${d.k}" data-rerender="1">${opts(d.list, f[d.k])}</select>`;
     else if (d.t === 'chk') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" type="checkbox" ${f[d.k] ? 'checked' : ''}${d.rr ? ' data-rerender="1"' : ''} style="width:auto;justify-self:start">`;
@@ -4443,6 +4541,7 @@ cad.mate(id, 기준id, {kind:'face'|'align'|'axis', fa, fb, gap, rot, flip})  �
   face: 두 면을 마주 보게 붙임 · align: 같은 방향으로 한 평면 · axis: 두 축을 한 줄로 (gap = 간격 또는 축 방향 이동, rot = 법선·축 둘레 회전°)
 cad.pattern(id, {kind:'rect', nx,dx, ny,dy, nz,dz} 또는 {kind:'circ', n, angle, axis:'z'|'x'|'y'|'custom', cx,cy,cz, ax,ay,az} 또는 {kind:'path', path:id 또는 [id...], n, pd, align, plane})  skip:'2, 5-7' = 그 번호 복사본 빼기 (1 = 원본), feats:'last' 또는 [피처 번호...] = 바디 대신 앞쪽 구멍·밀기·당기기 피처를 복사 (id는 무시), grow:10 = 복사본마다 크기 +10%, more:[다른 바디 id...] = 함께 패턴, e1·e2:[x,y,z,dx,dy,dz] = 방향 1·2 직선(rect), ae:[x,y,z,dx,dy,dz] = 회전축 직선(circ)   cad.mirror(id, {plane, offset, merge})
 cad.shell(id, {t, dir})   cad.hole(id, {pts:[[x,y,z(,nx,ny,nz)]...], kind:'simple'|'cbore'|'csink'|'tap', size:'M6', d, depth, thru, cd, cdepth, cang, p, thread, tip})  법선 기본 +Z
+cad.fillet(id, {edges:[[x,y,z]...], r, r2, mid:'50:1.5' 또는 [[50,1.5]...], smooth, flip})  모서리 모깎기 — 모서리 위의 점, r2·mid를 주면 가변 반지름 (시작 = 점에 가까운 끝, 원형은 그 점)   cad.chamfer(id, {edges, d})
 cad.pushpull(id, {faces:[[x,y,z(,nx,ny,nz)]...], dist})  면 위의 점 + 바깥 법선(기본 +Z), dist + 당기기 / − 밀기
 cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|[x,y,z], ref:'min'|'max'|'fmin'|'fmax'|'abs', h0})  구배: 옆면(평면·곡면)을 중립 평면 기준으로 ang°만큼 기울임 (fmin·fmax = 고른 면의 아래·위 끝)
 cad.rib(id, {path:id 또는 [id...], thick, mode:'para'|'norm', side:'auto'|'pos'|'neg', plane, offset})  리브: 열린 선에서 바디까지 채움 (para = 평면에 수직 두께, norm = 평면 안 두께로 법선 방향)
@@ -4466,6 +4565,24 @@ function scriptAPI(logf) {
     if (p.dens !== undefined) { if (!densOk(p.dens)) throw new Error(`dens: 0보다 크고 ${DENS_MAX} 이하인 g/cm³ 값이어야 합니다`); o.dens = +p.dens; o.mat = 'custom'; }
     if (o.mat !== undefined && o.mat !== 'custom' && !MATERIALS.some(m => m[0] === o.mat)) throw new Error(`mat: ${[...MATERIALS.map(m => m[0]), 'custom'].join(', ')}`); stale = true; };
   const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa', 'wd', 'turns', 'ch', 'rz']), BOOLS = new Set(['socket', 'thread', 'flip', 'left', 'sq', 'closed', 'ground', 'bold', 'sink']), STRS = new Set(['txt', 'font', 'align', 'side']);
+  const numOrExpr = (v, nm) => { if (typeof v === 'string' && v.trim() && !isFinite(+v)) { try { exprValue(v); } catch (e) { throw new Error(`${nm}: ${e.message}`); } return v; } if (!isFinite(+v)) throw new Error(`${nm} 값이 숫자가 아닙니다`); return +v; };
+  const edgeFeat = (type, id, p) => {
+    const nm = type === 'fillet3d' ? 'fillet' : 'chamfer';
+    const edges = [].concat(p.edges || (p.at ? [p.at] : [])).map(q => { const a = (q || []).map(Number); if (a.length < 3 || a.some(v => !isFinite(v))) throw new Error(`${nm}.edges: 모서리 위의 점 [x,y,z] 목록이어야 합니다`); return a.slice(0, 3); });
+    if (!edges.length) throw new Error(`${nm}: edges에 모서리 위의 점을 하나 이상 넣으세요`);
+    const f = { type, body: String(id), edges };
+    if (type === 'chamfer3d') f.d = numOrExpr(p.d ?? 2, 'chamfer.d');
+    else {
+      f.r = numOrExpr(p.r ?? 3, 'fillet.r');
+      if (p.r2 != null || p.mid != null) {
+        f.vr = true; f.r2 = numOrExpr(p.r2 ?? p.r ?? 3, 'fillet.r2');
+        f.vpts = Array.isArray(p.mid) ? p.mid.map(q => Array.isArray(q) ? `${q[0]}:${q[1]}` : String(q)).join(', ') : String(p.mid ?? '');
+        f.vmode = p.smooth ? 'smooth' : 'lin'; f.vflip = !!p.flip;
+        varKnots(resolveFeat({ ...DEFAULTS.fillet3d, ...f }, true));
+      }
+    }
+    push(f); return id;
+  };
   const prim = type => (p = {}) => {
     const f = { type, op: p.op || 'new', target: p.target || '' };
     if (p.size != null) { const sd = stdDims(type, p.size, !!p.socket); if (!sd) throw new Error(`${type}.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd); }
@@ -4544,6 +4661,8 @@ function scriptAPI(logf) {
       if (p.ref != null) { if (!['min', 'max', 'abs', 'fmin', 'fmax'].includes(p.ref)) throw new Error("taper.ref: 'min' | 'max' | 'fmin' | 'fmax' | 'abs'"); f.ref = p.ref; }
       push(f); return id;
     },
+    fillet(id, p = {}) { return edgeFeat('fillet3d', id, p); },
+    chamfer(id, p = {}) { return edgeFeat('chamfer3d', id, p); },
     hole(id, p = {}) {
       const kind = p.kind || 'simple'; if (!HOLE_KINDS.some(k => k[0] === kind)) throw new Error(`hole.kind: ${HOLE_KINDS.map(k => k[0]).join(' | ')}`);
       const f = { type: 'hole', body: id, kind, size: '' };
@@ -6197,7 +6316,10 @@ renderer.domElement.addEventListener('pointerup', e => {
     ray.params.Line.threshold = camera.position.distanceTo(controls.target) * 0.012;
     const hit = ray.intersectObject(pickLines, false)[0]; if (!hit) return;
     const arr = pickLines.geometry.attributes.position.array, i = hit.index * 3;
-    const m = [(arr[i] + arr[i + 3]) / 2, (arr[i + 1] + arr[i + 4]) / 2, (arr[i + 2] + arr[i + 5]) / 2];
+    // 누른 자리 (조각 양 끝 10%는 피함) — 가변 반지름 모깎기의 시작 쪽을 정함
+    const a0 = V3(arr[i], arr[i + 1], arr[i + 2]), a1 = V3(arr[i + 3], arr[i + 4], arr[i + 5]), hp = V3(), sl = a0.distanceTo(a1);
+    ray.ray.distanceSqToSegment(a0, a1, null, hp);
+    const tt = sl > 1e-9 ? Math.min(0.9, Math.max(0.1, a0.distanceTo(hp) / sl)) : 0.5, P = a0.clone().lerp(a1, tt), m = [P.x, P.y, P.z].map(v => +v.toFixed(5));
     let ed;
     try { ed = resolveEdge(pickGeom, pickSegs, m, geomScale(pickGeom)); } catch (err) { flash(err.message); return; }
     if (!ed) return;
