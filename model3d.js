@@ -65,9 +65,13 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib'];   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
 const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'coil', 'text3d', 'mesh'];
-const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
+const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
+// 재질 → [키, 이름, 밀도 g/cm³] — 'custom'이면 props.dens (직접 입력)
+const DENS_MAX = 50;
+const densOk = v => isFinite(+v) && +v > 0 && +v <= DENS_MAX;
+function matOfP(p) { p = p || {}; if (p.mat === 'custom') return ['custom', '직접 입력', densOk(p.dens) ? +p.dens : 1]; return MATERIALS.find(m => m[0] === p.mat) || MATERIALS[0]; }
 const BODY_COLORS = ['#9aa9b5', '#c9773f', '#5b8fc7', '#6aa36f', '#c8a64a', '#8e6fc1'];
 
 const emptyState = () => ({ features: [], vars: {}, configs: [], cfg: '', nextFid: 1, props: {}, wires: [], nextWid: 1, sig: { gens: GEN_DEFAULT(), scope: SCOPE_DEFAULT() } });
@@ -362,7 +366,7 @@ let varsSeen = null;
 function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng })); } catch (_) {}
+  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, com: !!view.com })); } catch (_) {}
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
@@ -3157,9 +3161,20 @@ function rebuildMeasure() {
   for (const p of measure.pts) { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: T.accent, depthTest: false })); s.position.copy(p); s.renderOrder = 10; s.scale.setScalar(sizeAt(p) * 0.008); gMeasure.add(s); }
   if (proj.on) { const pm = sectionPlaneMesh(); if (pm) gMeasure.add(pm); }
   if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
+  if (view.com && !editing && bodies.length) comMarker();
   if (measure.pts.length === 2) { const g = new THREE.BufferGeometry().setFromPoints(measure.pts); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
 }
 const sizeAt = p => camera.position.distanceTo(p);
+// 무게중심 표시: 고른 바디(없으면 모든 솔리드)의 무게중심에 공 + 세 축 + "CG" 이름표, 주축은 옅은 선
+function comMarker() {
+  const list = massBodies(); if (!list.length) return; const r = massOf(list); if (!r.I) return;
+  const sz = Math.max(4, sceneBox().getSize(V3()).length()), col = '#f0a020', c = r.c;
+  const s = new THREE.Mesh(new THREE.SphereGeometry(sz * 0.012, 16, 12), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); s.position.copy(c); s.renderOrder = 12; s.userData.com = true; gMeasure.add(s);
+  const L = sz * 0.06, pts = [];
+  for (const e of r.ax) { const d = V3(...e).normalize(); pts.push(c.clone().addScaledVector(d, -L), c.clone().addScaledVector(d, L)); }
+  const ln = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false })); ln.renderOrder = 12; gMeasure.add(ln);
+  const sp = labelSprite('CG', col, sz * 0.03); sp.position.copy(c).add(V3(0, 0, sz * 0.04)); gMeasure.add(sp);
+}
 let raf = 0;
 function draw() { if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (document.body.dataset.workspace === '3d') renderer.render(scene, camera); }); }
 function resize() { const r = host.getBoundingClientRect(); if (!r.width || !r.height) return; renderer.setSize(r.width, r.height); camera.aspect = r.width / r.height; camera.updateProjectionMatrix(); draw(); }
@@ -3192,6 +3207,61 @@ function massProps(g) {
   g.computeBoundingBox();
   return { V, A, c: Math.abs(V) > 1e-12 ? V3(cx / V, cy / V, cz / V) : V3(), bb: g.boundingBox };
 }
+// 기준점 o에서 본 부피·1차·2차 모멘트 (삼각형마다 원점 사면체 적분)
+function volMoments(g, o) {
+  const a = g.attributes.position.array, r = { V: 0, x: 0, y: 0, z: 0, xx: 0, yy: 0, zz: 0, xy: 0, yz: 0, xz: 0 };
+  for (let i = 0; i < a.length; i += 9) {
+    const ax = a[i] - o.x, ay = a[i + 1] - o.y, az = a[i + 2] - o.z, bx = a[i + 3] - o.x, by = a[i + 4] - o.y, bz = a[i + 5] - o.z, cx = a[i + 6] - o.x, cy = a[i + 7] - o.y, cz = a[i + 8] - o.z;
+    const v = (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6; if (!v) continue;
+    r.V += v; r.x += v * (ax + bx + cx) / 4; r.y += v * (ay + by + cy) / 4; r.z += v * (az + bz + cz) / 4;
+    r.xx += v / 10 * (ax * ax + bx * bx + cx * cx + ax * bx + ax * cx + bx * cx); r.yy += v / 10 * (ay * ay + by * by + cy * cy + ay * by + ay * cy + by * cy); r.zz += v / 10 * (az * az + bz * bz + cz * cz + az * bz + az * cz + bz * cz);
+    r.xy += v / 20 * (2 * (ax * ay + bx * by + cx * cy) + ax * by + ay * bx + ax * cy + ay * cx + bx * cy + by * cx);
+    r.yz += v / 20 * (2 * (ay * az + by * bz + cy * cz) + ay * bz + az * by + ay * cz + az * cy + by * cz + bz * cy);
+    r.xz += v / 20 * (2 * (ax * az + bx * bz + cx * cz) + ax * bz + az * bx + ax * cz + az * cx + bx * cz + bz * cx);
+  }
+  return r;
+}
+// 3×3 대칭 행렬 고유값·고유벡터 (Jacobi) → 작은 값부터 {vals, vecs(열 = 축)}
+function eigSym3(M) {
+  const A = M.map(r => r.slice()), Vv = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  for (let sweep = 0; sweep < 50; sweep++) {
+    const off = Math.abs(A[0][1]) + Math.abs(A[0][2]) + Math.abs(A[1][2]), sc = Math.abs(A[0][0]) + Math.abs(A[1][1]) + Math.abs(A[2][2]);
+    if (off <= 1e-15 * Math.max(sc, 1e-300)) break;
+    for (const [p, q] of [[0, 1], [0, 2], [1, 2]]) {
+      if (Math.abs(A[p][q]) < 1e-300) continue;
+      const th = (A[q][q] - A[p][p]) / (2 * A[p][q]), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), sn = t * c;
+      for (let k = 0; k < 3; k++) { const akp = A[k][p], akq = A[k][q]; A[k][p] = c * akp - sn * akq; A[k][q] = sn * akp + c * akq; }
+      for (let k = 0; k < 3; k++) { const apk = A[p][k], aqk = A[q][k]; A[p][k] = c * apk - sn * aqk; A[q][k] = sn * apk + c * aqk; }
+      for (let k = 0; k < 3; k++) { const vkp = Vv[k][p], vkq = Vv[k][q]; Vv[k][p] = c * vkp - sn * vkq; Vv[k][q] = sn * vkp + c * vkq; }
+    }
+  }
+  return [0, 1, 2].map(i => ({ v: A[i][i], e: [Vv[0][i], Vv[1][i], Vv[2][i]] })).sort((a, b) => a.v - b.v).reduce((o, x) => (o.vals.push(x.v), o.vecs.push(x.e), o), { vals: [], vecs: [] });
+}
+// 바디 목록의 질량 특성: m(g)·V(mm³)·c(무게중심)·I(무게중심 기준 관성 모멘트 kg·mm²)·P(관성 곱 ∫xy dm, kg·mm²)·pr(주 관성 모멘트)·ax(주축)
+function massOf(list) {
+  const box = new THREE.Box3(); for (const b of list) { b.geom.computeBoundingBox(); box.union(b.geom.boundingBox); }
+  const o = box.isEmpty() ? V3() : box.getCenter(V3()), S = { m: 0, x: 0, y: 0, z: 0, xx: 0, yy: 0, zz: 0, xy: 0, yz: 0, xz: 0 }; let V = 0;
+  for (const b of list) { const r = volMoments(b.geom, o), rho = matOf(b)[2] / 1000; V += r.V; S.m += rho * r.V; for (const k of ['x', 'y', 'z', 'xx', 'yy', 'zz', 'xy', 'yz', 'xz']) S[k] += rho * r[k]; }
+  const m = S.m; if (!(m > 1e-12)) return { m: 0, V, n: list.length, c: o, I: null };
+  const cx = S.x / m, cy = S.y / m, cz = S.z / m, k = 1e-3;   // g·mm² → kg·mm²
+  const sxx = S.xx - m * cx * cx, syy = S.yy - m * cy * cy, szz = S.zz - m * cz * cz, sxy = S.xy - m * cx * cy, syz = S.yz - m * cy * cz, sxz = S.xz - m * cx * cz;
+  const I = { xx: (syy + szz) * k, yy: (sxx + szz) * k, zz: (sxx + syy) * k }, P = { xy: sxy * k, yz: syz * k, xz: sxz * k };
+  const tol = 1e-5 * Math.max(I.xx, I.yy, I.zz); for (const q of ['xy', 'yz', 'xz']) if (Math.abs(P[q]) < tol) P[q] = 0;   // 메시 잡음
+  const e = eigSym3([[I.xx, -P.xy, -P.xz], [-P.xy, I.yy, -P.yz], [-P.xz, -P.yz, I.zz]]);
+  return { m, V, n: list.length, c: V3(cx + o.x, cy + o.y, cz + o.z), I, P, pr: e.vals, ax: e.vecs };
+}
+// 유효 숫자 4자리 (큰 값은 소수 2자리)
+const fmtS = v => { if (!isFinite(v)) return '—'; const a = Math.abs(v); if (a < 1e-9) return '0'; if (a >= 1000) return fmt(v); return String(+v.toPrecision(4)); };
+const fmtMass = m => m >= 1000 ? `${fmtS(m / 1000)} kg` : `${fmtS(m)} g`;
+const massBodies = () => { const sel = [...selSet].map(findBody).filter(Boolean); return sel.length ? (sel.length === 1 ? sel : sel.filter(b => !isHole(b))) : bodies.filter(b => !isHole(b)); };
+function massDL(r) {
+  if (!r.I) return '<dt>질량</dt><dd>0 g</dd>';
+  return `<dt>질량</dt><dd>${fmtMass(r.m)}</dd><dt>무게중심</dt><dd>${fmt(r.c.x)}, ${fmt(r.c.y)}, ${fmt(r.c.z)}</dd>
+    <dt>관성 모멘트</dt><dd translate="no">Ixx ${fmtS(r.I.xx)} · Iyy ${fmtS(r.I.yy)} · Izz ${fmtS(r.I.zz)}</dd><dt>관성 곱</dt><dd translate="no">Pxy ${fmtS(r.P.xy)} · Pyz ${fmtS(r.P.yz)} · Pxz ${fmtS(r.P.xz)}</dd>
+    <dt>주 관성 모멘트</dt><dd translate="no">${r.pr.map(fmtS).join(' · ')}</dd>`;
+}
+const comChk = () => `<label class="chk" style="display:flex;gap:6px;align-items:center;margin-top:8px"><input type="checkbox" id="comShow" ${view.com ? 'checked' : ''}> 무게중심 표시 (화면)</label>`;
+const MASS_HINT = '<p class="hint" style="margin-top:4px">관성 단위 kg·mm², 무게중심 기준 · 관성 곱 Pxy = ∫xy dm</p>';
 
 // ---------------------------------------------------------------- 패널
 function bodiesBefore(f) { return beforeIds[f.id] || bodies.map(b => ({ id: b.id, name: b.name })); }
@@ -3445,13 +3515,17 @@ function renderPanel() {
     }
     h += `</section>`;
     const i = bodies.indexOf(b), p = state.props[b.id] || {}, mp = massProps(b.geom), sz = mp.bb.getSize(V3(0, 0, 0));
-    const mat = MATERIALS.find(m => m[0] === p.mat) || MATERIALS[0];
+    const mat = matOf(b), mr = massOf([b]);
     h += `<section><h2>${esc(b.name)}</h2><div class="fields"><label for="bName">이름</label><input id="bName" value="${esc(b.name)}">
-      <label for="bMat">재질</label><select id="bMat">${opts(MATERIALS.map(m => [m[0], `${m[1]} (${m[2]} g/cm³)`]), mat[0])}</select></div>
+      <label for="bMat">재질</label><select id="bMat">${opts([...MATERIALS.map(m => [m[0], `${m[1]} (${m[2]} g/cm³)`]), ['custom', '밀도 직접 입력']], mat[0])}</select>${mat[0] === 'custom' ? `<label for="bDens">밀도 (g/cm³)</label><input id="bDens" inputmode="decimal" value="${esc(densOk(p.dens) ? String(+p.dens) : '')}" placeholder="1">` : ''}</div>
       <div class="swatches" style="margin-top:10px">${BODY_COLORS.map(c => `<button class="sw" data-bcolor="${c}" aria-pressed="${bodyColor(b, i) === c}" style="background:${c}" title="색상"></button>`).join('')}</div>
       <dl class="info" style="margin-top:12px"><dt>부피</dt><dd>${fmt(mp.V / 1000)} cm³</dd><dt>표면적</dt><dd>${fmt(mp.A)} mm²</dd>
-      <dt>질량</dt><dd>${fmt(mp.V / 1000 * mat[2])} g</dd><dt>크기</dt><dd>${fmt(sz.x)} × ${fmt(sz.y)} × ${fmt(sz.z)}</dd>
-      <dt>무게중심</dt><dd>${fmt(mp.c.x)}, ${fmt(mp.c.y)}, ${fmt(mp.c.z)}</dd><dt>삼각형</dt><dd>${triCount(b.geom).toLocaleString()}</dd>${(n => `<dt>메시</dt><dd>${n ? `열린 모서리 ${n}개` : '닫힘 ✓'}</dd>`)(openEdgesOf(b.geom))}</dl>${openEdgesOf(b.geom) ? '<p class="hint" style="margin-top:6px">닫히지 않은 메시는 부피·질량·3D 프린팅 내보내기가 조금 부정확할 수 있습니다. 불리언 결과의 작은 틈은 자동으로 꿰매지만(다 꿰맬 수 없으면 그대로 둠), 불러온 메시의 구멍은 피처 편집에서 \'구멍 메우기\'를 켜세요.</p>' : ''}<div class="row" style="margin-top:10px"><button class="btn danger" data-cmd="delete">바디 지우기 (Delete)</button></div></section>`;
+      <dt>크기</dt><dd>${fmt(sz.x)} × ${fmt(sz.y)} × ${fmt(sz.z)}</dd>${massDL(mr)}<dt>삼각형</dt><dd>${triCount(b.geom).toLocaleString()}</dd>${(n => `<dt>메시</dt><dd>${n ? `열린 모서리 ${n}개` : '닫힘 ✓'}</dd>`)(openEdgesOf(b.geom))}</dl>${openEdgesOf(b.geom) ? '<p class="hint" style="margin-top:6px">닫히지 않은 메시는 부피·질량·3D 프린팅 내보내기가 조금 부정확할 수 있습니다. 불리언 결과의 작은 틈은 자동으로 꿰매지만(다 꿰맬 수 없으면 그대로 둠), 불러온 메시의 구멍은 피처 편집에서 \'구멍 메우기\'를 켜세요.</p>' : ''}${MASS_HINT}${comChk()}<div class="row" style="margin-top:10px"><button class="btn danger" data-cmd="delete">바디 지우기 (Delete)</button></div></section>`;
+  }
+  if (!b && bodies.length) {
+    const list = massBodies(), r = massOf(list), multi = selSet.size > 1;
+    h += `<section><h2>질량 특성</h2><p class="hint">${list.length ? (multi ? `고른 솔리드 바디 ${list.length}개` : `모든 솔리드 바디 ${list.length}개`) + ' · 구멍 바디 제외 · 겹친 부분은 두 번 셈' : '솔리드 바디가 없습니다'}</p>
+      ${list.length ? `<dl class="info" style="margin-top:8px"><dt>부피</dt><dd>${fmt(r.V / 1000)} cm³</dd>${massDL(r)}</dl>${MASS_HINT}` : ''}${comChk()}<p class="hint" style="margin-top:6px">재질·밀도는 바디를 하나 골라 바꿉니다.</p></section>`;
   }
   if (clash) {
     h += `<section><h2>간섭 검사</h2>`;
@@ -4275,15 +4349,15 @@ function download(name, data, type) {
   if (!D.canDownload) { flash('이 화면에서는 파일 저장이 막혀 있습니다 — GitHub Pages 주소에서 열어 저장하세요'); return false; }
   const u = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type })); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 1500); return true;
 }
-const matOf = b => MATERIALS.find(m => m[0] === (state.props[b.id] || {}).mat) || MATERIALS[0];
+const matOf = b => matOfP(state.props[b.id]);
 function bomRows() {
   const groups = new Map();
   for (const b of bodies) {
     if (isHole(b)) continue;
     const mp = massProps(b.geom), sz = mp.bb.getSize(V3()), mat = matOf(b);
-    const k = [mat[0], Math.round(Math.abs(mp.V) * 10), ...[sz.x, sz.y, sz.z].map(v => Math.round(v * 100))].join('|');
+    const k = [mat[0], mat[2], Math.round(Math.abs(mp.V) * 10), ...[sz.x, sz.y, sz.z].map(v => Math.round(v * 100))].join('|');
     const g = groups.get(k); if (g) { g.qty++; g.names.push(b.name); continue; }
-    groups.set(k, { name: b.name, names: [b.name], mat: mat[1], density: mat[2], V: Math.abs(mp.V), size: sz, qty: 1 });
+    groups.set(k, { name: b.name, names: [b.name], mat: mat[0] === 'custom' ? `${mat[1]} ${fmt(mat[2])} g/cm³` : mat[1], density: mat[2], V: Math.abs(mp.V), size: sz, qty: 1 });
   }
   return [...groups.values()].map((g, i) => ({ ...g, no: i + 1, mass1: g.V / 1000 * g.density }));
 }
@@ -4372,7 +4446,8 @@ cad.shell(id, {t, dir})   cad.hole(id, {pts:[[x,y,z(,nx,ny,nz)]...], kind:'simpl
 cad.pushpull(id, {faces:[[x,y,z(,nx,ny,nz)]...], dist})  면 위의 점 + 바깥 법선(기본 +Z), dist + 당기기 / − 밀기
 cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|[x,y,z], ref:'min'|'max'|'fmin'|'fmax'|'abs', h0})  구배: 옆면(평면·곡면)을 중립 평면 기준으로 ang°만큼 기울임 (fmin·fmax = 고른 면의 아래·위 끝)
 cad.rib(id, {path:id 또는 [id...], thick, mode:'para'|'norm', side:'auto'|'pos'|'neg', plane, offset})  리브: 열린 선에서 바디까지 채움 (para = 평면에 수직 두께, norm = 평면 안 두께로 법선 방향)
-cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hidden})
+cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,dens,hole,hidden})  dens = 밀도 g/cm³ 직접 입력 (mat:'custom')
+cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g, density, com:[x,y,z], inertia:{xx,yy,zz,xy,yz,xz} kg·mm² (무게중심 기준, xy… = ∫xy dm), principal, axes}
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
 cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
@@ -4382,12 +4457,14 @@ sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], c
 sketch.project(바디 id, {face:[x,y,z,nx,ny,nz]} 또는 {edge:[x,y,z], face:옆 평평한 면(생략 가능)}, 'XY'|'XZ'|'YZ'|'face')  바디 면 윤곽·모서리를 스케치로 투영 → 스케치 도형 id (이미 있는 같은 도형은 건너뜀)
 sketch.drive(치수 id, 40 또는 'L*2')  연동된 2D 치수를 구동 치수로 만들고 값(숫자·변수 수식)을 정함 → 계산한 값 — 변수가 바뀌면 스케치도 따라 움직임
 sketch.section(바디 id, {plane:'XY'|'XZ'|'YZ', offset} 또는 {face:[x,y,z,nx,ny,nz], depth})  평면(또는 면에서 깊이만큼 안쪽)으로 자른 단면 윤곽을 스케치로 → 스케치 도형 id
-log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
+log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')} custom`;
 function scriptAPI(logf) {
   let stale = false;
   const sync = () => { if (stale) { stale = false; regen(); } };
   const push = f => { const nf = { ...clone(DEFAULTS[f.type] || {}), ...f, id: state.nextFid++ }; insertFeat(nf); stale = true; return nf; };
-  const props = (id, p) => { if (!p) return; const o = (state.props[id] ||= {}); for (const k of ['name', 'color', 'mat', 'hole', 'hidden', 'tag']) if (p[k] !== undefined) o[k] = p[k]; stale = true; };
+  const props = (id, p) => { if (!p) return; const o = (state.props[id] ||= {}); for (const k of ['name', 'color', 'mat', 'hole', 'hidden', 'tag']) if (p[k] !== undefined) o[k] = p[k];
+    if (p.dens !== undefined) { if (!densOk(p.dens)) throw new Error(`dens: 0보다 크고 ${DENS_MAX} 이하인 g/cm³ 값이어야 합니다`); o.dens = +p.dens; o.mat = 'custom'; }
+    if (o.mat !== undefined && o.mat !== 'custom' && !MATERIALS.some(m => m[0] === o.mat)) throw new Error(`mat: ${[...MATERIALS.map(m => m[0]), 'custom'].join(', ')}`); stale = true; };
   const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa', 'wd', 'turns', 'ch', 'rz']), BOOLS = new Set(['socket', 'thread', 'flip', 'left', 'sq', 'closed', 'ground', 'bold', 'sink']), STRS = new Set(['txt', 'font', 'align', 'side']);
   const prim = type => (p = {}) => {
     const f = { type, op: p.op || 'new', target: p.target || '' };
@@ -4533,6 +4610,13 @@ function scriptAPI(logf) {
     features() { return state.features.map((f, i) => ({ id: f.id, type: f.type, name: featChipIn(f, state.features), rolled: i >= rollN(), error: errors[f.id] || '', suppressed: !!f.suppressed })); },
     useConfig(name) { const c = cfgOf(String(name)); if (!c) throw new Error(`useConfig: 없는 구성: ${name}`); applyConfig(c); stale = true; const vv = varValues(); return Object.fromEntries([...vv.vals]); },
     configTable() { sync(); const m = configStats(); if (m) throw new Error('configTable: ' + m); return state.configs.map(c => { const r = cfgStat.rows.get(c.name); return { name: c.name, volume: r.V, size: r.size, bodies: r.n, errors: r.err }; }); },
+    mass(id) {
+      sync(); const ids = id == null ? null : (Array.isArray(id) ? id : [id]).map(String);
+      const list = ids ? ids.map(i => { const b = findBody(i); if (!b) throw new Error(`cad.mass: 바디 ${i}이(가) 없습니다`); return b; }) : bodies.filter(b => !isHole(b));
+      const r = massOf(list), mt = list.length === 1 ? matOf(list[0]) : null, rd = v => +v.toPrecision(10);
+      return { bodies: list.map(b => b.id), volume: rd(r.V), mass: rd(r.m), ...(mt ? { material: mt[0], density: mt[2] } : {}), com: r.c.toArray().map(rd),
+        inertia: r.I ? { xx: rd(r.I.xx), yy: rd(r.I.yy), zz: rd(r.I.zz), xy: rd(r.P.xy), yz: rd(r.P.yz), xz: rd(r.P.xz) } : null, principal: r.I ? r.pr.map(rd) : null, axes: r.I ? r.ax.map(e => e.map(rd)) : null };
+    },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
     clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; delete state.propLock; delete state.propLast; stale = true; },
     wire(p = {}) {
@@ -5557,7 +5641,9 @@ panel.addEventListener('change', ev => {
   }
   const b = selBody && findBody(selBody);
   if (t.id === 'bName' && b) { const name = t.value.trim(); if (name) { checkpoint(); (state.props[b.id] ||= {}).name = name; persist(); regen(); } return; }
-  if (t.id === 'bMat' && b) { (state.props[b.id] ||= {}).mat = t.value; persist(); renderPanel(); return; }
+  if (t.id === 'bMat' && b) { checkpoint(); (state.props[b.id] ||= {}).mat = t.value; persist(); rebuildMeasure(); draw(); renderPanel(); return; }
+  if (t.id === 'bDens' && b) { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (!densOk(v)) { flash(`밀도는 0보다 크고 ${DENS_MAX} 이하인 g/cm³ 값이어야 합니다`); renderPanel(); return; } checkpoint(); (state.props[b.id] ||= {}).dens = +v; persist(); rebuildMeasure(); draw(); renderPanel(); return; }
+  if (t.id === 'comShow') { view.com = t.checked; persist(); rebuildMeasure(); draw(); return; }
   if (t.id === 'vDisp') { view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
   if (t.id === 'pjWhat') { proj.what = ['edge', 'section'].includes(t.value) ? t.value : 'face'; rebuildMeasure(); draw(); renderPanel(); return; }
