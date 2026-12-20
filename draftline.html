@@ -799,7 +799,7 @@ function solveCons(o={}){
   // 구동 치수 (dim/dimr/dimd/dima의 drv·val): 반지름은 바로 고치고, 거리·각도는 아래 반복 풀이에 넣음
   const DR=[];
   for(const d of ents){if(!d.drv)continue;if(!byId)byId=new Map(ents.map(x=>[x.id,x]));const sp=drvSpec(d,byId);
-    if(!sp||!(d.val>0)||(sp.t==='ang'&&!(d.val<180))){delete d.drv;delete d.val;continue;}
+    if(!sp||!(d.val>0)||(sp.t==='ang'&&!(d.val<180))){delete d.drv;delete d.val;delete d.vx;continue;}
     if(sp.t==='rad'){const r=d.type==='dimd'?d.val/2:d.val;if(Math.abs(sp.o.r-r)>1e-12*Math.max(1,r))sp.o.r=r;}else DR.push([d,sp]);}
   if(!list.length&&!DR.length){if(!o.drag)cSnap=new Map();return 0;}
   const pinS=o.pin||cPinNext;cPinNext=null;
@@ -826,7 +826,7 @@ function solveCons(o={}){
   let broken=0;
   if(!o.drag){
     for(const e of new Set(list.map(l=>l[0]))){const k=e.cn.length;e.cn=e.cn.filter(c=>cRes(e,c,byId)<=1e-6*Math.max(1,...cPts(e).map(p=>Math.abs(p.x)+Math.abs(p.y))));broken+=k-e.cn.length;if(!e.cn.length)delete e.cn;}
-    for(const [d,sp] of DR)if(Math.abs(drvNow(sp,d)-d.val)>1e-6*Math.max(1,d.val)){delete d.drv;delete d.val;broken++;}
+    for(const [d,sp] of DR)if(Math.abs(drvNow(sp,d)-d.val)>1e-6*Math.max(1,d.val)){delete d.drv;delete d.val;delete d.vx;broken++;}
     cSnap=new Map();for(const v of vs)if(!cSnap.has(v.e.id))cSnap.set(v.e.id,cKey(v.e));
   }
   return broken;
@@ -873,12 +873,62 @@ function drvSet(e,v){
   cPinNext=new Set(sp.t==='dist'?[sp.ea.id+':'+sp.ia]:sp.t==='ang'?cSeg(sp.e1,sp.s1).map(i=>sp.e1.id+':'+i):[]);
 }
 function drvToggle(e,on){
-  if(!on){checkpoint();delete e.drv;delete e.val;changed();updatePrompt('참고 치수로 바꿨습니다');return;}
+  if(!on){checkpoint();delete e.drv;delete e.val;delete e.vx;changed();updatePrompt('참고 치수로 바꿨습니다');return;}
   const sp=drvSpec(e,new Map(ents.map(x=>[x.id,x])));
   if(!sp){updatePrompt(e.type==='dim'?'두 끝이 모두 도형의 끝점·꼭짓점·중심에 연동된 치수만 구동할 수 있습니다':e.type==='dima'?'두 변이 모두 선이나 폴리선의 직선 구간에 연동된 각도 치수만 구동할 수 있습니다':'원이나 원호에 연동된 치수만 구동할 수 있습니다',true);updatePanel();return;}
   const v=drvNow(sp,e);if(!(v>1e-9)||(sp.t==='ang'&&!(v<180-1e-9))){updatePrompt('길이나 각도가 0인 치수는 구동할 수 없습니다',true);updatePanel();return;}
   checkpoint();e.drv=true;e.val=v;changed();updatePrompt('구동 치수로 바꿨습니다 — 값을 고치면 도형이 따라 움직입니다');
 }
+// ---------- 구동 치수 값에 변수 표(3D 패널)의 이름·수식 — e.vx = 수식 문자열, e.val = 계산한 값 ----------
+// 변수는 3D 모델 상태(state.vars)에 있음: 3D 모듈이 떠 있으면 그 값, 아니면 저장소(draftline.model.v1)에서 읽음
+const XVAR_FUNCS={sin:a=>Math.sin(a*Math.PI/180),cos:a=>Math.cos(a*Math.PI/180),tan:a=>Math.tan(a*Math.PI/180),asin:a=>Math.asin(a)*180/Math.PI,acos:a=>Math.acos(a)*180/Math.PI,atan:a=>Math.atan(a)*180/Math.PI,atan2:(y,x)=>Math.atan2(y,x)*180/Math.PI,
+  sqrt:Math.sqrt,abs:Math.abs,min:Math.min,max:Math.max,round:Math.round,floor:Math.floor,ceil:Math.ceil,pow:Math.pow,hypot:Math.hypot,exp:Math.exp,ln:Math.log,log10:Math.log10};
+const XVAR_CONSTS={pi:Math.PI,PI:Math.PI,e:Math.E};
+// model3d.js의 evalExpr과 같은 문법 (eval 안 씀)
+function xEval(src,get,vars){
+  const s=String(src),toks=[],re=/\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|([A-Za-z_][A-Za-z0-9_]*)|(\*\*|[-+*/%^(),]))/y;let m,at=0;
+  const bad=()=>{throw new Error(`수식을 읽을 수 없습니다: ${s}`);};
+  while(at<s.length){if(/^\s*$/.test(s.slice(at)))break;re.lastIndex=at;m=re.exec(s);if(!m)bad();toks.push(m[1]!=null?{n:+m[1]}:m[2]!=null?{id:m[2]}:{op:m[3]==='**'?'^':m[3]});at=re.lastIndex;}
+  if(!toks.length)bad();let i=0;const peek=o=>toks[i]&&toks[i].op===o;
+  const expr=()=>{let v=term();while(peek('+')||peek('-')){const o=toks[i++].op,w=term();v=o==='+'?v+w:v-w;}return v;};
+  const term=()=>{let v=unary();while(peek('*')||peek('/')||peek('%')){const o=toks[i++].op,w=unary();v=o==='*'?v*w:o==='/'?v/w:v%w;}return v;};
+  const unary=()=>{if(peek('-')){i++;return -unary();}if(peek('+')){i++;return unary();}return power();};
+  const power=()=>{const b=atom();if(peek('^')){i++;return Math.pow(b,unary());}return b;};
+  const atom=()=>{const t=toks[i++];if(!t)bad();if(t.n!=null)return t.n;if(t.op==='('){const v=expr();if(!peek(')'))bad();i++;return v;}
+    if(t.id!=null){if(peek('(')){const fn=XVAR_FUNCS[t.id];if(!fn)throw new Error(`없는 함수: ${t.id}`);i++;const a=[];if(!peek(')')){a.push(expr());while(peek(',')){i++;a.push(expr());}}if(!peek(')'))bad();i++;return fn(...a);}
+      if(t.id in XVAR_CONSTS&&!(t.id in vars))return XVAR_CONSTS[t.id];return get(t.id);}
+    bad();};
+  const v=expr();if(i<toks.length)bad();if(!isFinite(v))throw new Error(`수식 결과가 숫자가 아닙니다: ${s}`);return v;
+}
+function varsNow(){const M=window.Draftline3D;if(M&&M.vars)return M.vars()||{};try{const s=JSON.parse(localStorage.getItem('draftline.model.v1')||'null');return s&&s.vars&&typeof s.vars==='object'?s.vars:{};}catch(_){return {};}}
+let xvCache={key:null};
+function xVals(vars){const key=JSON.stringify(vars);if(xvCache.key===key)return xvCache;const vals=new Map(),errs=new Map(),stack=[];
+  const get=n=>{if(vals.has(n))return vals.get(n);if(!(n in vars))throw new Error(`없는 이름: ${n}`);if(stack.includes(n))throw new Error(`순환 참조: ${[...stack.slice(stack.indexOf(n)),n].join(' → ')}`);if(errs.has(n))throw new Error(errs.get(n));
+    stack.push(n);try{const v=xEval(vars[n],get,vars);vals.set(n,v);return v;}finally{stack.pop();}};
+  for(const n of Object.keys(vars)){try{get(n);}catch(err){if(!vals.has(n))errs.set(n,err.message);stack.length=0;}}
+  return xvCache={key,vals,errs};}
+function dimExpr(src,vars=varsNow()){const vv=xVals(vars);return xEval(src,n=>{if(vv.vals.has(n))return vv.vals.get(n);if(vv.errs.has(n))throw new Error(`변수 ${n}: ${vv.errs.get(n)}`);throw new Error(`없는 이름: ${n}`);},vars);}
+function dimVarHTML(e){const names=Object.keys(varsNow());let s='';
+  if(e.vx){let r;try{r=`= ${fmt(+dimExpr(e.vx).toFixed(6))}`;}catch(err){r=escH(err.message);}s=`<p class="hint" style="margin-top:6px">수식 <span translate="no">${escH(e.vx)}</span> ${r}</p>`;}
+  return s+`<p class="hint" style="margin-top:6px">${names.length?`<span>치수 값 칸에 변수 이름이나 수식을 쓸 수 있습니다</span> — <span>변수 목록</span>: <span translate="no">${escH(names.slice(0,8).join(', '))}${names.length>8?' …':''}</span>`:'3D 패널의 변수 표에 변수를 만들면 치수 값 칸에 이름이나 수식을 쓸 수 있습니다'}</p>`;}
+// 변수 값에 맞춘 구동 치수 값들 → [[치수, 새 값]…] (계산 오류인 치수는 그대로 둠)
+function dimVarPlan(vars){const out=[];for(const d of ents){if(!d.drv||!d.vx)continue;let v;try{v=dimExpr(d.vx,vars);}catch(_){continue;}if(!(v>0)||(d.type==='dima'&&!(v<180)))continue;if(Math.abs(v-d.val)>1e-9*Math.max(1,v))out.push([d,v]);}return out;}
+function dimVarApply(plan){const byId=new Map(ents.map(x=>[x.id,x])),pin=new Set();
+  for(const [d0,v] of plan){const d=byId.get(d0.id);if(!d)continue;d.val=v;const sp=drvSpec(d,byId);if(sp&&sp.t==='dist')pin.add(sp.ea.id+':'+sp.ia);else if(sp&&sp.t==='ang')cSeg(sp.e1,sp.s1).forEach(i=>pin.add(sp.e1.id+':'+i));}
+  cPinNext=pin;return solveCons();}
+// 변수가 바뀌었을 때 (3D가 알림): 스케치를 실제로 고침 — 실행 취소 됨, 맞출 수 없으면 그대로
+function dimVarSync(vars=varsNow()){const plan=dimVarPlan(vars);if(!plan.length)return 0;const before=JSON.stringify(ents),snap=cSnap;
+  const br=dimVarApply(plan);if(br>0){ents=JSON.parse(before);cSnap=snap;pruneSel();render();updatePanel();updatePrompt('변수 값에 맞출 수 없는 구동 치수가 있어 스케치를 그대로 두었습니다',true);return -1;}
+  undoStack.push(before);if(undoStack.length>300)undoStack.shift();redoStack=[];changed();updatePrompt(`변수에 맞춰 구동 치수 ${plan.length}개를 다시 풀었습니다`);return plan.length;}
+// 3D 계산용: 그 변수 값일 때의 스케치 (스케치는 건드리지 않음 — 설계 표의 구성별 계산이 씀)
+let evCache={key:null,list:null};
+function entsForVars(vars){if(!ents.some(d=>d.drv&&d.vx))return ents;const plan=dimVarPlan(vars);if(!plan.length)return ents;
+  const key=JSON.stringify(ents)+'|'+JSON.stringify(vars);if(evCache.key===key)return evCache.list;
+  const keep=ents,snap=cSnap,pn=cPinNext;let out=keep;
+  try{ents=JSON.parse(JSON.stringify(keep));cSnap=new Map(snap);if(dimVarApply(plan)===0)out=ents;}finally{ents=keep;cSnap=snap;cPinNext=pn;}
+  evCache={key,list:out};return out;}
+function renameDimVar(a,b){const re=new RegExp(`(^|[^A-Za-z0-9_.])${a}(?![A-Za-z0-9_])(?!\\s*\\()`,'g');let n=0;for(const d of ents)if(d.vx){const v=d.vx.replace(re,(m0,p)=>p+b);if(v!==d.vx){d.vx=v;n++;}}if(n){persist();updatePanel();render();}return n;}
+const dimVarUses=a=>{const re=new RegExp(`(^|[^A-Za-z0-9_.])${a}(?![A-Za-z0-9_])(?!\\s*\\()`);return ents.filter(d=>d.vx&&re.test(d.vx)).length;};
 // p 가까이(화면 10px)의 구속 점 → {e,i,p}
 function cPick(p,excl){const tol=10/view.s;let best=null,bd=tol;
   for(let k=ents.length-1;k>=0;k--){const e=ents[k];if(ANNO.has(e.type)||!editableE(e)||e.id===excl)continue;cPts(e).forEach((q,i)=>{const d=dist(q,p);if(d<bd-1e-12){bd=d;best={e,i,p:P(q.x,q.y)};}});}
@@ -1064,8 +1114,8 @@ function xformEnt(e,M){
     case 'circle':e.c=tp(e.c);e.r*=k;break;
     case 'arc':{const a0=td(e.a0),a1=td(e.a1);e.c=tp(e.c);e.r*=k;e.a0=fl?a1:a0;e.a1=fl?a0:a1;break;}
     case 'pline':case 'spline':e.pts=e.pts.map(q=>{const n=tp(q);if(q.b&&e.type==='pline')n.b=fl?-q.b:q.b;return n;});break;
-    case 'dim':e.a=tp(e.a);e.b=tp(e.b);e.off*=fl?-k:k;if(e.drv)e.val*=k;break;
-    case 'dimr':case 'dimd':e.c=tp(e.c);e.r*=k;if(e.drv)e.val*=k;e.ang=mDir(M,e.ang);e.len*=k;break;
+    case 'dim':e.a=tp(e.a);e.b=tp(e.b);e.off*=fl?-k:k;if(e.drv){e.val*=k;if(Math.abs(k-1)>1e-12)delete e.vx;}break;
+    case 'dimr':case 'dimd':e.c=tp(e.c);e.r*=k;if(e.drv){e.val*=k;if(Math.abs(k-1)>1e-12)delete e.vx;}e.ang=mDir(M,e.ang);e.len*=k;break;
     case 'dima':{const a0=td(e.a0),a1=td(e.a1);e.c=tp(e.c);e.r*=k;e.a0=fl?a1:a0;e.a1=fl?a0:a1;
       if(e.ex){const x=e.ex.map(v=>v*k);e.ex=fl?[x[2],x[3],x[0],x[1]]:x;}break;}
     case 'text':{
@@ -1214,7 +1264,7 @@ function sanitize(list){
       if(loops.length&&loops.every(l=>l&&l.every(Boolean))){n={type:'hatch',loops,pat:HPATS[e.pat]?e.pat:'lines',gap:num(e.gap)&&e.gap>0?e.gap:3,ang:num(e.ang)?e.ang:45};
         if(Array.isArray(e.src)&&e.src.length===loops.length&&e.src.every(l=>Array.isArray(l)&&l.length>=1&&l.length<=500&&l.every(pid))){n.src=e.src.map(l=>l.slice());const pk=e.pick&&pt(e.pick);if(pk)n.pick=pk;}
         const og=e.org&&pt(e.org);if(og)n.org=og;}}
-    if(n&&e.drv===true&&num(e.val)&&e.val>0&&(n.type==='dim'?n.ra&&n.rb:n.type==='dima'?n.s1&&e.val<180:isRad(n)&&n.src)){n.drv=true;n.val=e.val;}
+    if(n&&e.drv===true&&num(e.val)&&e.val>0&&(n.type==='dim'?n.ra&&n.rb:n.type==='dima'?n.s1&&e.val<180:isRad(n)&&n.src)){n.drv=true;n.val=e.val;if(typeof e.vx==='string'&&e.vx.trim()&&!isFinite(+e.vx))n.vx=e.vx.trim().slice(0,200);}
     if(n&&Array.isArray(e.cn)&&!ANNO.has(n.type)){const ix=v=>Number.isInteger(v)&&v>=0&&v<100000,cn=e.cn.slice(0,200).filter(c=>c&&ix(c.n)&&((c.t==='h'||c.t==='v')&&ix(c.s)||c.t==='co'&&ix(c.p)&&ix(c.q)&&ix(c.m)&&pid(c.o)||C2.has(c.t)&&ix(c.s)&&ix(c.q)&&ix(c.m)&&pid(c.o))).map(c=>c.t==='co'?{t:'co',p:c.p,o:c.o,q:c.q,n:c.n,m:c.m}:C2.has(c.t)?{t:c.t,s:c.s,o:c.o,q:c.q,n:c.n,m:c.m}:{t:c.t,s:c.s,n:c.n});if(cn.length)n.cn=cn;}
     if(n){n.color=color;n.layer=Number.isInteger(e.layer)&&e.layer>=0?e.layer:0;n.id=Number.isInteger(e.id)&&e.id>0?e.id:0;out.push(n);}
   }
@@ -1805,7 +1855,7 @@ function drawDim(e){
   const fpx=3*s;if(fpx<5)return;
   const pos=w2s(add(mid(g.a2,g.b2),mul(g.n,sg*2.3)));let ang=-Math.atan2(g.u.y,g.u.x);
   if(ang>Math.PI/2-1e-6)ang-=Math.PI;if(ang<-Math.PI/2-1e-6)ang+=Math.PI;
-  ctx.save();ctx.translate(pos.x,pos.y);ctx.rotate(ang);ctx.font=`${e.drv?700:500} ${Math.min(fpx,40)}px ${T.mono}`;if(e.drv)ctx.fillStyle=T.c5;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(fmt(g.L),0,0);ctx.restore();
+  ctx.save();ctx.translate(pos.x,pos.y);ctx.rotate(ang);ctx.font=`${e.drv?700:500} ${Math.min(fpx,40)}px ${T.mono}`;if(e.drv)ctx.fillStyle=T.c5;ctx.textAlign='center';ctx.textBaseline='middle';rawT(()=>ctx.fillText(e.vx?`${fmt(g.L)} (${e.vx})`:fmt(g.L),0,0));ctx.restore();
 }
 function drawAnno(e){
   const g=annoGeo(e);for(const [a,b] of g.lines)line2(a,b);
@@ -1813,7 +1863,7 @@ function drawAnno(e){
   for(const a of g.arrows){const q=arrowPts(a.tip,a.dir,a.ah).map(w2s);ctx.beginPath();ctx.moveTo(q[0].x,q[0].y);ctx.lineTo(q[1].x,q[1].y);ctx.lineTo(q[2].x,q[2].y);ctx.closePath();ctx.fill();}
   const fpx=3*view.s;if(fpx<5)return;
   const pos=w2s(g.text.p);let an=-Math.atan2(g.text.dir.y,g.text.dir.x);if(an>Math.PI/2-1e-6)an-=Math.PI;if(an<-Math.PI/2-1e-6)an+=Math.PI;
-  ctx.save();ctx.translate(pos.x,pos.y);ctx.rotate(an);ctx.font=`${e.drv?700:500} ${Math.min(fpx,40)}px ${T.mono}`;if(e.drv)ctx.fillStyle=T.c5;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(g.text.str,0,0);ctx.restore();
+  ctx.save();ctx.translate(pos.x,pos.y);ctx.rotate(an);ctx.font=`${e.drv?700:500} ${Math.min(fpx,40)}px ${T.mono}`;if(e.drv)ctx.fillStyle=T.c5;ctx.textAlign='center';ctx.textBaseline='middle';if(e.vx)rawT(()=>ctx.fillText(`${g.text.str} (${e.vx})`,0,0));else ctx.fillText(g.text.str,0,0);ctx.restore();
 }
 function drawText(e){
   const px=e.h*FS*view.s,p=w2s(e.p);ctx.save();ctx.translate(p.x,p.y);ctx.rotate(-e.rot*Math.PI/180);
@@ -1984,7 +2034,7 @@ function updateCoords(){
 // ---------- panel ----------
 function fieldsFor(e){
   const fx=(l,g,s)=>({l,g,s});
-  const dv=()=>e.drv?[Object.assign(fx(e.type==='dima'?'치수 값°':'치수 값',()=>e.val,v=>drvSet(e,v)),{drv:true})]:[];
+  const dv=()=>e.drv?[Object.assign(fx(e.type==='dima'?'치수 값°':'치수 값',()=>e.vx||e.val,v=>drvSet(e,v)),{drv:true})]:[];
   switch(e.type){
     case 'line':return [fx('X1',()=>e.a.x,v=>e.a.x=v),fx('Y1',()=>e.a.y,v=>e.a.y=v),fx('X2',()=>e.b.x,v=>e.b.x=v),fx('Y2',()=>e.b.y,v=>e.b.y=v),
       fx('길이',()=>dist(e.a,e.b),v=>{if(v<=0)return false;const L=dist(e.a,e.b)||1,d=L>1e-9?mul(sub(e.b,e.a),1/L):P(1,0);e.b=add(e.a,mul(d,v));}),
@@ -2048,14 +2098,14 @@ function updatePanel(){
     h+=`<section><h2>${TOOLNAMES[e.type]} · #${e.id}</h2><div class="fields">`;
     if(e.type==='text')h+=`<label for="pfText">내용</label><textarea id="pfText" translate="no" maxlength="500" rows="${Math.min(6,Math.max(2,textLines(e).length+1))}">${escH(e.s)}</textarea>`;
     if(e.type==='hatch')h+=`<label for="pfHPat">무늬</label><select id="pfHPat">${hpatOpts(e.pat)}</select>`;
-    panelFields.forEach((f,i)=>{h+=`<label for="pf${i}">${f.l}</label><input id="pf${i}" data-i="${i}" inputmode="decimal" value="${fmt(f.g())}">`;});
+    panelFields.forEach((f,i)=>{const v=f.g();h+=`<label for="pf${i}">${f.l}</label><input id="pf${i}" data-i="${i}" ${f.drv?'autocomplete="off" spellcheck="false"':'inputmode="decimal"'} value="${typeof v==='string'?escH(v):fmt(v)}">`;});
     if(e.type==='pline'||e.type==='spline')h+=`<label for="pfClosed">닫힘</label><input id="pfClosed" type="checkbox" ${e.closed?'checked':''} style="width:auto">`;
     h+=`</div>`;const inf=infoFor(e);if(inf.length)h+=`<dl class="info" style="margin-top:10px">${inf.map(([a,b])=>`<dt>${a}</dt><dd>${b}</dd>`).join('')}</dl>`;
     if(e.type==='rect'||e.type==='pline')h+=`<div class="row" style="margin-top:10px"><button class="btn" id="pfExplode">선으로 분해 (X)</button></div>`;
     if(e.type==='pline')h+=`<p class="hint" style="margin-top:6px">구간 가운데의 그립(■)을 끌면 직선 구간은 원호가 되고 원호 구간은 볼록한 정도가 바뀝니다. 현 위로 되돌리거나 반지름에 0을 넣으면 직선이 됩니다. X로 선·원호로 분해하고, 잇기(J)로 다시 묶습니다.</p>`;
     if(e.type==='hatch')h+=`<p class="hint" style="margin-top:6px">${isLinked(e)?'경계 도형을 고치면 해치도 따라 바뀝니다. 해치만 따로 옮기면 연동이 끊깁니다.':'해치는 만들 때의 경계를 따릅니다. 도형을 고친 뒤에는 지우고 다시 넣으세요.'}</p>`;
     if(e.type==='dim'||isRad(e)||e.type==='dima'){if(isLinked(e))h+=`<label class="chk" style="margin-top:10px"><input id="pfDrv" type="checkbox" ${e.drv?'checked':''}> 구동 치수 (값으로 도형을 움직임)</label>`;
-      h+=`<p class="hint" style="margin-top:6px">${e.drv?'치수 값을 고치면 도형이 그 값에 맞춰 움직입니다. 도형을 끌어도 이 값은 그대로 지켜집니다. 굵은 보라색 숫자가 구동 치수입니다.':isLinked(e)?'원본 도형을 고치면 치수도 따라 바뀝니다. 치수만 따로 옮기면 연동이 끊깁니다. 구동 치수로 바꾸면 거꾸로 치수 값으로 도형을 움직입니다.':'이 치수는 고정되어 있습니다. 도형에 맞추려면 지우고 다시 넣으세요.'}</p>`;}
+      if(e.drv)h+=dimVarHTML(e);h+=`<p class="hint" style="margin-top:6px">${e.drv?'치수 값을 고치면 도형이 그 값에 맞춰 움직입니다. 도형을 끌어도 이 값은 그대로 지켜집니다. 굵은 보라색 숫자가 구동 치수입니다.':isLinked(e)?'원본 도형을 고치면 치수도 따라 바뀝니다. 치수만 따로 옮기면 연동이 끊깁니다. 구동 치수로 바꾸면 거꾸로 치수 값으로 도형을 움직입니다.':'이 치수는 고정되어 있습니다. 도형에 맞추려면 지우고 다시 넣으세요.'}</p>`;}
     if(e.type==='spline')h+=`<div class="row" style="margin-top:10px"><button class="btn" id="pfExplode">폴리선으로 바꾸기 (X)</button></div><p class="hint" style="margin-top:6px">■ 그립을 끌어 곡선이 지나는 점을 옮깁니다.</p>`;
     h+=`</section>${consHTML(S)}${layerPick(S)}<section><h2>색상</h2>${swatchesHTML(e.color<0?-1:e.color)}</section>`;
   }else if(S.length>1){
@@ -2135,9 +2185,10 @@ $('#panel').addEventListener('change',ev=>{
   if(t.id==='pfText'&&S.length===1&&S[0].type==='text'){const v=cleanText(t.value);if(!v){updatePrompt('내용을 입력하세요',true);updatePanel();return;}if(v===S[0].s){updatePanel();return;}checkpoint();S[0].s=v;changed();return;}
   if(t.id==='pfClosed'&&S[0]){checkpoint();S[0].closed=t.checked;changed();return;}
   if(t.id==='pfDrv'&&S.length===1){drvToggle(S[0],t.checked);return;}
-  if(t.dataset.i!=null&&S.length===1){const f=panelFields[+t.dataset.i],v=Number(t.value);
-    if(!isFinite(v)){updatePrompt('숫자를 입력하세요',true);t.value=fmt(f.g());return;}
-    const before=JSON.stringify(ents),r=f.s(v);if(r===false||typeof r==='string'){ents=JSON.parse(before);pruneSel();cPinNext=null;updatePrompt(typeof r==='string'?r:'0보다 큰 값을 입력하세요',true);updatePanel();return;}
+  if(t.dataset.i!=null&&S.length===1){const f=panelFields[+t.dataset.i],raw=t.value.trim();let v=Number(raw),vx=null;
+    if(f.drv&&raw!==''&&!isFinite(v)){if(raw===S[0].vx){updatePanel();return;}try{v=dimExpr(raw);vx=raw.slice(0,200);}catch(err){updatePrompt(err.message,true);updatePanel();return;}}
+    if(raw===''||!isFinite(v)){updatePrompt('숫자를 입력하세요',true);updatePanel();return;}
+    const before=JSON.stringify(ents),r=f.s(v);if(f.drv&&r!==false&&typeof r!=='string'){if(vx)S[0].vx=vx;else delete S[0].vx;}if(r===false||typeof r==='string'){ents=JSON.parse(before);pruneSel();cPinNext=null;updatePrompt(typeof r==='string'?r:'0보다 큰 값을 입력하세요',true);updatePanel();return;}
     if(f.drv){if(drvCommit(before,S[0].id))updatePrompt('치수 값에 맞춰 도형을 움직였습니다');return;}
     undoStack.push(before);redoStack=[];
     if(S[0].type==='rect'){const e=ents.find(x=>x.id===S[0].id);}
@@ -2398,6 +2449,15 @@ window.Draftline={getEnts:()=>ents,onChange:f=>listeners.push(f),arcSweep,
   splinePts,plinePts,layerVisible:e=>visibleE(e),
   select(ids){const want=new Set(ids);sel=new Set(ents.filter(e=>want.has(e.id)&&editableE(e)).map(e=>e.id));updatePanel();updateButtons();render();return [...sel];},
   clearEnts(){if(!ents.length)return;checkpoint();ents=[];sel.clear();draft=null;changed();},
+  // 변수 표 연동 (3D가 부름): 변수가 바뀌면 다시 풀기 · 3D 계산용 스케치 · 이름 바꾸기 · 쓰는 치수 수
+  varsChanged:()=>dimVarSync(),entsFor:vars=>entsForVars(vars||varsNow()),renameVar:renameDimVar,varUses:dimVarUses,
+  // 스크립트·시험용: 연동 치수를 구동 치수로 만들고 값(숫자 또는 수식)을 정함 → 오류 문구 또는 값
+  driveDim(id,v){const e=ents.find(x=>x.id===id);if(!e||!(e.type==='dim'||isRad(e)||e.type==='dima'))return '치수가 아닙니다';
+    let val=+v,vx=null;if(typeof v==='string'&&v.trim()&&!isFinite(val)){try{val=dimExpr(v.trim());vx=v.trim().slice(0,200);}catch(err){return err.message;}}
+    if(!isFinite(val))return '숫자를 입력하세요';const before=JSON.stringify(ents);
+    if(!e.drv){const sp=drvSpec(e,new Map(ents.map(x=>[x.id,x])));if(!sp)return '연동된 치수만 구동할 수 있습니다';e.drv=true;e.val=drvNow(sp,e);cSnap=new Map();solveCons();}
+    const r=drvSet(e,val);if(r===false||typeof r==='string'){ents=JSON.parse(before);cPinNext=null;return r||'값을 맞출 수 없습니다';}
+    if(vx)e.vx=vx;else delete e.vx;if(!drvCommit(before,id))return '다른 구속과 맞지 않아 이 값으로 맞출 수 없습니다';return ents.find(x=>x.id===id).val;},
   removeEnts(ids){const rm=new Set(ids);if(!ents.some(e=>rm.has(e.id)))return 0;checkpoint();const n=ents.length;ents=ents.filter(e=>!rm.has(e.id));for(const id of rm)sel.delete(id);changed();return n-ents.length;}};
 let m3d=null;
 function setWS(ws){

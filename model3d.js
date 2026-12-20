@@ -192,6 +192,7 @@ function renameVar(a, b) {
   const nv = {}; for (const [n, e] of Object.entries(state.vars)) nv[n === a ? b : n] = sub(e); state.vars = nv;
   for (const f of state.features) for (const k of exprKeys(f)) f[k] = sub(f[k]);
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
+  if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
 let varMsg = '';
@@ -202,9 +203,9 @@ function varsHTML() {
   else {
     h += `<div class="vars">`;
     names.forEach((n, i) => {
-      const err = vv.errs.get(n), u = varUses(n);
+      const err = vv.errs.get(n), u = varUses(n), u2 = D.varUses ? D.varUses(n) : 0;
       h += `<input data-vn="${i}" value="${esc(n)}" aria-label="변수 이름" autocomplete="off" spellcheck="false"><input data-ve="${i}" value="${esc(vars[n])}" aria-label="수식" autocomplete="off" spellcheck="false"><button class="btn" data-vdel="${i}" aria-label="변수 지우기" title="변수 지우기">✕</button>`;
-      h += `<span class="vres${err ? ' err' : ''}">${err ? esc(err) : `= ${fmt(+vv.vals.get(n).toFixed(6))}`}${u ? ` · 피처 ${u}개에서 씀` : ''}</span>`;
+      h += `<span class="vres${err ? ' err' : ''}">${err ? esc(err) : `= ${fmt(+vv.vals.get(n).toFixed(6))}`}${u ? ` · 피처 ${u}개에서 씀` : ''}${u2 ? ` · 스케치 치수 ${u2}개에서 씀` : ''}</span>`;
     });
     h += `</div>`;
   }
@@ -355,7 +356,11 @@ function sanitizeSig(g) {
   if (!Array.isArray(sc.ch) || !sc.ch.length) sc.ch = sd.ch; sc.ch = sc.ch.slice(0, 4).filter(c => c && typeof c.probe === 'string'); if (!sc.ch.length) sc.ch = sd.ch;
   return { gens, scope: sc };
 }
+// 변수가 바뀌면 2D 구동 치수(값에 변수·수식)도 다시 풀게 알림 — 지금 계산(buildModel)은 D.entsFor로 이미 맞춘 스케치를 씀
+let varsSeen = null;
 function persist() {
+  const vk = JSON.stringify(state.vars || {});
+  if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
   try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng })); } catch (_) {}
   persistMeshes();
 }
@@ -2700,7 +2705,7 @@ function regen() {
 }
 // 피처를 차례로 계산해 bodies·errors를 만듦 (장면은 건드리지 않음 — 설계 표 계산도 씀)
 function buildModel() {
-  const ents = D.getEnts();
+  const ents = D.entsFor ? D.entsFor(state.vars || {}) : D.getEnts(); // 구동 치수 값이 변수면 그 값으로 푼 스케치
   regions = sketchRegions(ents); regionsByKey = new Map(regions.map(r => [r.key, r]));
   bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
   // 바뀌지 않은 앞쪽 피처는 저장해 둔 결과를 다시 씀 (서명 = 스케치 + 이름 + 지금까지의 피처)
@@ -4294,6 +4299,7 @@ cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.featur
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
 sketch.project(바디 id, {face:[x,y,z,nx,ny,nz]} 또는 {edge:[x,y,z], face:옆 평평한 면(생략 가능)}, 'XY'|'XZ'|'YZ'|'face')  바디 면 윤곽·모서리를 스케치로 투영 → 스케치 도형 id (이미 있는 같은 도형은 건너뜀)
+sketch.drive(치수 id, 40 또는 'L*2')  연동된 2D 치수를 구동 치수로 만들고 값(숫자·변수 수식)을 정함 → 계산한 값 — 변수가 바뀌면 스케치도 따라 움직임
 sketch.section(바디 id, {plane:'XY'|'XZ'|'YZ', offset} 또는 {face:[x,y,z,nx,ny,nz], depth})  평면(또는 면에서 깊이만큼 안쪽)으로 자른 단면 윤곽을 스케치로 → 스케치 도형 id
 log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
 function scriptAPI(logf) {
@@ -4456,6 +4462,7 @@ function scriptAPI(logf) {
     arc: (cx, cy, r, a0, a1) => sk([{ type: 'arc', c: P(cx, cy), r: +r, a0: a0 * DEG, a1: a1 * DEG }]),
     spline: (pts, closed = false) => sk([{ type: 'spline', pts: pts.map(([x, y]) => P(x, y)), closed }]),
     clear: () => { D.clearEnts(); stale = true; },
+    drive: (id, v) => { const r = D.driveDim(+id, typeof v === 'number' ? v : String(v)); if (typeof r === 'string') throw new Error(`sketch.drive: ${r}`); stale = true; return r; },
     project: (id, p = {}, plane) => {
       sync(); const b = findBody(id); if (!b) throw new Error(`sketch.project: 바디 ${id}이(가) 없습니다`);
       const pl = String(plane || p.plane || 'XY').toUpperCase(), arr = (v, n, w) => { const a = [].concat(v).map(Number); if (a.length < n || a.slice(0, w).some(x => !isFinite(x))) throw new Error(`sketch.project: ${n === 6 ? 'face는 [x,y,z,nx,ny,nz]' : 'edge는 [x,y,z]'} 형식이어야 합니다`); return a; };
@@ -6044,6 +6051,7 @@ new MutationObserver(() => { readTheme(); rebuildScene(); }).observe(document.do
 
 // 저장/불러오기 연동
 window.Draftline3D = {
+  vars: () => state.vars || {},
   getState: () => { const s = clone(state), m = meshesOf(state); if (Object.keys(m).length) s.meshes = m; return s; },
   setState(s) { checkpoint(); if (s && s.meshes) ingestMeshes(s.meshes); state = s && Array.isArray(s.features) ? sanitizeState(s) : emptyState(); wireUI.sel = null; scopeDock.refresh(); editing = null; selBody = null; persist(); regen(); setView(VIEWS.iso); },
   // 테스트·자동화용
@@ -6071,4 +6079,4 @@ window.Draftline3D = {
 };
 
 // ---------------------------------------------------------------- 시작
-load(); readTheme(); resize(); regen(); setView(VIEWS.iso);
+load(); varsSeen = JSON.stringify(state.vars || {}); readTheme(); resize(); regen(); setView(VIEWS.iso);

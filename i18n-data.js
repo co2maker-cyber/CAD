@@ -1809,4 +1809,13 @@ window.DL_I18N = {"· 두 번째 선 선택":["· Select second line","· 2本�
 "변수 표에 없는 이름":["name not in the variable table", "変数表にない名前", "变量表中没有的名称"],
 "없는 구성":["no such configuration", "存在しない構成", "不存在的配置"],
 "설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)":["design table (a null config deletes it, null for all deletes everything)", "設計表(構成の値が null ならその構成、全体が null ならすべて削除)", "设计表(某配置为 null 则删除该配置，整体为 null 则全部删除)"],
+"치수 값 칸에 변수 이름이나 수식을 쓸 수 있습니다":["You can type a variable name or expression in the dimension value field", "寸法値の欄に変数名や式を入力できます", "尺寸值字段中可以输入变量名或表达式"],
+"3D 패널의 변수 표에 변수를 만들면 치수 값 칸에 이름이나 수식을 쓸 수 있습니다":["Create variables in the 3D panel's variable table to use names or expressions in the dimension value field", "3D パネルの変数表に変数を作ると、寸法値の欄に名前や式を使えます", "在 3D 面板的变量表中创建变量后，尺寸值字段即可使用名称或表达式"],
+"스케치 치수 {n}개에서 씀":["used by {n} sketch dimension(s)", "{n}個のスケッチ寸法で使用", "{n}个草图尺寸在用"],
+"변수 값에 맞출 수 없는 구동 치수가 있어 스케치를 그대로 두었습니다":["Some driving dimensions can't match the variable values, so the sketch was left unchanged", "変数の値に合わせられない駆動寸法があるため、スケッチはそのままにしました", "有驱动尺寸无法匹配变量值，草图保持不变"],
+"변수에 맞춰 구동 치수 {n}개를 다시 풀었습니다":["Re-solved {n} driving dimension(s) to match the variables", "変数に合わせて駆動寸法 {n} 個を解き直しました", "已按变量重新求解 {n} 个驱动尺寸"],
+"치수가 아닙니다":["Not a dimension", "寸法ではありません", "不是尺寸"],
+"연동된 치수만 구동할 수 있습니다":["Only associative dimensions can be driving", "連動した寸法だけを駆動寸法にできます", "只有关联尺寸可以作为驱动尺寸"],
+"값을 맞출 수 없습니다":["Can't match the value", "値を合わせられません", "无法匹配该值"],
+"sketch.drive(치수 id, 40 또는 'L*2')  연동된 2D 치수를 구동 치수로 만들고 값(숫자·변수 수식)을 정함 → 계산한 값 — 변수가 바뀌면 스케치도 따라 움직임":["sketch.drive(dimension id, 40 or 'L*2')  make an associative 2D dimension driving and set its value (number or variable expression) → computed value — the sketch follows when variables change", "sketch.drive(寸法 id, 40 または 'L*2')  連動した 2D 寸法を駆動寸法にして値(数値・変数の式)を設定 → 計算した値 — 変数が変わるとスケッチも追従", "sketch.drive(尺寸 id, 40 或 'L*2')  将关联的 2D 尺寸设为驱动尺寸并设定值(数字或变量表达式) → 计算值 — 变量改变时草图随之移动"],
 "{n}개":["{n}","{n}個","{n}个"]};
