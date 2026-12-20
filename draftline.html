@@ -232,6 +232,9 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-tool="conpa" title="평행 구속 — 기준 구간을 클릭한 뒤 맞출 구간을 클릭 (PAR)"><svg viewBox="0 0 20 20"><path d="M4 15L12 4M9 17l8-11"/></svg><span class="lbl">평행</span></button>
       <button class="tb" data-tool="conpe" title="직각 구속 — 기준 구간을 클릭한 뒤 맞출 구간을 클릭 (PERP)"><svg viewBox="0 0 20 20"><path d="M3 16h14M8 16V4"/><path d="M8 12h4v4" stroke-width="1.2"/></svg><span class="lbl">직각</span></button>
       <button class="tb" data-tool="coneq" title="같은 길이 구속 — 기준 구간을 클릭한 뒤 맞출 구간을 클릭 (EQ)"><svg viewBox="0 0 20 20"><path d="M3 6h9M8 14h9"/><path d="M14 4.5v3M15.5 4.5v3M4 12.5v3M5.5 12.5v3" stroke-width="1.2"/></svg><span class="lbl">같은 길이</span></button>
+      <button class="tb" data-tool="contan" title="접선 구속 — 선과 원·원호, 또는 원끼리 맞닿게 (TAN)"><svg viewBox="0 0 20 20"><circle cx="10" cy="8" r="5"/><path d="M2 13h16"/></svg><span class="lbl">접선</span></button>
+      <button class="tb" data-tool="concc" title="동심 구속 — 원·원호의 중심을 같게 (CONC)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/></svg><span class="lbl">동심</span></button>
+      <button class="tb" data-tool="conon" title="점을 선 위에 구속 — 점이 선이나 원 위에 있게 (PON)"><svg viewBox="0 0 20 20"><path d="M2 15L18 7"/><circle cx="10" cy="11" r="2.4"/></svg><span class="lbl">선 위 점</span></button>
     </div>
     <div class="group only2d" role="toolbar" aria-label="입체와 이미지">
       <button class="tb" id="bExtrude" title="고른 닫힌 도형을 3D로 돌출 (E) — 고른 게 없으면 전체"><svg viewBox="0 0 20 20"><path d="M4 15h9l3-3H7z"/><path d="M10 12V3M7 6l3-3 3 3"/></svg><span class="lbl">3D 돌출</span><kbd>E</kbd></button>
@@ -370,9 +373,9 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 const $=s=>document.querySelector(s);
 const cv=$('#cv'), ctx=cv.getContext('2d'), stage=$('#stage'), cmd=$('#cmd');
 const COLORS=[{k:'ink',dxf:7,n:'기본'},{k:'c1',dxf:1,n:'빨강'},{k:'c2',dxf:2,n:'노랑'},{k:'c3',dxf:3,n:'초록'},{k:'c4',dxf:4,n:'청록'},{k:'c5',dxf:6,n:'보라'}];
-const TOOLNAMES={select:'선택',line:'선',pline:'폴리선',spline:'스플라인',rect:'사각형',circle:'원',arc:'원호',dim:'치수',dimr:'반지름 치수',dimd:'지름 치수',dima:'각도 치수',text:'문자',hatch:'해치',offset:'오프셋',trim:'자르기',fillet:'모깎기',chamfer:'모따기',extend:'연장',stretch:'늘이기',break:'끊기',rotate:'객체 회전',scale:'배율',mirror:'대칭',array:'배열',conh:'수평 구속',conv:'수직 구속',conco:'일치 구속',conpa:'평행 구속',conpe:'직각 구속',coneq:'같은 길이 구속'};
+const TOOLNAMES={select:'선택',line:'선',pline:'폴리선',spline:'스플라인',rect:'사각형',circle:'원',arc:'원호',dim:'치수',dimr:'반지름 치수',dimd:'지름 치수',dima:'각도 치수',text:'문자',hatch:'해치',offset:'오프셋',trim:'자르기',fillet:'모깎기',chamfer:'모따기',extend:'연장',stretch:'늘이기',break:'끊기',rotate:'객체 회전',scale:'배율',mirror:'대칭',array:'배열',conh:'수평 구속',conv:'수직 구속',conco:'일치 구속',conpa:'평행 구속',conpe:'직각 구속',coneq:'같은 길이 구속',contan:'접선 구속',concc:'동심 구속',conon:'점을 선 위에 구속'};
 const LTYPES={solid:{n:'실선',d:[],dxf:'CONTINUOUS'},dash:{n:'파선',d:[7,4],dxf:'DASHED'},center:{n:'중심선',d:[16,4,3,4],dxf:'CENTER'}};
-const PICK=new Set(['offset','trim','fillet','chamfer','extend','break','conh','conv','conco','conpa','conpe','coneq']);
+const PICK=new Set(['offset','trim','fillet','chamfer','extend','break','conh','conv','conco','conpa','conpe','coneq','contan','concc','conon']);
 const ANNO=new Set(['dim','dimr','dimd','dima','text','hatch']); // 치수·문자: 형상이 아닌 주석
 const PICK1=new Set(['dimr','dimd','dima']); // 먼저 대상 객체를 클릭해 고르는 도구
 const XF=new Set(['rotate','scale','mirror','array']); // 고른 객체를 변형·복사하는 도구
@@ -745,8 +748,12 @@ function relink(){
 // e.cn = [{t:'h'|'v', s:구간 번호, n:점 수} | {t:'co', p:내 점 번호, o:상대 id, q:상대 점 번호, n:내 점 수, m:상대 점 수} | {t:'par'|'perp'|'eq', s, o, q:상대 구간, n, m}]
 // 두 구간 구속: {t:'par'|'perp'|'eq', s:내 구간, o:상대 id(자기 자신일 수도), q:상대 구간, n, m}
 // 구속 점: 선 시작·끝 / 폴리선·스플라인 점 / 원호 시작·끝·중심 / 원 중심 / 사각형 네 모서리. 점 수가 바뀌면(모따기 등) 그 구속은 버림
-const CNS=new Set(['conh','conv','conco','conpa','conpe','coneq']);
-const CNAME={h:'수평',v:'수직',co:'일치',par:'평행',perp:'직각',eq:'같은 길이'};
+const CNS=new Set(['conh','conv','conco','conpa','conpe','coneq','contan','concc','conon']);
+const CNAME={h:'수평',v:'수직',co:'일치',par:'평행',perp:'직각',eq:'같은 길이',cc:'동심',on:'선 위',tan:'접선'};
+// 4단계: 동심 {t:'cc', p:내 중심 번호, o, q:상대 중심 번호, n, m} · 점을 선 위에 {t:'on', p:내 점, o, q:상대 구간(원·원호면 -1), n, m} · 접선 {t:'tan', s:내 구간(원·원호면 -1), o, q, k:'ext'|'int'(원끼리), n, m}
+const CREF=t=>t==='co'||t==='cc'||t==='on'||t==='tan'||C2.has(t);
+const isCir=e=>!!e&&(e.type==='circle'||e.type==='arc');
+const cCen=e=>e.type==='arc'?2:0;
 const C2=new Set(['par','perp','eq']),C2T={conpa:'par',conpe:'perp',coneq:'eq'};
 function cPts(e){switch(e&&e.type){case 'line':return [e.a,e.b];case 'pline':case 'spline':return e.pts;case 'arc':{const k=arcPts(e);return [k[0],k[2],e.c];}case 'circle':return [e.c];case 'rect':return rectPts(e);}return [];}
 function cPtName(e,i){switch(e.type){case 'line':return i?'끝점':'시작점';case 'arc':return ['시작점','끝점','중심'][i];case 'circle':return '중심';case 'rect':return `모서리 ${i+1}`;}return `점 ${i+1}`;}
@@ -769,20 +776,68 @@ function cSeg(e,s){
   if(e.type!=='pline')return null;
   const n=e.pts.length,m=plClosed(e)?n:n-1;if(s>=m||e.pts[s].b)return null;return [s,(s+1)%n];
 }
+// 접선·점을 선 위에의 곡선: 선·폴리선 직선 구간(q = 구간 번호) 또는 원·원호(q = -1, 원호는 원 전체로 봄)
+function cCurve(e,q){if(isCir(e))return q===-1?{k:'C'}:null;const ij=cSeg(e,q);return ij?{k:'L',ij}:null;}
+// 점 p에서 선 a→b까지의 부호 있는 거리 (왼쪽 +)
+function lineDist(p,a,b){const L=Math.hypot(b.x-a.x,b.y-a.y);if(L<1e-12)return Math.hypot(p.x-a.x,p.y-a.y);return ((b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x))/L;}
 function cOk(e,c,byId){
   const n=cPts(e).length;if(c.n!==n)return false;
   if(c.t==='h'||c.t==='v')return !!cSeg(e,c.s);
   if(C2.has(c.t)){const o=byId.get(c.o);return !!o&&(o.type==='line'||o.type==='pline')&&c.m===cPts(o).length&&!!cSeg(e,c.s)&&!!cSeg(o,c.q)&&!(o===e&&c.s===c.q);}
+  if(c.t==='cc'){const o=byId.get(c.o);return isCir(e)&&isCir(o)&&o!==e&&c.m===cPts(o).length&&c.p===cCen(e)&&c.q===cCen(o);}
+  if(c.t==='on'){const o=byId.get(c.o);return !!o&&o!==e&&c.m===cPts(o).length&&Number.isInteger(c.p)&&c.p>=0&&c.p<n&&!!cCurve(o,c.q);}
+  if(c.t==='tan'){const o=byId.get(c.o);if(!o||o===e||c.m!==cPts(o).length)return false;const A=cCurve(e,c.s),B=cCurve(o,c.q);if(!A||!B||(A.k==='L'&&B.k==='L'))return false;return A.k==='L'||B.k==='L'||c.k==='ext'||c.k==='int';}
   if(c.t!=='co')return false;
   const o=byId.get(c.o);return !!o&&o!==e&&!ANNO.has(o.type)&&c.m===cPts(o).length&&Number.isInteger(c.p)&&c.p>=0&&c.p<n&&Number.isInteger(c.q)&&c.q>=0&&c.q<c.m;
 }
 function cRes(e,c,byId){const ps=cPts(e);
   if(C2.has(c.t)){const o=byId.get(c.o),qs=cPts(o),[i,j]=cSeg(e,c.s),[k,l]=cSeg(o,c.q),u=sub(ps[j],ps[i]),w=sub(qs[l],qs[k]),L1=Math.hypot(u.x,u.y),L2=Math.hypot(w.x,w.y);
     if(c.t==='eq')return Math.abs(L1-L2);const L=Math.max(L1,L2);if(L<1e-12)return 0;return Math.abs(c.t==='par'?u.x*w.y-u.y*w.x:u.x*w.x+u.y*w.y)/L;}
-  if(c.t==='co'){const a=ps[c.p],b=cPts(byId.get(c.o))[c.q];return dist(a,b);}const [i,j]=cSeg(e,c.s);return c.t==='h'?Math.abs(ps[i].y-ps[j].y):Math.abs(ps[i].x-ps[j].x);}
+  if(c.t==='co'||c.t==='cc'){const a=ps[c.p],b=cPts(byId.get(c.o))[c.q];return dist(a,b);}
+  if(c.t==='on'||c.t==='tan')return c4Res(e,c,byId);const [i,j]=cSeg(e,c.s);return c.t==='h'?Math.abs(ps[i].y-ps[j].y):Math.abs(ps[i].x-ps[j].x);}
 let cSnap=new Map(); // id → 마지막으로 풀었을 때의 구속 점 좌표
 let cWhole=null,cBroke=0; // cWhole: 통째로 변형한 객체 id (돌리기·배율·대칭) — 점 하나만 바뀌었어도 모든 점을 고정
-const cKey=e=>cPts(e).map(p=>p.x+','+p.y);
+const cKey=e=>{const k=cPts(e).map(p=>p.x+','+p.y);if(e.type==='circle')k.push('r'+e.r);return k;}; // 원은 반지름도 (접선·선 위 풀이가 반지름을 바꿀 수 있음)
+function c4Res(e,c,byId){const o=byId.get(c.o);
+  if(c.t==='on'){const p=cPts(e)[c.p],B=cCurve(o,c.q);if(B.k==='L'){const qs=cPts(o);return Math.abs(lineDist(p,qs[B.ij[0]],qs[B.ij[1]]));}return Math.abs(dist(p,cPts(o)[cCen(o)])-o.r);}
+  const A=cCurve(e,c.s),B=cCurve(o,c.q);
+  if(A.k==='L'||B.k==='L'){const [L,li,C]=A.k==='L'?[e,A.ij,o]:[o,B.ij,e],ps=cPts(L);return Math.abs(Math.abs(lineDist(cPts(C)[cCen(C)],ps[li[0]],ps[li[1]]))-C.r);}
+  const d=dist(cPts(e)[cCen(e)],cPts(o)[cCen(o)]);return Math.abs(d-(c.k==='ext'?e.r+o.r:Math.abs(e.r-o.r)));}
+// ----- 4단계 풀이 한 걸음 -----
+const mvTo=(v,x,y)=>{if(v.fix)return 0;const m=Math.max(Math.abs(v.x-x),Math.abs(v.y-y));v.x=x;v.y=y;return m;};
+// 선 B1→B2를 옮겨 점 A까지의 부호 있는 거리가 off가 되게: 한 끝이 고정(또는 고정점에 붙음)이면 그 끝을 축으로 돌리고, 아니면 평행 이동
+function lineTo(B1,B2,A,off){
+  const d=lineDist(A,B1,B2)-off;if(Math.abs(d)<=1e-13*Math.max(1,Math.abs(off),Math.abs(A.x)+Math.abs(A.y)))return 0;if(B1.fix&&B2.fix)return 0;
+  const piv=B1.fix||(B1.anc&&!B2.anc&&!B2.fix)?B1:B2.fix||(B2.anc&&!B1.anc)?B2:null;
+  const L=Math.hypot(B2.x-B1.x,B2.y-B1.y);if(L<1e-12)return 0;
+  if(!piv){const nx=-(B2.y-B1.y)/L,ny=(B2.x-B1.x)/L;return Math.max(mvTo(B1,B1.x+nx*d,B1.y+ny*d),mvTo(B2,B2.x+nx*d,B2.y+ny*d));}
+  // 축 piv를 지나며 cross(w, A−piv) = off 인 방향 w (B1→B2 방향) 가운데 지금 방향에 가까운 것
+  const Rx=A.x-piv.x,Ry=A.y-piv.y,D=Math.hypot(Rx,Ry);if(D<Math.abs(off)-1e-12||D<1e-12)return 0;
+  const tR=Math.atan2(Ry,Rx),as=Math.asin(Math.max(-1,Math.min(1,off/D))),tw=Math.atan2(B2.y-B1.y,B2.x-B1.x);
+  const wrap=a=>a-TAU*Math.round(a/TAU),c1=tR-as,c2=tR-Math.PI+as,t=Math.abs(wrap(c1-tw))<=Math.abs(wrap(c2-tw))?c1:c2,wx=Math.cos(t),wy=Math.sin(t);
+  return piv===B1?mvTo(B2,B1.x+wx*L,B1.y+wy*L):mvTo(B1,B2.x-wx*L,B2.y-wy*L);
+}
+function c4Step(k,rfx){
+  const c=k.c,canR=o=>o.type==='circle'&&!rfx.has(o.id),setR=(o,r)=>{const m=Math.abs(o.r-r);o.r=r;return m;};
+  if(c.t==='on'){const A=k.P,T=k.T;
+    if(T.seg){const [B1,B2]=T.seg,d=lineDist(A,B1,B2);if(Math.abs(d)<1e-13*Math.max(1,Math.abs(A.x)+Math.abs(A.y)))return 0;
+      if(!A.fix){const L=Math.hypot(B2.x-B1.x,B2.y-B1.y);if(L<1e-12)return 0;return mvTo(A,A.x+(B2.y-B1.y)/L*d,A.y-(B2.x-B1.x)/L*d);}return lineTo(B1,B2,A,0);}
+    const C=T.C,o=T.e,dd=Math.hypot(A.x-C.x,A.y-C.y),err=dd-o.r;if(Math.abs(err)<=1e-13*Math.max(1,o.r))return 0;
+    if(!A.fix){if(dd<1e-12)return mvTo(A,C.x+o.r,C.y);return mvTo(A,C.x+(A.x-C.x)*o.r/dd,C.y+(A.y-C.y)*o.r/dd);}
+    if(!C.fix&&dd>1e-12)return mvTo(C,C.x+(A.x-C.x)/dd*err,C.y+(A.y-C.y)/dd*err);
+    return canR(o)?setR(o,dd):0;}
+  const X=k.X,Y=k.Y;
+  if(X.seg||Y.seg){const [S,Q]=X.seg?[X,Y]:[Y,X],[B1,B2]=S.seg,C=Q.C,o=Q.e,d=lineDist(C,B1,B2),sg=d>=0?1:-1,err=Math.abs(d)-o.r;
+    if(Math.abs(err)<=1e-13*Math.max(1,o.r))return 0;
+    if(!C.fix){const L=Math.hypot(B2.x-B1.x,B2.y-B1.y);if(L<1e-12)return 0;const mv=sg*o.r-d;return mvTo(C,C.x-(B2.y-B1.y)/L*mv,C.y+(B2.x-B1.x)/L*mv);}
+    if(!(B1.fix&&B2.fix)){const m=lineTo(B1,B2,C,sg*o.r);if(m)return m;}
+    return canR(o)?setR(o,Math.abs(d)):0;}
+  const A=X.C,B=Y.C,o1=X.e,o2=Y.e,d=Math.hypot(B.x-A.x,B.y-A.y);
+  const L=c.k==='ext'?o1.r+o2.r:Math.abs(o1.r-o2.r);if(Math.abs(d-L)<=1e-13*Math.max(1,L))return 0;
+  if(!(A.fix&&B.fix))return dStep(A,B,L);
+  for(const [o,r] of [[o2,o1.r],[o1,o2.r]]){if(!canR(o))continue;const v=c.k==='ext'?d-r:(o.r>=r?r+d:r-d);if(v>1e-9)return setR(o,v);}
+  return 0;
+}
 const anyCn=()=>ents.some(e=>e.cn||e.drv);
 // 두 구간 구속 한 번 맞추기 — 구간을 돌리거나(평행·직각) 늘여(같은 길이) 맞춤. 축 = 고정된 끝점, 없으면 고정점에 일치로 붙은 끝점(anc), 없으면 가운데. 둘 다 움직일 수 있으면 반씩
 function c2Step(t,A,B,A2,B2,x){
@@ -815,16 +870,22 @@ function solveCons(o={}){
   const V=new Map(),getV=(e,i)=>{const k=e.id+':'+i;let v=V.get(k);if(!v){const old=cSnap.get(e.id),q=cPts(e)[i],moved=!!old&&(old[i]!==q.x+','+q.y||(cWhole&&cWhole.has(e.id)&&cKey(e).some((k,j)=>k!==old[j])));
       v={e,i,x:q.x,y:q.y,fix:pinS?(pinS.has(k)||moved):(!old||moved)};V.set(k,v);}return v;};
   const C=list.map(([e,c])=>{if(C2.has(c.t)){const o=byId.get(c.o),[i,j]=cSeg(e,c.s),[k,l]=cSeg(o,c.q);return {c,A:getV(e,i),B:getV(e,j),A2:getV(o,k),B2:getV(o,l)};}
-    const ij=c.t==='co'?[c.p,c.q]:cSeg(e,c.s);return {c,A:getV(e,ij[0]),B:getV(c.t==='co'?byId.get(c.o):e,ij[1])};});
+    if(c.t==='on'||c.t==='tan'){const part=(x,q)=>{const K=cCurve(x,q);return K.k==='L'?{seg:[getV(x,K.ij[0]),getV(x,K.ij[1])]}:{C:getV(x,cCen(x)),e:x};},o=byId.get(c.o);
+      return c.t==='on'?{c,c4:true,P:getV(e,c.p),T:part(o,c.q)}:{c,c4:true,X:part(e,c.s),Y:part(o,c.q)};}
+    const pt=c.t==='co'||c.t==='cc',ij=pt?[c.p,c.q]:cSeg(e,c.s);return {c,A:getV(e,ij[0]),B:getV(pt?byId.get(c.o):e,ij[1])};});
   for(const [d,sp] of DR){if(sp.t==='dist')C.push({c:{t:'dist'},A:getV(sp.ea,sp.ia),B:getV(sp.eb,sp.ib),L:d.val});
     else{const [i,j]=cSeg(sp.e1,sp.s1),[k,l]=cSeg(sp.e2,sp.s2);C.push({c:{t:'ang'},A:getV(sp.e1,i),B:getV(sp.e1,j),A2:getV(sp.e2,k),B2:getV(sp.e2,l),x:{th:d.val*Math.PI/180,g1:sp.g1,g2:sp.g2}});}}
-  const hard=C.some(k=>k.A2||k.L);
-  const vs=[...V.values()],D={h:['y'],v:['x'],co:['x','y']};
+  const hard=C.some(k=>k.A2||k.L||k.c4);
+  const vs=[...V.values()],D={h:['y'],v:['x'],co:['x','y'],cc:['x','y']};
+  // 반지름을 바꾸면 안 되는 원: 구동 반지름 치수, 마지막 풀이 뒤 반지름이 바뀐 원(사용자가 고침), 처음 푸는 원, 구속을 걸 때 고정한 원(pin 'id:r')
+  const rfx=new Set();for(const [d,sp] of DR)if(sp.t==='rad')rfx.add(sp.o.id);
+  for(const d of ents)if(d.drv&&isRad(d)&&d.src!=null)rfx.add(d.src);
+  for(const v of vs)if(v.e.type==='circle'){const old=cSnap.get(v.e.id),rm=!!old&&old[1]!=='r'+v.e.r;if(pinS?(pinS.has(v.e.id+':r')||rm):(!old||rm))rfx.add(v.e.id);}
   // anc: 고정점에 일치 구속으로 (이어서) 붙은 점 — 두 구간 구속이 돌리거나 늘일 때 축으로 씀
-  if(hard){const st=vs.filter(v=>v.fix);for(const v of st)v.anc=true;while(st.length){const v=st.pop();for(const {c,A,B} of C)if(c.t==='co'){const w=A===v?B:B===v?A:null;if(w&&!w.anc){w.anc=true;st.push(w);}}}}
+  if(hard){const st=vs.filter(v=>v.fix);for(const v of st)v.anc=true;while(st.length){const v=st.pop();for(const {c,A,B} of C)if(c.t==='co'||c.t==='cc'){const w=A===v?B:B===v?A:null;if(w&&!w.anc){w.anc=true;st.push(w);}}}}
   if(vs.some(v=>!v.fix))for(let it=0;it<(hard?3000:300);it++){
     let mv=0;
-    for(const {c,A,B,A2,B2,x,L} of C){if(A2){mv=Math.max(mv,c2Step(c.t,A,B,A2,B2,x));continue;}if(L){mv=Math.max(mv,dStep(A,B,L));continue;}if(A.fix&&B.fix)continue;
+    for(const k of C){const {c,A,B,A2,B2,x,L}=k;if(k.c4){mv=Math.max(mv,c4Step(k,rfx));continue;}if(A2){mv=Math.max(mv,c2Step(c.t,A,B,A2,B2,x));continue;}if(L){mv=Math.max(mv,dStep(A,B,L));continue;}if(A.fix&&B.fix)continue;
       for(const d of D[c.t]){const t=A.fix?A[d]:B.fix?B[d]:(A[d]+B[d])/2;mv=Math.max(mv,Math.abs(A[d]-t),Math.abs(B[d]-t));A[d]=A.fix?A[d]:t;B[d]=B.fix?B[d]:t;}}
     // 도형에 써넣고 다시 읽음 (원호·사각형은 점끼리 묶여 있음 — 고정 점을 마지막에 다시 써서 지킴)
     for(const v of vs)if(!v.fix)cSet(v.e,v.i,v);
@@ -841,7 +902,7 @@ function solveCons(o={}){
   return broken;
 }
 // 복사본: 함께 복사된 상대만 남김 (f: 옛 id → 새 id | null)
-function fixCons(e,f){if(!e.cn)return;e.cn=e.cn.filter(c=>{if(c.t!=='co'&&!C2.has(c.t))return true;const n=f(c.o);if(!n)return false;c.o=n;return true;});if(!e.cn.length)delete e.cn;}
+function fixCons(e,f){if(!e.cn)return;e.cn=e.cn.filter(c=>{if(!CREF(c.t))return true;const n=f(c.o);if(!n)return false;c.o=n;return true;});if(!e.cn.length)delete e.cn;}
 // ---------- 구동 치수: 연동된 치수의 값으로 도형을 움직임 ----------
 // dim: 두 참조 점(끝점·꼭짓점·중심·모서리) 사이 거리, dimr/dimd: 원·원호 반지름, dima: 두 직선 구간 사이 각도(0~180°)
 let cPinNext=null; // 다음 풀이 때 고정할 점 (치수 값을 고칠 때 기준 쪽)
@@ -946,22 +1007,26 @@ function cPick(p,excl){const tol=10/view.s;let best=null,bd=tol;
 function addCon(e,c,pin){
   const before=JSON.stringify(ents),snap=cSnap;c.n=cPts(e).length;(e.cn||(e.cn=[])).push(c);
   const br=solveCons({pin:new Set(pin)}),byId=new Map(ents.map(x=>[x.id,x]));
-  const bad=br>0||!(e.cn&&e.cn.includes(c))||ents.some(x=>x.cn&&(x.type==='line'&&dist(x.a,x.b)<1e-9||x.cn.some(q=>q.t!=='co'&&(()=>{const [i,j]=cSeg(x,q.s),ps=cPts(x);if(dist(ps[i],ps[j])<1e-9)return true;if(!C2.has(q.t))return false;const o=byId.get(q.o),[k,l]=cSeg(o,q.q),qs=cPts(o);return dist(qs[k],qs[l])<1e-9;})())));
-  if(bad){ents=JSON.parse(before);cSnap=snap;pruneSel();render();return false;}
+  const bad=br>0||!(e.cn&&e.cn.includes(c))||ents.some(x=>x.cn&&(x.type==='line'&&dist(x.a,x.b)<1e-9||x.cn.some(q=>(q.t==='h'||q.t==='v'||C2.has(q.t))&&(()=>{const [i,j]=cSeg(x,q.s),ps=cPts(x);if(dist(ps[i],ps[j])<1e-9)return true;if(!C2.has(q.t))return false;const o=byId.get(q.o),[k,l]=cSeg(o,q.q),qs=cPts(o);return dist(qs[k],qs[l])<1e-9;})())));
+  const bad2=bad||ents.some(x=>isCir(x)&&!(x.r>1e-9));
+  if(bad2){ents=JSON.parse(before);cSnap=snap;pruneSel();render();return false;}
   undoStack.push(before);if(undoStack.length>300)undoStack.shift();redoStack=[];changed();return true;
 }
 // 선택한 객체에 걸린 구속(자기 것 + 다른 객체가 이 객체에 건 일치) 목록 → [{e(주인), k(번호), c}]
-function consOf(ids){const out=[];for(const e of ents)if(e.cn)e.cn.forEach((c,k)=>{if(ids.has(e.id)||((c.t==='co'||C2.has(c.t))&&ids.has(c.o)))out.push({e,k,c});});return out;}
+function consOf(ids){const out=[];for(const e of ents)if(e.cn)e.cn.forEach((c,k)=>{if(ids.has(e.id)||(CREF(c.t)&&ids.has(c.o)))out.push({e,k,c});});return out;}
 function clearCons(ids){const L=consOf(ids);if(!L.length){updatePrompt('고른 객체에 걸린 구속이 없습니다',true);return;}checkpoint();
   const rm=new Set(L.map(l=>l.c));for(const e of ents)if(e.cn){e.cn=e.cn.filter(c=>!rm.has(c));if(!e.cn.length)delete e.cn;}changed();updatePrompt(`구속 ${L.length}개를 지웠습니다`);}
 function cnLabel(e,c,byId){
   if(c.t==='co'){const o=byId.get(c.o);return `<span>일치</span> · #${e.id} <span>${cPtName(e,c.p)}</span> ↔ #${o.id} <span>${cPtName(o,c.q)}</span>`;}
-  const sg=(x,s)=>`#${x.id}`+(x.type==='pline'?` <span>구간 ${s+1}</span>`:'');
+  if(c.t==='cc'){const o=byId.get(c.o);return `<span>동심</span> · #${e.id} ↔ #${o.id}`;}
+  const sg=(x,s)=>`#${x.id}`+(x.type==='pline'&&s>=0?` <span>구간 ${s+1}</span>`:'');
+  if(c.t==='on'){const o=byId.get(c.o);return `<span>선 위</span> · #${e.id} <span>${cPtName(e,c.p)}</span> → ${sg(o,c.q)}`;}
+  if(c.t==='tan')return `<span>접선</span> · ${sg(e,c.s)} ↔ ${sg(byId.get(c.o),c.q)}`;
   if(C2.has(c.t))return `<span>${CNAME[c.t]}</span> · ${sg(e,c.s)} ↔ ${sg(byId.get(c.o),c.q)}`;
   return `<span>${CNAME[c.t]}</span> · ${sg(e,c.s)}`;
 }
 function cnPanel(){
-  const hint={conh:'선이나 폴리선의 직선 구간을 클릭하면 수평으로 맞춥니다. 시작 쪽 점은 그대로 두고 끝 쪽 점이 움직입니다.',conv:'선이나 폴리선의 직선 구간을 클릭하면 수직으로 맞춥니다. 시작 쪽 점은 그대로 두고 끝 쪽 점이 움직입니다.',conco:'첫 점(끝점·꼭짓점·중심)을 클릭한 뒤 다른 객체의 점을 클릭하면, 둘째 점이 첫 점으로 옮겨 붙고 그 뒤로 함께 움직입니다.',conpa:'기준이 될 직선 구간을 클릭한 뒤 맞출 구간을 클릭하면, 둘째 구간이 가운데를 축으로 돌아 평행해집니다. 같은 폴리선의 다른 구간끼리도 됩니다.',conpe:'기준이 될 직선 구간을 클릭한 뒤 맞출 구간을 클릭하면, 둘째 구간이 가운데를 축으로 돌아 직각이 됩니다. 두 구간이 점을 같이 쓰면 그 점을 축으로 돕니다.',coneq:'기준이 될 직선 구간을 클릭한 뒤 맞출 구간을 클릭하면, 둘째 구간의 길이가 첫 구간과 같아집니다(방향은 그대로).'}[tool];
+  const hint={conh:'선이나 폴리선의 직선 구간을 클릭하면 수평으로 맞춥니다. 시작 쪽 점은 그대로 두고 끝 쪽 점이 움직입니다.',conv:'선이나 폴리선의 직선 구간을 클릭하면 수직으로 맞춥니다. 시작 쪽 점은 그대로 두고 끝 쪽 점이 움직입니다.',conco:'첫 점(끝점·꼭짓점·중심)을 클릭한 뒤 다른 객체의 점을 클릭하면, 둘째 점이 첫 점으로 옮겨 붙고 그 뒤로 함께 움직입니다.',conpa:'기준이 될 직선 구간을 클릭한 뒤 맞출 구간을 클릭하면, 둘째 구간이 가운데를 축으로 돌아 평행해집니다. 같은 폴리선의 다른 구간끼리도 됩니다.',conpe:'기준이 될 직선 구간을 클릭한 뒤 맞출 구간을 클릭하면, 둘째 구간이 가운데를 축으로 돌아 직각이 됩니다. 두 구간이 점을 같이 쓰면 그 점을 축으로 돕니다.',coneq:'기준이 될 직선 구간을 클릭한 뒤 맞출 구간을 클릭하면, 둘째 구간의 길이가 첫 구간과 같아집니다(방향은 그대로).',contan:'선(또는 폴리선 직선 구간)과 원·원호, 또는 원·원호 둘을 차례로 클릭하면 둘째 객체가 움직여 맞닿습니다. 원끼리는 지금 가까운 쪽(바깥·안쪽)으로 맞닿습니다.',concc:'원·원호 둘을 차례로 클릭하면 둘째 객체의 중심이 첫 객체의 중심으로 옮겨 가 함께 움직입니다.',conon:'점(끝점·꼭짓점·중심)을 클릭한 뒤 선·직선 구간이나 원·원호를 클릭하면, 점이 그 선(끝없이 늘인 직선)이나 원 위로 옮겨 가고 그 뒤로 미끄러지며 따라갑니다.'}[tool];
   return `<section><h2>${TOOLNAMES[tool]}</h2><p class="hint">${hint}</p><label class="chk" style="margin-top:8px"><input id="cnShow" type="checkbox" ${opts.showCn!==false?'checked':''}> 구속 표시</label><p class="hint" style="margin-top:6px">그립을 끌거나 값을 고치면 구속이 다시 맞춰집니다. 객체를 선택하면 걸린 구속을 패널에서 지울 수 있습니다.</p></section>`;
 }
 // 두 구간 구속 표시: 구간 가운데 옆(바깥쪽 법선 방향)에 기호 상자, 같은 구간에 여럿이면 구간을 따라 늘어놓음
@@ -975,11 +1040,23 @@ function cMark(e,s,t,cnt){
   else{ctx.moveTo(x-3.5,y-1.5);ctx.lineTo(x+3.5,y-1.5);ctx.moveTo(x-3.5,y+1.5);ctx.lineTo(x+3.5,y+1.5);}
   ctx.stroke();
 }
+// 4단계 구속 표시: 동심 = 중심에 겹고리, 선 위 = 점 옆 상자(선 위의 점), 접선 = 맞닿는 점 옆 상자(원 + 선)
+function cBox(x,y,f){ctx.fillStyle=T.canvas;ctx.strokeStyle=T.c5;ctx.fillRect(x-6,y-6,12,12);ctx.strokeRect(x-6,y-6,12,12);ctx.beginPath();f();ctx.stroke();}
+function drawCon4(e,c,o){
+  if(c.t==='cc'){const q=w2s(cPts(e)[c.p]);ctx.strokeStyle=T.c5;ctx.beginPath();ctx.arc(q.x,q.y,4,0,TAU);ctx.moveTo(q.x+7.5,q.y);ctx.arc(q.x,q.y,7.5,0,TAU);ctx.stroke();return;}
+  if(c.t==='on'){const q=w2s(cPts(e)[c.p]);cBox(q.x+11,q.y-11,()=>{const x=q.x+11,y=q.y-11;ctx.moveTo(x-4,y+2);ctx.lineTo(x+4,y+2);ctx.moveTo(x+1.8,y+2);ctx.arc(x,y+2,1.8,0,TAU);});return;}
+  const A=cCurve(e,c.s),B=cCurve(o,c.q);if(!A||!B)return;let Tp,nv;
+  if(A.k==='L'||B.k==='L'){const [L,li,C]=A.k==='L'?[e,A.ij,o]:[o,B.ij,e],ps=cPts(L),a=ps[li[0]],b=ps[li[1]],cc=cPts(C)[cCen(C)],l=dist(a,b);if(l<1e-12)return;const ux=(b.x-a.x)/l,uy=(b.y-a.y)/l,t=(cc.x-a.x)*ux+(cc.y-a.y)*uy;Tp=P(a.x+ux*t,a.y+uy*t);nv=sub(Tp,cc);}
+  else{const c1=cPts(e)[cCen(e)],c2=cPts(o)[cCen(o)],d=dist(c1,c2);if(d<1e-12)return;const u=mul(sub(c2,c1),1/d),sg=c.k==='ext'||e.r>=o.r?1:-1;Tp=P(c1.x+u.x*e.r*sg,c1.y+u.y*e.r*sg);nv=mul(u,sg);}
+  const q=w2s(Tp),nl=Math.hypot(nv.x,nv.y)||1,x=q.x+nv.x/nl*12,y=q.y-nv.y/nl*12;
+  cBox(x,y,()=>{ctx.moveTo(x+2.6,y-1.4);ctx.arc(x,y-1.4,2.6,0,TAU);ctx.moveTo(x-4.2,y+1.2+2);ctx.lineTo(x+4.2,y+1.2+2);});
+}
 function drawCons(){
   ctx.save();ctx.lineWidth=1.4;ctx.setLineDash([]);const cnt=new Map();
   for(const e of ents){if(!e.cn||!visibleE(e))continue;const ps=cPts(e);
     for(const c of e.cn){
       if(c.t==='co'){const q=w2s(ps[c.p]);ctx.fillStyle=T.c5;ctx.strokeStyle=T.canvas;ctx.beginPath();ctx.arc(q.x,q.y,3.6,0,TAU);ctx.fill();ctx.stroke();continue;}
+      if(c.t==='cc'||c.t==='on'||c.t==='tan'){const o=ents.find(x=>x.id===c.o);if(!o||!visibleE(o))continue;drawCon4(e,c,o);continue;}
       if(C2.has(c.t)){const o=ents.find(x=>x.id===c.o);if(!o||!visibleE(o))continue;for(const [x,s] of [[e,c.s],[o,c.q]])cMark(x,s,c.t,cnt);continue;}
       const ij=cSeg(e,c.s);if(!ij)continue;const a=w2s(ps[ij[0]]),b=w2s(ps[ij[1]]),x=(a.x+b.x)/2+(c.t==='v'?11:0),y=(a.y+b.y)/2+(c.t==='h'?-11:0);
       ctx.fillStyle=T.canvas;ctx.strokeStyle=T.c5;ctx.fillRect(x-6,y-6,12,12);ctx.strokeRect(x-6,y-6,12,12);ctx.beginPath();
@@ -992,6 +1069,28 @@ function c2Seg(hit,raw){if(hit&&hit.type==='line')return 0;if(!hit||hit.type!=='
   // 가장 가까운 조각이 원호 구간이면 직선 구간을 잡지 않음 (nearSeg는 원호 조각을 건너뜀)
   let best=null,bd=Infinity,bi=0;segsOf(hit).forEach((g,i)=>{const d=segDist(raw,g[0],g[1]);if(d<bd){bd=d;best=g;bi=i;}});
   if(!best||best.arc)return null;const sp=best.sp==null?bi:best.sp;return cSeg(hit,sp)?sp:null;}
+// 접선·동심에서 클릭한 곡선 → {e, s(직선 구간 번호, 원·원호면 -1)}
+function c4Curve(h,raw,cirOnly){if(!h)return null;if(isCir(h))return {e:h,s:-1};if(cirOnly)return null;const s=c2Seg(h,raw);return s==null?null:{e:h,s};}
+function c4Hl(x,s,w,dash){if(s===-1){strokeEnt(x,T.c5,w,dash||[]);return;}const ij=cSeg(x,s);if(!ij)return;const ps=cPts(x);ctx.strokeStyle=T.c5;ctx.lineWidth=w;ctx.setLineDash(dash||[]);line2(ps[ij[0]],ps[ij[1]]);ctx.setLineDash([]);}
+// 접선(선·원·원호, 원끼리) · 동심(원·원호끼리): 첫 객체는 그대로, 둘째 객체가 맞춰 움직임
+function conPick4(hit,raw){
+  const cc=tool==='concc';
+  if(hit&&hit.type==='rect'){updatePrompt(cc?'원이나 원호를 클릭하세요':'사각형의 변에는 걸 수 없습니다 — 수평·수직 구속이나 폴리선을 쓰세요',true);return;}
+  const K=c4Curve(hit,raw,cc);if(!K){updatePrompt(cc?'원이나 원호를 클릭하세요':'선·폴리선 직선 구간이나 원·원호를 클릭하세요',true);return;}
+  if(!draft){draft={src:hit.id,s:K.s,pts:[]};updatePrompt();render();return;}
+  const a=ents.find(e=>e.id===draft.src);if(!a){draft=null;updatePrompt();return;}
+  if(a===hit){updatePrompt('첫 객체와 다른 객체를 클릭하세요',true);return;}
+  if(!cc&&draft.s!==-1&&K.s!==-1){updatePrompt('선끼리는 접선을 걸 수 없습니다 — 하나는 원이나 원호여야 합니다',true);return;}
+  const t=cc?'cc':'tan',pair=(x,y)=>(x.cn||[]).some(c=>c.t===t&&c.o===y.id);
+  if(pair(a,hit)||pair(hit,a)){updatePrompt(cc?'이미 동심 구속이 있습니다':'이미 접선 구속이 있습니다',true);return;}
+  let c;
+  if(cc)c={t:'cc',p:cCen(a),o:hit.id,q:cCen(hit),m:cPts(hit).length};
+  else{c={t:'tan',s:draft.s,o:hit.id,q:K.s,m:cPts(hit).length};
+    if(draft.s===-1&&K.s===-1){const d=dist(cPts(a)[cCen(a)],cPts(hit)[cCen(hit)]);c.k=Math.abs(d-(a.r+hit.r))<=Math.abs(d-Math.abs(a.r-hit.r))?'ext':'int';}}
+  const pin=cc?[a.id+':'+cCen(a)]:[...cPts(a).map((_,i)=>a.id+':'+i),a.id+':r'];
+  if(!addCon(a,c,pin)){solveCons();updatePrompt('다른 구속과 맞지 않아 걸 수 없습니다',true);return;}
+  draft=null;updatePrompt(cc?'동심 구속을 걸었습니다':c.k==='int'?'접선 구속을 걸었습니다 (안쪽에서 맞닿음)':'접선 구속을 걸었습니다');
+}
 function conPick(raw){
   const hit=hitTest(raw);
   if(tool==='conh'||tool==='conv'){
@@ -1022,6 +1121,19 @@ function conPick(raw){
     const [i,j]=cSeg(a,draft.s),c={t,s:draft.s,o:hit.id,q:s,m:cPts(hit).length};
     if(!addCon(a,c,[a.id+':'+i,a.id+':'+j])){solveCons();updatePrompt('다른 구속과 맞지 않아 걸 수 없습니다',true);return;}
     draft=null;updatePrompt({par:'평행 구속을 걸었습니다',perp:'직각 구속을 걸었습니다',eq:'같은 길이 구속을 걸었습니다'}[t]);return;
+  }
+  if(tool==='contan'||tool==='concc'){conPick4(hit,raw);return;}
+  if(tool==='conon'){
+    if(!draft){const pk=cPick(raw,null);if(!pk){updatePrompt('끝점·꼭짓점·중심 가까이를 클릭하세요',true);return;}draft={src:pk.e.id,i:pk.i,p:pk.p,pts:[]};updatePrompt();render();return;}
+    const a=ents.find(e=>e.id===draft.src);if(!a){draft=null;updatePrompt();return;}
+    const h=hitTest(raw,draft.src)||hit;
+    if(!h||h===a){updatePrompt('점을 올릴 다른 객체의 선·직선 구간이나 원·원호를 클릭하세요',true);return;}
+    if(h.type==='rect'){updatePrompt('사각형의 변에는 걸 수 없습니다 — 수평·수직 구속이나 폴리선을 쓰세요',true);return;}
+    const K=c4Curve(h,raw);if(!K){updatePrompt('선·폴리선 직선 구간이나 원·원호를 클릭하세요',true);return;}
+    if((a.cn||[]).some(c=>c.t==='on'&&c.p===draft.i&&c.o===h.id&&c.q===K.s)){updatePrompt('이미 같은 구속이 있습니다',true);return;}
+    const c={t:'on',p:draft.i,o:h.id,q:K.s,m:cPts(h).length};
+    if(!addCon(a,c,[...cPts(h).map((_,i)=>h.id+':'+i),h.id+':r'])){solveCons();updatePrompt('다른 구속과 맞지 않아 걸 수 없습니다',true);return;}
+    draft=null;updatePrompt('점을 선 위에 올렸습니다');return;
   }
   // 일치: 첫 점 → 둘째 점(다른 객체). 둘째 점이 첫 점으로 옮겨 붙음
   const pk=cPick(raw,draft?draft.src:null);
@@ -1274,7 +1386,7 @@ function sanitize(list){
         if(Array.isArray(e.src)&&e.src.length===loops.length&&e.src.every(l=>Array.isArray(l)&&l.length>=1&&l.length<=500&&l.every(pid))){n.src=e.src.map(l=>l.slice());const pk=e.pick&&pt(e.pick);if(pk)n.pick=pk;}
         const og=e.org&&pt(e.org);if(og)n.org=og;}}
     if(n&&e.drv===true&&num(e.val)&&e.val>0&&(n.type==='dim'?n.ra&&n.rb:n.type==='dima'?n.s1&&e.val<180:isRad(n)&&n.src)){n.drv=true;n.val=e.val;if(typeof e.vx==='string'&&e.vx.trim()&&!isFinite(+e.vx))n.vx=e.vx.trim().slice(0,200);}
-    if(n&&Array.isArray(e.cn)&&!ANNO.has(n.type)){const ix=v=>Number.isInteger(v)&&v>=0&&v<100000,cn=e.cn.slice(0,200).filter(c=>c&&ix(c.n)&&((c.t==='h'||c.t==='v')&&ix(c.s)||c.t==='co'&&ix(c.p)&&ix(c.q)&&ix(c.m)&&pid(c.o)||C2.has(c.t)&&ix(c.s)&&ix(c.q)&&ix(c.m)&&pid(c.o))).map(c=>c.t==='co'?{t:'co',p:c.p,o:c.o,q:c.q,n:c.n,m:c.m}:C2.has(c.t)?{t:c.t,s:c.s,o:c.o,q:c.q,n:c.n,m:c.m}:{t:c.t,s:c.s,n:c.n});if(cn.length)n.cn=cn;}
+    if(n&&Array.isArray(e.cn)&&!ANNO.has(n.type)){const ix=v=>Number.isInteger(v)&&v>=0&&v<100000,ix1=v=>v===-1||ix(v),cn=e.cn.slice(0,200).filter(c=>c&&ix(c.n)&&((c.t==='h'||c.t==='v')&&ix(c.s)||c.t==='co'&&ix(c.p)&&ix(c.q)&&ix(c.m)&&pid(c.o)||C2.has(c.t)&&ix(c.s)&&ix(c.q)&&ix(c.m)&&pid(c.o)||c.t==='cc'&&ix(c.p)&&ix(c.q)&&ix(c.m)&&pid(c.o)||c.t==='on'&&ix(c.p)&&ix1(c.q)&&ix(c.m)&&pid(c.o)||c.t==='tan'&&ix1(c.s)&&ix1(c.q)&&ix(c.m)&&pid(c.o)&&(c.k==null||c.k==='ext'||c.k==='int'))).map(c=>c.t==='co'||c.t==='cc'?{t:c.t,p:c.p,o:c.o,q:c.q,n:c.n,m:c.m}:c.t==='on'?{t:'on',p:c.p,o:c.o,q:c.q,n:c.n,m:c.m}:c.t==='tan'?Object.assign({t:'tan',s:c.s,o:c.o,q:c.q,n:c.n,m:c.m},c.k?{k:c.k}:{}):C2.has(c.t)?{t:c.t,s:c.s,o:c.o,q:c.q,n:c.n,m:c.m}:{t:c.t,s:c.s,n:c.n});if(cn.length)n.cn=cn;}
     if(n){n.color=color;n.layer=Number.isInteger(e.layer)&&e.layer>=0?e.layer:0;n.id=Number.isInteger(e.id)&&e.id>0?e.id:0;out.push(n);}
   }
   const used=new Set();let mx=out.reduce((m,e)=>Math.max(m,e.id),0);out.forEach(e=>{if(!e.id||used.has(e.id))e.id=++mx;used.add(e.id);});return out;
@@ -1335,7 +1447,7 @@ function computeCursor(){
   }
   cur=p;
 }
-function hitTest(p){const tol=7/view.s;let best=null,bd=tol;for(let i=ents.length-1;i>=0;i--){if(!editableE(ents[i]))continue;const d=distTo(ents[i],p);if(d<bd){bd=d;best=ents[i];}}return best;}
+function hitTest(p,excl){const tol=7/view.s;let best=null,bd=tol;for(let i=ents.length-1;i>=0;i--){if(!editableE(ents[i])||(excl!=null&&ents[i].id===excl))continue;const d=distTo(ents[i],p);if(d<bd){bd=d;best=ents[i];}}return best;}
 
 // ---------- tools ----------
 const picking1=()=>PICK1.has(tool)&&(!draft||(tool==='dima'&&!draft.l2));
@@ -1464,6 +1576,9 @@ function updatePrompt(msg,err){
     conpa:draft?'평행 구속 · 맞출 둘째 구간을 클릭':'평행 구속 · 기준이 될 선 또는 폴리선 직선 구간을 클릭',
     conpe:draft?'직각 구속 · 맞출 둘째 구간을 클릭':'직각 구속 · 기준이 될 선 또는 폴리선 직선 구간을 클릭',
     coneq:draft?'같은 길이 구속 · 맞출 둘째 구간을 클릭':'같은 길이 구속 · 기준이 될 선 또는 폴리선 직선 구간을 클릭',
+    contan:draft?'접선 구속 · 맞출 둘째 객체를 클릭 (원·원호, 또는 첫 객체가 원이면 선)':'접선 구속 · 기준이 될 선·폴리선 직선 구간이나 원·원호를 클릭',
+    concc:draft?'동심 구속 · 중심을 맞출 둘째 원이나 원호를 클릭':'동심 구속 · 기준이 될 원이나 원호를 클릭',
+    conon:draft?'점을 선 위에 · 점을 올릴 선·직선 구간이나 원·원호를 클릭':'점을 선 위에 · 옮길 점을 클릭 (끝점·꼭짓점·중심)',
     conco:draft?'일치 구속 · 붙일 둘째 점을 클릭 (다른 객체의 끝점·꼭짓점·중심)':'일치 구속 · 첫 점을 클릭 (끝점·꼭짓점·중심)',
     array:opts.arr.kind==='polar'?'원형 배열 · 중심점을 클릭 — 오른쪽 패널에서 개수·각도, Enter로 만들기':'직사각형 배열 · 오른쪽 패널에서 개수·간격을 정하고 Enter로 만들기'
   };el.textContent=M[tool];
@@ -1487,7 +1602,7 @@ function exec(raw){
   if(tool==='text'&&draft){const t=cleanText(s.replace(/\\n/g,'\n'));if(!t){updatePrompt('내용을 입력하세요',true);return;}checkpoint();addEnt({type:'text',p:draft.pts[0],s:t,h:opts.textH,rot:0});draft=null;changed();updatePrompt();return;}
   const C=s.toUpperCase();
   if(tool==='pline'&&draft&&(C==='A'||C==='L')){plMode(C==='A');return;}
-  const map={V:'select',SEL:'select',L:'line',LINE:'line',P:'pline',PL:'pline',PLINE:'pline',S:'spline',SPL:'spline',SPLINE:'spline',R:'rect',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',A:'arc',ARC:'arc',D:'dim',DIM:'dim',O:'offset',OFFSET:'offset',T:'trim',TR:'trim',TRIM:'trim',F:'fillet',FILLET:'fillet',CHA:'chamfer',CHAMFER:'chamfer',EX:'extend',EXTEND:'extend',STR:'stretch',STRETCH:'stretch',BR:'break',BREAK:'break',J:'join',JOIN:'join',DRA:'dimr',DIMR:'dimr',DDI:'dimd',DIMD:'dimd',DAN:'dima',DIMA:'dima',TEXT:'text',DT:'text',TX:'text',H:'hatch',HATCH:'hatch',BH:'hatch',RO:'rotate',ROTATE:'rotate',SC:'scale',SCALE:'scale',MI:'mirror',MIRROR:'mirror',AR:'array',ARRAY:'array',HOR:'conh',VER:'conv',COI:'conco',PAR:'conpa',PERP:'conpe',PER:'conpe',EQ:'coneq',EQUAL:'coneq'};
+  const map={V:'select',SEL:'select',L:'line',LINE:'line',P:'pline',PL:'pline',PLINE:'pline',S:'spline',SPL:'spline',SPLINE:'spline',R:'rect',REC:'rect',RECT:'rect',C:'circle',CIRCLE:'circle',A:'arc',ARC:'arc',D:'dim',DIM:'dim',O:'offset',OFFSET:'offset',T:'trim',TR:'trim',TRIM:'trim',F:'fillet',FILLET:'fillet',CHA:'chamfer',CHAMFER:'chamfer',EX:'extend',EXTEND:'extend',STR:'stretch',STRETCH:'stretch',BR:'break',BREAK:'break',J:'join',JOIN:'join',DRA:'dimr',DIMR:'dimr',DDI:'dimd',DIMD:'dimd',DAN:'dima',DIMA:'dima',TEXT:'text',DT:'text',TX:'text',H:'hatch',HATCH:'hatch',BH:'hatch',RO:'rotate',ROTATE:'rotate',SC:'scale',SCALE:'scale',MI:'mirror',MIRROR:'mirror',AR:'array',ARRAY:'array',HOR:'conh',VER:'conv',COI:'conco',PAR:'conpa',PERP:'conpe',PER:'conpe',EQ:'coneq',EQUAL:'coneq',TAN:'contan',TANGENT:'contan',CONC:'concc',CONCENTRIC:'concc',PON:'conon'};
   if(map[C]){setTool(map[C]);return;}
   if(C==='U'||C==='UNDO'){undo();return;} if(C==='REDO'){redo();return;}
   if(C==='Z'||C==='FIT'||C==='ZE'){fit();return;}
@@ -1969,6 +2084,12 @@ function draw(){
     if((tool==='conh'||tool==='conv')&&h){const s=c2Seg(h,raw);if(s!=null){const ij=cSeg(h,s),ps=cPts(h);ctx.strokeStyle=T.c5;ctx.lineWidth=3;ctx.setLineDash([]);line2(ps[ij[0]],ps[ij[1]]);}}
     if(C2T[tool]){ctx.strokeStyle=T.c5;ctx.setLineDash([]);if(draft){const a=ents.find(e=>e.id===draft.src),ij=a&&cSeg(a,draft.s);if(ij){const ps=cPts(a);ctx.lineWidth=4;line2(ps[ij[0]],ps[ij[1]]);}}
       const s=c2Seg(h,raw);if(s!=null){const ij=cSeg(h,s),ps=cPts(h);ctx.lineWidth=2.5;if(draft)ctx.setLineDash([6,4]);line2(ps[ij[0]],ps[ij[1]]);ctx.setLineDash([]);}}
+    if(tool==='contan'||tool==='concc'){if(draft){const a=ents.find(e=>e.id===draft.src);if(a)c4Hl(a,draft.s,4);}
+      const K=c4Curve(h,raw,tool==='concc');if(K&&!(draft&&K.e.id===draft.src)){c4Hl(K.e,K.s,2.5,draft?[6,4]:[]);
+        if(draft&&tool==='concc'){const a=ents.find(e=>e.id===draft.src);if(a){ctx.strokeStyle=T.c5;ctx.lineWidth=1.4;ctx.setLineDash([5,4]);line2(cPts(a)[cCen(a)],cPts(K.e)[cCen(K.e)]);ctx.setLineDash([]);}}}}
+    if(tool==='conon'){const ring=(p,f)=>{const q=w2s(p);ctx.strokeStyle=T.c5;ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,6,0,TAU);ctx.stroke();if(f){ctx.fillStyle=T.c5;ctx.fill();}};
+      if(!draft){const pk=cPick(raw,null);if(pk)ring(pk.p);}
+      else{ring(draft.p,true);const hh=hitTest(raw,draft.src),K=hh&&hh.type!=='rect'&&c4Curve(hh,raw);if(K){c4Hl(K.e,K.s,2.5,[6,4]);}}}
     if(tool==='conco'){const ring=(p,f)=>{const q=w2s(p);ctx.strokeStyle=T.c5;ctx.lineWidth=2;ctx.beginPath();ctx.arc(q.x,q.y,6,0,TAU);ctx.stroke();if(f){ctx.fillStyle=T.c5;ctx.fill();}};if(draft)ring(draft.p,true);const pk=cPick(raw,draft?draft.src:null);if(pk){ring(pk.p);if(draft){ctx.setLineDash([5,4]);line2(pk.p,draft.p);ctx.setLineDash([]);}}}
     if(tool==='break'&&h){const pl=breakPlan(h,raw);if(pl.err)tag(pl.err,mouse.sx,mouse.sy);else{const q=w2s(pl.pt);ctx.strokeStyle=T.c1;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(q.x-6,q.y-6);ctx.lineTo(q.x+6,q.y+6);ctx.moveTo(q.x-6,q.y+6);ctx.lineTo(q.x+6,q.y-6);ctx.stroke();tag('끊을 자리',mouse.sx,mouse.sy);}}
     ctx.strokeStyle=T.fg;ctx.lineWidth=1;ctx.strokeRect(Math.round(mouse.sx)-5.5,Math.round(mouse.sy)-5.5,11,11);
