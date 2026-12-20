@@ -2987,6 +2987,7 @@ function gizmoEnd() {
 function rebuildMeasure() {
   disposeGroup(gMeasure);
   for (const p of measure.pts) { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: T.accent, depthTest: false })); s.position.copy(p); s.renderOrder = 10; s.scale.setScalar(sizeAt(p) * 0.008); gMeasure.add(s); }
+  if (proj.on) { const pm = sectionPlaneMesh(); if (pm) gMeasure.add(pm); }
   if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
   if (measure.pts.length === 2) { const g = new THREE.BufferGeometry().setFromPoints(measure.pts); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
 }
@@ -3293,9 +3294,12 @@ function renderPanel() {
     h += `<div class="row" style="margin-top:8px"><button class="btn" data-cmd="clash">다시 검사</button><button class="btn" id="clashOff">결과 지우기</button></div></section>`;
   }
   if (proj.on) {
-    const guide = proj.what === 'edge' ? '바디 모서리를 클릭하면 그 선(직선·원·원호)이 스케치에 들어갑니다' : '바디의 평평한 면을 클릭하면 그 윤곽(바깥과 구멍)이 스케치에 들어갑니다';
-    h += `<section><h2>스케치로 투영</h2><div class="fields"><label for="pjWhat">고를 것</label><select id="pjWhat">${opts([['face', '면 윤곽'], ['edge', '모서리']], proj.what)}</select><label for="pjPlane">투영 평면</label><select id="pjPlane">${opts(PROJ_PLANES, proj.plane)}</select></div>
-      <p class="hint" style="margin-top:6px">${guide}</p>${proj.plane === 'FACE' ? '<p class="hint">돌출 대화상자에서 같은 면을 스케치 평면으로 고르면(스케치 원점 = 전체 원점을 면에 투영) 바로 그 자리에 맞습니다.</p>' : '<p class="hint">스케치 평면을 같은 평면으로, 간격을 면 높이로 두면 바디에 맞게 돌출할 수 있습니다.</p>'}
+    const sec = proj.what === 'section';
+    const guide = proj.what === 'edge' ? '바디 모서리를 클릭하면 그 선(직선·원·원호)이 스케치에 들어갑니다' : sec ? (proj.plane === 'FACE' ? '바디의 평평한 면을 클릭하면 그 면에서 깊이만큼 안쪽을 자른 단면 윤곽이 스케치에 들어갑니다' : '자를 바디를 클릭하거나 [단면 만들기](고른 바디, 없으면 보이는 바디 모두)를 누르면 평면으로 자른 단면 윤곽이 스케치에 들어갑니다') : '바디의 평평한 면을 클릭하면 그 윤곽(바깥과 구멍)이 스케치에 들어갑니다';
+    const planes = sec ? [...PROJ_PLANES.slice(0, 3), ['FACE', '바디 면에서 안쪽으로 (화면에서 클릭)']] : PROJ_PLANES;
+    h += `<section><h2>스케치로 투영</h2><div class="fields"><label for="pjWhat">고를 것</label><select id="pjWhat">${opts([['face', '면 윤곽'], ['edge', '모서리'], ['section', '바디 단면']], proj.what)}</select><label for="pjPlane">${sec ? '단면 평면' : '투영 평면'}</label><select id="pjPlane">${opts(planes, proj.plane)}</select>${sec ? `<label for="pjOff2">${proj.plane === 'FACE' ? '깊이 (mm)' : '평면 간격 (mm)'}</label><input id="pjOff2" type="text" inputmode="decimal" value="${esc(String(proj.off))}">` : ''}</div>
+      <p class="hint" style="margin-top:6px">${guide}</p>${sec ? (proj.plane === 'FACE' ? '<p class="hint">돌출 대화상자에서 같은 면을 고르고 "면에서 띄우기"를 −깊이로 두면 단면 자리에 맞습니다.</p>' : '<p class="hint">스케치 평면을 같은 평면으로, 간격을 같은 값으로 두면 단면 자리에 그대로 돌출할 수 있습니다.</p>') : proj.plane === 'FACE' ? '<p class="hint">돌출 대화상자에서 같은 면을 스케치 평면으로 고르면(스케치 원점 = 전체 원점을 면에 투영) 바로 그 자리에 맞습니다.</p>' : '<p class="hint">스케치 평면을 같은 평면으로, 간격을 면 높이로 두면 바디에 맞게 돌출할 수 있습니다.</p>'}
+      ${sec && proj.plane !== 'FACE' ? '<div class="row" style="margin-top:6px"><button class="btn primary" id="pjSec">단면 만들기</button></div>' : ''}
       ${proj.last ? `<p class="hint">마지막 투영: ${(proj.msg || []).map(t => `<b>${esc(t)}</b>`).join(' · ')}</p>` : ''}<div class="row" style="margin-top:8px"><button class="btn" id="pjUndo" ${proj.last ? '' : 'disabled'}>마지막 투영 지우기</button><button class="btn" id="pjOff">끝내기 (Esc)</button></div></section>`;
   }
   if (measure.on) {
@@ -3580,7 +3584,7 @@ function pickSketchFace(f) {
 // ---------------------------------------------------------------- 바디 면·모서리 윤곽을 스케치로 투영
 // 면 윤곽(바깥 + 구멍) 또는 모서리(직선·원형)를 투영 평면(XY·XZ·YZ 또는 그 면에 스케치할 때의 좌표)으로 내려 2D 스케치 도형으로 넣음.
 // 원은 원, 원호 구간은 폴리선 볼록값, 나머지는 선·폴리선. 3D 실행 취소와 따로라 마지막 투영은 패널 단추로 지움.
-let proj = { on: false, plane: 'XY', what: 'face', last: null, hl: [] };
+let proj = { on: false, plane: 'XY', what: 'face', off: 0, last: null, hl: [] };
 const PROJ_PLANES = [['XY', 'XY (위)'], ['XZ', 'XZ (앞)'], ['YZ', 'YZ (오른쪽)'], ['FACE', '고른 면 (그 면에 스케치할 때의 좌표)']];
 const projEdgeCache = new WeakMap();
 const projEdges = g => { // edgeSegs는 같은 모서리를 두 번 줄 수 있어 한 번씩만
@@ -3857,6 +3861,135 @@ function projectClick(hit) {
     } else projectAdd(projectFace(b, fc, proj.plane));
   } catch (err) { flash(err.message); }
 }
+// ---------------------------------------------------------------- 바디 단면을 스케치로
+// 평면(XY·XZ·YZ + 간격, 또는 고른 평평한 면에서 안쪽으로 깊이)으로 바디를 잘라 나온 단면 윤곽을 스케치 도형으로.
+// 삼각형마다 평면과 만나는 선분(방향 = 평면 법선 × 삼각형 법선 → 바깥 고리는 반시계)을 이어 고리 → fitLoop.
+function sectionLoops(g, M, sc) { // M: 3D → 스케치 좌표(평면 z = 0), 반환: 2D 고리들 [{P:[V2], P3:[V3], closed}]
+  const a = g.attributes.position.array, Mi = M.clone().invert(), q = Math.max(1e-9, sc * 1e-9), ztol = Math.max(1e-9, sc * 1e-9);
+  const L = [V3(), V3(), V3()], segs = [];
+  const key = p => `${Math.round(p.x / q)},${Math.round(p.y / q)}`;
+  for (let i = 0; i < a.length; i += 9) {
+    for (let k = 0; k < 3; k++) L[k].set(a[i + 3 * k], a[i + 3 * k + 1], a[i + 3 * k + 2]).applyMatrix4(M);
+    const up = L.map(p => p.z >= -ztol); // 평면 위의 꼭짓점은 위쪽으로 침 (같은 점이 두 번 잡히지 않게)
+    const nUp = up.filter(Boolean).length; if (nUp === 0 || nUp === 3) continue;
+    const pts = [];
+    for (let k = 0; k < 3; k++) {
+      const A = L[k], B = L[(k + 1) % 3]; if (up[k] === up[(k + 1) % 3]) continue;
+      // 변을 정해진 방향(아래 → 위)으로 계산해 이웃 삼각형과 같은 점이 나오게
+      const [lo, hi] = up[k] ? [B, A] : [A, B], t = (0 - lo.z) / (hi.z - lo.z || 1e-30);
+      pts.push(V2(lo.x + (hi.x - lo.x) * t, lo.y + (hi.y - lo.y) * t));
+    }
+    if (pts.length !== 2 || pts[0].distanceTo(pts[1]) < q) continue;
+    const n = V3().subVectors(L[1], L[0]).cross(V3().subVectors(L[2], L[0])), d = V2(-n.y, n.x); // ez × n
+    if (d.lengthSq() < 1e-30) continue;
+    const [p0, p1] = V2().subVectors(pts[1], pts[0]).dot(d) >= 0 ? pts : [pts[1], pts[0]];
+    segs.push([p0, p1]);
+  }
+  if (!segs.length) return [];
+  const from = new Map(); segs.forEach((s, i) => { const k = key(s[0]); let l = from.get(k); if (!l) from.set(k, l = []); l.push(i); });
+  const used = new Uint8Array(segs.length), loops = [];
+  const nextOf = (p, near) => {
+    const l = from.get(key(p)); if (l) for (const j of l) if (!used[j]) return j;
+    if (!near) return -1; let best = -1, bd = near; // 어긋난 끝 (꿰매지 못한 메시) — 가까운 시작점
+    segs.forEach((s, j) => { if (!used[j]) { const d = s[0].distanceTo(p); if (d < bd) { bd = d; best = j; } } });
+    return best;
+  };
+  const gap = Math.max(1e-6, sc * 1e-5);
+  for (let i = 0; i < segs.length; i++) {
+    if (used[i]) continue; used[i] = 1; const P = [segs[i][0], segs[i][1]]; let closed = false;
+    for (let guard = 0; guard < segs.length; guard++) {
+      const end = P[P.length - 1];
+      if (P.length > 2 && end.distanceTo(P[0]) <= gap) { P.pop(); closed = true; break; }
+      const j = nextOf(end, segs.length < 20000 ? gap : 0); if (j < 0) break; used[j] = 1; P.push(segs[j][1]);
+    }
+    if (!closed && P.length > 2 && P[P.length - 1].distanceTo(P[0]) <= gap * 10) { P.pop(); closed = true; }
+    if (P.length < 2) continue;
+    loops.push({ P, P3: P.map(p => V3(p.x, p.y, 0).applyMatrix4(Mi)), closed });
+  }
+  return loops;
+}
+// 단면 평면 → { M: 3D → 스케치 좌표 (z = 0이 자르는 평면), O: 평면 위 점, n: 법선 }
+function sectionBasis(plane, off, fc) {
+  if (plane === 'FACE') {
+    if (!fc) throw new Error('단면을 만들 평평한 면을 클릭하세요');
+    const n = V3(+fc[3], +fc[4], +fc[5]); if (n.lengthSq() < 1e-12) throw new Error('법선 길이가 0입니다'); n.normalize();
+    const p = V3(+fc[0], +fc[1], +fc[2]).addScaledVector(n, -(+off || 0)); // 면에서 안쪽으로 깊이만큼
+    const F = faceMatrix({ face: [p.x, p.y, p.z, n.x, n.y, n.z], forg: 'proj' });
+    return { M: F.clone().invert(), O: p, n };
+  }
+  const P = PLANES[plane]; if (!P) throw new Error('단면 평면은 XY·XZ·YZ·face 가운데 하나입니다');
+  const W = planeMatrix(plane, off);
+  return { M: W.clone().invert(), O: V3(0, 0, 0).applyMatrix4(W), n: V3(0, 0, 1).transformDirection(P) };
+}
+// 바디 하나의 단면 → { ents, hl } (평면 좌표 그대로 = 그 평면·간격에 스케치할 때의 좌표)
+function sectionBody(b, plane, off, fc) {
+  if (!isFinite(+off)) throw new Error('간격은 숫자여야 합니다');
+  const g = b.geom, sc = geomScale(g), tol = Math.max(1e-4, sc * 1e-5), { M } = sectionBasis(plane, +off || 0, fc);
+  const loops = sectionLoops(g, M, sc);
+  if (!loops.length) throw new Error(plane === 'FACE' ? `깊이 ${fmt(+off || 0)} mm에서 바디를 지나지 않습니다 — 깊이를 바디 두께보다 작게 하세요` : '단면 평면이 바디를 지나지 않습니다 — 간격을 바꾸세요');
+  const ents = [], hl = [], area = L => { let A = 0; for (let i = 0; i < L.length; i++) { const p = L[i], r = L[(i + 1) % L.length]; A += p.x * r.y - r.x * p.y; } return A / 2; };
+  let open = 0;
+  // 넓은 고리부터 (바깥 → 구멍), 아주 작은 조각(메시 잡음)은 버림
+  const sorted = loops.map(l => ({ ...l, A: l.closed ? Math.abs(area(l.P)) : 0 })).sort((x, y) => y.A - x.A);
+  for (const l of sorted) {
+    if (l.closed && l.A < tol * tol * 100) continue;
+    if (!l.closed) open++;
+    // 삼각형 대각선이 만든 한 직선 위의 점 빼기 (원통 단면이 꼭짓점만 남아 정확한 원으로 맞춰지게)
+    let P = l.P;
+    for (let pass = 0; pass < 2 && P.length > 3; pass++) {
+      const N = P.length, keep = P.filter((q, i) => {
+        if (!l.closed && (i === 0 || i === N - 1)) return true;
+        const p = P[(i - 1 + N) % N], r = P[(i + 1) % N], c = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+        return !(Math.abs(c) <= tol * 0.01 * p.distanceTo(r) && (q.x - p.x) * (r.x - q.x) + (q.y - p.y) * (r.y - q.y) > 0);
+      });
+      if (keep.length === P.length || keep.length < 3) break; P = keep;
+    }
+    let e = fitLoop(P, l.closed, tol); if (!e) continue;
+    // 한 바퀴가 모두 같은 원의 원호 구간이면 원 하나로 (구·원뿔처럼 꼭짓점이 원 위에 고르게 놓이지 않은 메시)
+    if (e.type === 'pline' && e.closed && e.pts.every(q => q.b)) {
+      const cs = e.pts.map((q, i) => { const r = e.pts[(i + 1) % e.pts.length], th = 4 * Math.atan(q.b), ch = Math.hypot(r.x - q.x, r.y - q.y), R = ch / (2 * Math.sin(Math.abs(th) / 2)), h = (ch / 2) / Math.tan(th / 2), dx = (r.x - q.x) / ch, dy = (r.y - q.y) / ch; return { x: (q.x + r.x) / 2 - dy * h, y: (q.y + r.y) / 2 + dx * h, R }; });
+      const R = cs.reduce((t, c) => t + c.R, 0) / cs.length;
+      if (cs.every(c => Math.abs(c.R - R) <= Math.max(tol, R * 5e-3) && Math.hypot(c.x - cs[0].x, c.y - cs[0].y) <= Math.max(tol, R * 5e-3))) {
+        const cx = cs.reduce((t, c) => t + c.x, 0) / cs.length, cy = cs.reduce((t, c) => t + c.y, 0) / cs.length;
+        e = { type: 'circle', c: { x: r6(cx), y: r6(cy) }, r: r6(R) };
+      }
+    }
+    ents.push(e); hl.push(l.P3);
+  }
+  if (!ents.length) throw new Error('단면 윤곽을 만들 수 없습니다');
+  return { ents, hl, open: false, gaps: open };
+}
+function sectionAdd(list) { // [{b, r}] → 스케치에 넣기
+  const all = { ents: [], hl: [] }; let gaps = 0;
+  for (const { r } of list) { all.ents.push(...r.ents); all.hl.push(...r.hl); gaps += r.gaps || 0; }
+  projectAdd(all);
+  if (gaps) flash(`메시가 닫혀 있지 않아 단면 ${gaps}곳이 열린 선입니다`);
+}
+function sectionRun(only) { // 버튼: 고른 바디(없으면 보이는 바디 모두)를 패널의 평면·간격으로
+  if (proj.plane === 'FACE') { flash('바디의 평평한 면을 클릭하세요 — 그 면에서 깊이만큼 안쪽을 자릅니다'); return; }
+  const list = only ? [only] : selSet.size ? [...selSet].map(findBody).filter(Boolean) : bodies.filter(b => !(state.props[b.id] && state.props[b.id].hidden));
+  if (!list.length) { flash('자를 바디가 없습니다'); return; }
+  const out = [], errs = [];
+  for (const b of list) { try { out.push({ b, r: sectionBody(b, proj.plane, proj.off, null) }); } catch (err) { errs.push(err.message); } }
+  if (!out.length) { flash(errs[0] || '단면이 없습니다'); proj.hl = []; rebuildMeasure(); draw(); return; }
+  sectionAdd(out);
+}
+function sectionClick(hit) {
+  const b = findBody(hit.object.userData.bid); if (!b) return;
+  if (proj.plane !== 'FACE') { sectionRun(b); return; }
+  const p = hit.point.clone().sub(hit.object.position), n = hit.face.normal.clone().normalize(), R = faceRegion(b.geom, [p.x, p.y, p.z, n.x, n.y, n.z], geomScale(b.geom));
+  if (!R) { flash('평평한 면이 아닙니다 — 단면 기준으로는 평평한 면을 클릭하세요'); return; }
+  try { sectionAdd([{ b, r: sectionBody(b, 'FACE', proj.off, [R.o.x, R.o.y, R.o.z, R.n.x, R.n.y, R.n.z]) }]); } catch (err) { flash(err.message); }
+}
+// 자르는 평면 미리보기 (패널 평면·간격, 보이는 바디를 덮는 크기)
+function sectionPlaneMesh() {
+  if (!proj.on || proj.what !== 'section' || proj.plane === 'FACE' || !bodies.length) return null;
+  const box = new THREE.Box3(); bodies.forEach(b => { if (!(state.props[b.id] && state.props[b.id].hidden)) { b.geom.computeBoundingBox(); box.union(b.geom.boundingBox); } });
+  if (box.isEmpty()) return null;
+  const W = planeMatrix(proj.plane, proj.off), Wi = W.clone().invert(), lb = box.clone().applyMatrix4(Wi), sz = lb.getSize(V3()), c = lb.getCenter(V3()), pad = Math.max(sz.x, sz.y) * 0.08 + 1;
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(sz.x + 2 * pad, sz.y + 2 * pad), new THREE.MeshBasicMaterial({ color: T.accent, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
+  m.applyMatrix4(new THREE.Matrix4().multiplyMatrices(W, new THREE.Matrix4().makeTranslation(c.x, c.y, 0))); m.renderOrder = 9; return m;
+}
 function projectOff() { if (proj.on) { proj.on = false; proj.hl = []; syncToolButtons(); rebuildMeasure(); draw(); } }
 function projectUndo() { if (!proj.last) return; D.removeEnts(proj.last); proj.last = null; proj.hl = []; proj.msg = []; rebuildMeasure(); draw(); renderPanel(); flash('마지막 투영을 지웠습니다'); }
 function flash(msg) { const el = $('#flash3d'); if (!el) return; el.textContent = msg; el.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => el.hidden = true, 2800); }
@@ -4068,6 +4201,7 @@ cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.featur
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
 sketch.project(바디 id, {face:[x,y,z,nx,ny,nz]} 또는 {edge:[x,y,z], face:옆 평평한 면(생략 가능)}, 'XY'|'XZ'|'YZ'|'face')  바디 면 윤곽·모서리를 스케치로 투영 → 스케치 도형 id (이미 있는 같은 도형은 건너뜀)
+sketch.section(바디 id, {plane:'XY'|'XZ'|'YZ', offset} 또는 {face:[x,y,z,nx,ny,nz], depth})  평면(또는 면에서 깊이만큼 안쪽)으로 자른 단면 윤곽을 스케치로 → 스케치 도형 id
 log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
 function scriptAPI(logf) {
   let stale = false;
@@ -4213,6 +4347,21 @@ function scriptAPI(logf) {
       if (p.edge != null) r = projectEdge(b, arr(p.edge, 3, 3).slice(0, 3), pl, fc);
       else if (fc) r = projectFace(b, fc, pl);
       else throw new Error('sketch.project: face 또는 edge를 넣으세요');
+      const fresh = projFresh(r.ents); return fresh.length ? sk(fresh) : [];
+    },
+    section: (id, p = {}) => {
+      sync(); const b = findBody(id); if (!b) throw new Error(`sketch.section: 바디 ${id}이(가) 없습니다`);
+      let r;
+      if (p.face != null) {
+        const fc = [].concat(p.face).map(Number); if (fc.length === 3) fc.push(0, 0, 1);
+        if (fc.length < 6 || fc.some(x => !isFinite(x))) throw new Error('sketch.section: face는 [x,y,z,nx,ny,nz] 형식이어야 합니다');
+        const dep = p.depth == null ? 0 : exprValue(p.depth); if (!isFinite(dep)) throw new Error('sketch.section: depth는 숫자여야 합니다');
+        r = sectionBody(b, 'FACE', dep, fc);
+      } else {
+        const pl = String(p.plane || 'XY').toUpperCase(); if (!PLANES[pl]) throw new Error('sketch.section: plane은 XY·XZ·YZ 가운데 하나입니다');
+        const off = p.offset == null ? 0 : exprValue(p.offset); if (!isFinite(off)) throw new Error('sketch.section: offset은 숫자여야 합니다');
+        r = sectionBody(b, pl, off, null);
+      }
       const fresh = projFresh(r.ents); return fresh.length ? sk(fresh) : [];
     },
   };
@@ -5192,8 +5341,9 @@ panel.addEventListener('change', ev => {
   if (t.id === 'bMat' && b) { (state.props[b.id] ||= {}).mat = t.value; persist(); renderPanel(); return; }
   if (t.id === 'vDisp') { view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
-  if (t.id === 'pjWhat') { proj.what = t.value === 'edge' ? 'edge' : 'face'; renderPanel(); return; }
-  if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) ? t.value : 'XY'; renderPanel(); return; }
+  if (t.id === 'pjWhat') { proj.what = ['edge', 'section'].includes(t.value) ? t.value : 'face'; rebuildMeasure(); draw(); renderPanel(); return; }
+  if (t.id === 'pjOff2') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v)) { proj.off = v; rebuildMeasure(); draw(); } else flash('간격은 숫자여야 합니다'); renderPanel(); return; }
+  if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'vDDir') { view.draftDir = t.value; persist(); rebuildScene(); return; }
   if (t.id === 'vDAng') { const v = +t.value; if (isFinite(v) && v >= 0 && v < 90) { view.draftAng = v; persist(); rebuildScene(); renderPanel(); } return; }
   if (placing && t.dataset.pf) {
@@ -5225,6 +5375,7 @@ panel.addEventListener('click', ev => {
   if (t.id === 'placeCancel') { endPlace(); return; }
   if (t.id === 'clashOff') { clash = null; rebuildScene(); renderPanel(); return; }
   if (t.id === 'pjUndo') { projectUndo(); return; }
+  if (t.id === 'pjSec') { sectionRun(); return; }
   if (t.id === 'pjOff') { projectOff(); renderPanel(); return; }
   if (t.dataset.clash) { const p = clash && clash.pairs[+t.dataset.clash]; if (p) { selSet = new Set([p.a, p.b]); selBody = p.b; rebuildScene(); renderPanel(); } return; }
   if (t.dataset.align) { const [ax, w] = t.dataset.align.split(':'); alignSel(ax, w); return; }
@@ -5709,7 +5860,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (sim.open) { if (sim.pick) simPick(); return; }
   const hits = ray.intersectObjects(gBodies.children.filter(o => o.userData.bid), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6);
-  if (proj.on && !editing) { if (hits.length) projectClick(hits[0]); else flash(proj.what === 'edge' ? '바디 모서리 가까이를 클릭하세요' : '바디의 평평한 면을 클릭하세요'); return; }
+  if (proj.on && !editing) { if (hits.length) (proj.what === 'section' ? sectionClick : projectClick)(hits[0]); else flash(proj.what === 'edge' ? '바디 모서리 가까이를 클릭하세요' : proj.what === 'section' ? (proj.plane === 'FACE' ? '바디의 평평한 면을 클릭하세요' : '자를 바디를 클릭하거나 [단면 만들기]를 누르세요') : '바디의 평평한 면을 클릭하세요'); return; }
   if (measure.on) {
     if (!hits.length) return;
     if (measure.pts.length >= 2) measure.pts = [];
