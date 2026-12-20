@@ -90,7 +90,7 @@ let selBody = null, selSet = new Set();
 function selectOnly(id) { selBody = id || null; selSet = new Set(id ? [id] : []); }
 function toggleSel(id) { if (selSet.has(id)) { selSet.delete(id); if (selBody === id) selBody = [...selSet].pop() || null; } else { selSet.add(id); selBody = id; } }
 let regions = [], regionsByKey = new Map(), sketchLinesCache = [];
-let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, draftDir: 'z', draftAng: 1, clGap: 0, clTouch: false };
+let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, clGap: 0, clTouch: false };
 let clash = null;            // 간섭 검사 결과 {pairs:[{a,b,V,geom}], geoms:{id:geom}}
 let measure = { on: false, pts: [] };
 let dirty = true;
@@ -369,7 +369,7 @@ let varsSeen = null;
 function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch })); } catch (_) {}
+  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines })); } catch (_) {}
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
@@ -3115,6 +3115,7 @@ function rebuildScene() {
       ls.userData.bidE = b.id; ls.userData.ex = ex; ls.position.copy(ex); gBodies.add(ls);
     }
   });
+  explodeLines(exo);
   if (real) {
     const bx = sceneBox(), c = bx.getCenter(V3()), r = Math.max(20, bx.getSize(V3()).length());
     sun.position.set(c.x + r * 0.6, c.y - r * 0.9, c.z + r * 1.4); sun.target.position.copy(c);
@@ -3771,7 +3772,7 @@ function renderPanel() {
       <label for="bMat">재질</label><select id="bMat">${opts([...MATERIALS.map(m => [m[0], `${m[1]} (${m[2]} g/cm³)`]), ['custom', '밀도 직접 입력']], mat[0])}</select>${mat[0] === 'custom' ? `<label for="bDens">밀도 (g/cm³)</label><input id="bDens" inputmode="decimal" value="${esc(densOk(p.dens) ? String(+p.dens) : '')}" placeholder="1">` : ''}</div>
       <div class="swatches" style="margin-top:10px">${BODY_COLORS.map(c => `<button class="sw" data-bcolor="${c}" aria-pressed="${bodyColor(b, i) === c}" style="background:${c}" title="색상"></button>`).join('')}</div>
       <dl class="info" style="margin-top:12px"><dt>부피</dt><dd>${fmt(mp.V / 1000)} cm³</dd><dt>표면적</dt><dd>${fmt(mp.A)} mm²</dd>
-      <dt>크기</dt><dd>${fmt(sz.x)} × ${fmt(sz.y)} × ${fmt(sz.z)}</dd>${massDL(mr)}<dt>삼각형</dt><dd>${triCount(b.geom).toLocaleString()}</dd>${(n => `<dt>메시</dt><dd>${n ? `열린 모서리 ${n}개` : '닫힘 ✓'}</dd>`)(openEdgesOf(b.geom))}</dl>${openEdgesOf(b.geom) ? '<p class="hint" style="margin-top:6px">닫히지 않은 메시는 부피·질량·3D 프린팅 내보내기가 조금 부정확할 수 있습니다. 불리언 결과의 작은 틈은 자동으로 꿰매지만(다 꿰맬 수 없으면 그대로 둠), 불러온 메시의 구멍은 피처 편집에서 \'구멍 메우기\'를 켜세요.</p>' : ''}${MASS_HINT}${comChk()}<div class="row" style="margin-top:10px"><button class="btn danger" data-cmd="delete">바디 지우기 (Delete)</button></div></section>`;
+      <dt>크기</dt><dd>${fmt(sz.x)} × ${fmt(sz.y)} × ${fmt(sz.z)}</dd>${massDL(mr)}<dt>삼각형</dt><dd>${triCount(b.geom).toLocaleString()}</dd>${(n => `<dt>메시</dt><dd>${n ? `열린 모서리 ${n}개` : '닫힘 ✓'}</dd>`)(openEdgesOf(b.geom))}</dl>${openEdgesOf(b.geom) ? '<p class="hint" style="margin-top:6px">닫히지 않은 메시는 부피·질량·3D 프린팅 내보내기가 조금 부정확할 수 있습니다. 불리언 결과의 작은 틈은 자동으로 꿰매지만(다 꿰맬 수 없으면 그대로 둠), 불러온 메시의 구멍은 피처 편집에서 \'구멍 메우기\'를 켜세요.</p>' : ''}${MASS_HINT}${comChk()}${exBodyHTML(b)}<div class="row" style="margin-top:10px"><button class="btn danger" data-cmd="delete">바디 지우기 (Delete)</button></div></section>`;
   }
   if (!b && bodies.length) {
     const list = massBodies(), r = massOf(list), multi = selSet.size > 1;
@@ -3822,7 +3823,7 @@ function renderPanel() {
     ${view.display === 'render' ? `<p class="hint" style="margin-top:8px">바디의 <b>재질</b>(강철·황동·유리 등)에 따라 겉모습이 바뀝니다. PNG 버튼으로 이미지를 저장하세요.</p>` : ''}
     ${view.display === 'draft' ? `<div class="fields" style="margin-top:8px"><label for="vDDir">빼는 방향</label><select id="vDDir">${opts([['z', '+Z (위로)'], ['-z', '−Z (아래로)'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']], view.draftDir)}</select><label for="vDAng">최소 구배°</label><input id="vDAng" inputmode="decimal" value="${view.draftAng}"></div>
       <div class="legend"><i style="background:#3fa34d"></i><span>양(+) 구배 — 금형에서 잘 빠짐</span><i style="background:#e0b23a"></i><span>구배 부족 (±${fmt(view.draftAng)}° 안, 수직에 가까움)</span><i style="background:#d0453a"></i><span>음(−) 구배 — 언더컷, 반대쪽 금형</span></div>` : ''}
-    <label class="hint" for="vExp" style="display:block;margin-top:10px">분해도 ${Math.round(view.explode * 100)}% (X)</label><input type="range" id="vExp" min="0" max="1.5" step="0.01" value="${view.explode}" style="width:100%">
+    ${exPanelHTML()}
     </section>`;
   h += `<section><h2>도움말</h2><div class="keys"><b>바디 끌기</b><span>바닥 위에서 옮기기</span><b>빈 곳 끌기</b><span>화면 회전</span><b>오른쪽 끌기</b><span>화면 이동</span><b>휠</b><span>확대·축소</span><b>Shift+클릭</b><span>여러 개 선택</span><b>방향키</b><span>조금씩 옮기기 (Shift ×10)</span><b>PgUp/PgDn</b><span>위아래로</span><b>D</b><span>바닥에 놓기</span><b>H</b><span>솔리드/구멍 전환</span><b>Ctrl+D/G</b><span>복제 / 그룹</span><b>Ctrl+A</b><span>모두 선택</span><b>E</b><span>돌출</span><b>X</b><span>분해도 켜기/끄기</span><b>Delete</b><span>선택한 바디 지우기</span><b>Ctrl+Z/Y</b><span>실행 취소/다시</span><b>Esc</b><span>취소</span></div>
     <p class="hint" style="margin-top:8px">타임라인의 피처를 누르면 값을 고칠 수 있고, 스케치를 바꾸면 모델이 다시 계산됩니다.</p></section>`;
@@ -4523,22 +4524,76 @@ function exportMesh(kind) {
 }
 
 // ---------------------------------------------------------------- 분해도 · 구배 분석 · 간섭 검사
-function explodeOffsets() {
-  const out = new Map(); if (!(view.explode > 0)) return out;
-  const vis = bodies.filter(b => !(state.props[b.id] && state.props[b.id].hidden)); if (vis.length < 2) return out;
-  const all = new THREE.Box3(), cs = new Map();
-  for (const b of vis) { b.geom.computeBoundingBox(); all.union(b.geom.boundingBox); cs.set(b.id, b.geom.boundingBox.getCenter(V3())); }
-  const C = all.getCenter(V3()), k = view.explode * 1.2;
-  for (const [id, c] of cs) out.set(id, c.sub(C).multiplyScalar(k));
+const EX_MODES = [['radial', '중심에서 사방으로'], ['x', 'X 방향만'], ['y', 'Y 방향만'], ['z', 'Z 방향만']];
+const EX_MAX = 100000;
+function exModeOk(m) { return EX_MODES.some(e => e[0] === m) ? m : 'radial'; }
+// 바디마다 직접 정한 분해 방향·거리 (100%일 때 옮길 양, mm) — state.props[id].ex = [x, y, z]
+function exOwn(id) { const v = (state.props[id] || {}).ex; return Array.isArray(v) && v.length === 3 && v.every(x => typeof x === 'number' && isFinite(x) && Math.abs(x) <= EX_MAX) ? V3(v[0], v[1], v[2]) : null; }
+function exVisible() { return bodies.filter(b => !(state.props[b.id] && state.props[b.id].hidden)); }
+// 100%일 때의 이동량: {id → {c: 원래 가운데, d: 이동량, own: 직접 정함, k: 단계 순서}}
+function explodePlan() {
+  const out = new Map(), vis = exVisible(); if (vis.length < 2) return out;
+  const all = new THREE.Box3(), cs = new Map(), sz = new Map();
+  for (const b of vis) { b.geom.computeBoundingBox(); all.union(b.geom.boundingBox); cs.set(b.id, b.geom.boundingBox.getCenter(V3())); sz.set(b.id, b.geom.boundingBox.getSize(V3())); }
+  const C = all.getCenter(V3()), mode = exModeOk(view.exMode);
+  if (mode === 'radial') for (const b of vis) out.set(b.id, { c: cs.get(b.id), d: cs.get(b.id).clone().sub(C).multiplyScalar(1.2) });
+  else { // 한 축으로만: 가운데 좌표 순서대로 줄 세우고(같은 자리면 만든 순서), 겹친 바디도 벌어지게 순서 간격을 더함
+    const ax = mode, S = Math.max(1e-6, ...vis.map(b => sz.get(b.id)[ax])) * 0.6, n = vis.length;
+    const order = vis.map((b, i) => ({ b, i, v: cs.get(b.id)[ax] })).sort((p, q) => Math.abs(p.v - q.v) > 1e-6 ? p.v - q.v : p.i - q.i);
+    order.forEach((o, r) => { const d = V3(); d[ax] = (o.v - C[ax]) * 1.2 + (r - (n - 1) / 2) * S; out.set(o.b.id, { c: cs.get(o.b.id), d }); });
+  }
+  for (const b of vis) { const o = exOwn(b.id); if (o) { out.get(b.id).d = o; out.get(b.id).own = true; } }
+  // 차례로 벌리기: 멀리 가는 바디부터 (같으면 나중에 만든 바디부터)
+  [...out.entries()].map(([id, v], i) => ({ v, i, L: v.d.length() })).filter(o => o.L > 1e-9).sort((p, q) => Math.abs(q.L - p.L) > 1e-6 ? q.L - p.L : q.i - p.i).forEach((o, k, a) => { o.v.k = k; o.v.n = a.length; });
   return out;
 }
-function animateExplode(to) {
+function exFactor(v, u) {
+  if (!view.exSeq || v.k == null) return u;
+  const p = Math.min(1, u), t = Math.max(0, Math.min(1, p * v.n - v.k)), e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+  return e * Math.max(1, u);
+}
+function explodeOffsets() {
+  const out = new Map(); if (!(view.explode > 0)) return out;
+  for (const [id, v] of explodePlan()) out.set(id, v.d.clone().multiplyScalar(exFactor(v, view.explode)));
+  return out;
+}
+// 분해 선: 원래 가운데 → 옮긴 가운데 점선
+function explodeLines(exo) {
+  if (!view.exLines || !(view.explode > 0)) return;
+  const plan = explodePlan(), pos = [];
+  for (const [id, v] of plan) { const o = exo.get(id); if (!o || o.length() < 1e-6) continue; pos.push(v.c.x, v.c.y, v.c.z, v.c.x + o.x, v.c.y + o.y, v.c.z + o.z); }
+  if (!pos.length) return;
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const ls = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: T.accent, dashSize: Math.max(0.5, sceneBox().getSize(V3()).length() / 80), gapSize: Math.max(0.35, sceneBox().getSize(V3()).length() / 120), transparent: true, opacity: 0.85 }));
+  ls.computeLineDistances(); ls.userData.exLine = true; gBodies.add(ls);
+  const dg = new THREE.BufferGeometry(), dp = []; for (let i = 0; i < pos.length; i += 6) dp.push(pos[i], pos[i + 1], pos[i + 2]);
+  dg.setAttribute('position', new THREE.Float32BufferAttribute(dp, 3));
+  const pts = new THREE.Points(dg, new THREE.PointsMaterial({ color: T.accent, size: 6, sizeAttenuation: false })); pts.userData.exLine = true; gBodies.add(pts);
+}
+let exAnim = 0;
+function animateExplode(to, dur) {
   if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
-  const vis = bodies.filter(b => !(state.props[b.id] && state.props[b.id].hidden));
+  const vis = exVisible();
   if (to > 0 && vis.length < 2) { flash('분해도는 바디가 2개 이상일 때 쓸 수 있습니다'); return; }
-  const from = view.explode, t0 = performance.now();
-  const step = now => { const t = Math.min(1, (now - t0) / 450), e = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2; view.explode = from + (to - from) * e; rebuildScene(); if (t < 1) requestAnimationFrame(step); else { syncToolButtons(); renderPanel(); } };
+  const from = view.explode, t0 = performance.now(), id = ++exAnim, plan = view.exSeq ? explodePlan() : null;
+  const T0 = dur || (plan ? Math.min(6000, Math.max(450, 380 * Math.max(1, ...[...plan.values()].map(v => v.n || 0)))) : 450);
+  const step = now => { if (id !== exAnim) return; const t = Math.min(1, (now - t0) / T0), e = plan ? t : (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2); view.explode = from + (to - from) * e; rebuildScene(); if (t < 1) requestAnimationFrame(step); else { syncToolButtons(); renderPanel(); } };
   requestAnimationFrame(step);
+}
+function exPanelHTML() {
+  const on = view.explode > 0, p = explodePlan(), nOwn = [...p.values()].filter(v => v.own).length;
+  return `<label class="hint" for="vExp" style="display:block;margin-top:10px">분해도 ${Math.round(view.explode * 100)}% (X)</label><input type="range" id="vExp" min="0" max="1.5" step="0.01" value="${view.explode}" style="width:100%">
+    <div class="fields" style="margin-top:6px"><label for="vExMode">분해 방향</label><select id="vExMode">${opts(EX_MODES, exModeOk(view.exMode))}</select></div>
+    <label class="chk" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="vExSeq" ${view.exSeq ? 'checked' : ''}> 한 바디씩 차례로</label>
+    <label class="chk" style="display:flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" id="vExLines" ${view.exLines ? 'checked' : ''}> 분해 선 표시</label>
+    <div class="row" style="margin-top:6px"><button class="btn" id="vExPlay">${on ? '다시 모으기 ⏮' : '분해 재생 ▶'}</button>${nOwn ? `<button class="btn" id="vExReset">직접 정한 방향 모두 지우기</button>` : ''}</div>
+    ${nOwn ? `<p class="hint" style="margin-top:4px">방향을 직접 정한 바디 ${nOwn}개</p>` : ''}<p class="hint" style="margin-top:4px">바디를 하나 고르면 그 바디의 분해 방향·거리를 직접 정할 수 있습니다.</p>`;
+}
+function exBodyHTML(b) {
+  const p = explodePlan().get(b.id), own = exOwn(b.id), d = p ? p.d : V3();
+  if (!p) return '';
+  const f = (k, l) => `<label for="bEx${k}">${l}</label><input id="bEx${k}" data-bex="${k.toLowerCase()}" autocomplete="off" value="${own ? esc(String(+own[k.toLowerCase()].toFixed(4))) : ''}" placeholder="${fmt(d[k.toLowerCase()])}">`;
+  return `<p class="hint" style="margin:12px 0 4px">분해 방향·거리 (100%일 때, mm)${own ? ' · 직접 정함' : ' · 자동'}</p><div class="fields">${f('X', '분해 X')}${f('Y', '분해 Y')}${f('Z', '분해 Z')}</div>${own ? `<div class="row" style="margin-top:6px"><button class="btn" id="bExAuto">자동으로</button></div>` : ''}`;
 }
 // 렌더링용 부드러운 법선: 같은 위치의 꼭짓점끼리, 면 각도가 35° 안이면 법선을 평균 (곡면은 매끈, 모서리는 날카롭게)
 const smoothCache = new WeakMap();
@@ -4758,6 +4813,7 @@ cad.wrap(id, {at:[x,y,z(,nx,ny,nz)], text, ch, font, bold, h, sink, ang, dz} 또
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,dens,hole,hidden})  dens = 밀도 g/cm³ 직접 입력 (mat:'custom')
 cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g, density, com:[x,y,z], inertia:{xx,yy,zz,xy,yz,xz} kg·mm² (무게중심 기준, xy… = ∫xy dm), principal, axes}
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
+cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id: [x,y,z] 또는 null}}) → {id: 지금 이동량 [x,y,z]} (배율 0 = 끄기)
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
 cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
@@ -4957,6 +5013,29 @@ function scriptAPI(logf) {
       const r = massOf(list), mt = list.length === 1 ? matOf(list[0]) : null, rd = v => +v.toPrecision(10);
       return { bodies: list.map(b => b.id), volume: rd(r.V), mass: rd(r.m), ...(mt ? { material: mt[0], density: mt[2] } : {}), com: r.c.toArray().map(rd),
         inertia: r.I ? { xx: rd(r.I.xx), yy: rd(r.I.yy), zz: rd(r.I.zz), xy: rd(r.P.xy), yz: rd(r.P.yz), xz: rd(r.P.xz) } : null, principal: r.I ? r.pr.map(rd) : null, axes: r.I ? r.ax.map(e => e.map(rd)) : null };
+    },
+    explode(amount, o) {
+      if (amount != null && typeof amount === 'object') { o = amount; amount = undefined; }
+      o = o || {}; sync();
+      if (o.mode !== undefined) { if (!EX_MODES.some(e => e[0] === o.mode)) throw new Error("cad.explode: mode는 'radial', 'x', 'y', 'z' 중 하나여야 합니다"); view.exMode = o.mode; }
+      if (o.seq !== undefined) view.exSeq = !!o.seq;
+      if (o.lines !== undefined) view.exLines = !!o.lines;
+      if (o.offsets != null) {
+        if (typeof o.offsets !== 'object' || Array.isArray(o.offsets)) throw new Error('cad.explode: offsets는 {바디 id: [x, y, z]} 객체여야 합니다');
+        const ch = [];
+        for (const [id, v] of Object.entries(o.offsets)) {
+          if (!findBody(id)) throw new Error(`cad.explode: 바디 ${id}이(가) 없습니다`);
+          if (v === null) { ch.push([id, null]); continue; }
+          const a = Array.isArray(v) && v.length === 3 ? v.map(x => +exprValue(x)) : null;
+          if (!a || !a.every(x => isFinite(x) && Math.abs(x) <= EX_MAX)) throw new Error(`cad.explode: 바디 ${id}의 이동량은 [x, y, z] 숫자 3개(±${EX_MAX} mm 안)여야 합니다`);
+          ch.push([id, a]);
+        }
+        for (const [id, a] of ch) { if (a) (state.props[id] ||= {}).ex = a; else if (state.props[id]) delete state.props[id].ex; }
+      }
+      if (amount !== undefined) { const u = +exprValue(amount); if (!(u >= 0 && u <= 1.5)) throw new Error('cad.explode: 배율은 0 ~ 1.5여야 합니다'); if (u > 0 && exVisible().length < 2) throw new Error('cad.explode: 바디가 2개 이상 있어야 합니다'); view.explode = u; }
+      else if (o.offsets != null && !(view.explode > 0)) view.explode = 1;
+      persist(); syncToolButtons(); rebuildScene(); renderPanel();
+      const out = {}, rd = x => +x.toPrecision(10); for (const [id, v] of explodeOffsets()) out[id] = v.toArray().map(rd); return out;
     },
     interference(ids, o) {
       if (ids != null && !Array.isArray(ids) && typeof ids === 'object') { o = ids; ids = null; }
@@ -5994,6 +6073,13 @@ panel.addEventListener('change', ev => {
   if (t.id === 'bName' && b) { const name = t.value.trim(); if (name) { checkpoint(); (state.props[b.id] ||= {}).name = name; persist(); regen(); } return; }
   if (t.id === 'bMat' && b) { checkpoint(); (state.props[b.id] ||= {}).mat = t.value; persist(); rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'bDens' && b) { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (!densOk(v)) { flash(`밀도는 0보다 크고 ${DENS_MAX} 이하인 g/cm³ 값이어야 합니다`); renderPanel(); return; } checkpoint(); (state.props[b.id] ||= {}).dens = +v; persist(); rebuildMeasure(); draw(); renderPanel(); return; }
+  if (t.id === 'vExMode') { view.exMode = exModeOk(t.value); persist(); rebuildScene(); renderPanel(); return; }
+  if (t.id === 'vExSeq') { view.exSeq = t.checked; persist(); rebuildScene(); return; }
+  if (t.id === 'vExLines') { view.exLines = t.checked; persist(); rebuildScene(); return; }
+  if (t.dataset.bex && b) { const k = t.dataset.bex, raw = t.value.trim(); let v = NaN; if (raw !== '') { try { v = exprValue(raw); } catch (_) {} }
+    if (raw !== '' && !(isFinite(v) && Math.abs(v) <= EX_MAX)) { flash(`분해 거리는 ±${EX_MAX} mm 안의 숫자여야 합니다`); renderPanel(); return; }
+    const cur = exOwn(b.id) || explodePlan().get(b.id)?.d || V3(); const nv = cur.clone(); nv[k] = raw === '' ? (explodePlan().get(b.id)?.d[k] ?? 0) : +v;
+    checkpoint(); (state.props[b.id] ||= {}).ex = nv.toArray().map(x => +x.toPrecision(12)); persist(); if (!(view.explode > 0)) view.explode = 1; syncToolButtons(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'comShow') { view.com = t.checked; persist(); rebuildMeasure(); draw(); return; }
   if (t.id === 'vDisp') { view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
@@ -6021,6 +6107,9 @@ panel.addEventListener('keydown', ev => {
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
+  if (t.id === 'vExPlay') { if (view.explode > 0) animateExplode(0); else { view.explode = 0; animateExplode(1); } return; }
+  if (t.id === 'vExReset') { checkpoint(); for (const id in state.props) if (state.props[id]) delete state.props[id].ex; persist(); rebuildScene(); renderPanel(); return; }
+  if (t.id === 'bExAuto') { const bb = selSet.size === 1 && selBody && findBody(selBody); if (bb && state.props[bb.id]) { checkpoint(); delete state.props[bb.id].ex; persist(); rebuildScene(); renderPanel(); } return; }
   if (t.id === 'dlgCancel') { cancelEdit(); return; }
   if (t.id === 'dlgDel') { deleteFeature(); return; }
   if (t.id === 'varAdd') { checkpoint(); state.vars ||= {}; const n = varNewName(); state.vars[n] = '10'; varMsg = ''; persist(); regen(); renderPanel(); const el = panel.querySelector(`[data-ve="${Object.keys(state.vars).length - 1}"]`); if (el) { el.focus(); el.select(); } return; }
