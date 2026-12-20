@@ -93,7 +93,7 @@ let selBody = null, selSet = new Set();
 function selectOnly(id) { selBody = id || null; selSet = new Set(id ? [id] : []); }
 function toggleSel(id) { if (selSet.has(id)) { selSet.delete(id); if (selBody === id) selBody = [...selSet].pop() || null; } else { selSet.add(id); selBody = id; } }
 let regions = [], regionsByKey = new Map(), sketchLinesCache = [];
-let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, clGap: 0, clTouch: false };
+let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, thMin: 1, thMax: 5, clGap: 0, clTouch: false };
 let clash = null;            // 간섭 검사 결과 {pairs:[{a,b,V,geom}], geoms:{id:geom}}
 let measure = { on: false, pts: [] };
 let dirty = true;
@@ -425,6 +425,7 @@ function load() {
   loadMeshes();
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
   try { const v = JSON.parse(localStorage.getItem(KEY + '.view') || 'null'); if (v) view = Object.assign(view, v); } catch (_) {}
+  if (!(+view.thMin >= 0 && +view.thMin < 1e4)) view.thMin = 1; if (!(+view.thMax > +view.thMin && +view.thMax <= 1e4)) view.thMax = Math.max(5, +view.thMin * 2 || 5);
 }
 function seed() {
   state = emptyState();
@@ -477,7 +478,7 @@ let varsSeen = null;
 function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines })); } catch (_) {}
+  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines })); } catch (_) {}
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
@@ -3421,7 +3422,7 @@ function rebuildScene() {
   disposeGroup(gBodies); disposeGroup(gSketch);
   const clip = view.section ? [clipPlane] : [];
   if (view.section) { const n = { x: V3(-1, 0, 0), y: V3(0, -1, 0), z: V3(0, 0, -1) }[view.secAxis]; clipPlane.set(n, +view.secPos); }
-  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft';
+  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick';
   scene.environment = real ? envMap() : null; renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = real ? 1.2 : 1;
   hemi.intensity = real ? 0.35 : 1.4; key.intensity = real ? 1.1 : 2.2; sun.visible = real; gHelpers.visible = !real;
   const exo = explodeOffsets();
@@ -3440,6 +3441,7 @@ function rebuildScene() {
       return;
     }
     if (dra && !hole) { geom = draftGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
+    else if (thk && !hole) { geom = thickGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (real && !hole) {
       const p = state.props[b.id] || {}, ap = p.mat ? APPEAR[p.mat] : null;
       geom = smoothGeom(b.geom); own = true; common.envMapIntensity = ap && ap.m ? 1.35 : 1;
@@ -3750,6 +3752,7 @@ function rebuildMeasure() {
   if (proj.on) { const pm = sectionPlaneMesh(); if (pm) gMeasure.add(pm); }
   if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
   if (view.com && !editing && bodies.length) comMarker();
+  if (!editing) thickMarker();
   if (measure.pts.length === 2) { const g = new THREE.BufferGeometry().setFromPoints(measure.pts); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
 }
 const sizeAt = p => camera.position.distanceTo(p);
@@ -4166,12 +4169,13 @@ function renderPanel() {
   }
   h += varsHTML() + configsHTML() + wpHTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
-  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석']], view.display)}</select>
+  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
     ${view.section ? `<input type="range" id="vSecPos" min="${box.min[ax] - 1}" max="${box.max[ax] + 1}" step="0.1" value="${view.secPos}" style="width:100%;margin-top:8px" aria-label="단면 위치"><p class="hint">단면 위치 ${fmt(view.secPos)} mm</p>` : ''}
     ${view.display === 'render' ? `<p class="hint" style="margin-top:8px">바디의 <b>재질</b>(강철·황동·유리 등)에 따라 겉모습이 바뀝니다. PNG 버튼으로 이미지를 저장하세요.</p>` : ''}
     ${view.display === 'draft' ? `<div class="fields" style="margin-top:8px"><label for="vDDir">빼는 방향</label><select id="vDDir">${opts([['z', '+Z (위로)'], ['-z', '−Z (아래로)'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']], view.draftDir)}</select><label for="vDAng">최소 구배°</label><input id="vDAng" inputmode="decimal" value="${view.draftAng}"></div>
       <div class="legend"><i style="background:#3fa34d"></i><span>양(+) 구배 — 금형에서 잘 빠짐</span><i style="background:#e0b23a"></i><span>구배 부족 (±${fmt(view.draftAng)}° 안, 수직에 가까움)</span><i style="background:#d0453a"></i><span>음(−) 구배 — 언더컷, 반대쪽 금형</span></div>` : ''}
+    ${view.display === 'thick' ? thickPanelHTML() : ''}
     ${exPanelHTML()}
     </section>`;
   h += `<section><h2>도움말</h2><div class="keys"><b>바디 끌기</b><span>바닥 위에서 옮기기</span><b>빈 곳 끌기</b><span>화면 회전</span><b>오른쪽 끌기</b><span>화면 이동</span><b>휠</b><span>확대·축소</span><b>Shift+클릭</b><span>여러 개 선택</span><b>방향키</b><span>조금씩 옮기기 (Shift ×10)</span><b>PgUp/PgDn</b><span>위아래로</span><b>D</b><span>바닥에 놓기</span><b>H</b><span>솔리드/구멍 전환</span><b>Ctrl+D/G</b><span>복제 / 그룹</span><b>Ctrl+A</b><span>모두 선택</span><b>E</b><span>돌출</span><b>X</b><span>분해도 켜기/끄기</span><b>Delete</b><span>선택한 바디 지우기</span><b>Ctrl+Z/Y</b><span>실행 취소/다시</span><b>Esc</b><span>취소</span></div>
@@ -4982,6 +4986,103 @@ function draftGeom(g) {
   const out = new THREE.BufferGeometry(); out.setAttribute('position', src.attributes.position); out.setAttribute('normal', src.attributes.normal || (src.computeVertexNormals(), src.attributes.normal)); out.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return out;
 }
+// 벽 두께 분석: 표면을 잘게 나눈 점마다 안쪽 법선 방향으로 광선을 쏘아 맞은편 벽까지 거리 → 색
+const TH_MAXTRI = 60000, TH_NONE = new THREE.Color('#9aa3ab');
+const TH_STOPS = [['#d0453a', 0], ['#e0b23a', 1 / 3], ['#3fa34d', 2 / 3], ['#3d72c8', 1]].map(([c, t]) => [new THREE.Color(c), t]);
+const thickCache = new WeakMap();
+function thickRay(bvh, p, n, sc, ray) { // p에서 −n으로: 맞은편 벽까지 거리 (못 맞히면 null)
+  const eps = sc * 1e-6; ray.direction.copy(n).negate(); ray.origin.copy(p).addScaledVector(ray.direction, eps);
+  const h = bvh.raycastFirst(ray, THREE.DoubleSide); return h ? h.distance + eps : null;
+}
+// 잘게 나눈 삼각형(pos)과 꼭짓점마다 두께(val, 못 잰 곳 NaN), 삼각형 넓이·가운데 두께
+function thickData(g) {
+  let d = thickCache.get(g); if (d) return d;
+  const t0 = performance.now(), src = g.index ? g.toNonIndexed() : g, a = src.attributes.position.array, nT = a.length / 9;
+  g.computeBoundingBox(); const sc = Math.max(1e-6, g.boundingBox.getSize(V3()).length());
+  const A = V3(), B = V3(), C = V3(), N = V3(), e1 = V3(), e2 = V3(), P = V3(), Q = V3(), ray = new THREE.Ray();
+  const len = new Float32Array(nT); let L = sc / 60, tot = 0;
+  for (let i = 0; i < nT; i++) { A.fromArray(a, i * 9); B.fromArray(a, i * 9 + 3); C.fromArray(a, i * 9 + 6); len[i] = Math.max(A.distanceTo(B), B.distanceTo(C), C.distanceTo(A)); }
+  const count = L => { let s = 0; for (let i = 0; i < nT; i++) { const k = Math.min(24, Math.max(1, Math.ceil(len[i] / L))); s += k * k; } return s; };
+  for (let it = 0; it < 30 && (tot = count(L)) > TH_MAXTRI; it++) L *= Math.sqrt(tot / TH_MAXTRI) * 1.05;
+  const bvh = bvhOf(g), pos = new Float32Array(tot * 9), val = new Float32Array(tot * 3), area = new Float32Array(tot), mid = new Float32Array(tot), cache = new Map();
+  const q = sc * 1e-6, key = (p, n) => `${Math.round(p.x / q)},${Math.round(p.y / q)},${Math.round(p.z / q)},${Math.round(n.x * 1e4)},${Math.round(n.y * 1e4)},${Math.round(n.z * 1e4)}`;
+  let w = 0;
+  for (let i = 0; i < nT; i++) {
+    A.fromArray(a, i * 9); B.fromArray(a, i * 9 + 3); C.fromArray(a, i * 9 + 6);
+    e1.subVectors(B, A); e2.subVectors(C, A); N.crossVectors(e1, e2); const ar = N.length() / 2; if (!(ar > 0)) continue; N.normalize();
+    const cx = (A.x + B.x + C.x) / 3, cy = (A.y + B.y + C.y) / 3, cz = (A.z + B.z + C.z) / 3;
+    const k = Math.min(24, Math.max(1, Math.ceil(len[i] / L))), sub = ar / (k * k);
+    const at = (u, v, out) => out.copy(A).addScaledVector(e1, u / k).addScaledVector(e2, v / k);
+    const sample = p => { const kk = key(p, N); let r = cache.get(kk); if (r === undefined) { Q.set(p.x + (cx - p.x) * 0.01, p.y + (cy - p.y) * 0.01, p.z + (cz - p.z) * 0.01); r = thickRay(bvh, Q, N, sc, ray); if (r == null) r = NaN; cache.set(kk, r); } return r; };
+    const tri = (u0, v0, u1, v1, u2, v2) => {
+      let s = 0, m = 0;
+      for (const [u, v] of [[u0, v0], [u1, v1], [u2, v2]]) { at(u, v, P); pos[w * 9 + m * 3] = P.x; pos[w * 9 + m * 3 + 1] = P.y; pos[w * 9 + m * 3 + 2] = P.z; const r = sample(P); val[w * 3 + m] = r; s += r; m++; }
+      area[w] = sub; mid[w] = s / 3; w++;
+    };
+    for (let u = 0; u < k; u++) for (let v = 0; v < k - u; v++) { tri(u, v, u + 1, v, u, v + 1); if (u + v < k - 1) tri(u + 1, v, u + 1, v + 1, u, v + 1); }
+  }
+  d = { pos: pos.subarray(0, w * 9), val: val.subarray(0, w * 3), area: area.subarray(0, w), mid: mid.subarray(0, w), n: w, sc, ms: performance.now() - t0 };
+  thickCache.set(g, d); return d;
+}
+// 두께 통계: 최소(가장 얇은 점)·최대·넓이 평균·얇은 곳(기준 미만) 넓이 비율, 못 잰 넓이 비율
+function thickStats(g, thin) {
+  const d = thickData(g); let mn = Infinity, mi = -1, mx = -Infinity, sa = 0, sv = 0, st = 0, sn = 0;
+  for (let i = 0; i < d.n; i++) {
+    const ar = d.area[i], m = d.mid[i];
+    if (!isFinite(m)) { sn += ar; continue; }
+    sa += ar; sv += ar * m; if (m < thin) st += ar;
+    for (let k = 0; k < 3; k++) { const v = d.val[i * 3 + k]; if (v < mn) { mn = v; mi = i * 3 + k; } if (v > mx) mx = v; }
+  }
+  if (mi < 0) return null;
+  const t = (mi / 3 | 0) * 9, a = V3().fromArray(d.pos, t), nb = V3().fromArray(d.pos, t + 3).sub(a), nn = V3().fromArray(d.pos, t + 6).sub(a).cross(nb).negate().normalize();
+  return { min: mn, max: mx, avg: sv / sa, thinPct: 100 * st / (sa + sn), nonePct: 100 * sn / (sa + sn), at: V3().fromArray(d.pos, mi * 3), nrm: nn, n: d.n };
+}
+function thickColor(v, out) {
+  if (!isFinite(v)) return out.copy(TH_NONE);
+  const lo = +view.thMin, hi = Math.max(lo + 1e-9, +view.thMax), t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+  if (v <= lo) return out.copy(TH_STOPS[0][0]);
+  for (let i = 1; i < TH_STOPS.length; i++) if (t <= TH_STOPS[i][1]) { const [c0, t0] = TH_STOPS[i - 1], [c1, t1] = TH_STOPS[i]; return out.copy(c0).lerp(c1, (t - t0) / (t1 - t0)); }
+  return out.copy(TH_STOPS[TH_STOPS.length - 1][0]);
+}
+function thickGeom(g) {
+  const d = thickData(g), col = new Float32Array(d.pos.length), c = new THREE.Color();
+  for (let i = 0; i < d.n * 3; i++) { thickColor(d.val[i], c); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(d.pos, 3)); out.setAttribute('color', new THREE.BufferAttribute(col, 3)); out.computeVertexNormals();
+  return out;
+}
+// 보기 패널: 기준 두께 칸, 색 범례, 바디마다 최소·평균·최대·얇은 곳 비율, 누른 점의 두께
+function thickPanelHTML() {
+  const lo = +view.thMin, hi = +view.thMax, list = (selSet.size ? selected() : bodies).filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden));
+  let h = `<div class="fields" style="margin-top:8px"><label for="vThMin">얇은 기준 (mm)</label><input id="vThMin" inputmode="decimal" value="${fmt(lo)}"><label for="vThMax">두꺼운 기준 (mm)</label><input id="vThMax" inputmode="decimal" value="${fmt(hi)}"></div>
+    <div class="legend"><i style="background:#d0453a"></i><span>얇음 (${fmt(lo)} mm 이하)</span><i style="background:#e0b23a"></i><span>조금 얇음</span><i style="background:#3fa34d"></i><span>보통</span><i style="background:#3d72c8"></i><span>두꺼움 (${fmt(hi)} mm 이상)</span><i style="background:#9aa3ab"></i><span>잴 수 없음 (열린 메시)</span></div>`;
+  if (thickPick) h += `<p class="hint" id="thPick"><span>누른 점의 두께:</span> <b>${thickPick.d == null ? '맞은편 벽을 찾지 못했습니다' : fmtS(thickPick.d) + ' mm'}</b></p>`;
+  else h += `<p class="hint">바디 표면을 누르면 그 점의 두께를 잽니다.</p>`;
+  if (!list.length) return h;
+  h += '<div class="thres">';
+  for (const b of list.slice(0, 12)) {
+    const s = thickStats(b.geom, lo);
+    h += s ? `<p class="hint"><b>${esc(b.name)}</b> <span>· 최소 ${fmtS(s.min)} · 평균 ${fmtS(s.avg)} · 최대 ${fmtS(s.max)} mm · 얇은 곳 ${fmtS(s.thinPct)}%</span>${s.nonePct > 0.05 ? ` <span>· 잴 수 없는 곳 ${fmtS(s.nonePct)}%</span>` : ''} <button class="btn" data-thin="${esc(b.id)}">가장 얇은 곳</button></p>`
+      : `<p class="hint"><b>${esc(b.name)}</b> <span>· 두께를 잴 수 없습니다</span></p>`;
+  }
+  if (list.length > 12) h += `<p class="hint">바디를 고르면 그 바디만 봅니다 (${list.length}개 중 12개 표시)</p>`;
+  return h + '</div>';
+}
+// 화면에서 누른 점의 두께 (hit.face.normal = 삼각형 법선, 분해 이동량 ex는 빼고)
+let thickPick = null;
+function thickAt(b, p, n) { const g = b.geom; g.computeBoundingBox(); const sc = Math.max(1e-6, g.boundingBox.getSize(V3()).length()); const r = thickRay(bvhOf(g), p, n, sc, new THREE.Ray()); return r == null ? null : r; }
+function thickMarker() {
+  if (view.display !== 'thick' || !thickPick) return;
+  const b = findBody(thickPick.bid); if (!b) { thickPick = null; return; }
+  thickPick.d = thickAt(b, thickPick.p, thickPick.n); // 모델이 바뀌었으면 다시 잼
+  const ex = explodeOffsets().get(b.id) || V3(), p = thickPick.p.clone().add(ex), n = thickPick.n, col = '#e0115f', sz = Math.max(2, sizeAt(p) * 0.03);
+  const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); s.position.copy(p); s.scale.setScalar(sizeAt(p) * 0.007); s.renderOrder = 12; gMeasure.add(s);
+  if (thickPick.d != null) {
+    const q = p.clone().addScaledVector(n, -thickPick.d), l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([p, q]), new THREE.LineDashedMaterial({ color: col, depthTest: false, dashSize: sz * 0.12, gapSize: sz * 0.08 }));
+    l.computeLineDistances(); l.renderOrder = 12; gMeasure.add(l);
+    const s2 = s.clone(); s2.position.copy(q); gMeasure.add(s2);
+  }
+  const sp = labelSprite(thickPick.d == null ? '—' : `${fmtS(thickPick.d)} mm`, col, sz * 0.7); sp.position.copy(p).addScaledVector(camera.up, sz * 0.6); gMeasure.add(sp);
+}
 const isHole = b => !!(state.props[b.id] && state.props[b.id].hole);
 const CL_TOUCH = 1e-3; // 두 바디 표면이 이만큼(mm) 안이면 맞닿음
 const CL_GAP_MAX = 1000;
@@ -5327,6 +5428,7 @@ cad.flat(바디 id)  판금 전개 → {length, width, thick, bends:[{ang, dir, 
 cad.wrap(id, {at:[x,y,z(,nx,ny,nz)], text, ch, font, bold, h, sink, ang, dz} 또는 {at, profiles:[id...], h, sink})  원통 옆면에 글자·스케치를 감아 돋을새김 (sink: 새김) — at = 원통 옆면 위 점(가운데 자리)
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,dens,hole,hidden})  dens = 밀도 g/cm³ 직접 입력 (mat:'custom')
 cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g, density, com:[x,y,z], inertia:{xx,yy,zz,xy,yz,xz} kg·mm² (무게중심 기준, xy… = ∫xy dm), principal, axes}
+cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id: [x,y,z] 또는 null}}) → {id: 지금 이동량 [x,y,z]} (배율 0 = 끄기)
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
@@ -5589,6 +5691,15 @@ function scriptAPI(logf) {
       else if (o.offsets != null && !(view.explode > 0)) view.explode = 1;
       persist(); syncToolButtons(); rebuildScene(); renderPanel();
       const out = {}, rd = x => +x.toPrecision(10); for (const [id, v] of explodeOffsets()) out[id] = v.toArray().map(rd); return out;
+    },
+    thickness(id, o) {
+      o = o || {}; sync();
+      const b = findBody(String(id)); if (!b) throw new Error(`cad.thickness: 바디 ${id}이(가) 없습니다`);
+      const thin = o.min == null ? +view.thMin : +exprValue(o.min); if (!(thin >= 0)) throw new Error('cad.thickness: min은 0 이상이어야 합니다');
+      const rd = v => +v.toPrecision(10);
+      if (o.at) { const q = o.at.map(Number); if (q.length < 6 || q.some(v => !isFinite(v))) throw new Error('cad.thickness: at = [x,y,z,nx,ny,nz] (바깥 법선)'); const n = V3(q[3], q[4], q[5]).normalize(), d = thickAt(b, V3(q[0], q[1], q[2]), n); return d == null ? null : rd(d); }
+      const s = thickStats(b.geom, thin); if (!s) return null;
+      return { min: rd(s.min), max: rd(s.max), avg: rd(s.avg), thin: s.at.toArray().map(rd), normal: s.nrm.toArray().map(rd), thinPct: rd(s.thinPct), nonePct: rd(s.nonePct), samples: s.n };
     },
     interference(ids, o) {
       if (ids != null && !Array.isArray(ids) && typeof ids === 'object') { o = ids; ids = null; }
@@ -6660,6 +6771,8 @@ panel.addEventListener('change', ev => {
   if (t.id === 'clTouch') { view.clTouch = t.checked; persist(); runClash(); return; }
   if (t.id === 'pjOff2') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v)) { proj.off = v; rebuildMeasure(); draw(); } else flash('간격은 숫자여야 합니다'); renderPanel(); return; }
   if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) || wpOf(t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
+  if (t.id === 'vThMin' || t.id === 'vThMax') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} const lo = t.id === 'vThMin' ? v : +view.thMin, hi = t.id === 'vThMax' ? v : +view.thMax;
+    if (isFinite(v) && lo >= 0 && hi > lo && hi <= 1e4) { view.thMin = lo; view.thMax = hi; persist(); rebuildScene(); } else flash('기준 두께는 0 이상이고 두꺼운 기준이 얇은 기준보다 커야 합니다'); renderPanel(); return; }
   if (t.id === 'vDDir') { view.draftDir = t.value; persist(); rebuildScene(); return; }
   if (t.id === 'vDAng') { const v = +t.value; if (isFinite(v) && v >= 0 && v < 90) { view.draftAng = v; persist(); rebuildScene(); renderPanel(); } return; }
   if (placing && t.dataset.pf) {
@@ -6679,6 +6792,7 @@ panel.addEventListener('keydown', ev => {
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
+  if (t.dataset.thin) { const b = findBody(t.dataset.thin), s = b && thickStats(b.geom, +view.thMin); if (s) { thickPick = { bid: b.id, p: s.at, n: s.nrm, d: s.min }; rebuildMeasure(); draw(); renderPanel(); } return; }
   if (t.id === 'vExPlay') { if (view.explode > 0) animateExplode(0); else { view.explode = 0; animateExplode(1); } return; }
   if (t.id === 'vExReset') { checkpoint(); for (const id in state.props) if (state.props[id]) delete state.props[id].ex; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'bExAuto') { const bb = selSet.size === 1 && selBody && findBody(selBody); if (bb && state.props[bb.id]) { checkpoint(); delete state.props[bb.id].ex; persist(); rebuildScene(); renderPanel(); } return; }
@@ -7275,6 +7389,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (editing) return;
   const id = hits.length ? hits[0].object.userData.bid : null;
+  if (view.display === 'thick') { const b = id && findBody(id); if (b && !isHole(b)) { const h0 = hits[0], p = h0.point.clone().sub(h0.object.userData.ex || V3()), n = h0.face.normal.clone().transformDirection(h0.object.matrixWorld); thickPick = { bid: id, p, n, d: thickAt(b, p, n) }; } else thickPick = null; rebuildMeasure(); }
   if (e.shiftKey && id) toggleSel(id); else selectOnly(id);
   rebuildScene(); renderPanel();
 });
