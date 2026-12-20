@@ -2541,7 +2541,7 @@ const gGizmo = new THREE.Group(); scene.add(gGizmo);
 const AXC = ['#d0453a', '#3f9a4b', '#3d72c8'];
 function rebuildGizmo() {
   disposeGroup(gGizmo);
-  if (editing || measure.on || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0 || sim.open) return;
+  if (editing || measure.on || proj.on || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0 || sim.open) return;
   const b = findBody(selBody); if (!b || (state.props[b.id] && state.props[b.id].hidden)) return;
   b.geom.computeBoundingBox();
   const bb = b.geom.boundingBox, c = bb.getCenter(V3()), sz = bb.getSize(V3()), d = Math.max(sz.x, sz.y, sz.z, 1), hs = Math.max(0.8, d * 0.04);
@@ -2616,6 +2616,7 @@ function gizmoEnd() {
 function rebuildMeasure() {
   disposeGroup(gMeasure);
   for (const p of measure.pts) { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: T.accent, depthTest: false })); s.position.copy(p); s.renderOrder = 10; s.scale.setScalar(sizeAt(p) * 0.008); gMeasure.add(s); }
+  if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
   if (measure.pts.length === 2) { const g = new THREE.BufferGeometry().setFromPoints(measure.pts); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
 }
 const sizeAt = p => camera.position.distanceTo(p);
@@ -2902,6 +2903,12 @@ function renderPanel() {
     if (clash.skipped) h += `<p class="hint">계산하지 못한 쌍 ${clash.skipped}개</p>`;
     h += `<div class="row" style="margin-top:8px"><button class="btn" data-cmd="clash">다시 검사</button><button class="btn" id="clashOff">결과 지우기</button></div></section>`;
   }
+  if (proj.on) {
+    const guide = proj.what === 'edge' ? '바디 모서리를 클릭하면 그 선(직선·원·원호)이 스케치에 들어갑니다' : '바디의 평평한 면을 클릭하면 그 윤곽(바깥과 구멍)이 스케치에 들어갑니다';
+    h += `<section><h2>스케치로 투영</h2><div class="fields"><label for="pjWhat">고를 것</label><select id="pjWhat">${opts([['face', '면 윤곽'], ['edge', '모서리']], proj.what)}</select><label for="pjPlane">투영 평면</label><select id="pjPlane">${opts(PROJ_PLANES, proj.plane)}</select></div>
+      <p class="hint" style="margin-top:6px">${guide}</p>${proj.plane === 'FACE' ? '<p class="hint">돌출 대화상자에서 같은 면을 스케치 평면으로 고르면(스케치 원점 = 전체 원점을 면에 투영) 바로 그 자리에 맞습니다.</p>' : '<p class="hint">스케치 평면을 같은 평면으로, 간격을 면 높이로 두면 바디에 맞게 돌출할 수 있습니다.</p>'}
+      ${proj.last ? `<p class="hint">마지막 투영: ${(proj.msg || []).map(t => `<b>${esc(t)}</b>`).join(' · ')}</p>` : ''}<div class="row" style="margin-top:8px"><button class="btn" id="pjUndo" ${proj.last ? '' : 'disabled'}>마지막 투영 지우기</button><button class="btn" id="pjOff">끝내기 (Esc)</button></div></section>`;
+  }
   if (measure.on) {
     let m = '모델 표면의 두 점을 클릭하세요';
     if (measure.pts.length === 1) m = '두 번째 점을 클릭하세요';
@@ -3153,8 +3160,290 @@ function pickSketchFace(f) {
   if (f.op === 'new' || f.type === 'rib') { f.op = 'join'; f.target = b.id; }
   regen(); renderDialog(); flash(`스케치 면: ${b.name}`);
 }
+// ---------------------------------------------------------------- 바디 면·모서리 윤곽을 스케치로 투영
+// 면 윤곽(바깥 + 구멍) 또는 모서리(직선·원형)를 투영 평면(XY·XZ·YZ 또는 그 면에 스케치할 때의 좌표)으로 내려 2D 스케치 도형으로 넣음.
+// 원은 원, 원호 구간은 폴리선 볼록값, 나머지는 선·폴리선. 3D 실행 취소와 따로라 마지막 투영은 패널 단추로 지움.
+let proj = { on: false, plane: 'XY', what: 'face', last: null, hl: [] };
+const PROJ_PLANES = [['XY', 'XY (위)'], ['XZ', 'XZ (앞)'], ['YZ', 'YZ (오른쪽)'], ['FACE', '고른 면 (그 면에 스케치할 때의 좌표)']];
+const projEdgeCache = new WeakMap();
+const projEdges = g => { // edgeSegs는 같은 모서리를 두 번 줄 수 있어 한 번씩만
+  let s = projEdgeCache.get(g); if (s) return s;
+  const q = Math.max(1e-5, geomScale(g) * 1e-6), k = P => `${Math.round(P.x / q)},${Math.round(P.y / q)},${Math.round(P.z / q)}`, seen = new Set(); s = [];
+  for (const sg of edgeSegs(g)) { const a = k(sg[0]), c = k(sg[1]); if (a === c) continue; const key = a < c ? a + '|' + c : c + '|' + a; if (!seen.has(key)) { seen.add(key); s.push(sg); } }
+  projEdgeCache.set(g, s); return s;
+};
+function projBasis(plane, fc) {
+  if (plane === 'FACE') {
+    const M = fc && faceMatrix({ face: fc.map(Number), forg: 'proj' });
+    if (!M) throw new Error('면 좌표로 투영하려면 평평한 면을 고르세요');
+    return { M: M.clone().invert(), pn: V3(+fc[3], +fc[4], +fc[5]).normalize() };
+  }
+  const P = PLANES[plane]; if (!P) throw new Error('투영 평면은 XY·XZ·YZ·face 가운데 하나입니다');
+  return { M: P.clone().invert(), pn: V3(0, 0, 1).transformDirection(P) };
+}
+const r6 = v => +(+v).toFixed(6) || 0;
+function circ3(p, q, r) {
+  const ax = q.x - p.x, ay = q.y - p.y, bx = r.x - p.x, by = r.y - p.y, d = 2 * (ax * by - ay * bx);
+  if (Math.abs(d) < 1e-14) return null;
+  const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, cx = (by * a2 - ay * b2) / d, cy = (ax * b2 - bx * a2) / d;
+  return { c: V2(p.x + cx, p.y + cy), r: Math.hypot(cx, cy) };
+}
+// 최소제곱 원 중심 (점이 고르지 않게 놓여도 중심이 쏠리지 않게)
+function kasa(P) {
+  let sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0, sz = 0, sxz = 0, syz = 0; const n = P.length, o = P[0];
+  for (const q of P) { const x = q.x - o.x, y = q.y - o.y, z = x * x + y * y; sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y; sz += z; sxz += x * z; syz += y * z; }
+  const M = new THREE.Matrix3().set(sxx, sxy, sx, sxy, syy, sy, sx, sy, n); if (Math.abs(M.determinant()) < 1e-18) return null;
+  const r = V3(-sxz, -syz, -sz).applyMatrix3(M.invert()); return V2(o.x - r.x / 2, o.y - r.y / 2);
+}
+// 2D 점 목록 → 스케치 도형 하나 (원 / 선 / 원호 / 볼록값 폴리선)
+function fitLoop(P, closed, tol) {
+  let a = [];
+  for (const q of P) if (!a.length || a[a.length - 1].distanceTo(q) > tol) a.push(q);
+  if (closed && a.length > 2 && a[0].distanceTo(a[a.length - 1]) <= tol) a.pop();
+  // 가시 빼기: 갔다가 거의 같은 길로 되돌아오는 점 (불리언 메시의 T자 이음이 고리에 끼어든 것)
+  for (let guard = 0, hit = true; hit && guard < 50 && a.length > 3; guard++) {
+    hit = false;
+    for (let i = closed ? 0 : 1; i < a.length - (closed ? 0 : 1); i++) {
+      const p = a[(i - 1 + a.length) % a.length], q = a[i], r = a[(i + 1) % a.length], u = V2().subVectors(p, q), w = V2().subVectors(r, q);
+      if (u.length() > tol && w.length() > tol && u.dot(w) > Math.cos(3 * DEG) * u.length() * w.length()) { a.splice(i, 1); hit = true; break; }
+    }
+  }
+  if (a.length < 2) return null;
+  const n0 = a.length;
+  // 원: 점이 12개 이상이고 모두 같은 반지름
+  if (closed && n0 >= 12) {
+    const c = kasa(a) || a.reduce((s, q) => s.add(q), V2()).multiplyScalar(1 / n0), rs = a.map(q => q.distanceTo(c)), rm = rs.reduce((s, v) => s + v, 0) / n0;
+    if (rm > tol && rs.every(v => Math.abs(v - rm) <= Math.max(tol, rm * 1e-3))) return { type: 'circle', c: { x: r6(c.x), y: r6(c.y) }, r: r6(rm) };
+  }
+  // 한 직선 위의 가운데 점 빼기
+  const cross = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const straight = (p, q, r) => Math.abs(cross(p, q, r)) <= tol * p.distanceTo(r) && (q.x - p.x) * (r.x - q.x) + (q.y - p.y) * (r.y - q.y) > 0;
+  if (closed) { // 가장 긴 변이 시작하는 직선의 첫 점(꺾이는 점이나 원호와 이어지는 점)에서 시작
+    const N = a.length, at = i => a[((i % N) + N) % N]; let k = 0;
+    for (let i = 1; i < N; i++) if (at(i).distanceTo(at(i + 1)) > at(k).distanceTo(at(k + 1))) k = i;
+    for (let g = 0; g < N && straight(at(k - 1), at(k), at(k + 1)); g++) k--;
+    k = ((k % N) + N) % N; a = a.slice(k).concat(a.slice(0, k));
+  }
+  const b = [];
+  for (let i = 0; i < a.length; i++) {
+    if ((!closed && (i === 0 || i === a.length - 1)) || b.length === 0) { b.push(a[i]); continue; }
+    const nx = closed ? a[(i + 1) % a.length] : a[i + 1];
+    if (!straight(b[b.length - 1], a[i], nx)) b.push(a[i]);
+  }
+  a = b; const n = a.length;
+  if (closed && n < 3) return null;
+  // 원호 구간: 점 4개 이상이 한 원 위에 있고 한 걸음이 25° 이하로 같은 방향
+  const segN = closed ? n : n - 1, A = k => a[k % n], out = [];
+  const sgnAng = (c, p, q) => { const u = V2().subVectors(p, c), v = V2().subVectors(q, c); return Math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y); };
+  let s = 0;
+  while (s < segN) {
+    let best = s + 1, bestSum = 0;
+    for (let j = s + 3; j <= segN; j++) {
+      const C = circ3(A(s), A(Math.round((s + j) / 2)), A(j)); if (!C || C.r > 1e6) break;
+      const tr = Math.max(tol, C.r * 2e-3); let ok = true, sg = 0, sum = 0;
+      const Ls = []; for (let k = s; k < j; k++) Ls.push(A(k).distanceTo(A(k + 1))); Ls.sort((x, y) => x - y);
+      if (Ls[Ls.length - 1] > Ls[Ls.length >> 1] * 3) break; // 메시 원호는 현 길이가 고름(T자 이음으로 짧게 나뉜 조각은 괜찮음) — 긴 직선 변을 큰 원으로 잘못 맞추지 않게
+      for (let k = s; k < j && ok; k++) {
+        const da = sgnAng(C.c, A(k), A(k + 1));
+        if (Math.abs(A(k + 1).distanceTo(C.c) - C.r) > tr || Math.abs(da) > 25 * DEG || Math.abs(da) < 1e-9 || (sg && Math.sign(da) !== sg)) ok = false;
+        sg = Math.sign(da); sum += da;
+      }
+      if (!ok || Math.abs(sum) >= TAU - 1e-6) break;
+      best = j; bestSum = sum;
+    }
+    const p = { x: r6(A(s).x), y: r6(A(s).y) };
+    if (best > s + 1) p.b = +Math.tan(bestSum / 4).toFixed(9);
+    out.push(p); s = best;
+  }
+  if (!closed) out.push({ x: r6(a[n - 1].x), y: r6(a[n - 1].y) });
+  if (!closed && out.length === 2 && !out[0].b) return { type: 'line', a: { x: out[0].x, y: out[0].y }, b: { x: out[1].x, y: out[1].y } };
+  return { type: 'pline', pts: out, closed };
+}
+// 면 윤곽 → { ents, hl(3D 강조 고리) }
+function projectFace(b, fc, plane) {
+  const g = b.geom, sc = geomScale(g), tol = Math.max(1e-4, sc * 1e-5), R = faceRegion(g, fc, sc);
+  if (!R) throw new Error('평평한 면이 아닙니다 — 곡면은 "모서리"로 바꿔 테두리를 하나씩 투영하세요');
+  const { M, pn } = projBasis(plane, [R.o.x, R.o.y, R.o.z, R.n.x, R.n.y, R.n.z]);
+  if (Math.abs(pn.dot(R.n)) < 1e-3) throw new Error('면이 투영 평면에 수직이라 선으로 찌그러집니다 — 다른 투영 평면을 고르세요');
+  const to3 = q => R.o.clone().addScaledVector(R.u, q.x).addScaledVector(R.v, q.y), hl = [], ents = [];
+  for (const L of [R.outer, ...R.holes]) {
+    const P3 = L.map(to3); hl.push(P3);
+    const e = fitLoop(P3.map(P => { const Q = P.clone().applyMatrix4(M); return V2(Q.x, Q.y); }), true, tol); if (e) ents.push(e);
+  }
+  if (!ents.length) throw new Error('윤곽을 만들 수 없습니다');
+  return { ents, hl };
+}
+// 모서리 (m = 모서리 가까운 점, hit = 클릭한 면 [점, 법선] — 면 좌표 투영용)
+// 점 가까이에 닿은 삼각형 가운데 평평한 면을 찾음 (곡면 쪽을 클릭했거나 스크립트에서 면을 안 줬을 때)
+function flatFaceNear(g, M0, near, sc) {
+  const a = g.attributes.position.array, T = new THREE.Triangle(), cp = V3(), n = V3(), tried = new Set();
+  for (let i = 0; i < a.length; i += 9) {
+    T.a.set(a[i], a[i + 1], a[i + 2]); T.b.set(a[i + 3], a[i + 4], a[i + 5]); T.c.set(a[i + 6], a[i + 7], a[i + 8]);
+    if (T.getArea() < 1e-12) continue; T.closestPointToPoint(M0, cp); if (cp.distanceTo(M0) > near) continue;
+    T.getNormal(n); const c = T.getMidpoint(V3()), key = [n.x, n.y, n.z, n.dot(c)].map(v => Math.round(v * 1e3)).join(','); if (tried.has(key)) continue; tried.add(key);
+    if (tried.size > 24) break;
+    const R = faceRegion(g, [c.x, c.y, c.z, n.x, n.y, n.z], sc); if (R) return R;
+  }
+  return null;
+}
+// 모서리 사슬: 고른 조각에서 앞뒤로, 꼭짓점에 모서리가 둘뿐이고 30° 안으로 꺾이는 동안 이어 감 (원호·원은 잘게 나뉜 조각이라)
+function edgeChain(segs, m, q, near) {
+  const M0 = V3(m[0], m[1], m[2]), ln = new THREE.Line3(), cp = V3(); let si = -1, bd = Infinity;
+  segs.forEach((sg, i) => { ln.set(sg[0], sg[1]); ln.closestPointToPoint(M0, true, cp); const d = cp.distanceTo(M0); if (d < bd) { bd = d; si = i; } });
+  if (si < 0 || bd > near) return null;
+  const key = P => `${Math.round(P.x / q)},${Math.round(P.y / q)},${Math.round(P.z / q)}`, at = new Map();
+  segs.forEach((sg, i) => { for (const e of [0, 1]) { const k = key(sg[e]); let L = at.get(k); if (!L) at.set(k, L = []); L.push([i, e]); } });
+  const used = new Set([si]);
+  const walk = (P, dir) => {
+    const out = [];
+    for (let guard = 0; guard < segs.length; guard++) {
+      const all = at.get(key(P)) || [], L = all.filter(([i]) => !used.has(i));
+      if (all.length !== 2 || L.length !== 1) break;
+      const [i, e] = L[0], Q = segs[i][1 - e], d2 = V3().subVectors(Q, P); if (d2.lengthSq() < 1e-20) break; d2.normalize();
+      if (d2.dot(dir) < Math.cos(30 * DEG)) break;
+      used.add(i); out.push(Q); dir = d2; P = Q;
+    }
+    return out;
+  };
+  const [A, B] = segs[si], dAB = V3().subVectors(B, A).normalize(), fwd = walk(B, dAB), bwd = walk(A, dAB.clone().negate());
+  const P = [...bwd.reverse(), A, B, ...fwd]; let closed = false;
+  if (P.length > 3 && key(P[0]) === key(P[P.length - 1])) { P.pop(); closed = true; }
+  return { P, k: bwd.length, closed };
+}
+// 모서리 (m = 모서리 가까운 점, fc = 클릭한 면 [점, 법선] — 면 좌표 투영용)
+function projectEdge(b, m, plane, fc) {
+  const g = b.geom, sc = geomScale(g), tol = Math.max(1e-4, sc * 1e-5), segs = projEdges(g);
+  // 클릭한 면이 평평하면 그 면의 경계 고리(불리언 결과의 T자 이음에도 끊기지 않음)에서 가장 가까운 변을 씀, 아니면 모서리 사슬
+  const near = Math.max(0.5, sc * 0.01), M0 = V3(m[0], m[1], m[2]);
+  let ch = null; const FR = (fc && faceRegion(g, fc, sc)) || flatFaceNear(g, M0, near, sc);
+  if (FR) {
+    const to3 = q => FR.o.clone().addScaledVector(FR.u, q.x).addScaledVector(FR.v, q.y), ln = new THREE.Line3(), cp = V3(); let best = null;
+    for (const L of [FR.outer, ...FR.holes]) { const P3 = L.map(to3); for (let i = 0; i < P3.length; i++) { ln.set(P3[i], P3[(i + 1) % P3.length]); ln.closestPointToPoint(M0, true, cp); const d = cp.distanceTo(M0); if (!best || d < best.d) best = { d, P: P3, k: i }; } }
+    if (best && best.d <= near) ch = { P: best.P, k: best.k, closed: true };
+  }
+  if (!ch) ch = edgeChain(segs, m, Math.max(1e-5, sc * 1e-6), near);
+  if (!ch) throw new Error('모서리를 찾을 수 없습니다 — 바디 모서리 가까이를 클릭하세요');
+  if (plane === 'FACE') { const R = FR; if (!R) throw new Error('면 좌표로 투영하려면 평평한 면 쪽에서 모서리를 클릭하세요'); fc = [R.o.x, R.o.y, R.o.z, R.n.x, R.n.y, R.n.z]; }
+  const { M } = projBasis(plane, fc), to2 = P => { const Q = P.clone().applyMatrix4(M); return V2(Q.x, Q.y); };
+  const lineOut = (P0, P1) => {
+    const a = to2(P0), c = to2(P1);
+    if (a.distanceTo(c) <= tol) throw new Error('모서리가 투영 평면에 수직이라 점으로 찌그러집니다 — 다른 투영 평면을 고르세요');
+    return { ents: [{ type: 'line', a: { x: r6(a.x), y: r6(a.y) }, b: { x: r6(c.x), y: r6(c.y) } }], hl: [[P0, P1]], open: true };
+  };
+  // 사슬이 놓인 평면
+  const P = ch.P, O = P[0], nrm = V3();
+  for (let i = 0; i < P.length; i++) { const a = P[i], c = P[(i + 1) % P.length]; nrm.x += (a.y - c.y) * (a.z + c.z); nrm.y += (a.z - c.z) * (a.x + c.x); nrm.z += (a.x - c.x) * (a.y + c.y); }
+  const far = P.reduce((best, Q) => Q.distanceTo(O) > best.distanceTo(O) ? Q : best, O), dl = V3().subVectors(far, O).normalize();
+  const offLine = Q => { const d = V3().subVectors(Q, O); return d.addScaledVector(dl, -d.dot(dl)).length(); };
+  if (P.every(Q => offLine(Q) <= tol)) return lineOut(ch.closed ? O : P[0], far === O ? P[P.length - 1] : far);
+  if (nrm.length() < 1e-9 * sc * sc) { const Q = P.reduce((bq, X) => offLine(X) > offLine(bq) ? X : bq, O); nrm.crossVectors(dl, V3().subVectors(Q, O)); }
+  nrm.normalize();
+  const ptol = Math.max(tol * 10, sc * 1e-4);
+  if (!P.every(Q => Math.abs(nrm.dot(V3().subVectors(Q, O))) <= ptol)) { // 평면에 놓이지 않은 곡선 (나사산 등) — 점을 그대로 투영
+    const e = fitLoop(P.map(to2), ch.closed, tol); if (!e) throw new Error('모서리가 투영 평면에 수직이라 점으로 찌그러집니다 — 다른 투영 평면을 고르세요');
+    return { ents: [e], hl: [P], open: !ch.closed };
+  }
+  const u = dl.clone(), v = V3().crossVectors(nrm, u), toP = Q => { const d = V3().subVectors(Q, O); return V2(d.dot(u), d.dot(v)); }, back = q => O.clone().addScaledVector(u, q.x).addScaledVector(v, q.y);
+  const P2 = P.map(toP), fitted = fitLoop(P2, ch.closed, tol);
+  if (!fitted) throw new Error('모서리를 찾을 수 없습니다 — 바디 모서리 가까이를 클릭하세요');
+  const ed = { R: 0, c: null }; let ranges, full = false;
+  if (fitted.type === 'circle') { ed.c = back(fitted.c); ed.R = fitted.r; ranges = [[0, TAU]]; full = true; }
+  else if (fitted.type === 'line') return lineOut(back(fitted.a), back(fitted.b));
+  else {
+    // 고른 조각이 든 구간만 (직선이면 선, 원호면 원호)
+    const mc = P2[ch.k].clone().add(P2[(ch.k + 1) % P2.length]).multiplyScalar(0.5), pts = fitted.pts, nS = fitted.closed ? pts.length : pts.length - 1;
+    let best = null;
+    for (let i = 0; i < nS; i++) {
+      const p0 = V2(pts[i].x, pts[i].y), p1 = V2(pts[(i + 1) % pts.length].x, pts[(i + 1) % pts.length].y), bg = pts[i].b || 0;
+      let d, arc = null;
+      if (bg) {
+        const th = 4 * Math.atan(bg), ch2 = p1.distanceTo(p0), r = ch2 / (2 * Math.sin(Math.abs(th) / 2)), h = (ch2 / 2) / Math.tan(th / 2);
+        const dir = V2().subVectors(p1, p0).normalize(), c = p0.clone().add(p1).multiplyScalar(0.5).add(V2(-dir.y, dir.x).multiplyScalar(h));
+        const a0 = Math.atan2(p0.y - c.y, p0.x - c.x), a1 = Math.atan2(p1.y - c.y, p1.x - c.x);
+        arc = { c, r, s0: th > 0 ? a0 : a1, sw: Math.abs(th) }; d = Math.abs(mc.distanceTo(c) - r);
+      } else { const t = Math.max(0, Math.min(1, V2().subVectors(mc, p0).dot(V2().subVectors(p1, p0)) / Math.max(1e-30, p1.distanceToSquared(p0)))); d = mc.distanceTo(p0.clone().lerp(p1, t)); }
+      if (!best || d < best.d) best = { d, p0, p1, arc };
+    }
+    if (!best.arc) return lineOut(back(best.p0), back(best.p1));
+    ed.c = back(best.arc.c); ed.R = best.arc.r; ranges = [[best.arc.s0, best.arc.s0 + best.arc.sw]];
+  }
+  const s0 = ranges[0][0], s1 = ranges[0][1];
+  const at = a => ed.c.clone().addScaledVector(u, ed.R * Math.cos(a)).addScaledVector(v, ed.R * Math.sin(a));
+  const ents = [], hl = [];
+  for (const _ of [0]) {
+    const N = Math.max(8, Math.ceil((s1 - s0) / TAU * 96)), P3 = []; for (let i = 0; i <= N; i++) P3.push(at(s0 + (s1 - s0) * i / N));
+    if (full) P3.pop(); hl.push(P3);
+    const P2 = P3.map(to2), bb = new THREE.Box2().setFromPoints(P2), sz = bb.getSize(V2());
+    if (Math.min(sz.x, sz.y) <= tol && Math.max(sz.x, sz.y) > tol) { // 옆에서 본 원 = 선 (끝은 원 위의 정확한 극점)
+      const dir = sz.x >= sz.y ? V2(1, 0) : V2(0, 1), c2 = to2(ed.c), U2 = to2(ed.c.clone().add(u)).sub(c2), W2 = to2(ed.c.clone().add(v)).sub(c2);
+      const ka = U2.dot(dir), kb = W2.dot(dir), t0 = Math.atan2(kb, ka), inR = t => full || (((t - s0) % TAU) + TAU) % TAU <= s1 - s0 + 1e-9;
+      const cand = [t0, t0 + Math.PI, ...(full ? [] : [s0, s1])].filter(inR).map(t => c2.clone().addScaledVector(U2, ed.R * Math.cos(t)).addScaledVector(W2, ed.R * Math.sin(t)));
+      let lo = cand[0], hi = cand[0]; for (const q of cand) { if (q.dot(dir) < lo.dot(dir)) lo = q; if (q.dot(dir) > hi.dot(dir)) hi = q; }
+      ents.push({ type: 'line', a: { x: r6(lo.x), y: r6(lo.y) }, b: { x: r6(hi.x), y: r6(hi.y) } }); continue;
+    }
+    const e = fitLoop(P2, full, tol); if (!e) continue;
+    if (!full && e.type === 'pline' && e.pts.length === 2 && e.pts[0].b) { // 원호 하나 → 원호 객체
+      const C = circ3(P2[0], P2[N >> 1], P2[N]);
+      if (C) { const an = q => Math.atan2(q.y - C.c.y, q.x - C.c.x), nz = x => ((x % TAU) + TAU) % TAU, t0 = an(P2[0]), t1 = an(P2[N]), tm = an(P2[N >> 1]);
+        const ccw = nz(tm - t0) < nz(t1 - t0); ents.push({ type: 'arc', c: { x: r6(C.c.x), y: r6(C.c.y) }, r: r6(C.r), a0: ccw ? nz(t0) : nz(t1), a1: ccw ? nz(t1) : nz(t0) }); continue; }
+    }
+    ents.push(e);
+  }
+  if (!ents.length) throw new Error('모서리가 투영 평면에 수직이라 점으로 찌그러집니다 — 다른 투영 평면을 고르세요');
+  return { ents, hl, open: !full };
+}
+// 스케치에 이미 같은 도형이 있으면 넣지 않음 (같은 2D 스케치를 쓰는 돌출 프로파일이 겹친 선 때문에 바뀌지 않게)
+function projSig(e) {
+  const len = P => { let L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y); return L; };
+  const area = P => { let A = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; A += p.x * q.y - q.x * p.y; } return Math.abs(A / 2); };
+  const bb = P => [Math.min(...P.map(q => q.x)), Math.min(...P.map(q => q.y)), Math.max(...P.map(q => q.x)), Math.max(...P.map(q => q.y))];
+  try {
+    switch (e.type) {
+      case 'circle': return { c: 1, bb: [e.c.x - e.r, e.c.y - e.r, e.c.x + e.r, e.c.y + e.r], v: Math.PI * e.r * e.r };
+      case 'rect': { const P = [e.a, { x: e.b.x, y: e.a.y }, e.b, { x: e.a.x, y: e.b.y }]; return { c: 1, bb: bb(P), v: area(P) }; }
+      case 'line': return { c: 0, ends: [e.a, e.b], v: Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y) };
+      case 'arc': { const sw = D.arcSweep(e), a = { x: e.c.x + e.r * Math.cos(e.a0), y: e.c.y + e.r * Math.sin(e.a0) }, b = { x: e.c.x + e.r * Math.cos(e.a1), y: e.c.y + e.r * Math.sin(e.a1) }; return { c: 0, ends: [a, b], v: e.r * sw }; }
+      case 'pline': { const P = D.plinePts(e); if (P.length < 2) return null; return e.closed ? { c: 1, bb: bb(P), v: area(P) } : { c: 0, ends: [P[0], P[P.length - 1]], v: len(P) }; }
+    }
+  } catch (err) { /* 모르는 도형 */ }
+  return null;
+}
+function projFresh(list) {
+  const old = D.getEnts().map(projSig).filter(Boolean), sz = [];
+  for (const e of list) for (const v of Object.values(e.c || e.a || e.pts?.[0] || {})) sz.push(Math.abs(+v) || 0);
+  const tol = Math.max(1e-3, Math.max(1, ...sz) * 1e-5), eq = (a, b) => Math.abs(a - b) <= tol, pe = (p, q) => eq(p.x, q.x) && eq(p.y, q.y);
+  return list.filter(e => {
+    const s = projSig(e); if (!s) return true;
+    return !old.some(o => o.c === s.c && Math.abs(o.v - s.v) <= tol * Math.max(1, s.v) && (s.c ? o.bb.every((v, i) => eq(v, s.bb[i])) : (pe(o.ends[0], s.ends[0]) && pe(o.ends[1], s.ends[1])) || (pe(o.ends[0], s.ends[1]) && pe(o.ends[1], s.ends[0]))));
+  });
+}
+function projectAdd(r) {
+  const fresh = projFresh(r.ents), skipped = r.ents.length - fresh.length;
+  if (!fresh.length) { flash('스케치에 이미 같은 도형이 있습니다 — 넣지 않았습니다'); proj.hl = r.hl; proj.hlOpen = !!r.open; rebuildMeasure(); draw(); return; }
+  r = { ...r, ents: fresh };
+  const ids = D.addEnts(r.ents); if (!ids.length) { flash('스케치에 넣을 도형이 없습니다'); return; }
+  proj.last = ids; proj.hl = r.hl; proj.hlOpen = !!r.open;
+  const kinds = {}; for (const e of r.ents) kinds[e.type] = (kinds[e.type] || 0) + 1;
+  proj.msg = Object.entries(kinds).map(([k, c]) => `${PROJ_KIND[k] || k} ${c}`);
+  flash(skipped ? `스케치에 도형 ${ids.length}개를 넣었습니다 (이미 있는 ${skipped}개는 건너뜀)` : `스케치에 도형 ${ids.length}개를 넣었습니다`); rebuildMeasure(); draw(); if (!editing) renderPanel();
+}
+const PROJ_KIND = { line: '직선', circle: '원', arc: '원호', pline: '폴리선' };
+function projectClick(hit) {
+  const b = findBody(hit.object.userData.bid); if (!b) return;
+  const p = hit.point.clone().sub(hit.object.position), n = hit.face.normal.clone().normalize(), fc = [p.x, p.y, p.z, n.x, n.y, n.z];
+  try {
+    if (proj.what === 'edge') {
+      const segs = projEdges(b.geom), tolE = camera.position.distanceTo(hit.point) * 0.02, ln = new THREE.Line3(), cp = V3(); let best = null, bd = Infinity;
+      for (const [A, B] of segs) { ln.set(A, B); ln.closestPointToPoint(p, true, cp); const d = cp.distanceTo(p); if (d < bd) { bd = d; best = cp.clone(); } }
+      if (!best || bd > tolE) { flash('모서리 가까이를 클릭하세요'); return; }
+      projectAdd(projectEdge(b, best.toArray(), proj.plane, fc));
+    } else projectAdd(projectFace(b, fc, proj.plane));
+  } catch (err) { flash(err.message); }
+}
+function projectOff() { if (proj.on) { proj.on = false; proj.hl = []; syncToolButtons(); rebuildMeasure(); draw(); } }
+function projectUndo() { if (!proj.last) return; D.removeEnts(proj.last); proj.last = null; proj.hl = []; proj.msg = []; rebuildMeasure(); draw(); renderPanel(); flash('마지막 투영을 지웠습니다'); }
 function flash(msg) { const el = $('#flash3d'); if (!el) return; el.textContent = msg; el.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => el.hidden = true, 2800); }
-function syncToolButtons() { document.querySelectorAll('[data-cmd3d="measure"]').forEach(b => b.setAttribute('aria-pressed', measure.on)); document.querySelectorAll('[data-cmd3d="explode"]').forEach(b => b.setAttribute('aria-pressed', view.explode > 0)); }
+function syncToolButtons() { document.querySelectorAll('[data-cmd3d="measure"]').forEach(b => b.setAttribute('aria-pressed', measure.on)); document.querySelectorAll('[data-cmd3d="project"]').forEach(b => b.setAttribute('aria-pressed', proj.on)); document.querySelectorAll('[data-cmd3d="explode"]').forEach(b => b.setAttribute('aria-pressed', view.explode > 0)); }
 
 function propLocked() { if (!state.features.length) return false; return !!state.propLock || bodies.some(b => /^prop/.test((state.props[b.id] || {}).tag || '')); }
 const PROP_LOCK_MSG = '소품 생성기로 만든 총기 모델은 STL·OBJ·3MF로 내보낼 수 없습니다 — PNG 이미지와 사격장은 쓸 수 있어요';
@@ -3356,6 +3645,7 @@ cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,hole,hid
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
 cad.wire({ pts:[[x,y,z],...], color:'red'|'black'|'blue'…, sq:0.5, from:'GEN1', to:'모터', shape:'smooth'|'ortho', margin:10 }) → 전선 id   cad.wires()
 sketch.line(x1,y1,x2,y2) rect(x,y,w,h) circle(x,y,r) polyline([[x,y(,b)],...], closed) spline([[x,y],...], closed) arc(cx,cy,r,시작°,끝°) clear()
+sketch.project(바디 id, {face:[x,y,z,nx,ny,nz]} 또는 {edge:[x,y,z], face:옆 평평한 면(생략 가능)}, 'XY'|'XZ'|'YZ'|'face')  바디 면 윤곽·모서리를 스케치로 투영 → 스케치 도형 id (이미 있는 같은 도형은 건너뜀)
 log(...)  재질 mat: ${MATERIALS.map(m => m[0]).join(' ')}`;
 function scriptAPI(logf) {
   let stale = false;
@@ -3468,6 +3758,17 @@ function scriptAPI(logf) {
     arc: (cx, cy, r, a0, a1) => sk([{ type: 'arc', c: P(cx, cy), r: +r, a0: a0 * DEG, a1: a1 * DEG }]),
     spline: (pts, closed = false) => sk([{ type: 'spline', pts: pts.map(([x, y]) => P(x, y)), closed }]),
     clear: () => { D.clearEnts(); stale = true; },
+    project: (id, p = {}, plane) => {
+      sync(); const b = findBody(id); if (!b) throw new Error(`sketch.project: 바디 ${id}이(가) 없습니다`);
+      const pl = String(plane || p.plane || 'XY').toUpperCase(), arr = (v, n, w) => { const a = [].concat(v).map(Number); if (a.length < n || a.slice(0, w).some(x => !isFinite(x))) throw new Error(`sketch.project: ${n === 6 ? 'face는 [x,y,z,nx,ny,nz]' : 'edge는 [x,y,z]'} 형식이어야 합니다`); return a; };
+      const fc = p.face != null ? arr(p.face.length === 3 ? [...p.face, 0, 0, 1] : p.face, 6, 6) : null;
+      if (fc && Math.hypot(fc[3], fc[4], fc[5]) < 1e-12) throw new Error('sketch.project: 법선 길이가 0입니다');
+      let r;
+      if (p.edge != null) r = projectEdge(b, arr(p.edge, 3, 3).slice(0, 3), pl, fc);
+      else if (fc) r = projectFace(b, fc, pl);
+      else throw new Error('sketch.project: face 또는 edge를 넣으세요');
+      const fresh = projFresh(r.ents); return fresh.length ? sk(fresh) : [];
+    },
   };
   return { cad, sketch, log: logf, done: () => sync() };
 }
@@ -4443,6 +4744,8 @@ panel.addEventListener('change', ev => {
   if (t.id === 'bMat' && b) { (state.props[b.id] ||= {}).mat = t.value; persist(); renderPanel(); return; }
   if (t.id === 'vDisp') { view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
+  if (t.id === 'pjWhat') { proj.what = t.value === 'edge' ? 'edge' : 'face'; renderPanel(); return; }
+  if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) ? t.value : 'XY'; renderPanel(); return; }
   if (t.id === 'vDDir') { view.draftDir = t.value; persist(); rebuildScene(); return; }
   if (t.id === 'vDAng') { const v = +t.value; if (isFinite(v) && v >= 0 && v < 90) { view.draftAng = v; persist(); rebuildScene(); renderPanel(); } return; }
   if (placing && t.dataset.pf) {
@@ -4470,6 +4773,8 @@ panel.addEventListener('click', ev => {
   }
   if (t.id === 'placeCancel') { endPlace(); return; }
   if (t.id === 'clashOff') { clash = null; rebuildScene(); renderPanel(); return; }
+  if (t.id === 'pjUndo') { projectUndo(); return; }
+  if (t.id === 'pjOff') { projectOff(); renderPanel(); return; }
   if (t.dataset.clash) { const p = clash && clash.pairs[+t.dataset.clash]; if (p) { selSet = new Set([p.a, p.b]); selBody = p.b; rebuildScene(); renderPanel(); } return; }
   if (t.dataset.align) { const [ax, w] = t.dataset.align.split(':'); alignSel(ax, w); return; }
   if (t.dataset.hole) { setHole(t.dataset.hole === '1'); return; }
@@ -4744,7 +5049,8 @@ function command(c) {
     case 'redo': return redo();
     case 'fit': return setView();
     case 'top': case 'front': case 'right': case 'iso': return setView(VIEWS[c]);
-    case 'measure': measure.on = !measure.on; measure.pts = []; syncToolButtons(); rebuildMeasure(); draw(); if (!editing) renderPanel(); return;
+    case 'measure': measure.on = !measure.on; measure.pts = []; if (measure.on) projectOff(); syncToolButtons(); rebuildMeasure(); draw(); if (!editing) renderPanel(); return;
+    case 'project': if (editing) { flash('피처 편집을 끝낸 뒤 투영하세요'); return; } proj.on = !proj.on; proj.hl = []; if (proj.on) { measureOff(); if (!bodies.length) flash('투영할 바디가 없습니다 — 먼저 바디를 만드세요'); } syncToolButtons(); rebuildMeasure(); draw(); renderPanel(); return;
     case 'stl': case 'obj': return exportMesh(c);
     case '3mf': return export3MF();
     case 'png': return exportPNG();
@@ -4781,7 +5087,7 @@ renderer.domElement.addEventListener('pointerdown', e => {
     if (hh && findWire(wireUI.sel)) { wireUI.drag = { i: hh.object.userData.wh, moved: false, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(V3()).negate(), hh.object.position.clone()) }; controls.enabled = false; }
     return;
   }
-  if (e.button !== 0 || editing || measure.on || placing || sim.open) return;
+  if (e.button !== 0 || editing || measure.on || proj.on || placing || sim.open) return;
   setNdc(e);
   // 겹치면 크기 손잡이를 회전 고리보다 먼저 잡음
   const ghs = gGizmo.visible ? ray.intersectObjects(gGizmo.children.filter(o => o.userData.handle), false) : [];
@@ -4948,6 +5254,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   }
   if (sim.open) { if (sim.pick) simPick(); return; }
   const hits = ray.intersectObjects(gBodies.children.filter(o => o.userData.bid), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6);
+  if (proj.on && !editing) { if (hits.length) projectClick(hits[0]); else flash(proj.what === 'edge' ? '바디 모서리 가까이를 클릭하세요' : '바디의 평평한 면을 클릭하세요'); return; }
   if (measure.on) {
     if (!hits.length) return;
     if (measure.pts.length >= 2) measure.pts = [];
@@ -4988,7 +5295,7 @@ addEventListener('keydown', e => {
   if (k === 'w' && !editing) { openWires(); return; }
   if (e.key === 'Escape' && placing) { endPlace(); return; }
   if (e.key === 'Escape' && sim.open) { if (sim.pick) { sim.pick = null; renderPanel(); } else closeSim(); return; }
-  if (e.key === 'Escape') { if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
+  if (e.key === 'Escape') { if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (proj.on) { projectOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
   if (e.key === 'Enter' && editing) { commitEdit(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !editing) { e.preventDefault(); deleteBody(); return; }
   if (k === 'd' && !editing) { dropToPlane(); return; }
@@ -4996,6 +5303,7 @@ addEventListener('keydown', e => {
   if (k === 'e') startFeature('extrude');
   else if (k === 'f') setView();
   else if (k === 'm') command('measure');
+  else if (k === 'p' && !editing) command('project');
   else if (k === 'x' && !editing) command('explode');
 });
 renderer.domElement.addEventListener('dblclick', () => { if (wireUI.open && wireUI.draw) finishWireDraw(); });
