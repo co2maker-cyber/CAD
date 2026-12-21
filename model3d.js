@@ -99,7 +99,7 @@ let selBody = null, selSet = new Set();
 function selectOnly(id) { selBody = id || null; selSet = new Set(id ? [id] : []); }
 function toggleSel(id) { if (selSet.has(id)) { selSet.delete(id); if (selBody === id) selBody = [...selSet].pop() || null; } else { selSet.add(id); selBody = id; } }
 let regions = [], regionsByKey = new Map(), sketchLinesCache = [];
-let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, thMin: 1, thMax: 5, clGap: 0, clTouch: false };
+let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, thMin: 1, thMax: 5, clGap: 0, clTouch: false, prDir: 'z', prAng: 45, prLayer: 0.2, prGrid: 2, prSup: true, prSlice: 0, prInfill: 20, prSpeed: 50, prMat: 'pla' };
 let clash = null;            // 간섭 검사 결과 {pairs:[{a,b,V,geom}], geoms:{id:geom}}
 let measure = { on: false, pts: [] };
 let dirty = true;
@@ -433,6 +433,7 @@ function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
   try { const v = JSON.parse(localStorage.getItem(KEY + '.view') || 'null'); if (v) view = Object.assign(view, v); } catch (_) {}
   if (!(+view.thMin >= 0 && +view.thMin < 1e4)) view.thMin = 1; if (!(+view.thMax > +view.thMin && +view.thMax <= 1e4)) view.thMax = Math.max(5, +view.thMin * 2 || 5);
+  if (typeof prOpts(view) === 'string') Object.assign(view, PR_DEF); view.prSlice = 0;
 }
 function seed() {
   state = emptyState();
@@ -533,7 +534,7 @@ let varsSeen = null;
 function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines })); } catch (_) {}
+  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines, prDir: view.prDir, prAng: +view.prAng, prLayer: +view.prLayer, prGrid: +view.prGrid, prSup: !!view.prSup, prInfill: +view.prInfill, prSpeed: +view.prSpeed, prMat: view.prMat })); } catch (_) {}
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
@@ -4148,7 +4149,7 @@ function rebuildScene() {
   disposeGroup(gBodies); disposeGroup(gSketch);
   const clip = view.section ? [clipPlane] : [];
   if (view.section) { const n = { x: V3(-1, 0, 0), y: V3(0, -1, 0), z: V3(0, 0, -1) }[view.secAxis]; clipPlane.set(n, +view.secPos); }
-  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick';
+  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick', prt = view.display === 'print', pro = prt ? viewPrOpts() : null;
   scene.environment = real ? envMap() : null; renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = real ? 1.2 : 1;
   hemi.intensity = real ? 0.35 : 1.4; key.intensity = real ? 1.1 : 2.2; sun.visible = real; gHelpers.visible = !real;
   const exo = explodeOffsets();
@@ -4173,6 +4174,7 @@ function rebuildScene() {
     }
     if (dra && !hole) { geom = draftGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (thk && !hole) { geom = thickGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
+    else if (prt && !hole) { geom = printGeom(b.geom, pro); own = true; const pc = printClip(b, pro, ex); mat = new THREE.MeshLambertMaterial({ ...common, clippingPlanes: pc ? [pc, ...clip] : clip, vertexColors: true }); for (const o of printOverlay(b, pro, ex)) gBodies.add(o); }
     else if (real && !hole) {
       const p = state.props[b.id] || {}, ap = p.mat ? APPEAR[p.mat] : null;
       geom = smoothGeom(b.geom); own = true; common.envMapIntensity = ap && ap.m ? 1.35 : 1;
@@ -4186,7 +4188,7 @@ function rebuildScene() {
     if (view.display !== 'shaded' && !real) {
       const eg = new THREE.BufferGeometry(), ep = []; for (const [a, c] of edgeSegs(b.geom, 25)) ep.push(a.x, a.y, a.z, c.x, c.y, c.z);
       eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3));
-      const ls = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: sel ? T.accent : (wire || hole ? T.ink : '#1e272d'), clippingPlanes: clip, transparent: true, opacity: hole ? 0.45 : wire ? 0.9 : 0.75 }));
+      const pcE = prt && !hole ? printClip(b, pro, ex) : null, ls = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: sel ? T.accent : (wire || hole ? T.ink : '#1e272d'), clippingPlanes: pcE ? [pcE, ...clip] : clip, transparent: true, opacity: hole ? 0.45 : wire ? 0.9 : 0.75 }));
       ls.userData.bidE = b.id; ls.userData.ex = ex; ls.position.copy(ex); gBodies.add(ls);
     }
   });
@@ -4947,13 +4949,14 @@ function renderPanel() {
   }
   h += jointsHTML() + varsHTML() + configsHTML() + wpHTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
-  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석']], view.display)}</select>
+  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석'], ['print', '3D 프린팅 준비']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
     ${view.section ? `<input type="range" id="vSecPos" min="${box.min[ax] - 1}" max="${box.max[ax] + 1}" step="0.1" value="${view.secPos}" style="width:100%;margin-top:8px" aria-label="단면 위치"><p class="hint">단면 위치 ${fmt(view.secPos)} mm</p>` : ''}
     ${view.display === 'render' ? `<p class="hint" style="margin-top:8px">바디의 <b>재질</b>(강철·황동·유리 등)에 따라 겉모습이 바뀝니다. PNG 버튼으로 이미지를 저장하세요.</p>` : ''}
     ${view.display === 'draft' ? `<div class="fields" style="margin-top:8px"><label for="vDDir">빼는 방향</label><select id="vDDir">${opts([['z', '+Z (위로)'], ['-z', '−Z (아래로)'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']], view.draftDir)}</select><label for="vDAng">최소 구배°</label><input id="vDAng" inputmode="decimal" value="${view.draftAng}"></div>
       <div class="legend"><i style="background:#3fa34d"></i><span>양(+) 구배 — 금형에서 잘 빠짐</span><i style="background:#e0b23a"></i><span>구배 부족 (±${fmt(view.draftAng)}° 안, 수직에 가까움)</span><i style="background:#d0453a"></i><span>음(−) 구배 — 언더컷, 반대쪽 금형</span></div>` : ''}
     ${view.display === 'thick' ? thickPanelHTML() : ''}
+    ${view.display === 'print' ? printPanelHTML() : ''}
     ${exPanelHTML()}
     </section>`;
   h += `<section><h2>도움말</h2><div class="keys"><b>바디 끌기</b><span>바닥 위에서 옮기기</span><b>빈 곳 끌기</b><span>화면 회전</span><b>오른쪽 끌기</b><span>화면 이동</span><b>휠</b><span>확대·축소</span><b>Shift+클릭</b><span>여러 개 선택</span><b>방향키</b><span>조금씩 옮기기 (Shift ×10)</span><b>PgUp/PgDn</b><span>위아래로</span><b>D</b><span>바닥에 놓기</span><b>H</b><span>솔리드/구멍 전환</span><b>Ctrl+D/G</b><span>복제 / 그룹</span><b>Ctrl+A</b><span>모두 선택</span><b>E</b><span>돌출</span><b>X</b><span>분해도 켜기/끄기</span><b>Delete</b><span>선택한 바디 지우기</span><b>Ctrl+Z/Y</b><span>실행 취소/다시</span><b>Esc</b><span>취소</span></div>
@@ -5975,6 +5978,143 @@ function thickMarker() {
   }
   const sp = labelSprite(thickPick.d == null ? '—' : `${fmtS(thickPick.d)} mm`, col, sz * 0.7); sp.position.copy(p).addScaledVector(camera.up, sz * 0.6); gMeasure.add(sp);
 }
+// 3D 프린팅 준비: 출력 방향(위쪽)·임계 각도로 오버행 면, 서포트 기둥(격자), 층 슬라이스, 재료·시간 대략 추정
+// 바디마다 따로 출력한다고 보고 각 바디의 가장 낮은 점이 출력판(베드)
+const PR_DIRS = [['z', '+Z (위로)'], ['-z', '−Z (뒤집어서)'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']];
+const PR_VEC = { z: [0, 0, 1], '-z': [0, 0, -1], x: [1, 0, 0], '-x': [-1, 0, 0], y: [0, 1, 0], '-y': [0, -1, 0] };
+const PR_MATS = [['pla', 'PLA', 1.24], ['petg', 'PETG', 1.27], ['abs', 'ABS', 1.04], ['nylon', '나일론', 1.14], ['tpu', 'TPU', 1.21]];
+const PR_DEF = { prDir: 'z', prAng: 45, prLayer: 0.2, prGrid: 2, prSup: true, prSlice: 0, prInfill: 20, prSpeed: 50, prMat: 'pla' };
+const PR_WALL = 0.8, PR_LINE = 0.4, PR_SUPFILL = 0.15, PR_LAYER_S = 1.5, PR_MAXCOL = 40000, PR_MAXLINES = 8000;
+const prCache = new WeakMap();
+function prOpts(o) { // 설정 검사 → 오류 문구 문자열 또는 정리한 값
+  o = { ...PR_DEF, ...o };
+  const dir = PR_VEC[o.prDir] ? o.prDir : null; if (!dir) return '출력 방향은 z·-z·x·-x·y·-y 가운데 하나입니다';
+  const n = k => { const v = +o[k]; return isFinite(v) ? v : NaN; };
+  const ang = n('prAng'), layer = n('prLayer'), grid = n('prGrid'), inf = n('prInfill'), spd = n('prSpeed');
+  if (!(ang >= 0 && ang <= 89)) return '임계 각도는 0° ~ 89°여야 합니다';
+  if (!(layer >= 0.01 && layer <= 5)) return '층 높이는 0.01 ~ 5 mm여야 합니다';
+  if (!(grid >= 0.2 && grid <= 100)) return '서포트 간격은 0.2 ~ 100 mm여야 합니다';
+  if (!(inf >= 0 && inf <= 100)) return '채움 비율은 0 ~ 100%여야 합니다';
+  if (!(spd > 0 && spd <= 1000)) return '출력 속도는 0보다 크고 1000 mm/s 이하여야 합니다';
+  const mat = PR_MATS.find(m => m[0] === o.prMat) || PR_MATS[0];
+  return { dir, D: V3(...PR_VEC[dir]), ang, layer, grid, inf, spd, mat, sup: o.prSup !== false, slice: Math.max(0, Math.floor(+o.prSlice || 0)) };
+}
+function viewPrOpts() { const o = prOpts(view); return typeof o === 'string' ? prOpts({}) : o; }
+// 삼각형 분류(0 = 보통, 1 = 오버행, 2 = 출력판에 닿는 바닥), 넓이·서포트 기둥
+function printData(g, o) {
+  let byKey = prCache.get(g); if (!byKey) prCache.set(g, byKey = new Map());
+  const key = [o.dir, o.ang, o.grid].join('|'); let d = byKey.get(key); if (d) return d;
+  const t0 = performance.now(), src = g.index ? g.toNonIndexed() : g, a = src.attributes.position.array, nT = a.length / 9, D = o.D;
+  g.computeBoundingBox(); const sc = Math.max(1e-6, g.boundingBox.getSize(V3()).length()), tol = Math.max(1e-6, sc * 1e-6);
+  let hmin = Infinity, hmax = -Infinity;
+  for (let i = 0; i < a.length; i += 3) { const h = a[i] * D.x + a[i + 1] * D.y + a[i + 2] * D.z; if (h < hmin) hmin = h; if (h > hmax) hmax = h; }
+  const sOver = Math.sin(o.ang * DEG), cls = new Uint8Array(nT), A = V3(), B = V3(), C = V3(), N = V3(), e = V3();
+  let area = 0, over = 0, base = 0;
+  for (let t = 0; t < nT; t++) {
+    A.fromArray(a, t * 9); B.fromArray(a, t * 9 + 3); C.fromArray(a, t * 9 + 6);
+    N.subVectors(B, A).cross(e.subVectors(C, A)); const ar = N.length() / 2; if (!(ar > 0)) continue; N.normalize(); area += ar;
+    const down = -N.dot(D);
+    if (down > 1 - 1e-6 && Math.max(A.dot(D), B.dot(D), C.dot(D)) - hmin <= tol * 10) { cls[t] = 2; base += ar; }
+    else if (down > sOver + 1e-9) { cls[t] = 1; over += ar; }
+  }
+  // 서포트: 격자 기둥마다 위에서 아래로 광선 → 아래를 향한 오버행 면 아래 빈 곳(다음 윗면 또는 출력판까지)
+  const fb = faceBasis(D), U = fb.x, W = fb.y;
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < a.length; i += 3) { const u = a[i] * U.x + a[i + 1] * U.y + a[i + 2] * U.z, v = a[i] * W.x + a[i + 1] * W.y + a[i + 2] * W.z; if (u < u0) u0 = u; if (u > u1) u1 = u; if (v < v0) v0 = v; if (v > v1) v1 = v; }
+  let gs = o.grid; const cols = () => Math.max(1, Math.ceil((u1 - u0) / gs - 1e-9)) * Math.max(1, Math.ceil((v1 - v0) / gs - 1e-9));
+  while (cols() > PR_MAXCOL) gs *= 1.25;
+  const bvh = bvhOf(g), ray = new THREE.Ray(), segs = []; let supVol = 0, nCol = 0, supTop = 0;
+  // 칸 가운데 표본 (칸 넓이 = gs²), 모서리에 딱 걸리지 않게 아주 조금 비킴
+  const nu = Math.max(1, Math.ceil((u1 - u0) / gs - 1e-9)), nv = Math.max(1, Math.ceil((v1 - v0) / gs - 1e-9)), ou = (u1 - u0 - nu * gs) / 2 + gs * (0.5 + 1.37e-4), ov = (v1 - v0 - nv * gs) / 2 + gs * (0.5 + 2.11e-4);
+  if (over > 0) for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const u = u0 + ou + i * gs, v = v0 + ov + j * gs;
+    ray.origin.set(0, 0, 0).addScaledVector(U, u).addScaledVector(W, v).addScaledVector(D, hmax + sc * 0.01 + 1); ray.direction.copy(D).negate();
+    const hs = bvh.raycast(ray, THREE.DoubleSide); if (!hs.length) continue;
+    const L = [];
+    for (const h of hs) { const ht = h.point.dot(D), nd = h.face.normal.dot(D); if (Math.abs(nd) < 1e-9) continue; L.push({ ht, nd, over: -nd > sOver + 1e-9 }); }
+    L.sort((p, q) => q.ht - p.ht);
+    const M = []; for (const h of L) { const m = M[M.length - 1]; if (m && Math.abs(m.ht - h.ht) <= tol * 10 && (m.nd > 0) === (h.nd > 0)) { m.over = m.over || h.over; continue; } M.push(h); }
+    for (let k = 0; k < M.length; k++) {
+      const h = M[k]; if (!(h.nd < 0 && h.over) || h.ht - hmin <= tol * 10) continue;
+      let lo = hmin; for (let m = k + 1; m < M.length; m++) if (M[m].nd > 0) { lo = M[m].ht; break; }
+      const len = h.ht - lo; if (!(len > tol * 10)) continue;
+      supVol += len * gs * gs; nCol++; if (lo <= hmin + tol * 10) supTop++;
+      if (segs.length < PR_MAXLINES) { const p = V3().addScaledVector(U, u).addScaledVector(W, v); segs.push(p.clone().addScaledVector(D, h.ht), p.addScaledVector(D, lo)); }
+    }
+  }
+  d = { cls, area, over, base, hmin, hmax, sc, supVol, nCol, gs, segs, vol: Math.abs(triVolume(a)), ms: performance.now() - t0 };
+  byKey.set(key, d); return d;
+}
+// 통계 + 재료·시간 추정
+function printStats(g, o) {
+  const d = printData(g, o), H = d.hmax - d.hmin, layers = Math.max(1, Math.ceil(H / o.layer - 1e-9));
+  const shell = Math.min(d.vol, d.area * PR_WALL), part = shell + (d.vol - shell) * o.inf / 100, sup = o.sup ? d.supVol * PR_SUPFILL : 0;
+  const grams = (part + sup) / 1000 * o.mat[2], sec = (part + sup) / (PR_LINE * o.layer * o.spd) + layers * PR_LAYER_S;
+  return { ...d, H, layers, part, sup, grams, min: sec / 60, overPct: d.area > 0 ? 100 * d.over / d.area : 0 };
+}
+// 층 슬라이스: k번째 층(1부터) 가운데 높이에서 자른 단면 고리(3D 점)·넓이
+function printSlice(g, o, k) {
+  const d = printData(g, o), h = d.hmin + (k - 0.5) * o.layer; if (!(h < d.hmax)) return { h, loops: [], area: 0 };
+  const fb = faceBasis(o.D), M = new THREE.Matrix4().makeBasis(fb.x, fb.y, o.D).invert().premultiply(new THREE.Matrix4().makeTranslation(0, 0, -h));
+  const loops = sectionLoops(g, M, d.sc).filter(l => l.closed);
+  let area = 0; for (const l of loops) { const P = l.P; let s = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; s += p.x * q.y - q.x * p.y; } area += s / 2; }
+  return { h, loops, area: Math.abs(area) };
+}
+const PR_COL = [new THREE.Color('#c3cad1'), new THREE.Color('#d0453a'), new THREE.Color('#3d72c8')];
+function printGeom(g, o) {
+  const d = printData(g, o), src = g.index ? g.toNonIndexed() : g, col = new Float32Array(d.cls.length * 9);
+  for (let t = 0; t < d.cls.length; t++) { const c = PR_COL[d.cls[t]]; for (let k = 0; k < 3; k++) { col[t * 9 + k * 3] = c.r; col[t * 9 + k * 3 + 1] = c.g; col[t * 9 + k * 3 + 2] = c.b; } }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', src.attributes.position); out.setAttribute('color', new THREE.BufferAttribute(col, 3)); out.computeVertexNormals();
+  return out;
+}
+const printBodies = () => (selSet.size ? selected() : bodies).filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden));
+const prLayersMax = o => { let n = 0; for (const b of printBodies()) { const d = printData(b.geom, o); n = Math.max(n, Math.ceil((d.hmax - d.hmin) / o.layer - 1e-9)); } return n; };
+// 화면: 서포트 기둥(주황 선)과 슬라이스 고리(분홍), 슬라이스 위쪽은 잘라 냄(바디마다 클리핑 평면)
+function printClip(b, o, ex) {
+  if (!(o.slice > 0)) return null; const d = printData(b.geom, o), h = d.hmin + o.slice * o.layer;
+  return new THREE.Plane(o.D.clone().negate(), h + o.D.dot(ex || V3()));
+}
+function printOverlay(b, o, ex) {
+  const out = [], d = printData(b.geom, o), clip = printClip(b, o, ex);
+  if (o.sup && d.segs.length) { const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(d.segs), new THREE.LineBasicMaterial({ color: '#f0a020', transparent: true, opacity: 0.85, clippingPlanes: clip ? [clip] : [] })); l.position.copy(ex); out.push(l); }
+  if (o.slice > 0) for (const L of printSlice(b.geom, o, o.slice).loops) { const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([...L.P3, L.P3[0]]), new THREE.LineBasicMaterial({ color: '#e0115f', depthTest: false })); l.renderOrder = 11; l.position.copy(ex); out.push(l); }
+  return out;
+}
+function printPanelHTML() {
+  const o = viewPrOpts(), list = printBodies(), N = prLayersMax(o);
+  let h = `<div class="fields" style="margin-top:8px"><label for="vPrDir">출력 방향 (위쪽)</label><select id="vPrDir">${opts(PR_DIRS, view.prDir)}</select>
+    <label for="vPrAng">임계 각도°</label><input id="vPrAng" inputmode="decimal" value="${fmt(o.ang)}">
+    <label for="vPrLayer">층 높이 (mm)</label><input id="vPrLayer" inputmode="decimal" value="${fmt(o.layer)}">
+    <label for="vPrGrid">서포트 간격 (mm)</label><input id="vPrGrid" inputmode="decimal" value="${fmt(o.grid)}">
+    <label for="vPrInfill">채움 비율 (%)</label><input id="vPrInfill" inputmode="decimal" value="${fmt(o.inf)}">
+    <label for="vPrSpeed">출력 속도 (mm/s)</label><input id="vPrSpeed" inputmode="decimal" value="${fmt(o.spd)}">
+    <label for="vPrMat">출력 재료</label><select id="vPrMat">${opts(PR_MATS.map(m => [m[0], `${m[1]} (${m[2]} g/cm³)`]), o.mat[0])}</select></div>
+    <label class="chk" style="margin-top:6px"><input type="checkbox" id="vPrSup"${o.sup ? ' checked' : ''}> 서포트 기둥 표시</label>
+    <div class="legend"><i style="background:#d0453a"></i><span>오버행 (수직에서 ${fmt(o.ang)}° 넘게 아래를 향함 — 서포트 필요)</span><i style="background:#3d72c8"></i><span>출력판에 닿는 바닥</span><i style="background:#c3cad1"></i><span>서포트 없이 출력됨</span><i style="background:#f0a020"></i><span>서포트 기둥</span></div>`;
+  if (!list.length) return h + '<p class="hint">출력할 바디가 없습니다.</p>';
+  const k = Math.min(o.slice, N);
+  h += `<label for="vPrSlice" style="display:block;margin-top:8px">슬라이스 층 보기</label><input type="range" id="vPrSlice" min="0" max="${N}" step="1" value="${k}" style="width:100%" aria-label="슬라이스 층">
+    <p class="hint" id="prSliceInfo">${k > 0 ? `층 ${k} / ${N} · 바닥에서 ${fmtS(k * o.layer)} mm` : `끄기 — 오른쪽으로 끌면 그 층까지만 보여 줍니다 (모두 ${N}층)`}</p>`;
+  h += '<div class="thres" id="prRes">'; let tg = 0, tm = 0, ts = 0;
+  for (const b of list.slice(0, 12)) {
+    const s = printStats(b.geom, o); tg += s.grams; tm += s.min; ts += s.supVol;
+    const sl = k > 0 ? printSlice(b.geom, o, k) : null;
+    h += `<p class="hint"><b>${esc(b.name)}</b> <span>· 오버행 ${fmtS(s.over)} mm² (${fmtS(s.overPct)}%) · 바닥 ${fmtS(s.base)} mm²</span> <span>· 서포트 ${fmtS(s.supVol)} mm³ (기둥 ${s.nCol}개)</span> <span>· 높이 ${fmtS(s.H)} mm · ${s.layers}층</span> <span>· 약 ${fmtS(s.grams)} g · 약 ${prTime(s.min)}</span>${sl ? ` <span>· 이 층 단면 ${fmtS(sl.area)} mm²</span>` : ''}${s.base < 1e-9 ? ' <span class="err">· 출력판에 평평하게 닿는 면이 없습니다</span>' : ''}</p>`;
+  }
+  if (list.length > 1) h += `<p class="hint"><b>합계</b> <span>· 약 ${fmtS(tg)} g · 약 ${prTime(tm)}</span></p>`;
+  if (list.length > 12) h += `<p class="hint">바디를 고르면 그 바디만 봅니다 (${list.length}개 중 12개 표시)</p>`;
+  h += `</div><p class="hint">재료·시간은 벽 ${PR_WALL} mm + 채움 비율, 서포트 ${PR_SUPFILL * 100}% 채움으로 잡은 대략 값입니다.</p><button class="btn" id="prCmp">방향 6개 비교</button>`;
+  if (prCmp) h += prCmp;
+  return h;
+}
+const prTime = m => m < 60 ? `${Math.max(1, Math.round(m))}분` : `${Math.floor(m / 60)}시간 ${Math.round(m % 60)}분`;
+let prCmp = '';
+function printCompare() { // 방향 6개: 오버행 넓이·서포트 부피 → 가장 적은 방향
+  const list = printBodies(); if (!list.length) return '';
+  const rows = PR_DIRS.map(([k, lab]) => { const o = prOpts({ ...view, prDir: k }); if (typeof o === 'string') return null; let ov = 0, sv = 0, mn = 0; for (const b of list) { const s = printStats(b.geom, o); ov += s.over; sv += s.supVol; mn += s.min; } return { k, lab, ov, sv, mn }; }).filter(Boolean);
+  const best = rows.reduce((p, q) => q.sv < p.sv - 1e-9 || (Math.abs(q.sv - p.sv) <= 1e-9 && q.ov < p.ov) ? q : p);
+  return `<div class="thres" id="prCmpT">${rows.map(r => `<p class="hint"><button class="btn" data-prdir="${r.k}">${r.lab}</button> <span>· 오버행 ${fmtS(r.ov)} mm² · 서포트 ${fmtS(r.sv)} mm³ · 약 ${prTime(r.mn)}</span>${r === best ? ' <b>· 가장 적음</b>' : ''}</p>`).join('')}</div>`;
+}
 const isHole = b => !!(state.props[b.id] && state.props[b.id].hole);
 const CL_TOUCH = 1e-3; // 두 바디 표면이 이만큼(mm) 안이면 맞닿음
 const CL_GAP_MAX = 1000;
@@ -6505,6 +6645,7 @@ cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,dens,hol
 cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g, density, com:[x,y,z], inertia:{xx,yy,zz,xy,yz,xz} kg·mm² (무게중심 기준, xy… = ∫xy dm), principal, axes}
 cad.cnc({op:'pocket'|'profile', side:'out'|'in', tool, depth, step, over, feed, plunge, rpm, safe, top, tabs, tabW, tabH, climb, regions:[스케치 영역 키] 또는 body, face:[x,y,z]}) → CNC 2.5D 공구 경로 {feed, rapid, time(초), passes, loops, gcode, lines} (show:true면 화면에 표시)
 cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
+cad.print(id, {dir:'z'|'-z'|'x'|'-x'|'y'|'-y', angle, layer, grid, infill, speed, mat:'pla'|'petg'|'abs'|'nylon'|'tpu', supports, slice}) → 3D 프린팅 준비 {overhang, overhangPct, base, supportVolume, columns, height, layers, volume, grams, minutes, slice:{area, loops}}
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
@@ -6864,6 +7005,18 @@ function scriptAPI(logf) {
       else if (o.offsets != null && !(view.explode > 0)) view.explode = 1;
       persist(); syncToolButtons(); rebuildScene(); renderPanel();
       const out = {}, rd = x => +x.toPrecision(10); for (const [id, v] of explodeOffsets()) out[id] = v.toArray().map(rd); return out;
+    },
+    print(id, o) {
+      o = o || {}; sync();
+      const b = findBody(String(id)); if (!b) throw new Error(`cad.print: 바디 ${id}이(가) 없습니다`);
+      const ev = v => v == null ? undefined : +exprValue(v);
+      const q = prOpts({ ...view, prSlice: 0, ...(o.dir != null ? { prDir: String(o.dir).toLowerCase().replace('+', '') } : {}), ...(o.angle != null ? { prAng: ev(o.angle) } : {}), ...(o.layer != null ? { prLayer: ev(o.layer) } : {}), ...(o.grid != null ? { prGrid: ev(o.grid) } : {}), ...(o.infill != null ? { prInfill: ev(o.infill) } : {}), ...(o.speed != null ? { prSpeed: ev(o.speed) } : {}), ...(o.mat != null ? { prMat: String(o.mat).toLowerCase() } : {}), ...(o.supports != null ? { prSup: !!o.supports } : {}) });
+      if (typeof q === 'string') throw new Error('cad.print: ' + q);
+      if (o.mat != null && q.mat[0] !== String(o.mat).toLowerCase()) throw new Error('cad.print: mat = pla | petg | abs | nylon | tpu');
+      const s = printStats(b.geom, q), rd = v => +(+v).toPrecision(10);
+      const r = { dir: q.dir, overhang: rd(s.over), overhangPct: rd(s.overPct), base: rd(s.base), area: rd(s.area), supportVolume: rd(s.supVol), columns: s.nCol, grid: rd(s.gs), height: rd(s.H), layers: s.layers, volume: rd(s.vol), grams: rd(s.grams), minutes: rd(s.min) };
+      if (o.slice != null) { const k = Math.floor(+o.slice); if (!(k >= 1 && k <= s.layers)) throw new Error(`cad.print: slice는 1 ~ ${s.layers} 층 번호입니다`); const sl = printSlice(b.geom, q, k); r.slice = { layer: k, height: rd(sl.h - s.hmin), area: rd(sl.area), loops: sl.loops.length }; }
+      return r;
     },
     thickness(id, o) {
       o = o || {}; sync();
@@ -8598,6 +8751,7 @@ panel.addEventListener('input', ev => {
     jointSet(f, +t.value); joint.scan = null; joint.msg = ''; cancelAnimationFrame(joint.raf); joint.raf = requestAnimationFrame(jointFrame); return;
   }
   if (t.id === 'vExp') { view.explode = +t.value; const l = t.previousElementSibling; if (l) l.textContent = `분해도 ${Math.round(view.explode * 100)}% (X)`; syncToolButtons(); rebuildScene(); return; }
+  if (t.id === 'vPrSlice') { const o = viewPrOpts(), N = prLayersMax(o), k = Math.max(0, Math.min(N, Math.round(+t.value) || 0)); view.prSlice = k; const el = $('#prSliceInfo'); if (el) el.textContent = k > 0 ? `층 ${k} / ${N} · 바닥에서 ${fmtS(k * o.layer)} mm` : `끄기 — 오른쪽으로 끌면 그 층까지만 보여 줍니다 (모두 ${N}층)`; rebuildScene(); draw(); return; }
   if (t.id === 'vSecPos') { view.secPos = +t.value; t.nextElementSibling && (t.nextElementSibling.textContent = `단면 위치 ${fmt(view.secPos)} mm`); rebuildScene(); return; }
   if (placing && t.dataset.pf && t.type !== 'checkbox') { if (isFinite(+t.value) && t.value !== '') { placing.f[t.dataset.pf] = +t.value; clearTimeout(panel._g); panel._g = setTimeout(updateGhost, 120); } return; }
   if (editing && t.dataset.tk) { editing.feat[t.dataset.tk] = t.value; clearTimeout(panel._t); panel._t = setTimeout(regen, 200); return; }
@@ -8659,6 +8813,9 @@ panel.addEventListener('change', ev => {
   if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) || wpOf(t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'vThMin' || t.id === 'vThMax') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} const lo = t.id === 'vThMin' ? v : +view.thMin, hi = t.id === 'vThMax' ? v : +view.thMax;
     if (isFinite(v) && lo >= 0 && hi > lo && hi <= 1e4) { view.thMin = lo; view.thMax = hi; persist(); rebuildScene(); } else flash('기준 두께는 0 이상이고 두꺼운 기준이 얇은 기준보다 커야 합니다'); renderPanel(); return; }
+  if (t.id === 'vPrSlice') { renderPanel(); const el = $('#vPrSlice'); if (el) el.focus(); return; }
+  if (t.id && t.id.startsWith('vPr')) { const k = 'pr' + t.id.slice(3), nv = { ...view }; if (t.type === 'checkbox') nv[k] = t.checked; else if (k === 'prDir' || k === 'prMat') nv[k] = t.value; else { let v = NaN; try { v = exprValue(t.value); } catch (_) {} nv[k] = v; }
+    const o = prOpts(nv); if (typeof o === 'string') { flash(o); renderPanel(); return; } view[k] = nv[k]; prCmp = ''; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vDDir') { view.draftDir = t.value; persist(); rebuildScene(); return; }
   if (t.id === 'vDAng') { const v = +t.value; if (isFinite(v) && v >= 0 && v < 90) { view.draftAng = v; persist(); rebuildScene(); renderPanel(); } return; }
   if (placing && t.dataset.pf) {
@@ -8678,6 +8835,8 @@ panel.addEventListener('keydown', ev => {
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
+  if (t.id === 'prCmp') { t.textContent = '계산 중…'; t.disabled = true; setTimeout(() => { prCmp = printCompare(); renderPanel(); }, 30); return; }
+  if (t.dataset.prdir) { view.prDir = t.dataset.prdir; view.prSlice = 0; prCmp = printCompare(); persist(); rebuildScene(); renderPanel(); draw(); return; }
   if (t.dataset.thin) { const b = findBody(t.dataset.thin), s = b && thickStats(b.geom, +view.thMin); if (s) { thickPick = { bid: b.id, p: s.at, n: s.nrm, d: s.min }; rebuildMeasure(); draw(); renderPanel(); } return; }
   if (t.id === 'vExPlay') { if (view.explode > 0) animateExplode(0); else { view.explode = 0; animateExplode(1); } return; }
   if (t.id === 'vExReset') { checkpoint(); for (const id in state.props) if (state.props[id]) delete state.props[id].ex; persist(); rebuildScene(); renderPanel(); return; }
