@@ -5,7 +5,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
-import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX } from './extras3d.js';
+import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, modalMain, thermalMain, topoMain, heat } from './sim3d.js';
@@ -4422,7 +4422,7 @@ const gGizmo = new THREE.Group(); scene.add(gGizmo);
 const AXC = ['#d0453a', '#3f9a4b', '#3d72c8'];
 function rebuildGizmo() {
   disposeGroup(gGizmo);
-  if (editing || measure.on || proj.on || wpPick || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0 || sim.open) return;
+  if (editing || measure.on || proj.on || cam.on || wpPick || placing || selSet.size !== 1 || gizmoDrag || view.explode > 0 || sim.open) return;
   const b = findBody(selBody); if (!b || (state.props[b.id] && state.props[b.id].hidden)) return;
   b.geom.computeBoundingBox();
   const bb = b.geom.boundingBox, c = bb.getCenter(V3()), sz = bb.getSize(V3()), d = Math.max(sz.x, sz.y, sz.z, 1), hs = Math.max(0.8, d * 0.04);
@@ -4498,6 +4498,7 @@ function rebuildMeasure() {
   disposeGroup(gMeasure);
   for (const p of measure.pts) { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: T.accent, depthTest: false })); s.position.copy(p); s.renderOrder = 10; s.scale.setScalar(sizeAt(p) * 0.008); gMeasure.add(s); }
   if (proj.on) { const pm = sectionPlaneMesh(); if (pm) gMeasure.add(pm); }
+  if (cam.on) for (const l of camLines()) gMeasure.add(l);
   if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
   if (view.com && !editing && bodies.length) comMarker();
   if (!editing) thickMarker();
@@ -4937,6 +4938,7 @@ function renderPanel() {
       ${sec && proj.plane !== 'FACE' ? '<div class="row" style="margin-top:6px"><button class="btn primary" id="pjSec">단면 만들기</button></div>' : ''}
       ${proj.last ? `<p class="hint">마지막 투영: ${(proj.msg || []).map(t => `<b>${esc(t)}</b>`).join(' · ')}</p>` : ''}<div class="row" style="margin-top:8px"><button class="btn" id="pjUndo" ${proj.last ? '' : 'disabled'}>마지막 투영 지우기</button><button class="btn" id="pjOff">끝내기 (Esc)</button></div></section>`;
   }
+  if (cam.on) h += camHTML();
   if (measure.on) {
     let m = '모델 표면의 두 점을 클릭하세요';
     if (measure.pts.length === 1) m = '두 번째 점을 클릭하세요';
@@ -5640,10 +5642,120 @@ function sectionPlaneMesh() {
   const m = new THREE.Mesh(new THREE.PlaneGeometry(sz.x + 2 * pad, sz.y + 2 * pad), new THREE.MeshBasicMaterial({ color: T.accent, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
   m.applyMatrix4(new THREE.Matrix4().multiplyMatrices(W, new THREE.Matrix4().makeTranslation(c.x, c.y, 0))); m.renderOrder = 9; return m;
 }
-function projectOff() { if (proj.on) { proj.on = false; proj.hl = []; syncToolButtons(); rebuildMeasure(); draw(); } }
+function projectOff() { camOff(); if (proj.on) { proj.on = false; proj.hl = []; syncToolButtons(); rebuildMeasure(); draw(); } }
+// CNC 2.5D 공구 경로: 스케치의 닫힌 윤곽이나 바디의 위를 향한 평평한 면 윤곽 → 포켓·윤곽 가공 경로, 3D 미리보기, G-code
+const CAM_KEYS = ['tool', 'depth', 'step', 'over', 'feed', 'plunge', 'rpm', 'safe', 'top', 'tabs', 'tabW', 'tabH'];
+let cam = { on: false, src: 'sketch', regs: null, face: null, fbody: null, ...CAM_DEF, res: null, err: '', sig: '', hl: [], hlZ: 0 };
+try { const sv = JSON.parse(localStorage.getItem('draftline.cam.v1') || 'null'); if (sv && typeof sv === 'object') { const q = camCheck(sv); for (const k of [...CAM_KEYS, 'op', 'side', 'climb']) cam[k] = q[k]; } } catch (_) {}
+function camSave() { try { const o = {}; for (const k of [...CAM_KEYS, 'op', 'side', 'climb']) o[k] = cam[k]; localStorage.setItem('draftline.cam.v1', JSON.stringify(o)); } catch (_) {} }
+const camOpt = c => { const o = {}; for (const k of [...CAM_KEYS, 'op', 'side', 'climb']) o[k] = c[k]; return o; };
+const camRoots = () => regions.filter(r => !r.parentKey);
+function camRegKeys(c) { const keys = new Set(regions.map(r => r.key)); return (c.regs == null ? camRoots().map(r => r.key) : c.regs).filter(k => keys.has(k)); }
+// 가공할 영역 (XY) + 윗면 높이 제안 + 강조 고리
+function camSource(c) {
+  if (c.src === 'face') {
+    if (!c.face) throw new Error('바디의 위를 향한 평평한 면을 클릭하세요');
+    const b = findBody(c.fbody); if (!b || isHole(b)) throw new Error('고른 면의 바디가 없습니다 — 면을 다시 클릭하세요');
+    const sc = geomScale(b.geom), R = faceRegion(b.geom, c.face, sc);
+    if (!R) throw new Error('고른 면을 찾을 수 없습니다 — 면을 다시 클릭하세요');
+    if (R.n.z < 0.999) throw new Error('위(+Z)를 향한 평평한 면만 가공할 수 있습니다 (2.5D)');
+    const to3 = q => R.o.clone().addScaledVector(R.u, q.x).addScaledVector(R.v, q.y), xy = L => L.map(q => { const P = to3(q); return { x: P.x, y: P.y }; });
+    const z = to3(R.outer[0]).z;
+    return { regs: [{ outer: xy(R.outer), holes: R.holes.map(xy) }], z, sig: `${b.id}:${b.geom.uuid}:${c.face.join(',')}` };
+  }
+  const keys = camRegKeys(c); if (!keys.length) throw new Error(regions.length ? '가공할 윤곽을 고르세요' : '스케치에 닫힌 윤곽이 없습니다 — 2D 화면에서 사각형·원 등을 그리세요');
+  const byKey = new Map(regions.map(r => [r.key, r])), list = keys.map(k => byKey.get(k));
+  const xy = L => L.map(q => ({ x: q.x, y: q.y }));
+  return { regs: list.map(r => ({ outer: xy(r.outer), holes: r.holes.map(xy) })), z: null, sig: list.map(r => `${r.key}:${r.area.toFixed(6)}:${r.outer.length}`).join('|') };
+}
+function camCompute(c) {
+  const s = camSource(c), res = camPaths(s.regs, camOpt(c));
+  return { s, res };
+}
+function camEnsure() {
+  if (!cam.on) return;
+  let s; try { s = camSource(cam); } catch (e) { cam.res = null; cam.err = e.message; cam.hl = []; cam.sig = ''; return; }
+  const sig = s.sig + '#' + JSON.stringify(camOpt(cam)); if (sig === cam.sig) return; cam.sig = sig;
+  cam.hl = s.regs.flatMap(r => [r.outer, ...r.holes]);
+  try { cam.res = camPaths(s.regs, camOpt(cam)); cam.err = ''; cam.gcode = camGcode(cam.res); } catch (e) { cam.res = null; cam.err = e.message; cam.gcode = ''; }
+}
+function camOff() { if (cam.on) { cam.on = false; cam.res = null; cam.sig = ''; syncToolButtons(); rebuildMeasure(); draw(); } }
+function camToggle() {
+  if (editing) { flash('피처 편집을 끝낸 뒤 CNC 경로를 만드세요'); return; }
+  if (cam.on) { camOff(); renderPanel(); return; }
+  measureOff(); projectOff(); cam.on = true; cam.sig = ''; syncToolButtons(); camEnsure(); rebuildMeasure(); draw(); renderPanel();
+}
+function camClick(hit) {
+  if (cam.src !== 'face') { flash('가공 대상을 "바디 윗면"으로 바꾸면 면을 클릭해 고를 수 있습니다'); return; }
+  const b = findBody(hit.object.userData.bid); if (!b || isHole(b)) return;
+  const p = hit.point.clone().sub(hit.object.position), n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+  if (n.z < 0.999) { flash('위(+Z)를 향한 평평한 면을 클릭하세요 (2.5D 가공은 위에서만 깎습니다)'); return; }
+  const fc = [p.x, p.y, p.z, n.x, n.y, n.z].map(v => +v.toFixed(6)), R = faceRegion(b.geom, fc, geomScale(b.geom));
+  if (!R) { flash('평평한 면이 아닙니다'); return; }
+  cam.face = fc; cam.fbody = b.id; cam.top = +(+p.z).toFixed(4);
+  if (cam.op === 'profile') { b.geom.computeBoundingBox(); const d = p.z - b.geom.boundingBox.min.z; if (d > 1e-6) cam.depth = +d.toFixed(4); }
+  camSave(); camEnsure(); rebuildMeasure(); draw(); renderPanel();
+}
+const fmtTime = s => { s = Math.ceil(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), r = s % 60; return h ? `${h}시간 ${m}분` : m ? `${m}분 ${r}초` : `${r}초`; };
+function camHTML() {
+  camEnsure();
+  const N = (k, l, title) => `<label for="cam_${k}">${l}</label><input id="cam_${k}" data-cam="${k}" type="text" inputmode="decimal" value="${esc(String(cam[k]))}"${title ? ` title="${esc(title)}"` : ''}>`;
+  let h = `<section><h2>CNC 공구 경로</h2><div class="fields"><label for="camSrc">가공 대상</label><select id="camSrc">${opts([['sketch', '스케치의 닫힌 윤곽'], ['face', '바디 윗면 (화면에서 클릭)']], cam.src)}</select>`;
+  h += `<label for="camOp">가공 종류</label><select id="camOp">${opts([['pocket', '포켓 (안을 파냄)'], ['profile', '윤곽 (둘레를 따라 자름)']], cam.op)}</select>`;
+  if (cam.op === 'profile') h += `<label for="camSide">자를 쪽</label><select id="camSide">${opts([['out', '바깥쪽 (부품 오려 내기)'], ['in', '안쪽 (구멍 따기)']], cam.side)}</select>`;
+  h += `<label for="camDir">절삭 방향</label><select id="camDir">${opts([['climb', '하향 절삭 (climb)'], ['conv', '상향 절삭 (conventional)']], cam.climb ? 'climb' : 'conv')}</select>`;
+  h += N('tool', '공구 지름 (mm)', '평엔드밀 지름') + N('depth', '절삭 깊이 (mm)') + N('step', '한 번 깊이 (mm)') + (cam.op === 'pocket' ? N('over', '스텝오버 (%)', '고리 사이 간격 = 공구 지름 × %') : '') + N('feed', '이송 속도 (mm/min)') + N('plunge', '내림 속도 (mm/min)') + N('rpm', '회전수 (rpm)') + N('top', '가공 시작 높이 Z (mm)') + N('safe', '안전 높이 (mm)', '가공 시작 높이 위로 이만큼 올려 이동');
+  if (cam.op === 'profile') h += N('tabs', '탭 개수', '부품이 떨어지지 않게 남기는 다리 (0 = 없음)') + (cam.tabs > 0 ? N('tabW', '탭 폭 (mm)') + N('tabH', '탭 높이 (mm)') : '');
+  h += `</div>`;
+  if (cam.src === 'sketch') {
+    const sel = new Set(camRegKeys(cam));
+    h += regions.length ? `<div style="margin-top:8px">${regions.map(r => `<label class="prow"><input type="checkbox" data-camr="${esc(r.key)}" ${sel.has(r.key) ? 'checked' : ''}> ${esc(r.label)}${r.holes.length ? ` · 구멍 ${r.holes.length}` : ''}<span>${fmt(r.area)} mm²</span></label>`).join('')}</div>` : '<p class="hint" style="margin-top:6px">스케치에 닫힌 윤곽이 없습니다 — 2D 화면에서 사각형·원 등을 그리세요</p>';
+  } else {
+    const b = cam.face && findBody(cam.fbody);
+    h += `<p class="hint" style="margin-top:6px">${b ? `가공할 면: <b>${esc(b.name)}</b> · Z ${fmt(cam.face[2])} mm` : '바디의 위(+Z)를 향한 평평한 면을 클릭하세요. 그 면의 윤곽(바깥과 구멍)으로 경로를 만듭니다.'}</p>`;
+  }
+  if (cam.err) h += `<p class="hint err" style="margin-top:6px;color:var(--c1)">${esc(cam.err)}</p>`;
+  else if (cam.res) {
+    const r = cam.res, I = r.info;
+    h += `<ul class="cfgres" style="margin-top:8px"><li>가공 길이 <b>${fmt(r.len.feed + r.len.plunge)} mm</b> · 급속 이동 ${fmt(r.len.rapid)} mm</li><li>깊이 단계 ${I.passes}개 · ${cam.op === 'pocket' ? `오프셋 고리 ${I.levels}겹 · ` : ''}가공한 고리 ${I.loops}개</li><li>예상 가공 시간 <b>약 ${fmtTime(r.time)}</b> (급속 ${CAM_RAPID} mm/min 가정)</li><li>Z ${fmt(r.zTop)} → ${fmt(r.zBot)} mm · 안전 높이 Z ${fmt(r.zSafe)} mm · G-code ${(cam.gcode || '').split('\n').length - 1}줄</li></ul>`;
+  }
+  h += `<p class="hint" style="margin-top:6px">화면의 진한 선이 가공 경로, 점선이 급속 이동입니다. 평엔드밀이 곧게 내려가므로 센터 커팅 공구를 쓰세요. 안쪽 모서리에는 공구 반지름만큼 남습니다. 기계에 넣기 전에 G-code 시뮬레이터로 확인하세요.</p>`;
+  h += `<div class="row" style="margin-top:8px"><button class="btn primary" id="camSave" ${cam.res ? '' : 'disabled'}>G-code 저장</button><button class="btn" id="camOff">끝내기 (Esc)</button></div></section>`;
+  return h;
+}
+function camChange(t) {
+  if (t.id === 'camSrc') { const was = cam.src; cam.src = t.value === 'face' ? 'face' : 'sketch'; if (was === 'face' && cam.src === 'sketch') cam.top = 0; }
+  else if (t.id === 'camOp') cam.op = t.value === 'profile' ? 'profile' : 'pocket';
+  else if (t.id === 'camSide') cam.side = t.value === 'in' ? 'in' : 'out';
+  else if (t.id === 'camDir') cam.climb = t.value !== 'conv';
+  else if (t.dataset.camr) { const s = new Set(camRegKeys(cam)); t.checked ? s.add(t.dataset.camr) : s.delete(t.dataset.camr); cam.regs = regions.map(r => r.key).filter(k => s.has(k)); }
+  else if (t.dataset.cam) {
+    const k = t.dataset.cam; let v = NaN; try { v = exprValue(t.value); } catch (_) {}
+    if (!isFinite(v)) { flash('숫자를 넣으세요'); renderPanel(); return true; }
+    cam[k] = k === 'tabs' ? Math.round(v) : v;
+  } else return false;
+  camSave(); camEnsure(); rebuildMeasure(); draw(); renderPanel(); return true;
+}
+function camExport() {
+  camEnsure(); if (!cam.res) { flash(cam.err || '경로가 없습니다'); return; }
+  if (download(`draftline-${cam.op}.nc`, cam.gcode, 'text/plain')) flash(`G-code를 저장했습니다 (${cam.gcode.split('\n').length - 1}줄)`);
+}
+function camLines() { // 미리보기: 가공(진한 선)·급속(점선)·대상 윤곽
+  const out = []; if (!cam.on) return out;
+  if (cam.hl.length) {
+    const z = cam.res ? cam.res.zTop : cam.src === 'face' && cam.face ? cam.face[2] : cam.top;
+    for (const L of cam.hl) { const l = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(L.map(q => V3(q.x, q.y, z))), new THREE.LineBasicMaterial({ color: '#3fa34d', depthTest: false })); l.renderOrder = 9; out.push(l); }
+  }
+  if (!cam.res) return out;
+  const cut = [], fast = []; let prev = null;
+  for (const m of cam.res.moves) { if (prev) (m.t === 'rapid' ? fast : cut).push(...prev, ...m.p); prev = m.p; }
+  if (cut.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(cut, 3)); const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; out.push(l); }
+  if (fast.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(fast, 3)); const sz = Math.max(1, cam.res.opt.tool); const l = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: T.muted || '#8a94a6', dashSize: sz * 0.6, gapSize: sz * 0.4, depthTest: false })); l.computeLineDistances(); l.renderOrder = 10; out.push(l); }
+  return out;
+}
 function projectUndo() { if (!proj.last) return; D.removeEnts(proj.last); proj.last = null; proj.hl = []; proj.msg = []; rebuildMeasure(); draw(); renderPanel(); flash('마지막 투영을 지웠습니다'); }
 function flash(msg) { const el = $('#flash3d'); if (!el) return; el.textContent = msg; el.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => el.hidden = true, 2800); }
-function syncToolButtons() { document.querySelectorAll('[data-cmd3d="measure"]').forEach(b => b.setAttribute('aria-pressed', measure.on)); document.querySelectorAll('[data-cmd3d="project"]').forEach(b => b.setAttribute('aria-pressed', proj.on)); document.querySelectorAll('[data-cmd3d="explode"]').forEach(b => b.setAttribute('aria-pressed', view.explode > 0)); }
+function syncToolButtons() { document.querySelectorAll('[data-cmd3d="measure"]').forEach(b => b.setAttribute('aria-pressed', measure.on)); document.querySelectorAll('[data-cmd3d="project"]').forEach(b => b.setAttribute('aria-pressed', proj.on)); document.querySelectorAll('[data-cmd3d="cnc"]').forEach(b => b.setAttribute('aria-pressed', cam.on)); document.querySelectorAll('[data-cmd3d="explode"]').forEach(b => b.setAttribute('aria-pressed', view.explode > 0)); }
 
 function propLocked() { if (!state.features.length) return false; return !!state.propLock || bodies.some(b => /^prop/.test((state.props[b.id] || {}).tag || '')); }
 const PROP_LOCK_MSG = '소품 생성기로 만든 총기 모델은 STL·OBJ·3MF로 내보낼 수 없습니다 — PNG 이미지와 사격장은 쓸 수 있어요';
@@ -6391,6 +6503,7 @@ cad.thread(id, {at:[x,y,z(,nx,ny,nz)], size:'auto'|'M6'…, p, len, off, flip, l
 cad.wrap(id, {at:[x,y,z(,nx,ny,nz)], text, ch, font, bold, h, sink, ang, dz} 또는 {at, profiles:[id...], h, sink})  원통 옆면에 글자·스케치를 감아 돋을새김 (sink: 새김) — at = 원통 옆면 위 점(가운데 자리)
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,dens,hole,hidden})  dens = 밀도 g/cm³ 직접 입력 (mat:'custom')
 cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g, density, com:[x,y,z], inertia:{xx,yy,zz,xy,yz,xz} kg·mm² (무게중심 기준, xy… = ∫xy dm), principal, axes}
+cad.cnc({op:'pocket'|'profile', side:'out'|'in', tool, depth, step, over, feed, plunge, rpm, safe, top, tabs, tabW, tabH, climb, regions:[스케치 영역 키] 또는 body, face:[x,y,z]}) → CNC 2.5D 공구 경로 {feed, rapid, time(초), passes, loops, gcode, lines} (show:true면 화면에 표시)
 cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
@@ -6760,6 +6873,22 @@ function scriptAPI(logf) {
       if (o.at) { const q = o.at.map(Number); if (q.length < 6 || q.some(v => !isFinite(v))) throw new Error('cad.thickness: at = [x,y,z,nx,ny,nz] (바깥 법선)'); const n = V3(q[3], q[4], q[5]).normalize(), d = thickAt(b, V3(q[0], q[1], q[2]), n); return d == null ? null : rd(d); }
       const s = thickStats(b.geom, thin); if (!s) return null;
       return { min: rd(s.min), max: rd(s.max), avg: rd(s.avg), thin: s.at.toArray().map(rd), normal: s.nrm.toArray().map(rd), thinPct: rd(s.thinPct), nonePct: rd(s.nonePct), samples: s.n };
+    },
+    cnc(o) {
+      o = o || {}; sync();
+      const c = { ...cam, regs: null, face: null, fbody: null };
+      for (const k of CAM_KEYS) if (o[k] != null) c[k] = +exprValue(o[k]);
+      for (const k of ['op', 'side', 'climb']) if (o[k] != null) c[k] = o[k];
+      Object.assign(c, camCheck(camOpt(c)));
+      if (o.body != null || o.face != null) {
+        const b = findBody(String(o.body)); if (!b || isHole(b)) throw new Error(`cad.cnc: 바디 ${o.body}이(가) 없습니다`);
+        const q = (o.face || []).map(Number); if (q.length < 3 || q.some(v => !isFinite(v))) throw new Error('cad.cnc: face = [x,y,z] (위를 향한 면 위의 점)');
+        c.src = 'face'; c.fbody = b.id; c.face = [q[0], q[1], q[2], 0, 0, 1]; if (o.top == null) c.top = q[2];
+      } else { c.src = 'sketch'; if (o.regions != null) c.regs = [].concat(o.regions).map(String); }
+      const { res } = camCompute(c), g = camGcode(res), rd = v => +(+v).toPrecision(10);
+      if (o.show) { Object.assign(cam, c, { on: true, sig: '' }); camSave(); measureOff(); syncToolButtons(); camEnsure(); rebuildMeasure(); renderPanel(); }
+      return { feed: rd(res.len.feed), plunge: rd(res.len.plunge), rapid: rd(res.len.rapid), time: rd(res.time), passes: res.info.passes, levels: res.info.levels, loops: res.info.loops, moves: res.moves.length,
+        last: res.info.last ? res.info.last.map(rd) : null, rings: res.info.rings || null, ringLen: rd(res.info.ringLen), minZ: rd(Math.min(...res.moves.map(m => m.p[2]))), gcode: g, lines: g.split('\n').length - 1 };
     },
     modes(id, o) {
       o = o || {}; sync();
@@ -8522,6 +8651,7 @@ panel.addEventListener('change', ev => {
   if (t.id === 'comShow') { view.com = t.checked; persist(); rebuildMeasure(); draw(); return; }
   if (t.id === 'vDisp') { view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
+  if (t.id === 'camSrc' || t.id === 'camOp' || t.id === 'camSide' || t.id === 'camDir' || t.dataset.camr || t.dataset.cam) { camChange(t); return; }
   if (t.id === 'pjWhat') { proj.what = ['edge', 'section'].includes(t.value) ? t.value : 'face'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'clGap') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v) && v >= 0 && v <= CL_GAP_MAX) { view.clGap = v; persist(); runClash(); } else { flash(`틈새 기준은 0 ~ ${CL_GAP_MAX} mm 숫자여야 합니다`); renderPanel(); } return; }
   if (t.id === 'clTouch') { view.clTouch = t.checked; persist(); runClash(); return; }
@@ -8577,6 +8707,8 @@ panel.addEventListener('click', ev => {
   if (t.id === 'pjUndo') { projectUndo(); return; }
   if (t.id === 'pjSec') { sectionRun(); return; }
   if (t.id === 'pjOff') { projectOff(); renderPanel(); return; }
+  if (t.id === 'camSave') { camExport(); return; }
+  if (t.id === 'camOff') { camOff(); renderPanel(); return; }
   if (t.dataset.clk) { const [k, i] = t.dataset.clk.split(':'); clashFocus(k, +i); return; }
   if (t.dataset.align) { const [ax, w] = t.dataset.align.split(':'); alignSel(ax, w); return; }
   if (t.dataset.hole) { setHole(t.dataset.hole === '1'); return; }
@@ -8922,7 +9054,8 @@ function command(c) {
     case 'fit': return setView();
     case 'top': case 'front': case 'right': case 'iso': return setView(VIEWS[c]);
     case 'measure': measure.on = !measure.on; measure.pts = []; if (measure.on) projectOff(); syncToolButtons(); rebuildMeasure(); draw(); if (!editing) renderPanel(); return;
-    case 'project': if (editing) { flash('피처 편집을 끝낸 뒤 투영하세요'); return; } proj.on = !proj.on; proj.hl = []; if (proj.on) { measureOff(); if (!bodies.length) flash('투영할 바디가 없습니다 — 먼저 바디를 만드세요'); } syncToolButtons(); rebuildMeasure(); draw(); renderPanel(); return;
+    case 'cnc': camToggle(); return;
+    case 'project': if (editing) { flash('피처 편집을 끝낸 뒤 투영하세요'); return; } proj.on = !proj.on; proj.hl = []; if (proj.on) { measureOff(); camOff(); if (!bodies.length) flash('투영할 바디가 없습니다 — 먼저 바디를 만드세요'); } syncToolButtons(); rebuildMeasure(); draw(); renderPanel(); return;
     case 'stl': case 'obj': return exportMesh(c);
     case '3mf': return export3MF();
     case 'png': return exportPNG();
@@ -8959,7 +9092,7 @@ renderer.domElement.addEventListener('pointerdown', e => {
     if (hh && findWire(wireUI.sel)) { wireUI.drag = { i: hh.object.userData.wh, moved: false, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(V3()).negate(), hh.object.position.clone()) }; controls.enabled = false; }
     return;
   }
-  if (e.button !== 0 || editing || measure.on || proj.on || wpPick || placing || sim.open) return;
+  if (e.button !== 0 || editing || measure.on || proj.on || cam.on || wpPick || placing || sim.open) return;
   setNdc(e);
   // 겹치면 크기 손잡이를 회전 고리보다 먼저 잡음
   const ghs = gGizmo.visible ? ray.intersectObjects(gGizmo.children.filter(o => o.userData.handle), false) : [];
@@ -9148,6 +9281,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (sim.open) { if (sim.pick) simPick(); return; }
   const hits = ray.intersectObjects(gBodies.children.filter(o => o.userData.bid), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6);
   if (wpPick && !editing) { wpPickClick(hits[0] || null); return; }
+  if (cam.on && !editing) { if (hits.length) camClick(hits[0]); else if (cam.src === 'face') flash('바디의 위를 향한 평평한 면을 클릭하세요'); return; }
   if (proj.on && !editing) { if (hits.length) (proj.what === 'section' ? sectionClick : projectClick)(hits[0]); else flash(proj.what === 'edge' ? '바디 모서리 가까이를 클릭하세요' : proj.what === 'section' ? (proj.plane === 'FACE' ? '바디의 평평한 면을 클릭하세요' : '자를 바디를 클릭하거나 [단면 만들기]를 누르세요') : '바디의 평평한 면을 클릭하세요'); return; }
   if (measure.on) {
     if (!hits.length) return;
@@ -9190,7 +9324,7 @@ addEventListener('keydown', e => {
   if (k === 'w' && !editing) { openWires(); return; }
   if (e.key === 'Escape' && placing) { endPlace(); return; }
   if (e.key === 'Escape' && sim.open) { if (sim.pick) { sim.pick = null; renderPanel(); } else closeSim(); return; }
-  if (e.key === 'Escape') { if (wpPick && !editing) wpPickStop(); else if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (proj.on) { projectOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
+  if (e.key === 'Escape') { if (wpPick && !editing) wpPickStop(); else if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (proj.on) { projectOff(); renderPanel(); } else if (cam.on) { camOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
   if (e.key === 'Enter' && editing) { commitEdit(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !editing) { e.preventDefault(); deleteBody(); return; }
   if (k === 'd' && !editing) { dropToPlane(); return; }
