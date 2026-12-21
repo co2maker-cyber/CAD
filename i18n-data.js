@@ -2348,4 +2348,11 @@ window.DL_I18N = {"· 두 번째 선 선택":["· Select second line","· 2本�
 "PETG ({n}D 프린팅)":["PETG ({n}D printing)", "PETG ({n}Dプリント)", "PETG ({n}D 打印)"],
 "{n},{n}개 · {n}회 · {n} s":["{n},{n} · {n} iterations · {n} s", "{n},{n} 個 · {n} 回 · {n} s", "{n},{n} 个 · {n} 次 · {n} s"],
 "{n}개 · {n}회 · {n} s":["{n} · {n} iterations · {n} s", "{n} 個 · {n} 回 · {n} s", "{n} 个 · {n} 次 · {n} s"],
+"그리기":["Draw", "作図", "绘图"],
+"치수·문자":["Dimension & text", "寸法・文字", "尺寸·文字"],
+"입체·이미지":["3D & image", "立体・画像", "立体·图像"],
+"검사·보기":["Inspect & view", "検査・表示", "检查·视图"],
+"분석·도면":["Analysis & drawing", "解析・図面", "分析·图纸"],
+"리본 탭":["Ribbon tabs", "リボンタブ", "功能区选项卡"],
+"리본 고정 — 항상 펼쳐 두기":["Pin ribbon — keep it open", "リボンを固定 — 常に開いておく", "固定功能区 — 始终展开"],
 "{n}개":["{n}","{n}個","{n}个"]};

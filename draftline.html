@@ -172,6 +172,28 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 .clash span{min-width:0;overflow-wrap:anywhere}.clash small{display:block;color:var(--muted,#888);font-size:11px;margin-top:2px}.clash b{white-space:nowrap}
 .clash:hover{background:var(--hover)}
 .clash b{font-family:var(--mono);font-weight:500;color:var(--c1)}
+/* 리본: 탭을 누르면 그 묶음 도구가 펼쳐짐 (기본은 접힘 — 도구를 고르면 다시 접힘), 핀으로 항상 펼쳐 두기 */
+header{position:relative;z-index:16}
+.rtabs{display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none}
+.rtabs::-webkit-scrollbar{display:none}
+.rtab{flex:none;position:relative;height:32px;padding:0 12px;border-radius:4px;font-size:13px;color:var(--fg);white-space:nowrap}
+.rtab:hover{background:var(--hover)}
+.rtab[aria-expanded="true"]{background:var(--accent-soft);color:var(--accent)}
+.rtab.has-on::after{content:"";position:absolute;left:50%;bottom:3px;width:4px;height:4px;margin-left:-2px;border-radius:50%;background:var(--accent)}
+.rpin{flex:none;order:99;width:32px;height:32px;display:grid;place-items:center;border-radius:4px;color:var(--muted)}
+.rpin:hover{background:var(--hover);color:var(--fg)}
+.rpin[aria-pressed="true"]{color:var(--accent);background:var(--accent-soft)}
+.rpin svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.rpin[aria-pressed="true"] svg{fill:currentColor}
+.ribbon{display:none;position:absolute;top:100%;left:0;right:0;padding-block:8px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));background:var(--panel);border-bottom:1px solid var(--line);box-shadow:0 8px 18px rgb(0 0 0 / .12);max-height:60vh;overflow:auto}
+.ribbon.open{display:block}
+body.rb-pin .ribbon{position:static;order:99;flex:1 0 100%;padding:0;border:0;box-shadow:none;max-height:none}
+.ribbon .group{display:none;flex-wrap:wrap;gap:2px;background:none;border:0;padding:0}
+.ribbon .group.cur{display:flex}
+.ribbon .tb{flex-direction:column;justify-content:center;height:auto;min-height:54px;min-width:58px;padding:6px 8px;gap:4px;font-size:12px;line-height:1.15;text-align:center}
+.ribbon .tb svg{width:22px;height:22px}
+.ribbon .tb .lbl{display:inline!important;white-space:nowrap}
+.ribbon .tb kbd{display:none!important}
 @media (max-width:1600px){.tb kbd{display:none}}
 @media (max-width:1560px){[aria-label="수정 도구"] .tb .lbl,[aria-label="입체와 이미지"] .tb .lbl{display:none}}
 @media (max-width:1900px){.anno .tb .lbl{display:none}}
@@ -196,7 +218,9 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="ws-btn" data-wsv="2d" aria-pressed="true" title="2D 스케치">스케치</button>
       <button class="ws-btn" data-wsv="3d" aria-pressed="false" title="3D 모델">모델</button>
     </div>
-    <div class="group only2d" role="toolbar" aria-label="그리기 도구" id="tools">
+    <div class="rtabs" id="rtabs" role="tablist" aria-label="리본 탭"><button class="rpin" id="rpin" aria-pressed="false" title="리본 고정 — 항상 펼쳐 두기"><svg viewBox="0 0 20 20"><path d="M7 3h6l-1 5 3 3H5l3-3zM10 11v6"/></svg></button></div>
+    <div class="ribbon" id="ribbon">
+    <div data-tab="그리기" class="group only2d" role="toolbar" aria-label="그리기 도구" id="tools">
       <button class="tb" data-tool="select" title="선택 (V)"><svg viewBox="0 0 20 20"><path d="M5 3l11 7.5-5.2 1.3L8.2 17z"/></svg><span class="lbl">선택</span><kbd>V</kbd></button>
       <button class="tb" data-tool="line" title="선 (L)"><svg viewBox="0 0 20 20"><path d="M4 16L16 4"/><circle cx="4" cy="16" r="1.4"/><circle cx="16" cy="4" r="1.4"/></svg><span class="lbl">선</span><kbd>L</kbd></button>
       <button class="tb" data-tool="pline" title="폴리선 (P)"><svg viewBox="0 0 20 20"><path d="M3 15L7.5 5.5 12.5 12 17 4"/></svg><span class="lbl">폴리선</span><kbd>P</kbd></button>
@@ -206,14 +230,14 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-tool="arc" title="원호 — 3점 (A)"><svg viewBox="0 0 20 20"><path d="M3.5 15a7 7 0 0113 0"/><circle cx="3.5" cy="15" r="1.3"/><circle cx="16.5" cy="15" r="1.3"/></svg><span class="lbl">원호</span><kbd>A</kbd></button>
       <button class="tb" data-tool="dim" title="치수 (D)"><svg viewBox="0 0 20 20"><path d="M3 6v10M17 6v10M3 11h14M3 11l3-2M3 11l3 2M17 11l-3-2M17 11l-3 2"/></svg><span class="lbl">치수</span><kbd>D</kbd></button>
     </div>
-    <div class="group only2d anno" role="toolbar" aria-label="치수와 문자">
+    <div data-tab="치수·문자" class="group only2d anno" role="toolbar" aria-label="치수와 문자">
       <button class="tb" data-tool="dimr" title="반지름 치수 — 원·원호를 클릭 (DRA)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="6.5"/><path d="M10 10l4.6-4.6M14.6 5.4l-.4 3M14.6 5.4l-3 .4"/></svg><span class="lbl">반지름</span></button>
       <button class="tb" data-tool="dimd" title="지름 치수 — 원·원호를 클릭 (DDI)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="5.5"/><path d="M4 16L16 4"/></svg><span class="lbl">지름</span></button>
       <button class="tb" data-tool="dima" title="각도 치수 — 두 선을 클릭 (DAN)"><svg viewBox="0 0 20 20"><path d="M4 16h13M4 16L14 4"/><path d="M12 16a8 8 0 00-2.9-6.1"/></svg><span class="lbl">각도</span></button>
       <button class="tb" data-tool="text" title="문자 — 자리를 클릭하고 내용 입력 (TEXT)"><svg viewBox="0 0 20 20"><path d="M5 5h10M10 5v11M8 16h4"/></svg><span class="lbl">문자</span></button>
       <button class="tb" data-tool="hatch" title="해치 — 닫힌 도형 안쪽을 클릭해 빗금·채우기 (H)"><svg viewBox="0 0 20 20"><rect x="3.5" y="3.5" width="13" height="13"/><path d="M3.5 10l6.5-6.5M3.5 16.5l13-13M10 16.5l6.5-6.5"/></svg><span class="lbl">해치</span><kbd>H</kbd></button>
     </div>
-    <div class="group only2d" role="toolbar" aria-label="수정 도구">
+    <div data-tab="수정" class="group only2d" role="toolbar" aria-label="수정 도구">
       <button class="tb" data-tool="offset" title="오프셋 (O)"><svg viewBox="0 0 20 20"><path d="M3 13L13 3"/><path d="M7 17L17 7" stroke-dasharray="2 2"/></svg><span class="lbl">오프셋</span><kbd>O</kbd></button>
       <button class="tb" data-tool="trim" title="자르기 (T)"><svg viewBox="0 0 20 20"><path d="M10 3v14"/><path d="M3 10h5"/><path d="M12 10h5" stroke-dasharray="2 2"/></svg><span class="lbl">자르기</span><kbd>T</kbd></button>
       <button class="tb" data-tool="fillet" title="모깎기 (F)"><svg viewBox="0 0 20 20"><path d="M4 17V10a6 6 0 016-6h7"/></svg><span class="lbl">모깎기</span><kbd>F</kbd></button>
@@ -227,7 +251,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-tool="mirror" title="대칭 — 고른 객체를 선 기준으로 뒤집어 복사 (MI)"><svg viewBox="0 0 20 20"><path d="M10 2v16" stroke-dasharray="2 2"/><path d="M8 5L3 15h5zM12 5l5 10h-5z"/></svg><span class="lbl">대칭</span></button>
       <button class="tb" data-tool="array" title="배열 — 고른 객체를 직사각형·원형으로 늘어놓아 복사 (AR)"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="5" height="5"/><rect x="12" y="3" width="5" height="5"/><rect x="3" y="12" width="5" height="5"/><rect x="12" y="12" width="5" height="5"/></svg><span class="lbl">배열</span></button>
     </div>
-    <div class="group only2d" role="toolbar" aria-label="구속">
+    <div data-tab="구속" class="group only2d" role="toolbar" aria-label="구속">
       <button class="tb" data-tool="conh" title="수평 구속 — 선·폴리선 구간을 수평으로 고정 (HOR)"><svg viewBox="0 0 20 20"><path d="M3 13h14"/><circle cx="3.5" cy="13" r="1.5"/><circle cx="16.5" cy="13" r="1.5"/><rect x="6.5" y="4" width="7" height="5" rx="1"/><path d="M8.5 6.5h3"/></svg><span class="lbl">수평</span></button>
       <button class="tb" data-tool="conv" title="수직 구속 — 선·폴리선 구간을 수직으로 고정 (VER)"><svg viewBox="0 0 20 20"><path d="M7 3v14"/><circle cx="7" cy="3.5" r="1.5"/><circle cx="7" cy="16.5" r="1.5"/><rect x="11" y="6.5" width="5" height="7" rx="1"/><path d="M13.5 8.5v3"/></svg><span class="lbl">수직</span></button>
       <button class="tb" data-tool="conco" title="일치 구속 — 두 객체의 점을 붙여 함께 움직이게 (COI)"><svg viewBox="0 0 20 20"><path d="M3 16l7-6M10 10l7 3"/><circle cx="10" cy="10" r="2.4"/></svg><span class="lbl">일치</span></button>
@@ -238,17 +262,11 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-tool="concc" title="동심 구속 — 원·원호의 중심을 같게 (CONC)"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/></svg><span class="lbl">동심</span></button>
       <button class="tb" data-tool="conon" title="점을 선 위에 구속 — 점이 선이나 원 위에 있게 (PON)"><svg viewBox="0 0 20 20"><path d="M2 15L18 7"/><circle cx="10" cy="11" r="2.4"/></svg><span class="lbl">선 위 점</span></button>
     </div>
-    <div class="group only2d" role="toolbar" aria-label="입체와 이미지">
+    <div data-tab="입체·이미지" class="group only2d" role="toolbar" aria-label="입체와 이미지">
       <button class="tb" id="bExtrude" title="고른 닫힌 도형을 3D로 돌출 (E) — 고른 게 없으면 전체"><svg viewBox="0 0 20 20"><path d="M4 15h9l3-3H7z"/><path d="M10 12V3M7 6l3-3 3 3"/></svg><span class="lbl">3D 돌출</span><kbd>E</kbd></button>
       <button class="tb" id="bImage" title="참고 이미지 넣기 — 밑그림으로 깔고 따라 그리기"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1"/><circle cx="7.5" cy="8.5" r="1.5"/><path d="M3 14l4-4 3 3 3-3 4 4"/></svg><span class="lbl">이미지</span></button>
     </div>
-    <div class="group only2d">
-      <button class="tb" id="bUndo" title="실행 취소 (Ctrl+Z)"><svg viewBox="0 0 20 20"><path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 010 10H9"/></svg></button>
-      <button class="tb" id="bRedo" title="다시 실행 (Ctrl+Y)"><svg viewBox="0 0 20 20"><path d="M13 5l4 4-4 4"/><path d="M17 9H8a5 5 0 000 10h3"/></svg></button>
-      <button class="tb" id="bDel" title="삭제 (Delete)"><svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/></svg></button>
-      <button class="tb" id="bFit" title="전체 보기 (Z)"><svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
-    </div>
-    <div class="group only3d" role="toolbar" aria-label="만들기">
+    <div data-tab="만들기" class="group only3d" role="toolbar" aria-label="만들기">
       <button class="tb" data-cmd3d="extrude" title="돌출 (E)"><svg viewBox="0 0 20 20"><path d="M4 15h9l3-3H7z"/><path d="M10 12V3M7 6l3-3 3 3"/></svg><span class="lbl">돌출</span></button>
       <button class="tb" data-cmd3d="revolve" title="회전"><svg viewBox="0 0 20 20"><path d="M10 2v16" stroke-dasharray="2 2"/><path d="M15 6a5 2 0 11-10 0M15 14a5 2 0 11-10 0M5 6v8M15 6v8"/></svg><span class="lbl">회전</span></button>
       <button class="tb" data-cmd3d="sweep" title="스윕 — 프로파일을 경로를 따라 밀기"><svg viewBox="0 0 20 20"><path d="M3 16c0-7 4-11 11-11"/><circle cx="3.5" cy="16" r="2"/><circle cx="14.5" cy="5" r="2.6"/></svg><span class="lbl">스윕</span></button>
@@ -261,7 +279,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-cmd3d="stdpart" title="표준 부품 — 볼트·너트·와셔·평기어·스프링을 규격과 치수로 만들기"><svg viewBox="0 0 20 20"><path d="M10 2l6 3.5v7L10 16l-6-3.5v-7z"/><circle cx="10" cy="9" r="2.6"/></svg><span class="lbl">부품</span></button>
       <button class="tb" data-cmd3d="importstl" title="메시 불러오기 — STL·OBJ·3MF 파일을 바디로 가져오기 (파일을 화면으로 끌어다 놓아도 됨)"><svg viewBox="0 0 20 20"><path d="M10 3v9M6.5 8.5L10 12l3.5-3.5"/><path d="M3 13v3h14v-3"/></svg><span class="lbl">STL</span></button>
     </div>
-    <div class="group only3d" role="toolbar" aria-label="수정">
+    <div data-tab="수정" class="group only3d" role="toolbar" aria-label="수정">
       <button class="tb" data-cmd3d="boolean" title="결합 — 더하기·빼기·교차"><svg viewBox="0 0 20 20"><circle cx="8" cy="10" r="5"/><circle cx="12" cy="10" r="5"/></svg><span class="lbl">결합</span></button>
       <button class="tb" data-cmd3d="move" title="이동·회전"><svg viewBox="0 0 20 20"><path d="M10 2v16M2 10h16M10 2l-2 2M10 2l2 2M10 18l-2-2M10 18l2-2M2 10l2-2M2 10l2 2M18 10l-2-2M18 10l-2 2"/></svg><span class="lbl">이동</span></button>
       <button class="tb" data-cmd3d="mate" title="조립 맞춤 — 두 바디의 면·축을 골라 붙이기·정렬·동심 (어셈블리)"><svg viewBox="0 0 20 20"><path d="M2 5h6v10H2zM12 5h6v10h-6z"/><path d="M8 10h4" stroke-dasharray="1.5 1.5"/></svg><span class="lbl">조립</span></button>
@@ -281,7 +299,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-cmd3d="wrap" title="감아 새기기 — 원통 옆면에 글자·스케치 프로파일을 감아 돋을새김·새김"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="4" rx="6" ry="2"/><path d="M4 4v12c0 1.1 2.7 2 6 2s6-.9 6-2V4"/><path d="M7 9h6M7 12h4"/></svg><span class="lbl">감기</span></button>
       <button class="tb" data-cmd3d="split" title="분할 — 평면으로 바디 나누기"><svg viewBox="0 0 20 20"><rect x="4" y="4" width="12" height="12"/><path d="M2 12L18 8"/></svg><span class="lbl">분할</span></button>
     </div>
-    <div class="group only3d" role="toolbar" aria-label="검사와 보기">
+    <div data-tab="검사·보기" class="group only3d" role="toolbar" aria-label="검사와 보기">
       <button class="tb" data-cmd3d="project" aria-pressed="false" title="스케치로 투영 (P) — 바디의 면 윤곽·모서리를 클릭하거나 바디 단면을 2D 스케치 선으로 넣기"><svg viewBox="0 0 20 20"><path d="M6 3h8v6H6z"/><path d="M10 9v5" stroke-dasharray="1.5 1.5"/><path d="M3 15l7 3 7-3-7-3z"/></svg><span class="lbl">투영</span></button>
       <button class="tb" data-cmd3d="measure" aria-pressed="false" title="측정 (M)"><svg viewBox="0 0 20 20"><path d="M3 14L14 3l3 3L6 17z"/><path d="M7 10l2 2M10 7l2 2"/></svg><span class="lbl">측정</span></button>
       <button class="tb" data-cmd3d="iso" title="등각 보기">등각</button>
@@ -290,7 +308,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-cmd3d="right" title="오른쪽에서 보기">우측</button>
       <button class="tb" data-cmd3d="fit" title="화면 맞춤 (F)"><svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
     </div>
-    <div class="group only3d" role="toolbar" aria-label="분석과 도면">
+    <div data-tab="분석·도면" class="group only3d" role="toolbar" aria-label="분석과 도면">
       <button class="tb" data-cmd3d="drawing" title="2D 도면 — 정면·평면·우측면·등각 투상도 자동 생성"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13"/><path d="M5 7h4v3H5zM11 7h4v3h-4zM5 12h4M12 16v-3h5.5"/></svg><span class="lbl">도면</span></button>
       <button class="tb" data-cmd3d="clash" title="간섭 검사 — 바디끼리 겹치는 부분 찾기"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="9" height="9"/><rect x="8" y="8" width="9" height="9"/><path d="M8 8h4v4H8z" fill="currentColor" stroke="none" opacity=".45"/></svg><span class="lbl">간섭</span></button>
       <button class="tb" data-cmd3d="explode" aria-pressed="false" title="분해도 — 바디를 중심에서 벌려 보기 (X)"><svg viewBox="0 0 20 20"><rect x="7.5" y="7.5" width="5" height="5"/><path d="M5 5L2.5 2.5M15 5l2.5-2.5M5 15l-2.5 2.5M15 15l2.5 2.5"/></svg><span class="lbl">분해</span></button>
@@ -301,6 +319,13 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
       <button class="tb" data-cmd3d="propgen" title="소품 생성기 — 권총·소총·SF 블래스터 외형을 부품별로 자동 생성"><svg viewBox="0 0 20 20"><path d="M2 7h15v4H8l-1 1v5H3l1-6H2z"/><path d="M8 11c0 2 1 2.5 2.5 2.5"/></svg><span class="lbl">소품</span></button>
       <button class="tb" data-cmd3d="range" title="사격장 — 최근에 만든 소품을 1인칭으로 들고 쏘아 보는 게임 모드"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><path d="M10 1v4M10 15v4M1 10h4M15 10h4"/></svg><span class="lbl">사격장</span></button>
       <button class="tb" data-cmd3d="script" title="스크립트 — 자바스크립트로 모델을 자동으로 만들기"><svg viewBox="0 0 20 20"><path d="M7 6l-4 4 4 4M13 6l4 4-4 4M11 4l-2 12"/></svg><span class="lbl">스크립트</span></button>
+    </div>
+    </div>
+    <div class="group only2d">
+      <button class="tb" id="bUndo" title="실행 취소 (Ctrl+Z)"><svg viewBox="0 0 20 20"><path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 010 10H9"/></svg></button>
+      <button class="tb" id="bRedo" title="다시 실행 (Ctrl+Y)"><svg viewBox="0 0 20 20"><path d="M13 5l4 4-4 4"/><path d="M17 9H8a5 5 0 000 10h3"/></svg></button>
+      <button class="tb" id="bDel" title="삭제 (Delete)"><svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M6 6l1 11h6l1-11"/></svg></button>
+      <button class="tb" id="bFit" title="전체 보기 (Z)"><svg viewBox="0 0 20 20"><path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/></svg></button>
     </div>
     <div class="group only3d">
       <button class="tb" data-cmd3d="undo" title="실행 취소 (Ctrl+Z)"><svg viewBox="0 0 20 20"><path d="M7 5L3 9l4 4"/><path d="M3 9h9a5 5 0 010 10H9"/></svg></button>
@@ -2614,6 +2639,40 @@ document.querySelectorAll('.ws-btn').forEach(b=>b.addEventListener('click',()=>s
 async function extrudeSketch(){const ids=[...sel];setWS('3d');try{await m3d;}catch(_){}if(window.Draftline3D&&window.Draftline3D.extrudeFrom)window.Draftline3D.extrudeFrom(ids);}
 $('#bExtrude').onclick=extrudeSketch;
 
+// ---------- ribbon ----------
+(()=>{
+  const rib=document.getElementById('ribbon'),tabs=document.getElementById('rtabs'),pin=document.getElementById('rpin');
+  if(!rib||!tabs)return;
+  const RKEY='draftline.ribbon',groups=[...rib.querySelectorAll('.group[data-tab]')];
+  let st={pin:false,tab:{}},open=false;
+  try{const d=JSON.parse(localStorage.getItem(RKEY)||'null');if(d){st.pin=!!d.pin;if(d.tab&&typeof d.tab==='object')st.tab=d.tab;}}catch(_){}
+  const save=()=>{try{localStorage.setItem(RKEY,JSON.stringify(st));}catch(_){}};
+  const ws=()=>document.body.dataset.workspace==='3d'?'3d':'2d';
+  const mine=g=>g.classList.contains(ws()==='3d'?'only3d':'only2d');
+  const btns=groups.map((g,i)=>{if(!g.id)g.id='rg'+i;const b=document.createElement('button');
+    b.type='button';b.className='rtab '+(g.classList.contains('only3d')?'only3d':'only2d');b.textContent=g.dataset.tab;b.dataset.rt=g.id;
+    b.setAttribute('role','tab');b.setAttribute('aria-controls',g.id);b.setAttribute('aria-expanded','false');tabs.insertBefore(b,pin);return b;});
+  const cur=()=>groups.find(g=>g.id===st.tab[ws()]&&mine(g))||groups.find(mine);
+  const markOn=()=>groups.forEach((g,i)=>btns[i].classList.toggle('has-on',!!g.querySelector('.tb[aria-pressed="true"]')));
+  function sync(){
+    const c=cur(),shown=st.pin||open;
+    groups.forEach((g,i)=>{g.classList.toggle('cur',g===c);btns[i].setAttribute('aria-expanded',String(shown&&g===c));btns[i].setAttribute('aria-selected',String(g===c));});
+    rib.classList.toggle('open',shown);document.body.classList.toggle('rb-pin',st.pin);pin.setAttribute('aria-pressed',String(st.pin));markOn();
+  }
+  tabs.addEventListener('click',ev=>{
+    const b=ev.target.closest('.rtab');
+    if(b){const id=b.dataset.rt;if(st.pin)st.tab[ws()]=id;else if(open&&cur()&&cur().id===id)open=false;else{open=true;st.tab[ws()]=id;}save();sync();return;}
+    if(ev.target.closest('#rpin')){st.pin=!st.pin;open=false;save();sync();dispatchEvent(new Event('resize'));}
+  });
+  // 접힌 리본: 도구를 고르면 다시 접음 (버튼 자체 동작이 먼저 실행됨)
+  rib.addEventListener('click',ev=>{if(!st.pin&&open&&ev.target.closest('button')){open=false;sync();}});
+  document.addEventListener('pointerdown',ev=>{if(open&&!st.pin&&!ev.target.closest('#ribbon,#rtabs')){open=false;sync();}},true);
+  addEventListener('keydown',ev=>{if(ev.key==='Escape'&&open&&!st.pin){open=false;sync();ev.stopImmediatePropagation();ev.preventDefault();}},true);
+  addEventListener('draftline:ws',()=>{open=false;sync();});
+  new MutationObserver(markOn).observe(rib,{subtree:true,attributes:true,attributeFilter:['aria-pressed']});
+  sync();
+  window.DraftlineRibbon={get state(){return {pin:st.pin,open,tab:cur()&&cur().dataset.tab};},open(id){open=true;const g=groups.find(x=>x.dataset.tab===id&&mine(x));if(g)st.tab[ws()]=g.id;sync();},close(){open=false;sync();}};
+})();
 // ---------- boot ----------
 function resize(){const r=stage.getBoundingClientRect();dpr=window.devicePixelRatio||1;W=r.width;H=r.height;cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
   if(!viewReady&&W>0&&H>0){viewReady=true;fit();}render();}
