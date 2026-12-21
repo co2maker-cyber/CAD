@@ -5558,8 +5558,8 @@ function bomRows() {
     if (isHole(b)) continue;
     const mp = massProps(b.geom), sz = mp.bb.getSize(V3()), mat = matOf(b);
     const k = [mat[0], mat[2], Math.round(Math.abs(mp.V) * 10), ...[sz.x, sz.y, sz.z].map(v => Math.round(v * 100))].join('|');
-    const g = groups.get(k); if (g) { g.qty++; g.names.push(b.name); continue; }
-    groups.set(k, { name: b.name, names: [b.name], mat: mat[0] === 'custom' ? `${mat[1]} ${fmt(mat[2])} g/cm³` : mat[1], density: mat[2], V: Math.abs(mp.V), size: sz, qty: 1 });
+    const g = groups.get(k); if (g) { g.qty++; g.names.push(b.name); g.ids.push(b.id); continue; }
+    groups.set(k, { name: b.name, names: [b.name], ids: [b.id], mat: mat[0] === 'custom' ? `${mat[1]} ${fmt(mat[2])} g/cm³` : mat[1], density: mat[2], V: Math.abs(mp.V), size: sz, qty: 1 });
   }
   return [...groups.values()].map((g, i) => ({ ...g, no: i + 1, mass1: g.V / 1000 * g.density }));
 }
@@ -5736,6 +5736,15 @@ function dwDimsWire(d, o) {
     flash('투상도(정면도·평면도·우측면도·단면) 안을 클릭하세요');
   };
 }
+const DW_HV = [['top', '평면도'], ['front', '정면도'], ['right', '우측면도']], DW_BV = [['iso', '등각도'], ['front', '정면도'], ['top', '평면도'], ['right', '우측면도']];
+// 구멍 표·부품 번호 풍선 안내 줄
+function dwHbHTML(d, o) {
+  if (!o.ht && !o.bl) return '';
+  const L = [];
+  if (o.ht) L.push(d.htabErr ? `<span class="err">${esc(d.htabErr)}</span>` : `구멍 표: 구멍 ${d.htab.length}개 (A1~A${d.htab.length}) — 투상도에는 번호만, X·Y는 ${DW_VNAME[o.hv] || ''} 왼쪽 아래 모서리 기준`);
+  if (o.bl) L.push(d.balErr && !d.balloons.length ? `<span class="err">${esc(d.balErr)}</span>` : `부품 번호 풍선 ${d.balloons.length}개 — 번호는 부품표와 같습니다${d.balErr ? ` · ${esc(d.balErr)}` : ''}`);
+  return `<p class="hint" id="dwHbInfo">${L.join('<br>')}</p>`;
+}
 const DW_SK = [['all', '3면 (정면·평면·우측면)'], ['front', '정면도'], ['top', '평면도'], ['right', '우측면도'], ['section', '단면 A-A']];
 function drawBodies() { return bodies.filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden)); }
 // 단면 위치 Y: 빈 칸 = 가운데, 변수·수식 가능 → 숫자 또는 null (잘못된 값이면 오류)
@@ -5754,8 +5763,8 @@ function drawZoom(z) {
   });
 }
 function drawingOf(list, o) {
-  const parts = bomRows().map(r => ({ no: r.no, name: r.name, mat: r.mat, qty: r.qty, mass: fmt(r.mass1) }));
-  return makeDrawing(list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25) })), { title: list.length === 1 ? list[0].name : 'Draftline 조립품', parts, date: new Date().toISOString().slice(0, 10), hidden: o.hidden, iso: o.iso, detail: o.detail, section: o.section, sy: drawSy(o.sy), zoom: o.zm ? drawZoom(o.zoom) : null, dims: o.dims === undefined ? state.dwdims || [] : o.dims, gdt: o.gdt === undefined ? state.dwgdt || [] : o.gdt });
+  const br = bomRows(), parts = br.map(r => ({ no: r.no, name: r.name, mat: r.mat, qty: r.qty, mass: fmt(r.mass1) })), noOf = id => { const r = br.find(r => r.ids.includes(id)); return r ? r.no : null; };
+  return makeDrawing(list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25), no: noOf(b.id), name: b.name })), { title: list.length === 1 ? list[0].name : 'Draftline 조립품', parts, date: new Date().toISOString().slice(0, 10), hidden: o.hidden, iso: o.iso, detail: o.detail, section: o.section, sy: drawSy(o.sy), zoom: o.zm ? drawZoom(o.zoom) : null, dims: o.dims === undefined ? state.dwdims || [] : o.dims, gdt: o.gdt === undefined ? state.dwgdt || [] : o.gdt, htab: o.ht ? o.hv || 'top' : null, balloons: o.bl ? o.bv || 'iso' : null });
 }
 // 투상을 2D 스케치 도형으로 (1:1, 3각법 배치, 기존 스케치 오른쪽에) → {ids, lines, hatches, dx, dy}
 function entBox(list) {
@@ -5817,7 +5826,7 @@ function openDrawing(opt) {
   if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
   const list = drawBodies();
   if (!list.length) { flash('도면으로 만들 바디가 없습니다'); return; }
-  const o = Object.assign({ hidden: true, iso: true, detail: true, section: false, sy: '', sk: 'all', zm: false, zoom: null }, lastDrawing && lastDrawing.opt, opt);
+  const o = Object.assign({ hidden: true, iso: true, detail: true, section: false, sy: '', sk: 'all', zm: false, zoom: null, ht: false, hv: 'top', bl: false, bv: 'iso' }, lastDrawing && lastDrawing.opt, opt);
   if (opt && opt.zv) o.zoom = Object.assign({}, o.zoom, opt.zv);
   delete o.zv;
   if (o.zm && !o.zoom) { // 처음 켤 때: 정면도 가운데, 반지름 = 큰 쪽 길이의 1/5
@@ -5835,14 +5844,15 @@ function openDrawing(opt) {
     try { d = drawingOf(list, o); }
     catch (err) { flash('도면을 만들지 못했습니다: ' + (err && err.message || err)); return; }
     lastDrawing = { opt: o, d };
-    const body = `<div class="row" style="font-size:13px"><label><input type="checkbox" id="dwHid" ${o.hidden ? 'checked' : ''}> 숨은 선 (파선)</label><label><input type="checkbox" id="dwIso" ${o.iso ? 'checked' : ''}> 등각도</label><label><input type="checkbox" id="dwDet" ${o.detail ? 'checked' : ''}> 상세 치수 (구멍 Ø·R·위치)</label><label><input type="checkbox" id="dwSec" ${o.section ? 'checked' : ''}> 단면도 A-A</label>${o.section ? `<label>단면 위치 Y <input id="dwSy" value="${esc(o.sy)}" placeholder="${fmt(d.sy)}" style="width:6em" aria-label="단면 위치 Y (mm)"></label>` : ''}<label><input type="checkbox" id="dwZm" ${o.zm ? 'checked' : ''}> 상세도 B (부분 확대)</label><span class="muted">척도 ${d.scale} · A3 · 3각법 · 선 ${d.counts.vis + d.counts.hid}개</span></div>${o.zm ? `<div class="row dwzoom" style="font-size:13px"><label>상세도 투상 <select id="dwZv" aria-label="상세도로 키울 투상">${[['front', '정면도'], ['top', '평면도'], ['right', '우측면도']].concat(o.section ? [['section', '단면 A-A']] : []).map(w => `<option value="${w[0]}" ${w[0] === o.zoom.view ? 'selected' : ''}>${w[1]}</option>`).join('')}</select></label>${[['x', '중심 X'], ['y', '중심 Y'], ['r', '반지름'], ['k', '확대 배율']].map(([f, lab]) => `<label>${lab} <input data-zf="${f}" value="${esc(o.zoom[f] == null ? '' : o.zoom[f])}" style="width:4.5em" aria-label="상세도 ${lab}"></label>`).join('')}</div>
-      <p class="hint${d.zoomErr ? ' err' : ''}" id="dwZmInfo">${d.zoomErr ? esc(d.zoomErr) : d.details.length ? `상세 ${d.details[0].label}: 척도 ${d.details[0].scale} · 선 ${d.details[0].lines}개 — 도면에서 투상도를 클릭하면 그 자리가 상세도 중심이 됩니다` : ''}</p>` : ''}${dwDimsHTML(d, o)}${dwGdtHTML(d, o)}<div class="drawing">${d.svg}</div>
+    const body = `<div class="row" style="font-size:13px"><label><input type="checkbox" id="dwHid" ${o.hidden ? 'checked' : ''}> 숨은 선 (파선)</label><label><input type="checkbox" id="dwIso" ${o.iso ? 'checked' : ''}> 등각도</label><label><input type="checkbox" id="dwDet" ${o.detail ? 'checked' : ''}> 상세 치수 (구멍 Ø·R·위치)</label><label><input type="checkbox" id="dwSec" ${o.section ? 'checked' : ''}> 단면도 A-A</label>${o.section ? `<label>단면 위치 Y <input id="dwSy" value="${esc(o.sy)}" placeholder="${fmt(d.sy)}" style="width:6em" aria-label="단면 위치 Y (mm)"></label>` : ''}<label><input type="checkbox" id="dwZm" ${o.zm ? 'checked' : ''}> 상세도 B (부분 확대)</label><label><input type="checkbox" id="dwHt" ${o.ht ? 'checked' : ''}> 구멍 표</label>${o.ht ? `<select id="dwHv" aria-label="구멍 표를 만들 투상도">${DW_HV.map(w => `<option value="${w[0]}" ${w[0] === o.hv ? 'selected' : ''}>${w[1]}</option>`).join('')}</select>` : ''}<label><input type="checkbox" id="dwBl" ${o.bl ? 'checked' : ''}> 부품 번호 풍선</label>${o.bl ? `<select id="dwBv" aria-label="부품 번호 풍선을 달 투상도">${DW_BV.map(w => `<option value="${w[0]}" ${w[0] === o.bv ? 'selected' : ''}>${w[1]}</option>`).join('')}</select>` : ''}<span class="muted">척도 ${d.scale} · A3 · 3각법 · 선 ${d.counts.vis + d.counts.hid}개</span></div>${o.zm ? `<div class="row dwzoom" style="font-size:13px"><label>상세도 투상 <select id="dwZv" aria-label="상세도로 키울 투상">${[['front', '정면도'], ['top', '평면도'], ['right', '우측면도']].concat(o.section ? [['section', '단면 A-A']] : []).map(w => `<option value="${w[0]}" ${w[0] === o.zoom.view ? 'selected' : ''}>${w[1]}</option>`).join('')}</select></label>${[['x', '중심 X'], ['y', '중심 Y'], ['r', '반지름'], ['k', '확대 배율']].map(([f, lab]) => `<label>${lab} <input data-zf="${f}" value="${esc(o.zoom[f] == null ? '' : o.zoom[f])}" style="width:4.5em" aria-label="상세도 ${lab}"></label>`).join('')}</div>
+      <p class="hint${d.zoomErr ? ' err' : ''}" id="dwZmInfo">${d.zoomErr ? esc(d.zoomErr) : d.details.length ? `상세 ${d.details[0].label}: 척도 ${d.details[0].scale} · 선 ${d.details[0].lines}개 — 도면에서 투상도를 클릭하면 그 자리가 상세도 중심이 됩니다` : ''}</p>` : ''}${dwDimsHTML(d, o)}${dwGdtHTML(d, o)}${dwHbHTML(d, o)}<div class="drawing">${d.svg}</div>
       <div class="row" style="font-size:13px;margin-top:6px"><label>스케치로 가져오기 <select id="dwSk" aria-label="스케치로 가져올 투상">${DW_SK.filter(w => w[0] !== 'section' || o.section).map(w => `<option value="${w[0]}" ${w[0] === o.sk ? 'selected' : ''}>${w[1]}</option>`).join('')}</select></label><button id="dwToSk" class="btn">스케치에 넣기</button></div>
       <p class="hint">보이는 바디(구멍 제외)를 정면(앞) · 평면(위) · 우측면에서 투상하고 전체 치수, 구멍·보스 지름(Ø)과 둥근 모서리 반지름(R), 중심선, 구멍 위치 치수(왼쪽·아래 모서리 기준)와 부품표를 넣었습니다. 모델을 고친 뒤 다시 [도면]을 누르면 새로 그립니다.</p>
       <p class="hint">상세도 B: 고른 투상도에서 (중심 X, Y) 둘레 반지름 원 안을 배율만큼 키워 도면의 빈 자리(원래 원과 가까운 곳)에 "상세 B (척도)"로 넣습니다 — 원래 투상도에는 가는 원과 글자 B. 중심은 그 투상도의 가로·세로 모델 좌표(정면도 = X·Z, 평면도 = X·Y, 우측면도 = Y·Z)이고 변수 수식도 됩니다.</p>
       <p class="hint">도면 위 치수: [치수 추가]를 누른 뒤 투상도에서 두 점(선 끝점·원 중심 가까이면 거기에 붙음)과 치수선 자리를 클릭하면 치수를 더합니다 — 자동은 치수선 자리에 따라 수평·수직, 정렬은 두 점을 잇는 방향의 거리. 더한 치수는 모델과 함께 저장되고 SVG·DXF·인쇄에 들어가며, 아래 목록의 단추로 하나씩 지웁니다.</p>
       <p class="hint">치수 공차: "공차 대상"에서 치수를 고르고 ± 대칭, 위·아래 치수 허용차, ISO 286 끼워맞춤(구멍 대문자 H7·축 소문자 g6, 짝은 H7/g6 — IT5~IT11, 500 mm까지)을 고르면 치수 글자 옆에 작게 붙습니다. 표기는 치수 허용차·한계 치수(최대·최소 치수를 위아래로)·기호만, 끼워맞춤 짝은 틈새·죔새와 헐거운·중간·억지 끼워맞춤을 알려 줍니다.</p>
       <p class="hint">기하 공차: [기하 공차 추가]를 누르고 "새 기호"(진직도·평면도·진원도·원통도·선과 면의 윤곽도·평행도·직각도·경사도·위치도·동심도·대칭도·원주 흔들림·온 흔들림)를 고른 뒤 투상도에서 공차를 줄 자리(선 끝점·원 중심에 붙음)와 공차 기입 틀 자리를 클릭합니다 — 틀에는 기호·공차 값(Ø 공차 영역)·재료 조건 Ⓜ/Ⓛ·데이텀 문자(3개까지)가 칸으로 들어가고 지시선 화살표가 그 자리를 가리킵니다. [데이텀 추가]는 데이텀 면에 검은 삼각형과 문자 상자(A, B, C… 차례로)를 놓습니다. 모양 공차(진직도·평면도·진원도·원통도)는 데이텀을 쓰지 않고, 자세·흔들림 공차와 동심도·대칭도는 데이텀이 있어야 하며, 틀에 쓴 데이텀 기호가 도면에 없으면 알려 줍니다. 모델과 함께 저장되고 SVG·DXF·인쇄에 들어갑니다.</p>
+      <p class="hint">구멍 표: 고른 투상도(평면·정면·우측면)의 구멍마다 A1, A2…(위에서 아래로, 왼쪽에서 오른쪽으로) 번호를 붙이고, 투상도에는 번호만 두고 지름·종류 지시선과 위치 치수 대신 표에 X·Y(그 투상도의 왼쪽 아래 모서리 기준)와 크기(Ø·관통·깊이·카운터보어)를 모읍니다 — 표는 부품표 위쪽 빈 자리에 놓입니다. 부품 번호 풍선: 바디마다 부품표와 같은 번호를 원 안에 쓰고, 보이는 면 위 점에서 지시선을 끌어 투상도 바깥에 겹치지 않게 놓습니다(같은 부품은 하나만).</p>
       <p class="hint">단면도 A-A: 평면도의 자르는 선(정면과 나란한 평면, 위치 Y)에서 앞쪽을 잘라 내고 본 정면 — 자른 면에 빗금(바디마다 방향이 엇갈림). 스케치로 가져오기: 투상 선을 1:1 크기 2D 도형(외형선·숨은선 레이어, 단면은 해치)으로 기존 스케치 오른쪽에 넣습니다 — 스케치 화면에서 치수를 달거나 다듬을 수 있습니다.</p>`;
     openSheet('2D 도면', body, [['SVG', () => { closeSheet(); D.openText('도면 SVG', '브라우저·일러스트레이터·잉크스케이프에서 열 수 있습니다. 실제 크기(mm)로 인쇄됩니다.', d.svg, 'draftline-drawing.svg'); }], ['DXF', () => { closeSheet(); D.openText('도면 DXF', 'AutoCAD R12 형식 (도면 종이 좌표, mm). 레이어: VISIBLE / HIDDEN / DIM / BORDER / HATCH.', d.dxf, 'draftline-drawing.dxf'); }], ['인쇄', () => printSVG(d.svg), true]]);
     $('#dwHid').onchange = e => openDrawing({ hidden: e.target.checked });
@@ -5851,6 +5861,8 @@ function openDrawing(opt) {
     $('#dwSec').onchange = e => openDrawing({ section: e.target.checked });
     const sy = $('#dwSy'); if (sy) { sy.onchange = e => openDrawing({ sy: e.target.value.trim() }); sy.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); sy.blur(); } }; }
     $('#dwZm').onchange = e => openDrawing({ zm: e.target.checked });
+    $('#dwHt').onchange = e => openDrawing({ ht: e.target.checked }); $('#dwBl').onchange = e => openDrawing({ bl: e.target.checked });
+    const hv = $('#dwHv'); if (hv) hv.onchange = e => openDrawing({ hv: e.target.value }); const bv = $('#dwBv'); if (bv) bv.onchange = e => openDrawing({ bv: e.target.value });
     if (o.zm) {
       $('#dwZv').onchange = e => openDrawing({ zv: { view: e.target.value } });
       document.querySelectorAll('.dwzoom [data-zf]').forEach(inp => { inp.onchange = () => openDrawing({ zv: { [inp.dataset.zf]: inp.value.trim() } }); inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } }; });
@@ -5935,7 +5947,8 @@ cad.workplane({offset, base:'XY'|'XZ'|'YZ'} 또는 {angle, axis:'x'|'y', base, o
 cad.workplanes() → [{id, name, kind, origin, normal, x, uses}]  작업 평면 목록 (원점·법선·스케치 X 방향, 쓰는 피처 수)
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
 cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
-cad.drawing({hidden, iso, detail, section, sy, zoom}) → {scale, counts:{vis,hid,notes,hatch,cut}, sy, svg, dxf, details}  A3 2D 도면 (section: 단면도 A-A, sy = 자르는 평면 Y, 생략 = 가운데)
+cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {scale, counts:{vis,hid,notes,hatch,cut}, sy, svg, dxf, details, holes, balloons}  A3 2D 도면 (section: 단면도 A-A, sy = 자르는 평면 Y, 생략 = 가운데)
+  holeTable: 'top'|'front'|'right'|true = 구멍 표 (holes: [{label:'A1', x, y, d, lines}] — X·Y는 투상도 왼쪽 아래 모서리 기준)   balloons: 'iso'|'front'|'top'|'right'|true = 부품 번호 풍선 (balloons: [{no, name, view, at}])
   zoom: {view:'front'|'top'|'right'|'section', x, y, r, k} 또는 그 배열(3개까지) = 상세도 B·C·D — 그 투상도 좌표 (x, y) 둘레 반지름 r 원 안을 k배(기본 2)로 키워 빈 자리에
   dims: [{view, a:[x,y], b:[x,y], at:[x,y], kind:'auto'|'h'|'v'|'a'}] = 도면 위 치수 (생략 = 도면 창에서 더한 치수)   cad.drawingDims(목록 | null) → 저장한 도면 치수 (인자 없으면 지금 목록)
   gdt: [{k:'fcf', view, p:[x,y], at:[x,y], sym:'flat'|'par'|'perp'|'pos'|…, tol, dia, mc:'M'|'L', d:['A','B']} | {k:'dat', view, p, at, L:'A'}] = 기하 공차 틀·데이텀 (생략 = 도면 창에서 더한 것)   cad.drawingGdt(목록 | null)
@@ -6258,11 +6271,13 @@ function scriptAPI(logf) {
     drawing(o) {
       o = o || {}; sync();
       const list = drawBodies(); if (!list.length) throw new Error('cad.drawing: 도면으로 만들 바디가 없습니다');
-      let d; try { d = drawingOf(list, { hidden: o.hidden !== false, iso: o.iso !== false, detail: o.detail !== false, section: !!o.section, sy: o.sy, zm: !!o.zoom, zoom: o.zoom, dims: o.dims, gdt: o.gdt }); } catch (e) { throw new Error('cad.drawing: ' + e.message); }
+      let d; try { d = drawingOf(list, { hidden: o.hidden !== false, iso: o.iso !== false, detail: o.detail !== false, section: !!o.section, sy: o.sy, zm: !!o.zoom, zoom: o.zoom, dims: o.dims, gdt: o.gdt, ht: !!o.holeTable, hv: o.holeTable === true ? 'top' : o.holeTable, bl: !!o.balloons, bv: o.balloons === true ? 'iso' : o.balloons }); } catch (e) { throw new Error('cad.drawing: ' + e.message); }
+      if (d.htabErr) throw new Error('cad.drawing: ' + d.htabErr);
+      if (d.balErr && !d.balloons.length) throw new Error('cad.drawing: ' + d.balErr);
       if (d.zoomErr) throw new Error('cad.drawing: ' + d.zoomErr);
       if (d.dimErr) throw new Error('cad.drawing: ' + d.dimErr);
       if (d.gdtErr) throw new Error('cad.drawing: ' + d.gdtErr);
-      return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})) };
+      return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
     },
     fit(size, code) {
       const v = exprValue(size); if (!isFinite(v)) throw new Error('cad.fit: 치수는 숫자여야 합니다');

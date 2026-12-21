@@ -292,7 +292,7 @@ function analyzeHoles(circles, bvh, scale) {
       out.push({ p: at(0), n: g.n, r: pref, lines });
     }
     // 구멍보다 큰 원 = 보스 (바깥 지름)
-    for (const r of radii) if (r > maxBore + 1e-3) { out.push({ p: at(0), n: g.n, r, lines: [`Ø${f(r * 2)}`] }); }
+    for (const r of radii) if (r > maxBore + 1e-3) { out.push({ p: at(0), n: g.n, r, lines: [`Ø${f(r * 2)}`], boss: true }); }
   }
   return out;
 }
@@ -557,6 +557,9 @@ export function makeDrawing(items, info) {
   // 원형 모서리(구멍·보스 테두리, 둥근 모서리) → 보는 방향과 축이 나란한 투상도에 지름·반지름·위치 치수
   const AX = { top: 'z', front: 'y', right: 'x' };
   const feats = { front: { holes: [], arcs: [] }, top: { holes: [], arcs: [] }, right: { holes: [], arcs: [] } };
+  const HT = ['front', 'top', 'right'].includes(info.htab) ? info.htab : null; let htabErr = '';
+  if (info.htab && !HT) htabErr = "구멍 표 투상은 'front', 'top', 'right' 중 하나여야 합니다";
+  if (HT && info.detail === false) htabErr = '구멍 표는 상세 치수를 켜야 만들 수 있습니다';
   if (info.detail !== false) {
     const seen = new Set(), circles = findCircles(items);
     for (const c of circles) {
@@ -572,7 +575,7 @@ export function makeDrawing(items, info) {
     for (const h of analyzeHoles(circles.filter(c => c.closed), bvh, scale)) {
       for (const k of ['front', 'top', 'right']) {
         const V = DRAW_VIEWS[k]; if (Math.abs(h.n.dot(V.d)) < 0.995) continue;
-        feats[k].holes.push({ x: h.p.dot(V.u), y: h.p.dot(V.v), r: h.r, lines: h.lines }); break;
+        feats[k].holes.push({ x: h.p.dot(V.u), y: h.p.dot(V.v), r: h.r, lines: h.lines, boss: !!h.boss }); break;
       }
     }
   }
@@ -585,6 +588,8 @@ export function makeDrawing(items, info) {
   pos.front.xs = trim(pos.front.xs, views.front.bb.x0, views.front.bb.x1); pos.front.ys = trim(pos.front.ys, views.front.bb.y0, views.front.bb.y1);
   pos.top.xs = trim(pos.top.xs, views.top.bb.x0, views.top.bb.x1); pos.top.ys = trim(pos.top.ys, views.top.bb.y0, views.top.bb.y1);
   pos.right.xs = trim(pos.right.xs, views.right.bb.x0, views.right.bb.x1); pos.right.ys = trim(pos.right.ys, views.right.bb.y0, views.right.bb.y1);
+  if (HT && !htabErr && !feats[HT].holes.some(h => !h.boss)) htabErr = `${DRAW_VIEWS[HT].label}에 구멍이 없습니다 — 구멍 축이 보는 방향과 나란한 투상도를 고르세요`;
+  if (HT && !htabErr) pos[HT] = { xs: [], ys: [] }; // 구멍 표가 위치를 대신함
   const nFH = pos.front.xs.length + 1, nFV = pos.front.ys.length + 1, nTH = pos.top.xs.length, nTV = pos.top.ys.length + 1, nRH = pos.right.xs.length + 1, nRV = pos.right.ys.length;
 
   // A3 가로 (420 × 297) — 3각법: 평면도는 정면도 위, 우측면도는 정면도 오른쪽
@@ -668,6 +673,7 @@ export function makeDrawing(items, info) {
     for (const h of F.holes) {
       const [cx, cy] = tx(p, h.x, h.y), rp = h.r * s, e = rp + 2;
       out.center.push([cx - e, cy, cx + e, cy], [cx, cy - e, cx, cy + e]);
+      if (k === HT && !htabErr && !h.boss) continue; // 구멍 표에 들어감
       const g = h.lines.join('|'); if (!groups.has(g)) groups.set(g, []); groups.get(g).push({ cx, cy, rp, r: h.r, lines: h.lines });
     }
     const obst = F.holes.map(h => { const [cx, cy] = tx(p, h.x, h.y), rp = h.r * s; return { x0: cx - rp, x1: cx + rp, y0: cy - rp, y1: cy + rp }; });
@@ -813,6 +819,101 @@ export function makeDrawing(items, info) {
     const miss = ds.filter(x => !gdtLetters.has(x));
     ugdt.push(Object.assign({ n, k: 'fcf', view: q.view, sym: q.sym, label: `${S[1]} ${tt}${q.mc ? ' ' + q.mc : ''}${ds.length ? ' | ' + ds.join(' | ') : ''}`, box: [b.x0, b.y0, b.x1, b.y1].map(v => +v.toFixed(3)) }, miss.length ? { miss } : {}));
   });
+  // 빈 자리 찾기 (구멍 표·풍선): 선·글자·투상도·표제란이 차지한 칸
+  const tbx0 = SW - M - 180, tby0 = SH - M - 28, nBom = Math.min(8, info.parts.length), bomTop = nBom ? tby0 - 6 * (nBom + (info.parts.length > nBom ? 1 : 0) + 1) : tby0;
+  const noGo = [];
+  const occGrid = () => {
+    const occ = new Uint8Array(SW * SH);
+    const mark = (x0, y0, x1, y1) => { const a = Math.max(0, Math.floor(Math.min(x0, x1))), b = Math.min(SW - 1, Math.floor(Math.max(x0, x1))), c = Math.max(0, Math.floor(Math.min(y0, y1))), d = Math.min(SH - 1, Math.floor(Math.max(y0, y1))); for (let y = c; y <= d; y++) occ.fill(1, y * SW + a, y * SW + b + 1); };
+    const markSeg = q => { const n = Math.ceil(Math.hypot(q[2] - q[0], q[3] - q[1])) + 1; for (let i = 0; i <= n; i++) { const x = Math.floor(q[0] + (q[2] - q[0]) * i / n), y = Math.floor(q[1] + (q[3] - q[1]) * i / n); if (x >= 0 && y >= 0 && x < SW && y < SH) occ[y * SW + x] = 1; } };
+    for (const k of ['vis', 'hid', 'thin', 'center', 'hatch']) out[k].forEach(markSeg);
+    for (const t of out.text) { const w = tw(t.t) * t.s / 3, h = t.s; if (t.rot) mark(t.x - h, t.y - w / 2, t.x + 0.3 * h, t.y + w / 2); else { const x0 = t.a === 'middle' ? t.x - w / 2 : t.x; mark(x0, t.y - h, x0 + w, t.y + 0.3 * h); } }
+    for (const k in place) { const p = place[k]; mark(p.ox - 1, p.oy - 1, p.ox + (p.bb.x1 - p.bb.x0) * p.s + 1, p.oy + (p.bb.y1 - p.bb.y0) * p.s + 1); }
+    mark(tbx0 - 2, bomTop - 2, SW, SH); mark(M, SH - M - 7, SW, SH); for (const r of noGo) mark(r[0], r[1], r[2], r[3]);
+    const W1 = SW + 1, sat = new Int32Array(W1 * (SH + 1));
+    for (let y = 0; y < SH; y++) { let run = 0; for (let x = 0; x < SW; x++) { run += occ[y * SW + x]; sat[(y + 1) * W1 + x + 1] = sat[y * W1 + x + 1] + run; } }
+    return (x0, y0, x1, y1) => { if (x0 < M + 1 || y0 < M + 1 || x1 > SW - M - 1 || y1 > SH - M - 1) return false; const a = Math.floor(x0), b = Math.min(SW, Math.floor(x1) + 1), c = Math.floor(y0), d = Math.min(SH, Math.floor(y1) + 1); return sat[d * W1 + b] - sat[c * W1 + b] - sat[d * W1 + a] + sat[c * W1 + a] === 0; };
+  };
+  // 구멍 표: 고른 투상도의 구멍마다 A1, A2… (위 → 아래, 왼쪽 → 오른쪽) — 투상도에는 번호만, 표에 X·Y(투상도 왼쪽 아래 모서리 기준)·크기
+  const htab = [];
+  if (HT && !htabErr) {
+    const p = place[HT], bb = p.bb, Hs = feats[HT].holes.filter(h => !h.boss).sort((a, b) => (Math.round((b.y - a.y) * 100) || Math.round((a.x - b.x) * 100)));
+    {
+      const MAXR = 30, shown = Hs.slice(0, MAXR);
+      shown.forEach((h, i) => { const L = 'A' + (i + 1), [cx, cy] = tx(p, h.x, h.y), rp = h.r * s; out.text.push({ x: cx + rp * 0.72 + 0.6, y: cy - rp * 0.72 - 0.6, s: 2.6, t: L, a: 'start' }); htab.push({ label: L, x: +(h.x - bb.x0).toFixed(4), y: +(h.y - bb.y0).toFixed(4), d: +(h.r * 2).toFixed(4), lines: h.lines.slice() }); });
+      const rows = shown.map((h, i) => ['A' + (i + 1), fmt(h.x - bb.x0), fmt(h.y - bb.y0), h.lines.join(' · ')]), head = ['구멍', 'X', 'Y', '크기'], more = Hs.length > MAXR ? `외 ${Hs.length - MAXR}개` : '';
+      const S3 = 2.5, cap = `구멍 표 · 기준 ${DRAW_VIEWS[HT].label} 왼쪽 아래 모서리`, cw = [0, 1, 2, 3].map(j => Math.max(tw(head[j]), ...rows.map(r => tw(r[j]))) * S3 / 3 + 3); cw[3] += Math.max(0, tw(cap) * 2.6 / 3 + 1 - cw.reduce((a, b) => a + b, 0)); const W = cw.reduce((a, b) => a + b, 0), RH = 4.6, nR = rows.length + 1 + (more ? 1 : 0), H = RH * nR + 5;
+      const free = occGrid(); let best = null;
+      for (let y0 = M + 2; y0 + H <= SH - M - 2; y0 += 1) for (let x0 = M + 2; x0 + W <= SW - M - 2; x0 += 1) {
+        const dd = (SW - M - 2 - (x0 + W)) ** 2 + (bomTop - 3 - (y0 + H)) ** 2; if (best && dd >= best.dd) continue;
+        if (free(x0 - 1.5, y0 - 1.5, x0 + W + 1.5, y0 + H + 1.5)) best = { x0, y0, dd };
+      }
+      if (!best) { htabErr = '구멍 표를 놓을 빈 자리가 없습니다 — 등각도나 단면도를 끄세요'; out.text.length -= shown.length; htab.length = 0; }
+      else {
+        const { x0, y0 } = best, x1 = x0 + W;
+        out.text.push({ x: x0, y: y0 + 3.2, s: 2.6, t: cap, a: 'start', muted: true });
+        const t0 = y0 + 5, yb = t0 + RH * nR;
+        out.thin.push([x0, t0, x1, t0], [x0, yb, x1, yb], [x0, t0, x0, yb], [x1, t0, x1, yb]);
+        let cx = x0; for (let j = 0; j < 3; j++) { cx += cw[j]; out.thin.push([cx, t0, cx, t0 + RH * (rows.length + 1)]); }
+        const row = (vals, i, muted) => { let x = x0; vals.forEach((v, j) => { const num = j === 1 || j === 2; if (v !== '') out.text.push({ x: num ? x + cw[j] - 1.5 : x + 1.5, y: t0 + RH * i + 3.3, s: S3, t: v, a: num ? 'end' : 'start', muted }); x += cw[j]; }); if (i) out.thin.push([x0, t0 + RH * i, x1, t0 + RH * i]); };
+        row(head, 0, true); rows.forEach((r, i) => row(r, i + 1, false)); if (more) row([more, '', '', ''], rows.length + 1, true);
+        noGo.push([x0 - 1, y0 - 1, x1 + 1, yb + 1]);
+      }
+    }
+  }
+  // 부품 번호 풍선: 바디마다 부품표 번호 (같은 번호는 하나만) — 보이는 면 위 점 + 지시선 + 원 안 번호
+  const BV = info.balloons ? (info.balloons === true ? 'iso' : info.balloons) : null, balloons = []; let balErr = '';
+  if (BV) {
+    const bk = !['iso', 'front', 'top', 'right'].includes(BV) ? null : BV === 'iso' && !place.iso ? 'front' : BV;
+    if (!bk) balErr = "풍선 투상은 'iso', 'front', 'top', 'right' 중 하나여야 합니다";
+    else {
+      const p = place[bk], V = DRAW_VIEWS[bk], ray = new THREE.Ray(), eps = scale * 1e-4, minHit = scale * 4e-3, A = V3(), B = V3(), C = V3(), Nn = V3(), M3 = V3();
+      const vb = { x0: p.ox, y0: p.oy, x1: p.ox + (p.bb.x1 - p.bb.x0) * p.s, y1: p.oy + (p.bb.y1 - p.bb.y0) * p.s }, vcx = (vb.x0 + vb.x1) / 2, vcy = (vb.y0 + vb.y1) / 2;
+      const done = new Set(), anchors = [];
+      items.forEach((it, idx) => {
+        const no = it.no == null ? idx + 1 : it.no; if (done.has(no)) return;
+        const pa = it.geom.attributes.position, ix = it.geom.index, nt = ix ? ix.count / 3 : pa.count / 3, step = Math.max(1, Math.floor(nt / 4000)), pts = [];
+        for (let t = 0; t < nt; t += step) {
+          const g = k => ix ? ix.getX(t * 3 + k) : t * 3 + k; A.fromBufferAttribute(pa, g(0)); B.fromBufferAttribute(pa, g(1)); C.fromBufferAttribute(pa, g(2));
+          Nn.subVectors(B, A).cross(M3.subVectors(C, A)); const ar = Nn.length() / 2; if (ar < 1e-12) continue; Nn.normalize(); if (Nn.dot(V.d) < 0.15) continue;
+          M3.copy(A).add(B).add(C).multiplyScalar(1 / 3); ray.origin.copy(M3).addScaledVector(V.d, eps); ray.direction.copy(V.d);
+          const hit = bvh.raycastFirst(ray, THREE.DoubleSide); if (hit && hit.distance > minHit) continue;
+          pts.push({ x: M3.dot(V.u), y: M3.dot(V.v), a: ar });
+        }
+        if (!pts.length) return;
+        let sa = 0, mx = 0, my = 0; for (const q of pts) { sa += q.a; mx += q.x * q.a; my += q.y * q.a; } mx /= sa; my /= sa;
+        const q = pts.reduce((b, c) => ((c.x - mx) ** 2 + (c.y - my) ** 2 < (b.x - mx) ** 2 + (b.y - my) ** 2 ? c : b));
+        done.add(no); const [ax, ay] = tx(p, q.x, q.y); anchors.push({ no, name: it.name || '', ax, ay, mx: q.x, my: q.y });
+      });
+      if (!anchors.length) balErr = '풍선을 달 보이는 바디가 없습니다';
+      // 투상도 가운데에서 바깥쪽 방향으로 — 각도 순으로 놓고 서로·글자와 겹치지 않게 조금씩 돌림
+      const R = 3.6, free = occGrid(), placed = [];
+      anchors.sort((a, b) => Math.atan2(a.ay - vcy, a.ax - vcx) - Math.atan2(b.ay - vcy, b.ax - vcx));
+      for (const a of anchors) {
+        let th0 = Math.atan2(a.ay - vcy, a.ax - vcx); if (Math.hypot(a.ax - vcx, a.ay - vcy) < 1e-6) th0 = -Math.PI / 4;
+        let best = null;
+        for (let k = 0; k < 36; k++) {
+          const th = th0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * Math.PI / 18, dx = Math.cos(th), dy = Math.sin(th);
+          const tE = Math.min(dx > 1e-9 ? (vb.x1 - a.ax) / dx : dx < -1e-9 ? (vb.x0 - a.ax) / dx : 1e9, dy > 1e-9 ? (vb.y1 - a.ay) / dy : dy < -1e-9 ? (vb.y0 - a.ay) / dy : 1e9);
+          for (const extra of [7, 11, 16]) {
+            const bx = a.ax + dx * (Math.max(0, tE) + extra), by = a.ay + dy * (Math.max(0, tE) + extra);
+            if (placed.some(o => Math.hypot(o.bx - bx, o.by - by) < 2 * R + 1.2)) continue;
+            const ok = free(bx - R - 0.5, by - R - 0.5, bx + R + 0.5, by + R + 0.5), cost = k * 1 + extra * 0.3 + (ok ? 0 : 1000);
+            if (!best || cost < best.cost) best = { bx, by, cost };
+            if (ok) break;
+          }
+          if (best && best.cost < 1000 && k > 3) break;
+        }
+        const { bx, by } = best, L = Math.hypot(bx - a.ax, by - a.ay) || 1, ux = (bx - a.ax) / L, uy = (by - a.ay) / L;
+        circ0(bx, by, R, 40); out.thin.push([a.ax, a.ay, bx - ux * R, by - uy * R]);
+        const dr = 0.55; out.fill.push([a.ax - dr, a.ay - dr, a.ax + dr, a.ay - dr, a.ax + dr, a.ay + dr], [a.ax - dr, a.ay - dr, a.ax + dr, a.ay + dr, a.ax - dr, a.ay + dr]);
+        out.text.push({ x: bx, y: by + 1.25, s: 3.4, t: String(a.no), a: 'middle' });
+        placed.push({ bx, by }); balloons.push({ no: a.no, name: a.name, view: bk, at: [+a.mx.toFixed(4), +a.my.toFixed(4)], pos: [+bx.toFixed(3), +by.toFixed(3)] });
+      }
+      balloons.sort((a, b) => a.no - b.no);
+      if (bk !== BV && !balErr) balErr = '등각도가 꺼져 있어 풍선을 정면도에 달았습니다';
+    }
+  }
   // 클릭으로 치수 점을 고를 때 붙을 자리: 투상도마다 선 끝점 + 원 중심 (모델 좌표 [x, y, …])
   const snaps = {};
   for (const k of ['front', 'top', 'right', 'sec']) {
@@ -854,7 +955,7 @@ export function makeDrawing(items, info) {
     for (const k of ['vis', 'hid', 'thin', 'center', 'hatch']) out[k].forEach(markSeg);
     out.text.forEach(markText);
     for (const k in place) { const p = place[k]; mark(p.ox - 1, p.oy - 1, p.ox + (p.bb.x1 - p.bb.x0) * p.s + 1, p.oy + (p.bb.y1 - p.bb.y0) * p.s + 1); }
-    mark(tbx - 2, py - 2, SW, SH);
+    mark(tbx - 2, py - 2, SW, SH); for (const r of noGo) mark(r[0], r[1], r[2], r[3]);
     // 합 표 (빈 사각형 검사를 상수 시간에)
     const W1 = SW + 1, sat = new Int32Array(W1 * (SH + 1));
     const build = () => { for (let y = 0; y < SH; y++) { let run = 0; for (let x = 0; x < SW; x++) { run += occ[y * SW + x]; sat[(y + 1) * W1 + x + 1] = sat[y * W1 + x + 1] + run; } } };
@@ -910,7 +1011,7 @@ export function makeDrawing(items, info) {
   const vrects = {};
   for (const k of ['front', 'top', 'right', 'sec']) if (place[k]) { const p = place[k]; vrects[k === 'sec' ? 'section' : k] = { ox: p.ox, oy: p.oy, x0: p.bb.x0, y0: p.bb.y0, x1: p.bb.x1, y1: p.bb.y1, s: p.s }; }
 
-  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects, dims: udims, dimErr, gdt: ugdt, gdtErr, snaps };
+  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects, dims: udims, dimErr, gdt: ugdt, gdtErr, snaps, htab, htabErr, balloons, balErr };
 }
 function arrowLine(out, x0, y0, x1, y1) {
   out.thin.push([x0, y0, x1, y1]);
@@ -947,7 +1048,7 @@ function toDXF(o, frame, tbl, SH) {
   frame.forEach(s => line(s, 'BORDER')); tbl.forEach(s => line(s, 'BORDER'));
   o.vis.forEach(s => line(s, 'VISIBLE')); o.hid.forEach(s => line(s, 'HIDDEN')); o.center.forEach(s => line(s, 'CENTER')); o.thin.forEach(s => line(s, 'DIM')); (o.hatch || []).forEach(s => line(s, 'HATCH'));
   for (const f of o.fill || []) { g(0, 'SOLID'); g(8, 'DIM'); g(10, f[0]); g(20, SH - f[1]); g(30, 0); g(11, f[2]); g(21, SH - f[3]); g(31, 0); g(12, f[4]); g(22, SH - f[5]); g(32, 0); g(13, f[4]); g(23, SH - f[5]); g(33, 0); }
-  for (const t of o.text) { const al = t.a === 'middle' ? 1 : 0; g(0, 'TEXT'); g(8, 'DIM'); g(10, t.x); g(20, SH - t.y); g(30, 0); g(40, t.s * 0.8); g(1, t.t); if (t.rot) g(50, -t.rot); if (al) { g(72, 1); g(11, t.x); g(21, SH - t.y); g(31, 0); } }
+  for (const t of o.text) { const al = t.a === 'middle' ? 1 : t.a === 'end' ? 2 : 0; g(0, 'TEXT'); g(8, 'DIM'); g(10, t.x); g(20, SH - t.y); g(30, 0); g(40, t.s * 0.8); g(1, t.t); if (t.rot) g(50, -t.rot); if (al) { g(72, al); g(11, t.x); g(21, SH - t.y); g(31, 0); } }
   g(0, 'ENDSEC'); g(0, 'EOF');
   return out.join('\n');
 }
