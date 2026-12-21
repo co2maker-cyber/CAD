@@ -36,7 +36,7 @@ const DEFAULTS = {
   boolean: { target: '', tools: [], op: 'cut', keep: false },
   move: { body: '', dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 },
   pattern: { body: '', kind: 'rect', nx: 3, dx: 30, ny: 1, dy: 30, nz: 1, dz: 30, n: 6, angle: 360, axis: 'z', cx: 0, cy: 0, cz: 0, ax: 0, ay: 0, az: 1, path: [], plane: 'XY', pd: 0, align: true, skip: '', dsrc: 'axes', e1: null, e2: null, f1: false, f2: false, ae: null, grow: 0, more: [], src: 'body', feats: [] },
-  mate: { body: '', ref: '', kind: 'face', fa: null, fb: null, gap: 0, rot: 0, flip: false, joint: 'none', jmin: 0, jmax: 90 },
+  mate: { body: '', ref: '', kind: 'face', fa: null, fb: null, gap: 0, rot: 0, flip: false, joint: 'none', jmin: 0, jmax: 90, jlink: '', jratio: 1, joff: 0 },
   mirror: { body: '', plane: 'YZ', offset: 0, merge: true },
   scale: { body: '', mode: 'uni', s: 2, sx: 1, sy: 1, sz: 1, ref: 'center', px: 0, py: 0, pz: 0, copy: false },
   split: { body: '', plane: 'XY', offset: 10 },
@@ -179,12 +179,13 @@ const isExpr = v => typeof v === 'string' && v.trim() !== '' && v.trim() !== '-'
 function exprKeys(f) { const d = DEFAULTS[f.type] || {}; return Object.keys(f).filter(k => (typeof d[k] === 'number' || k === 'frot') && isExpr(f[k])); }
 // 피처의 수식 칸을 계산한 얕은 복사본 (배열은 같은 것 — 면·자리 클릭은 원본을 고침). 오류가 있으면 throw = true일 때만 던짐
 function resolveFeat(f, thr) {
-  const ks = exprKeys(f); if (!ks.length) return f;
+  const ks = exprKeys(f), lk = f.type === 'mate' && f.jlink && f.joint && f.joint !== 'none'; if (!ks.length && !lk) return f;
   const out = { ...f };
   for (const k of ks) {
     try { out[k] = exprValue(f[k]); }
     catch (err) { if (thr) { const d = fieldDefs(f).find(x => x.k === k); throw new Error(`${d && d.l ? d.l : k} = ${f[k]} — ${err.message}`); } out[k] = NaN; }
   }
+  if (lk) { try { out[jointKey(f)] = jointEff(f); } catch (err) { if (thr) throw err; out[jointKey(f)] = NaN; } } // 연동 관절: 앞 관절 값 × 비율 + 더할 값
   return out;
 }
 const rv = f => { try { return resolveFeat(f, false); } catch (_) { return f; } };
@@ -503,7 +504,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isExpr(f.keep) ? f.keep : isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
   for (const f of feats) if (f.type === 'text3d') { f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; if (!TEXT_ALIGN.some(t => t[0] === f.align)) f.align = 'center'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.bold = !!f.bold; f.sink = !!f.sink; if (!numOk(f.rz)) f.rz = 0; }
   for (const f of feats) if (f.type === 'scale') { if (f.mode !== 'axes') f.mode = 'uni'; if (!SCALE_REFS.some(r => r[0] === f.ref)) f.ref = 'center'; f.copy = !!f.copy; for (const [k, v] of [['s', 2], ['sx', 1], ['sy', 1], ['sz', 1], ['px', 0], ['py', 0], ['pz', 0]]) if (!numOk(f[k])) f[k] = v; }
-  for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; if (!JOINT_KINDS.includes(f.joint)) f.joint = 'none'; if (!numOk(f.jmin)) f.jmin = 0; else f.jmin = numV(f.jmin); if (!numOk(f.jmax)) f.jmax = f.joint === 'slide' ? 20 : 90; else f.jmax = numV(f.jmax); }
+  for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; if (!JOINT_KINDS.includes(f.joint)) f.joint = 'none'; if (!numOk(f.jmin)) f.jmin = 0; else f.jmin = numV(f.jmin); if (!numOk(f.jmax)) f.jmax = f.joint === 'slide' ? 20 : 90; else f.jmax = numV(f.jmax); f.jlink = /^\d+$/.test(String(f.jlink ?? '')) ? String(f.jlink) : ''; if (!numOk(f.jratio)) f.jratio = 1; else f.jratio = numV(f.jratio); if (!numOk(f.joff)) f.joff = 0; else f.joff = numV(f.joff); }
   for (const f of feats) if (f.type === 'fillet3d') { f.vr = !!f.vr; if (!numOk(f.r2)) f.r2 = 1; f.vpts = String(f.vpts ?? '').slice(0, 200); if (f.vmode !== 'smooth') f.vmode = 'lin'; f.vflip = !!f.vflip; }
   for (const f of feats) if (f.type === 'cthread') { const at = Array.isArray(f.at) && f.at.length === 6 && f.at.every(v => isFinite(+v)) ? f.at.map(Number) : null; f.at = at; if (!THREAD_SIZES.some(t => t[0] === f.size)) f.size = 'auto'; f.flip = !!f.flip; f.left = !!f.left; for (const [k, v] of [['p', 1], ['len', 0], ['off', 0]]) if (!numOk(f[k])) f[k] = v; }
   for (const f of feats) if (f.type === 'wrap') { const at = Array.isArray(f.at) && f.at.length === 6 && f.at.every(v => isFinite(+v)) ? f.at.map(Number) : null; f.at = at; if (f.src !== 'sketch') f.src = 'text'; f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; f.bold = !!f.bold; f.sink = !!f.sink; f.profiles = (Array.isArray(f.profiles) ? f.profiles : []).map(String); for (const [k, v] of [['ch', 6], ['h', 1], ['ang', 0], ['dz', 0]]) if (!numOk(f[k])) f[k] = v; }
@@ -1110,7 +1111,25 @@ const jointList = () => activeList().filter(f => f.type === 'mate' && f.joint &&
 const VAR_ONLY = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$/;
 // 관절 범위 [lo, hi] (수식이면 계산) — 잘못되면 null
 function jointRange(f) { try { const a = exprValue(f.jmin), b = exprValue(f.jmax); return isFinite(a) && isFinite(b) && b > a ? [a, b] : null; } catch (_) { return null; } }
-function jointNow(f) { try { return exprValue(f[jointKey(f)]); } catch (_) { return NaN; } }
+function jointNow(f) { try { return jointEff(f); } catch (_) { return NaN; } }
+// 연동: 관절 값 = 앞 관절(jlink)의 값 × jratio + joff (기어비·랙과 피니언). 연동할 관절은 이 피처보다 앞에 있어야 함 (순환 없음)
+function jointDriver(f) {
+  const L = featureList(), g = L.find(x => String(x.id) === String(f.jlink));
+  if (!g || g.id === f.id || g.type !== 'mate' || !g.joint || g.joint === 'none') throw new Error('연동할 관절이 없습니다 — "연동" 칸에서 다시 고르세요');
+  const i = L.findIndex(x => x.id === f.id); if (i >= 0 && L.indexOf(g) > i) throw new Error('연동할 관절은 이 피처보다 앞에 있어야 합니다');
+  if (g.suppressed) throw new Error('연동할 관절이 꺼져 있습니다');
+  return g;
+}
+function jointEff(f, d = 0) {
+  if (!f.jlink || !f.joint || f.joint === 'none' || d > 40) return exprValue(f[jointKey(f)]);
+  const g = jointDriver(f); let a, b;
+  try { a = exprValue(f.jratio); } catch (e) { throw new Error(`연동 비율 = ${f.jratio} — ${e.message}`); }
+  try { b = exprValue(f.joff); } catch (e) { throw new Error(`더할 값 = ${f.joff} — ${e.message}`); }
+  const v = jointEff(g, d + 1); if (!isFinite(v)) throw new Error('연동할 관절 값을 계산할 수 없습니다');
+  return a * v + b;
+}
+const jointLinkText = f => { const g = featureList().find(x => String(x.id) === String(f.jlink)); return g ? `${featChip(g)} × ${f.jratio}${+f.joff ? ` ${String(f.joff).trim().startsWith('-') ? '−' : '+'} ${String(f.joff).trim().replace(/^-/, '')}` : ''}` : '—'; };
+const jointCands = f => { const L = featureList(), i = L.findIndex(x => x.id === f.id); return (i < 0 ? L : L.slice(0, i)).filter(x => x.type === 'mate' && x.joint && x.joint !== 'none' && x.id !== f.id); };
 // 관절 값 정하기: 칸이 변수 이름 하나면 그 변수를 바꾸고(변수 표와 연결), 수식이면 숫자로 바꿈
 function jointSet(f, v) {
   const k = jointKey(f), s = f[k], m = typeof s === 'string' && VAR_ONLY.exec(s);
@@ -1123,53 +1142,124 @@ function jointFrame() {
   buildModel();
   if (clash && Object.entries(clash.geoms).some(([id, g]) => !findBody(id) || findBody(id).geom !== g)) clash = null;
   rebuildScene(); renderTimeline();
-  for (const el of panel.querySelectorAll('[data-jr]')) { const g = state.features.find(x => String(x.id) === el.dataset.jr); if (!g) continue; const v = jointNow(g); if (isFinite(v) && document.activeElement !== el) el.value = v; const o = panel.querySelector(`[data-jv="${g.id}"]`); if (o) o.textContent = jointVal(g, v); }
+  for (const el of panel.querySelectorAll('[data-jr]')) { const g = state.features.find(x => String(x.id) === el.dataset.jr); if (!g) continue; const v = jointNow(g); if (isFinite(v) && document.activeElement !== el) el.value = v; }
+  for (const o of panel.querySelectorAll('[data-jv]')) { const g = state.features.find(x => String(x.id) === o.dataset.jv); if (g) o.textContent = jointVal(g, jointNow(g)); }
 }
 const jointVal = (f, v) => isFinite(v) ? (f.joint === 'rev' ? `${fmt(+v.toFixed(2))}°` : `${fmt(+v.toFixed(3))} mm`) : '—';
-let joint = { play: null, msg: '', scan: null }; // play = {fid, t0, from, dur, raf}, scan = {fid, rows, key}
+let joint = { play: null, msg: '', scan: null, stopHit: false }; // play = {fid('all'|피처 id), tr:[…], t0, raf, base, keep}, scan = {fid, html}, msg = 간섭에서 멈춘 안내(HTML)
+// 재생 전 칸 값(수식 그대로)과 변수 표를 기억 — 멈추면 그대로 되돌림
+const jointKeepOf = list => ({ vals: list.map(f => [f, jointKey(f), f[jointKey(f)]]), vars: state.vars });
+const jointRestore = k => { for (const [f, key, v] of k.vals) f[key] = v; state.vars = k.vars; };
 function jointStop(save = true) {
   const p = joint.play; if (!p) return; cancelAnimationFrame(p.raf); joint.play = null;
-  const f = state.features.find(x => x.id === p.fid);
-  if (f && save) { jointSet(f, p.from); buildModel(); } // 재생은 보기만 — 처음 값으로 돌아감
+  if (save) { jointRestore(p.keep); buildModel(); } // 재생은 보기만 — 처음 값으로 돌아감
   persist(); regen();
 }
-// 재생: 지금 값 → 최대 → 최소 → 지금 값 (한 바퀴 3초, 4바퀴)
+// 간섭 검사용 쌍 키 (재생을 시작할 때 이미 겹쳐 있던 쌍 — 핀과 구멍 등 — 은 건너뜀)
+const jointPairKey = p => [p.a, p.b].sort().join('|');
+function jointHits(base) {
+  const pool = clashPool(bodies); if (pool.length < 2) return { c: null, hits: [] };
+  const c = clashCompute(pool), hits = c.pairs.filter(p => !(base && base.has(jointPairKey(p))) && p.V > 0.01);
+  return { c, hits };
+}
+// 재생: 지금 값 → 최대 → 최소 → 지금 값 (한 바퀴 3초, 4바퀴). fid = 'all'이면 연동되지 않은 관절을 모두 함께 (연동된 관절은 따라 움직임)
 function jointPlay(fid) {
   if (joint.play) { const same = joint.play.fid === fid; jointStop(); if (same) return; }
-  const f = state.features.find(x => x.id === fid), R = f && jointRange(f); if (!R) { flash('관절 범위가 잘못되었습니다 — 최소가 최대보다 작아야 합니다'); return; }
-  const from = jointNow(f), v0 = isFinite(from) ? Math.min(R[1], Math.max(R[0], from)) : R[0];
-  joint.play = { fid, from: isFinite(from) ? from : R[0], t0: performance.now(), raf: 0 };
-  const L = R[1] - R[0], seq = [v0, R[1], R[0], v0], segs = [R[1] - v0, L, v0 - R[0]], tot = segs.reduce((a, b) => a + b, 0) || 1, dur = 3000, laps = 4;
+  const list = fid === 'all' ? jointList().filter(f => !f.jlink) : [state.features.find(x => x.id === fid)].filter(Boolean);
+  if (!list.length) { flash('움직일 관절이 없습니다 — 연동되지 않은 관절이 하나는 있어야 합니다'); return; }
+  const tr = [];
+  for (const f of list) {
+    if (f.jlink) { flash('연동된 관절은 앞 관절을 움직이면 따라 움직입니다'); return; }
+    const R = jointRange(f); if (!R) { flash('관절 범위가 잘못되었습니다 — 최소가 최대보다 작아야 합니다'); return; }
+    const from = jointNow(f), v0 = isFinite(from) ? Math.min(R[1], Math.max(R[0], from)) : R[0], segs = [R[1] - v0, R[1] - R[0], v0 - R[0]];
+    tr.push({ f, v0, seq: [v0, R[1], R[0], v0], segs, tot: segs.reduce((x, y) => x + y, 0) || 1 });
+  }
+  joint.msg = ''; joint.scan = null;
+  if (clash) { clash.pairs.forEach(p => p.geom.dispose()); clash = null; }
+  let base = null;
+  if (joint.stopHit) { const h = jointHits(null); base = new Set(h.hits.map(jointPairKey)); if (h.c) h.c.pairs.forEach(p => p.geom.dispose()); }
+  joint.play = { fid, tr, t0: performance.now(), raf: 0, base, keep: jointKeepOf(jointList()) };
+  const dur = 3000, laps = 4;
   const step = now => {
-    if (!joint.play || joint.play.fid !== fid) return;
-    if (editing || !state.features.includes(f)) { joint.play = null; renderPanel(); return; }
-    let t = (now - joint.play.t0) / dur; if (t >= laps) { jointStop(); return; }
-    t = (t % 1) * tot; let v = v0;
-    for (let i = 0; i < 3; i++) { if (t <= segs[i] || i === 2) { const u = segs[i] ? Math.min(1, t / segs[i]) : 1, e = u * u * (3 - 2 * u); v = seq[i] + (seq[i + 1] - seq[i]) * e; break; } t -= segs[i]; }
-    jointSet(f, v); jointFrame();
-    joint.play.raf = requestAnimationFrame(step);
+    const P = joint.play; if (!P || P.fid !== fid) return;
+    if (editing || tr.some(t => !state.features.includes(t.f))) { joint.play = null; renderPanel(); return; }
+    const t0 = (now - P.t0) / dur; if (t0 >= laps) { jointStop(); return; }
+    for (const q of tr) {
+      let t = (t0 % 1) * q.tot, v = q.v0;
+      for (let i = 0; i < 3; i++) { if (t <= q.segs[i] || i === 2) { const u = q.segs[i] ? Math.min(1, t / q.segs[i]) : 1, e = u * u * (3 - 2 * u); v = q.seq[i] + (q.seq[i + 1] - q.seq[i]) * e; break; } t -= q.segs[i]; }
+      jointSet(q.f, v);
+    }
+    jointFrame();
+    if (P.base) { const h = jointHits(P.base); if (h.hits.length) { jointHalt(h); return; } if (h.c) h.c.pairs.forEach(p => p.geom.dispose()); }
+    P.raf = requestAnimationFrame(step);
   };
   renderPanel(); joint.play.raf = requestAnimationFrame(step);
+}
+// 간섭이 생긴 자리에서 멈춤: 그 자리 그대로 두고 겹친 곳을 빨갛게 (실행 취소 = 재생 전 값)
+function jointHalt(h) {
+  const P = joint.play; cancelAnimationFrame(P.raf); joint.play = null;
+  const cur = jointKeepOf(jointList()); jointRestore(P.keep); checkpoint(); jointRestore(cur);
+  const keepPairs = new Set(h.hits); h.c.pairs.forEach(p => { if (!keepPairs.has(p)) p.geom.dispose(); });
+  clash = { ...h.c, pairs: h.hits, near: [], contact: [] };
+  const vals = jointList().map(f => `${esc(featChip(f))} <b>${jointVal(f, jointNow(f))}</b>`).join(' · ');
+  joint.msg = `<span>간섭이 생겨 멈췄습니다:</span> ${h.hits.map(p => `<span translate="no">${esc(p.an)}</span> ↔ <span translate="no">${esc(p.bn)}</span> ${fmt(+p.V.toFixed(2))} mm³`).join(', ')} · ${vals} <span>(실행 취소 = 재생 전 자리)</span>`;
+  persist(); regen(); flash('간섭이 생겨 멈췄습니다');
+}
+// 모델 상태를 잠깐 바꿔 계산하고 되돌림 (훑기·위치 표 공용)
+function jointWithSaved(fn) {
+  const keep = jointKeepOf(jointList());
+  const save = { regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo }, lf = new Map(liveFace), ho = new Map(holderOf);
+  try { return fn(save.memo); }
+  finally {
+    jointRestore(keep);
+    ({ regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo } = save); liveFace.clear(); lf.forEach((v, k) => liveFace.set(k, v)); holderOf.clear(); ho.forEach((v, k) => holderOf.set(k, v));
+  }
+}
+// 위치 표: 연동되지 않은 관절을 모두 최소 → 최대로 함께 n등분해 움직이며 관절 값·바디 가운데·간섭 부피를 기록
+function jointTable(n = 24) {
+  if (editing) return { err: '피처 편집을 끝낸 뒤 계산하세요' };
+  const all = jointList(), drv = all.filter(f => !f.jlink); if (!all.length) return { err: '관절이 없습니다' };
+  if (!drv.length) return { err: '움직일 관절이 없습니다 — 연동되지 않은 관절이 하나는 있어야 합니다' };
+  const Rs = drv.map(jointRange); if (Rs.some(R => !R)) return { err: '관절 범위가 잘못되었습니다 — 최소가 최대보다 작아야 합니다' };
+  const rows = [];
+  jointWithSaved(m0 => {
+    for (let i = 0; i <= n; i++) {
+      drv.forEach((f, j) => jointSet(f, Rs[j][0] + (Rs[j][1] - Rs[j][0]) * i / n)); memo = m0; buildModel();
+      const vals = all.map(f => jointNow(f)), err = all.map(f => errors[f.id]).find(Boolean) || '';
+      const pos = bodies.filter(b => !isHole(b)).map(b => { b.geom.computeBoundingBox(); const c = b.geom.boundingBox.getCenter(V3()); return { id: b.id, name: b.name, c: [c.x, c.y, c.z] }; });
+      const h = jointHits(null); const ov = h.hits.map(p => ({ a: p.a, b: p.b, an: p.an, bn: p.bn, V: p.V })); if (h.c) h.c.pairs.forEach(p => p.geom.dispose());
+      rows.push({ i, vals, pos, ov, err });
+    }
+  });
+  return { rows, joints: all, n };
+}
+function jointCSV(t) {
+  const q = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v, num = v => isFinite(v) ? String(+v.toFixed(6)) : '';
+  const names = []; for (const r of t.rows) for (const p of r.pos) if (!names.some(x => x.id === p.id)) names.push(p);
+  const tn = x => window.DLi18n && DLi18n.tr ? DLi18n.tr(x) : x, head = ['step', ...t.joints.map(f => `${tn(featChip(f))} (${f.joint === 'rev' ? 'deg' : 'mm'})`), ...names.flatMap(b => ['x', 'y', 'z'].map(a => `${b.name} ${a}`)), 'overlap (mm3)', 'error'];
+  const lines = [head.map(q).join(',')];
+  for (const r of t.rows) {
+    const pm = new Map(r.pos.map(p => [p.id, p.c]));
+    lines.push([String(r.i), ...r.vals.map(num), ...names.flatMap(b => (pm.get(b.id) || [NaN, NaN, NaN]).map(num)), num(r.ov.reduce((s, o) => s + o.V, 0)), q(r.err)].join(','));
+  }
+  return lines.join('\n') + '\n';
 }
 // 범위 훑기: 관절을 n등분한 자리마다 움직인 바디와 다른 바디의 간섭(겹친 부피)을 계산 — 화면 상태는 되돌림
 function jointSweep(fid, n = 12) {
   const f = state.features.find(x => x.id === fid); if (!f) return { err: '관절이 없습니다' };
   if (editing) return { err: '피처 편집을 끝낸 뒤 훑어 보세요' };
+  if (f.jlink) return { err: '연동된 관절은 앞 관절을 훑으세요' };
   const R = jointRange(f); if (!R) return { err: '관절 범위가 잘못되었습니다 — 최소가 최대보다 작아야 합니다' };
-  const keep = { k: jointKey(f), v: f[jointKey(f)], vars: state.vars }, rows = [];
-  const save = { regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo }, lf = new Map(liveFace), ho = new Map(holderOf);
-  try {
+  const rows = [];
+  jointWithSaved(m0 => {
     for (let i = 0; i <= n; i++) {
-      const v = R[0] + (R[1] - R[0]) * i / n; jointSet(f, v); memo = save.memo; buildModel();
+      const v = R[0] + (R[1] - R[0]) * i / n; jointSet(f, v); memo = m0; buildModel();
       if (errors[f.id]) { rows.push({ v, err: errors[f.id] }); continue; }
       const mid = f.body, mb = findBody(mid), pool = mb ? clashPool(bodies) : []; if (!mb || pool.length < 2 || !pool.includes(mb)) { rows.push({ v, hits: [] }); continue; }
       const c = clashCompute(pool), hits = c.pairs.filter(p => p.a === mid || p.b === mid).map(p => ({ other: p.a === mid ? p.b : p.a, name: p.a === mid ? p.bn : p.an, V: p.V }));
       c.pairs.forEach(p => p.geom.dispose()); rows.push({ v, hits });
     }
-  } finally {
-    f[keep.k] = keep.v; state.vars = keep.vars;
-    ({ regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo } = save); liveFace.clear(); lf.forEach((v, k) => liveFace.set(k, v)); holderOf.clear(); ho.forEach((v, k) => holderOf.set(k, v));
-  }
+  });
   return { rows, R };
 }
 function jointSweepHTML(s, f) { // 바디 이름은 사용자 글이라 번역하지 않음
@@ -1182,23 +1272,32 @@ function jointSweepHTML(s, f) { // 바디 이름은 사용자 글이라 번역�
 }
 function jointsHTML() {
   const list = jointList(); if (!list.length) return '';
+  const free = list.filter(f => !f.jlink), allOn = joint.play && joint.play.fid === 'all';
   let h = `<section><h2>조립 관절</h2>`;
+  if (joint.msg) h += `<p class="hint jhit">${joint.msg}</p>`;
   for (const f of list) {
     const R = jointRange(f), v = jointNow(f), on = joint.play && joint.play.fid === f.id, b = findBody(f.body), r = findBody(f.ref);
     const nm = `${featChip(f)} · ${f.joint === 'rev' ? '회전 관절' : '직선 관절'}`, who = `<span translate="no">${b ? esc(b.name) : f.body}</span> → <span translate="no">${r ? esc(r.name) : f.ref}</span>`;
     h += `<div class="jrow"><div class="row" style="justify-content:space-between;gap:6px"><b>${esc(nm)}</b><span class="hint" data-jv="${f.id}">${jointVal(f, v)}</span></div><p class="hint" style="margin:2px 0 4px">${who}${errors[f.id] ? ` · <span style="color:var(--c1)">${esc(errors[f.id])}</span>` : ''}</p>`;
     if (!R) h += `<p class="hint" style="color:var(--c1)">관절 범위가 잘못되었습니다 — 최소가 최대보다 작아야 합니다</p>`;
-    else {
+    else if (f.jlink) { // 연동된 관절: 슬라이더 없음 — 앞 관절을 따라 움직임
+      const out = isFinite(v) && (v < R[0] - 1e-9 || v > R[1] + 1e-9);
+      h += `<p class="hint" style="margin:0"><span>연동:</span> <b>${esc(jointLinkText(f))}</b> · ${jointVal(f, R[0])} ~ ${jointVal(f, R[1])}${out ? ` · <span style="color:var(--c1)">범위 밖</span>` : ''}</p>`;
+    } else {
       const st = f.joint === 'rev' ? Math.max(0.1, +((R[1] - R[0]) / 360).toFixed(3)) : Math.max(0.01, +((R[1] - R[0]) / 400).toFixed(3));
       const k = jointKey(f), vm = typeof f[k] === 'string' && VAR_ONLY.exec(f[k]);
       h += `<input type="range" data-jr="${f.id}" min="${R[0]}" max="${R[1]}" step="${st}" value="${isFinite(v) ? Math.min(R[1], Math.max(R[0], v)) : R[0]}" aria-label="${esc(nm)}" style="width:100%">`;
       h += `<div class="row" style="justify-content:space-between"><span class="hint">${jointVal(f, R[0])}</span>${vm && state.vars && vm[1] in state.vars ? `<span class="hint"><span>연결된 변수</span> <b translate="no">${esc(vm[1])}</b></span>` : ''}<span class="hint">${jointVal(f, R[1])}</span></div>`;
+      const fol = list.filter(g => String(g.jlink) === String(f.id));
+      if (fol.length) h += `<p class="hint" style="margin:2px 0 0"><span>따라 움직이는 관절:</span> ${fol.map(g => esc(featChip(g))).join(', ')}</p>`;
       h += `<div class="row" style="margin-top:4px;gap:6px"><button class="btn" data-jplay="${f.id}">${on ? '멈춤 ■' : '움직임 재생 ▶'}</button><button class="btn" data-jscan="${f.id}">범위 간섭 훑기</button></div>`;
       if (joint.scan && joint.scan.fid === f.id) h += `<p class="hint" style="margin:6px 0 0">${joint.scan.html}</p>`;
     }
     h += `</div>`;
   }
-  return h + `<p class="hint" style="margin-top:6px">관절은 조립 맞춤 피처의 "관절" 칸에서 정합니다. 재생은 보기만 하고 끝나면 처음 값으로 돌아갑니다.</p></section>`;
+  h += `<div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap">${free.length > 1 ? `<button class="btn" data-jplay="all">${allOn ? '멈춤 ■' : '모든 관절 함께 재생 ▶'}</button>` : ''}<button class="btn" id="jCsv">위치 표 CSV</button></div>`;
+  h += `<label class="row" style="gap:6px;margin-top:6px;font-size:13px"><input type="checkbox" id="jStop" ${joint.stopHit ? 'checked' : ''} style="width:auto"> <span>재생 중 간섭이 생기면 그 자리에서 멈춤</span></label>`;
+  return h + `<p class="hint" style="margin-top:6px">관절은 조립 맞춤 피처의 "관절" 칸에서 정합니다. 재생은 보기만 하고 끝나면 처음 값으로 돌아갑니다. "연동" 칸으로 앞 관절에 비율로 이을 수 있습니다 (기어비·랙과 피니언).</p></section>`;
 }
 const patLine = a => Array.isArray(a) && a.length === 6 && a.every(v => isFinite(+v)) && Math.hypot(+a[3], +a[4], +a[5]) > 1e-9 ? a.map(Number) : null;
 function patDirs(f) {
@@ -3919,6 +4018,7 @@ function featRefs(f) {
   for (const k of ['tools', 'solids', 'holes', 'more']) if (Array.isArray(f[k])) f[k].forEach(add);
   if (f.type === 'place' && f.moves) Object.keys(f.moves).forEach(add);
   if (f.type === 'pattern' && f.src === 'feat' && Array.isArray(f.feats)) for (const x of f.feats) ids.add(+x);
+  if (f.type === 'mate' && f.jlink) ids.add(+f.jlink); // 연동 관절은 앞 관절 뒤에
   return ids;
 }
 // 순서를 바꿨을 때 앞 피처에 기대는 피처가 그 앞으로 가는지 → 문구 (없으면 '')
@@ -4540,7 +4640,7 @@ function fieldDefs(f) {
     case 'copy': return [{ k: 'body', l: '원본 바디', t: 'body' }, N('dx', '간격 X'), N('dy', '간격 Y'), N('dz', '간격 Z')];
     case 'group': return [{ k: 'target', l: '기준 바디', t: 'body' }, { k: 'groupinfo', t: 'groupinfo' }];
     case 'boolean': return [{ k: 'target', l: '대상 바디', t: 'body' }, { k: 'tools', t: 'tools' }, S('op', '작업', OPLIST.slice(1)), { k: 'keep', l: '도구 바디 남기기', t: 'chk' }];
-    case 'mate': return [{ k: 'body', l: '움직일 바디', t: 'body' }, { k: 'ref', l: '기준 바디', t: 'body' }, S('kind', '맞춤 종류', [['face', '면 맞붙이기 (마주 보게)'], ['align', '면 정렬 (같은 방향)'], ['axis', '축 맞춤 (동심)']]), { k: 'mated', t: 'mated' }, N('gap', f.kind === 'axis' ? '축 방향 이동' : '간격'), N('rot', '돌리기°'), { k: 'flip', l: '반대로', t: 'chk' }, S('joint', '관절', [['none', '없음 (고정)'], ['rev', '회전 관절 (돌리기°)'], ['slide', '직선 관절 (간격)']]), ...(f.joint && f.joint !== 'none' ? [N('jmin', f.joint === 'rev' ? '최소 각도°' : '최소 간격'), N('jmax', f.joint === 'rev' ? '최대 각도°' : '최대 간격')] : []), { k: 'mateinfo', t: 'mateinfo' }];
+    case 'mate': return [{ k: 'body', l: '움직일 바디', t: 'body' }, { k: 'ref', l: '기준 바디', t: 'body' }, S('kind', '맞춤 종류', [['face', '면 맞붙이기 (마주 보게)'], ['align', '면 정렬 (같은 방향)'], ['axis', '축 맞춤 (동심)']]), { k: 'mated', t: 'mated' }, N('gap', f.kind === 'axis' ? '축 방향 이동' : '간격'), N('rot', '돌리기°'), { k: 'flip', l: '반대로', t: 'chk' }, S('joint', '관절', [['none', '없음 (고정)'], ['rev', '회전 관절 (돌리기°)'], ['slide', '직선 관절 (간격)']]), ...(f.joint && f.joint !== 'none' ? [N('jmin', f.joint === 'rev' ? '최소 각도°' : '최소 간격'), N('jmax', f.joint === 'rev' ? '최대 각도°' : '최대 간격'), S('jlink', '연동', [['', '없음 (직접 움직임)'], ...jointCands(f).map(g => [String(g.id), `${featChip(g)} · ${g.joint === 'rev' ? '회전 관절' : '직선 관절'}`])]), ...(f.jlink ? [N('jratio', '연동 비율'), N('joff', '더할 값')] : [])] : []), { k: 'mateinfo', t: 'mateinfo' }];
     case 'move': return [{ k: 'body', l: '바디', t: 'body' }, N('dx', '이동 X'), N('dy', '이동 Y'), N('dz', '이동 Z'), N('rx', '회전 X°'), N('ry', '회전 Y°'), N('rz', '회전 Z°')];
     case 'pattern': return [S('src', '복사할 것', [['body', '바디'], ['feat', '피처 (구멍·밀기·당기기)']]), ...(f.src === 'feat' ? [{ k: 'feats', t: 'patfeats' }] : [{ k: 'body', l: '바디', t: 'body' }]), S('kind', '종류', [['rect', '직사각형 배열'], ['circ', '원형 배열 (축 둘레)'], ['path', '경로를 따라']]),
       ...(f.kind === 'rect' ? [S('dsrc', '방향', [['axes', 'X·Y·Z 축'], ['edge', '바디 모서리·면 (화면에서 클릭)']]), ...(f.dsrc === 'edge'
@@ -6267,6 +6367,8 @@ cad.boolean(대상, [도구...], 'cut'|'join'|'intersect')   cad.group([id...]) 
 cad.mate(id, 기준id, {kind:'face'|'align'|'axis', fa, fb, gap, rot, flip, joint:'none'|'rev'|'slide', jmin, jmax})  조립 맞춤 — fa·fb: 면 위 점 + 바깥 법선 또는 축 위 점 + 축 방향 [x,y,z,nx,ny,nz], 또는 바디 상자의 면 '+x'|'-x'|'+y'|'-y'|'+z'|'-z'. joint = 관절(회전 = rot°, 직선 = gap mm를 jmin ~ jmax에서 움직임)
 cad.joint(피처id 또는 움직이는 바디id, 값)  관절 값 정하기 (값 생략 = 지금 값) — rot·gap 칸이 변수 이름이면 그 변수를 바꿈
 cad.jointSweep(id, {steps:12}) → [{value, overlaps:[{body, volume}]}]  관절 범위를 훑으며 간섭 검사
+cad.mate(…, {joint, jlink:앞 관절(피처 id 또는 움직이는 바디 id), jratio:0.5, joff:0})  관절 연동 — 값 = 앞 관절 값 × jratio + joff (기어비·랙과 피니언)
+cad.jointTable({steps:24}) → [{step, joints:{피처id: 값}, bodies:{id:[x,y,z]}, overlaps:[{a,b,volume}]}]  연동되지 않은 관절을 모두 최소 → 최대로 함께 움직인 위치 표
   face: 두 면을 마주 보게 붙임 · align: 같은 방향으로 한 평면 · axis: 두 축을 한 줄로 (gap = 간격 또는 축 방향 이동, rot = 법선·축 둘레 회전°)
 cad.pattern(id, {kind:'rect', nx,dx, ny,dy, nz,dz} 또는 {kind:'circ', n, angle, axis:'z'|'x'|'y'|'custom', cx,cy,cz, ax,ay,az} 또는 {kind:'path', path:id 또는 [id...], n, pd, align, plane})  skip:'2, 5-7' = 그 번호 복사본 빼기 (1 = 원본), feats:'last' 또는 [피처 번호...] = 바디 대신 앞쪽 구멍·밀기·당기기 피처를 복사 (id는 무시), grow:10 = 복사본마다 크기 +10%, more:[다른 바디 id...] = 함께 패턴, e1·e2:[x,y,z,dx,dy,dz] = 방향 1·2 직선(rect), ae:[x,y,z,dx,dy,dz] = 회전축 직선(circ)   cad.mirror(id, {plane, offset, merge})
 cad.scale(id, 2 또는 [sx, sy, sz], {ref:'center'|'bottom'|'origin'|[x,y,z], copy}) = 바디 배율 (copy면 새 바디 id 반환, 배율에 변수 수식 가능)
@@ -6473,14 +6575,26 @@ function scriptAPI(logf) {
       for (const k of ['jmin', 'jmax']) if (q[k] != null) { try { exprValue(q[k]); } catch (e) { throw new Error(`mate.${k}: ${e.message}`); } }
       if (q.joint === 'slide') { if (q.jmax == null) q.jmax = 20; }
       if (q.joint !== 'none' && !(exprValue(q.jmax == null ? 90 : q.jmax) > exprValue(q.jmin == null ? 0 : q.jmin))) throw new Error('mate: jmin이 jmax보다 작아야 합니다');
+      if (q.jlink != null && q.jlink !== '') { // 연동: 앞 관절(피처 id 또는 그 관절이 움직이는 바디 id) × jratio + joff
+        if (q.joint === 'none') throw new Error('mate.jlink: joint가 있어야 연동할 수 있습니다');
+        q.jlink = String(scriptJoint(q.jlink, 'mate.jlink').id);
+        for (const k of ['jratio', 'joff']) if (q[k] != null) q[k] = numOrExpr(q[k], `mate.${k}`);
+      } else delete q.jlink;
       push({ type: 'mate', body: String(id), ref: String(ref), ...q }); return id;
     },
     joint(id, v) {
       const f = scriptJoint(id, 'joint'); if (v == null) { sync(); return jointNow(f); }
+      if (f.jlink) throw new Error('joint: 연동된 관절은 직접 움직일 수 없습니다 — 앞 관절을 움직이세요');
       const R = jointRange(f); if (!R) throw new Error('joint: 관절 범위가 잘못되었습니다');
       let x; try { x = exprValue(v); } catch (e) { throw new Error('joint: ' + e.message); }
       if (!(x >= R[0] - 1e-9 && x <= R[1] + 1e-9)) throw new Error(`joint: 값은 ${fmt(R[0])} ~ ${fmt(R[1])} 범위여야 합니다`);
       jointSet(f, x); stale = true; return x;
+    },
+    jointTable(o) {
+      o = o || {}; sync(); const n = o.steps == null ? 24 : +o.steps; if (!(Number.isInteger(n) && n >= 1 && n <= 200)) throw new Error('jointTable: steps는 1 ~ 200 정수입니다');
+      const r = jointTable(n); if (r.err) throw new Error('jointTable: ' + r.err);
+      const p6 = v => isFinite(v) ? +v.toPrecision(10) : null;
+      return r.rows.map(q => ({ step: q.i, joints: Object.fromEntries(r.joints.map((f, j) => [f.id, p6(q.vals[j])])), bodies: Object.fromEntries(q.pos.map(b => [b.id, b.c.map(p6)])), overlaps: q.ov.map(o2 => ({ a: o2.a, b: o2.b, volume: p6(o2.V) })), ...(q.err ? { error: q.err } : {}) }));
     },
     jointSweep(id, o) {
       const f = scriptJoint(id, 'jointSweep'); o = o || {}; sync();
@@ -7905,9 +8019,9 @@ panel.addEventListener('input', ev => {
   const t = ev.target;
   if (!editing && t.dataset.jr != null) { // 관절 슬라이더: 모델만 다시 계산 (패널은 놓을 때)
     const f = state.features.find(x => String(x.id) === t.dataset.jr); if (!f) return;
-    if (joint.play) { cancelAnimationFrame(joint.play.raf); joint.play = null; const b = panel.querySelector(`[data-jplay="${f.id}"]`); if (b) b.textContent = '움직임 재생 ▶'; }
+    if (joint.play) { cancelAnimationFrame(joint.play.raf); joint.play = null; for (const b of panel.querySelectorAll('[data-jplay]')) b.textContent = b.dataset.jplay === 'all' ? '모든 관절 함께 재생 ▶' : '움직임 재생 ▶'; }
     if (!joint.drag) { checkpoint(); joint.drag = true; }
-    jointSet(f, +t.value); joint.scan = null; cancelAnimationFrame(joint.raf); joint.raf = requestAnimationFrame(jointFrame); return;
+    jointSet(f, +t.value); joint.scan = null; joint.msg = ''; cancelAnimationFrame(joint.raf); joint.raf = requestAnimationFrame(jointFrame); return;
   }
   if (t.id === 'vExp') { view.explode = +t.value; const l = t.previousElementSibling; if (l) l.textContent = `분해도 ${Math.round(view.explode * 100)}% (X)`; syncToolButtons(); rebuildScene(); return; }
   if (t.id === 'vSecPos') { view.secPos = +t.value; t.nextElementSibling && (t.nextElementSibling.textContent = `단면 위치 ${fmt(view.secPos)} mm`); rebuildScene(); return; }
@@ -7924,6 +8038,7 @@ panel.addEventListener('input', ev => {
 panel.addEventListener('change', ev => {
   const t = ev.target;
   if (!editing && t.dataset.jr != null) { joint.drag = false; persist(); regen(); return; }
+  if (t.id === 'jStop') { joint.stopHit = t.checked; return; }
   if (!editing && (t.dataset.vn != null || t.dataset.ve != null)) { varEdit(t); return; }
   if (!editing && (t.dataset.cname != null || t.dataset.cv != null)) { cfgEdit(t); return; }
   if (!editing && t.dataset.wp != null) { wpEdit(t); return; }
@@ -7994,7 +8109,8 @@ panel.addEventListener('click', ev => {
   if (t.id === 'bExAuto') { const bb = selSet.size === 1 && selBody && findBody(selBody); if (bb && state.props[bb.id]) { checkpoint(); delete state.props[bb.id].ex; persist(); rebuildScene(); renderPanel(); } return; }
   if (t.id === 'dlgCancel') { cancelEdit(); return; }
   if (t.id === 'dlgDel') { deleteFeature(); return; }
-  if (t.dataset.jplay != null) { jointPlay(+t.dataset.jplay); return; }
+  if (t.dataset.jplay != null) { jointPlay(t.dataset.jplay === 'all' ? 'all' : +t.dataset.jplay); return; }
+  if (t.id === 'jCsv') { if (joint.play) jointStop(); t.textContent = '계산 중…'; t.disabled = true; setTimeout(() => { const r = jointTable(24); if (r.err) { flash(r.err); renderPanel(); return; } if (download('joint-motion.csv', jointCSV(r), 'text/csv')) flash(`위치 표: ${r.rows.length}줄 · 관절 ${r.joints.length}개`); renderPanel(); }, 30); return; }
   if (t.dataset.jscan != null) { const fid = +t.dataset.jscan, f = state.features.find(x => x.id === fid); if (joint.play) jointStop(); t.textContent = '훑는 중…'; t.disabled = true; setTimeout(() => { const r = jointSweep(fid); joint.scan = { fid, html: jointSweepHTML(r, f) }; renderPanel(); }, 30); return; }
   if (t.id === 'varAdd') { checkpoint(); state.vars ||= {}; const n = varNewName(); state.vars[n] = '10'; varMsg = ''; persist(); regen(); renderPanel(); const el = panel.querySelector(`[data-ve="${Object.keys(state.vars).length - 1}"]`); if (el) { el.focus(); el.select(); } return; }
   if (t.id === 'cfgAdd') { state.vars ||= {}; if (!Object.keys(state.vars).length) return; checkpoint(); state.configs ||= []; if (state.configs.length >= CFG_MAX) { cfgMsg = `구성은 ${CFG_MAX}개까지입니다`; renderPanel(); return; } const name = cfgNewName(); state.configs.push({ name, vals: { ...state.vars } }); state.cfg = name; cfgMsg = ''; persist(); renderPanel(); return; }
