@@ -8,7 +8,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
-import { MECH, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, modalMain, thermalMain, topoMain, heat } from './sim3d.js';
+import { MECH, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, thermalMain, topoMain, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -6648,6 +6648,7 @@ cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가�
 cad.print(id, {dir:'z'|'-z'|'x'|'-x'|'y'|'-y', angle, layer, grid, infill, speed, mat:'pla'|'petg'|'abs'|'nylon'|'tpu', supports, slice}) → 3D 프린팅 준비 {overhang, overhangPct, base, supportVolume, columns, height, layers, volume, grams, minutes, slice:{area, loops}}
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
+cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
 cad.topo(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면, force: N, dir:'press'|'pull'|'-z'…, volume: 남길 부피 % (기본 40), iterations (기본 40), density:'fast'|'normal'|'fine', threshold: 보일 밀도 기준 0.5, smooth, with, body:true → 새 바디}) → {volume, ratio: 꽉 찬 바디 대비 컴플라이언스, compliance, compliance0, disp, disp0, history, kept, keptVolume, body}  위상 최적화 (SIMP, 계산하는 동안 화면이 멈춤)
 cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id: [x,y,z] 또는 null}}) → {id: 지금 이동량 [x,y,z]} (배율 0 = 끄기)
@@ -7059,6 +7060,44 @@ function scriptAPI(logf) {
       const n = o.n == null ? 4 : +o.n; if (!(Number.isInteger(n) && n >= 1 && n <= MODE_MAX)) throw new Error(`cad.modes: n은 1 ~ ${MODE_MAX} 정수여야 합니다`);
       const { inp } = modalInput(list, fix, DENS[den][0], n), R = modalMain(inp, () => {}), rd = v => +v.toPrecision(6);
       return { freqs: R.freqs.map(rd), eff: R.eff.map(e => e.map(v => +(100 * v).toFixed(2))), mass: rd(R.mass * 1e6), elements: R.ne, converged: R.conv };
+    },
+    stress(id, o) {
+      o = o || {}; sync();
+      const one = i => { const b = findBody(String(i)); if (!b || isHole(b)) throw new Error(`cad.stress: 바디 ${i}이(가) 없습니다`); return b; };
+      const list = [one(id)]; for (const i of [].concat(o.with || [])) { const x = one(i); if (!list.includes(x)) list.push(x); }
+      if (list.length > SIM_MAXB) throw new Error(`cad.stress: 바디는 ${SIM_MAXB}개까지입니다`);
+      const faces = (v, nm) => (v == null ? [] : (Array.isArray(v) && !Array.isArray(v[0]) ? [v] : v)).map((q, k) => {
+        const a = [].concat(q).map(Number); if (a.length < 6 || a.slice(0, 6).some(x => !isFinite(x)) || !Math.hypot(a[3], a[4], a[5])) throw new Error(`cad.stress: ${nm} ${k + 1}은(는) [x,y,z,nx,ny,nz] 형식이어야 합니다`);
+        const b = list.find(x => facePatch(x.geom, a.slice(0, 6), geomScale(x.geom)).length); if (!b) throw new Error(`cad.stress: ${nm} ${k + 1}이(가) 바디의 평평한 면 위에 있지 않습니다`);
+        return simFace(a.slice(0, 6), b.id);
+      });
+      const fix = faces(o.fix, '고정면'), load = faces(o.load, '하중면');
+      if (!fix.length) throw new Error('cad.stress: fix에 고정면 [x,y,z,nx,ny,nz]를 하나 이상 주세요');
+      const force = o.force == null ? 1000 : +exprValue(o.force); if (load.length && !(force > 0)) throw new Error('cad.stress: force는 0보다 커야 합니다');
+      const dir = o.dir == null ? 'press' : String(o.dir); if (!DIRS.some(d => d[0] === dir)) throw new Error(`cad.stress: dir은 ${DIRS.map(d => "'" + d[0] + "'").join('·')} 가운데 하나입니다`);
+      const den = o.density == null ? 'fast' : String(o.density); if (!DENS[den]) throw new Error("cad.stress: density는 'fast'·'normal'·'fine' 가운데 하나입니다");
+      // 열팽창: dT(고르게) 또는 thermal:{temp, heat, h, ambient}(열 해석을 먼저 풀어 그 온도) + ref(기준 온도, 기본 20)
+      let th = 'none', dT = 0, field = null; const ref = o.ref == null ? 20 : +exprValue(o.ref);
+      if (o.dT != null) { dT = +exprValue(o.dT); if (!(isFinite(dT) && dT !== 0)) throw new Error('cad.stress: dT는 0이 아닌 수여야 합니다'); th = 'dt'; }
+      if (o.thermal != null) {
+        if (th !== 'none') throw new Error('cad.stress: dT와 thermal은 함께 줄 수 없습니다');
+        if (!(ref > -273.15)) throw new Error('cad.stress: ref가 잘못되었습니다');
+        const q = Object.assign({}, o.thermal, { with: list.slice(1).map(x => x.id), density: o.thermal.density || den });
+        if (q.probe) delete q.probe;
+        const tf = (v, nm, ok) => (v == null ? [] : (Array.isArray(v) && !Array.isArray(v[0]) ? [v] : v)).map((w, k) => { const a = [].concat(w).map(Number); if (a.length < 7 || a.slice(0, 7).some(x => !isFinite(x)) || !ok(a[6])) throw new Error(`cad.stress: thermal ${nm} ${k + 1}이(가) 잘못되었습니다`); const b = list.find(x => facePatch(x.geom, a.slice(0, 6), geomScale(x.geom)).length); if (!b) throw new Error(`cad.stress: thermal ${nm} ${k + 1}이(가) 바디의 평평한 면 위에 있지 않습니다`); const fc = simFace(a.slice(0, 6), b.id); fc.v = a[6]; return fc; });
+        const tfix = tf(q.temp, 'temp', v => v > -273.15), hin = tf(q.heat, 'heat', v => v >= 0);
+        if (!tfix.length && !hin.length) throw new Error('cad.stress: thermal에 temp나 heat를 하나 이상 주세요');
+        const hc = q.h == null ? 10 : +exprValue(q.h), tamb = q.ambient == null ? 20 : +exprValue(q.ambient);
+        if (!DENS[q.density]) throw new Error("cad.stress: density는 'fast'·'normal'·'fine' 가운데 하나입니다");
+        let r; try { r = thermalInput(list, tfix, hin, { conv: hc > 0, hc, tamb }, DENS[q.density][0]); } catch (e) { throw new Error('cad.stress: ' + e.message); }
+        const R = thermalMain(r.inp, () => {}); field = { G: r.G, T: R.T, map: R.map, tmin: R.tmin, tmax: R.tmax }; th = 'field';
+      }
+      if (!load.length && th === 'none') throw new Error('cad.stress: load(하중면)나 열팽창(dT·thermal)을 주세요');
+      let r; try { r = staticInput(list, fix, load, { force, dir, th, dT, tRef: ref, field }, DENS[den][0]); } catch (e) { throw new Error('cad.stress: ' + e.message); }
+      const R = solverMain(r.inp, () => {}), rd = v => +(+v).toPrecision(6), G = r.G;
+      const probe = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => { const v = sampleField(G, R, V3(+q[0], +q[1], +q[2]), 0); return v == null ? null : { stress: rd(v.vm), disp: v.u.toArray().map(rd) }; });
+      return { maxStress: rd(R.maxVm), maxDisp: rd(R.maxU), safety: rd(1 / Math.max(1e-12, R.maxR)), bodies: list.map((x, k) => ({ id: x.id, maxStress: rd(R.maxK[k]), alpha: MECH[r.keys[k]].a })),
+        thermal: r.th ? { kind: r.th.kind, min: rd(r.th.lo), max: rd(r.th.hi), ref: r.th.kind === 'field' ? r.th.ref : undefined } : null, probe, elements: R.ne, iterations: R.it };
     },
     thermal(id, o) {
       o = o || {}; sync();
@@ -7887,7 +7926,8 @@ function startRange(meta, parts) {
 const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
 const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
 const SIM_MAXB = 8;
-let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true };
+let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null };
+const TH_LOADS = [['none', '없음'], ['dt', '고르게 온도 변화 ΔT'], ['field', '열 해석 결과 온도']];
 const simBody = () => findBody(sim.body);
 // 함께 해석하는 바디들 (첫째 = 기준 바디). 붙어 있는 바디는 맞닿은 면이 붙은 것(용접·접착)으로 계산
 function simBodies() {
@@ -7992,6 +8032,53 @@ function simOverlays() {
     const m = new THREE.Points(g, new THREE.PointsMaterial({ color: '#3d72c8', size: 3, sizeAttenuation: false, transparent: true, opacity: 0.6 })); m.renderOrder = 8; gBodies.add(m);
   }
 }
+// 격자·조건 → 정적 풀이 입력 (화면 해석과 cad.stress가 같이 씀). fix·load = 면 목록, o = {force, dir, th:'none'|'dt'|'field', dT, tRef, field:{G, T, map}}
+// 열팽창: 격자 절점마다 ΔT(고르게 = dT, 열 해석 결과 = 그 절점 위치의 온도 − 기준 온도)와 재질마다 선팽창 계수 α
+function staticInput(list, fix, load, o, target) {
+  const keys = list.map(simMatKey), Ms = keys.map(k => MECH[k]);
+  const G = voxelizeMulti(list.map(x => x.geom), target);
+  if (G.count < 8) throw new Error('바디가 너무 작거나 얇아 격자를 만들 수 없습니다');
+  list.forEach((x, i) => { if (!G.counts[i]) throw new Error(`${x.name}이(가) 너무 얇거나 다른 바디와 완전히 겹쳐 격자에 잡히지 않습니다 — 격자를 더 촘촘하게 해 보세요`); });
+  const used = usedNodes(G);
+  const nodesOf = fc => { const x = fcBody(fc); return nodesOnPatch(G, used, facePatch(x.geom, fc, geomScale(x.geom)), faceOf(fc)); };
+  const fixed = [...new Set(fix.flatMap(nodesOf))];
+  const perFace = load.map(fc => ({ ids: nodesOf(fc), d: loadDir(fc, o.dir) }));
+  const fixSet = new Set(fixed), loadNodes = [], dirs = [];
+  for (const f of perFace) for (const id of f.ids) if (!fixSet.has(id) && !loadNodes.includes(id)) { loadNodes.push(id); dirs.push(f.d); }
+  if (!fixed.length) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+  if (load.length && !loadNodes.length) throw new Error('하중면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+  // 덩어리마다 고정 절점이 있어야 풀림 (떨어져 떠 있는 바디는 그냥 날아감)
+  if (list.length > 1) for (const grp of voxelGroups(G)) {
+    if (grp.cells.some(c => cellNodes(G, c).some(id => fixSet.has(id)))) continue;
+    const names = [...grp.bodies].map(i => list[i].name).join(', ');
+    throw new Error(`${names}이(가) 고정면과 이어져 있지 않습니다 — 다른 바디와 맞닿게 옮기거나, 그 바디에도 고정면을 고르세요`);
+  }
+  // 힘은 절점이 맡는 면적에 비례해 나눔 (모서리·꼭짓점 절점에 힘이 몰리지 않게)
+  const wts = loadNodes.map(id => Math.max(1, nodeWeight(G, id))), wsum = wts.reduce((a, b) => a + b, 0), loadVec = new Float64Array(loadNodes.length * 3);
+  dirs.forEach((d, i) => { const Fn = +o.force * wts[i] / wsum; loadVec[3 * i] = d.x * Fn; loadVec[3 * i + 1] = d.y * Fn; loadVec[3 * i + 2] = d.z * Fn; });
+  const inp = { nx: G.nx, ny: G.ny, nz: G.nz, hx: G.hx, hy: G.hy, hz: G.hz, solid: G.solid, mat: G.mat, Es: Ms.map(M => M.E), nus: Ms.map(M => M.nu), sys: Ms.map(M => M.sy),
+    fixed: Int32Array.from(fixed), loadNodes: Int32Array.from(loadNodes), loadVec };
+  let th = null;
+  if (o.th === 'dt' || o.th === 'field') {
+    inp.als = Ms.map(M => M.a || 0);
+    if (o.th === 'dt') { inp.dTu = +o.dT; th = { kind: 'dt', dT: +o.dT, lo: +o.dT, hi: +o.dT }; }
+    else {
+      const F = o.field; if (!F) throw new Error('열 해석 결과가 없습니다');
+      const dTn = new Float32Array(used.length), ref = +o.tRef; let lo = Infinity, hi = -Infinity, miss = 0;
+      for (let g = 0; g < used.length; g++) {
+        if (!used[g]) continue; let v = sampleScalar(F.G, F.T, F.map, nodePos(G, g));
+        if (v == null) { miss++; v = ref; } dTn[g] = v - ref; lo = Math.min(lo, v); hi = Math.max(hi, v);
+      }
+      inp.dTn = dTn; th = { kind: 'field', ref, lo, hi, miss };
+    }
+  }
+  return { inp, G, fixed, loadNodes, keys, Ms, th };
+}
+// 지금 바디 구성과 같은 바디·형상으로 구한 열 해석 결과 (없으면 null)
+function thermFor(list) {
+  const t = sim.thermRes; if (!t || t.ids.length !== list.length) return null;
+  return list.every((x, i) => x.id === t.ids[i] && x.geom === t.geoms[i]) ? t : null;
+}
 async function runSim() {
   if (sim.kind === 'modal') return runModal();
   if (sim.kind === 'thermal') return runThermal();
@@ -7999,36 +8086,19 @@ async function runSim() {
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
   sim.err = '';
   if (!sim.fix.length) { sim.err = '고정할 면을 하나 이상 고르세요 — 고정면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
-  if (!sim.load.length) { sim.err = '힘을 줄 면을 하나 이상 고르세요'; renderPanel(); return; }
-  if (!(+sim.force > 0)) { sim.err = '힘은 0보다 커야 합니다'; renderPanel(); return; }
+  if (!sim.load.length && sim.th === 'none') { sim.err = '힘을 줄 면을 하나 이상 고르세요 (또는 열팽창 하중을 켜세요)'; renderPanel(); return; }
+  if (sim.load.length && !(+sim.force > 0)) { sim.err = '힘은 0보다 커야 합니다'; renderPanel(); return; }
+  if (sim.th === 'dt' && !(isFinite(+sim.dT) && +sim.dT !== 0)) { sim.err = '온도 변화 ΔT는 0이 아닌 수여야 합니다'; renderPanel(); return; }
   const keys = list.map(simMatKey), Ms = keys.map(k => MECH[k]);
+  const field = sim.th === 'field' ? thermFor(list) : null;
+  if (sim.th === 'field' && !field) { sim.err = '열 해석 결과가 없습니다 — 같은 바디로 "열" 해석을 먼저 실행하세요 (결과는 바디 형상이 바뀌면 지워집니다)'; renderPanel(); return; }
   sim.running = true; sim.prog = '격자를 만드는 중…'; simInvalidate(); renderPanel(); rebuildScene();
   await new Promise(r => setTimeout(r, 30));
-  const t0 = performance.now(), geoms = list.map(x => x.geom);
+  const t0 = performance.now();
   try {
-    const G = voxelizeMulti(geoms, DENS[sim.density][0]);
-    if (G.count < 8) throw new Error('바디가 너무 작거나 얇아 격자를 만들 수 없습니다');
-    list.forEach((x, i) => { if (!G.counts[i]) throw new Error(`${x.name}이(가) 너무 얇거나 다른 바디와 완전히 겹쳐 격자에 잡히지 않습니다 — 격자를 더 촘촘하게 해 보세요`); });
-    const used = usedNodes(G);
-    const nodesOf = fc => { const x = fcBody(fc); return nodesOnPatch(G, used, facePatch(x.geom, fc, geomScale(x.geom)), faceOf(fc)); };
-    const fixed = [...new Set(sim.fix.flatMap(nodesOf))];
-    const perFace = sim.load.map(fc => ({ ids: nodesOf(fc), d: loadDir(fc) }));
-    const fixSet = new Set(fixed), loadNodes = [], dirs = [];
-    for (const f of perFace) for (const id of f.ids) if (!fixSet.has(id) && !loadNodes.includes(id)) { loadNodes.push(id); dirs.push(f.d); }
-    if (!fixed.length) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
-    if (!loadNodes.length) throw new Error('하중면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
-    // 덩어리마다 고정 절점이 있어야 풀림 (떨어져 떠 있는 바디는 그냥 날아감)
-    if (list.length > 1) for (const grp of voxelGroups(G)) {
-      if (grp.cells.some(c => cellNodes(G, c).some(id => fixSet.has(id)))) continue;
-      const names = [...grp.bodies].map(i => list[i].name).join(', ');
-      throw new Error(`${names}이(가) 고정면과 이어져 있지 않습니다 — 다른 바디와 맞닿게 옮기거나, 그 바디에도 고정면을 고르세요`);
-    }
-    // 힘은 절점이 맡는 면적에 비례해 나눔 (모서리·꼭짓점 절점에 힘이 몰리지 않게)
-    const wts = loadNodes.map(id => Math.max(1, nodeWeight(G, id))), wsum = wts.reduce((a, b) => a + b, 0), loadVec = new Float64Array(loadNodes.length * 3);
-    dirs.forEach((d, i) => { const Fn = +sim.force * wts[i] / wsum; loadVec[3 * i] = d.x * Fn; loadVec[3 * i + 1] = d.y * Fn; loadVec[3 * i + 2] = d.z * Fn; });
+    const { inp, G, fixed, loadNodes, th } = staticInput(list, sim.fix, sim.load, { force: +sim.force, dir: sim.dir, th: sim.th, dT: sim.dT, tRef: sim.tRef, field }, DENS[sim.density][0]);
     sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개`; updSimProg();
-    const R = await solve({ nx: G.nx, ny: G.ny, nz: G.nz, hx: G.hx, hy: G.hy, hz: G.hz, solid: G.solid, mat: G.mat, Es: Ms.map(M => M.E), nus: Ms.map(M => M.nu), sys: Ms.map(M => M.sy),
-      fixed: Int32Array.from(fixed), loadNodes: Int32Array.from(loadNodes), loadVec },
+    const R = await solve(inp,
       (it, res) => { sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 잔차 ${res.toExponential(1)}`; updSimProg(); });
     if (!sim.open || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
     // 바디마다 표면 꼭짓점별 응력(그 바디 재질 쪽 값)·변위 — 한 번만 계산해 두고 배율만 바꿔 다시 그림
@@ -8042,10 +8112,10 @@ async function runSim() {
     const size = simSize(), auto = R.maxU > 0 ? niceScale(size * 0.06 / R.maxU) : 1, maxS = Math.max(...parts.map(p => p.maxS));
     const hot = findHotspots(G, R, fixed, loadNodes, Ms.map(M => M.sy), list);
     const worst = parts.reduce((a, p) => p.sf < a.sf ? p : a, parts[0]);
-    sim.result = { G, R, parts, size, maxS, mat: keys[0], M: Ms[0], worst, sf: 1 / Math.max(1e-12, R.maxR), F: +sim.force, time: performance.now() - t0, fixedN: fixed, nLoad: loadNodes.length, auto, hot };
+    sim.result = { G, R, parts, size, maxS, mat: keys[0], M: Ms[0], worst, sf: 1 / Math.max(1e-12, R.maxR), F: loadNodes.length ? +sim.force : 0, time: performance.now() - t0, fixedN: fixed, nLoad: loadNodes.length, auto, hot, th };
     sim.scale = auto; sim.running = false; buildSimGeom();
     const bad = hot.filter(h => h.sf < 2).length;
-    flash(`해석 완료 — 최대 응력 ${fmt(R.maxVm)} MPa, 최대 변위 ${fmtSmall(R.maxU)} mm${parts.length > 1 ? ` · 가장 약한 바디의 안전율 ${worst.sf >= 100 ? '100+' : fmt(worst.sf)}` : ''}${bad ? ` · 무리가 가는 부분 ${bad}곳` : ''}`);
+    flash(`해석 완료${th ? ' (열팽창 포함)' : ''} — 최대 응력 ${fmt(R.maxVm)} MPa, 최대 변위 ${fmtSmall(R.maxU)} mm${parts.length > 1 ? ` · 가장 약한 바디의 안전율 ${worst.sf >= 100 ? '100+' : fmt(worst.sf)}` : ''}${bad ? ` · 무리가 가는 부분 ${bad}곳` : ''}`);
   } catch (err) { sim.running = false; sim.err = '해석하지 못했습니다: ' + (err && err.message || err); }
   rebuildScene(); renderPanel();
 }
@@ -8207,6 +8277,7 @@ async function runThermal() {
     const R = await solve(inp, (it, res) => { sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 잔차 ${(+res).toExponential(1)}`; updSimProg(); });
     if (!sim.open || sim.kind !== 'thermal' || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
     sim.result = thermalResult(list, G, R, keys, fixed, fixFace, conv, t0);
+    sim.thermRes = { ids: list.map(x => x.id), geoms: list.map(x => x.geom), G, T: R.T, map: R.map, tmin: R.tmin, tmax: R.tmax };
     sim.running = false; buildSimGeom();
     flash(`열 해석 완료 — 최고 ${fmtDeg(R.tmax)} °C, 최저 ${fmtDeg(R.tmin)} °C`);
   } catch (err) { sim.running = false; sim.err = '해석하지 못했습니다: ' + (err && err.message || err); }
@@ -8613,6 +8684,19 @@ function focusHot(i) {
 }
 function updSimProg() { const el = document.getElementById('simProg'); if (el) el.textContent = sim.prog; }
 const mechLine = M => `${M.n} · E ${M.E.toLocaleString()} MPa · ν ${M.nu} · 항복강도 ${M.sy} MPa`;
+const fmtAlpha = a => `${+(a * 1e6).toPrecision(3)} ×10⁻⁶/K`;
+// 정적 해석의 열팽창 하중 칸: 없음 / 고르게 ΔT / 열 해석 결과 온도 − 기준 온도
+function thLoadHTML(list) {
+  let h = `<h2 style="margin-top:14px">열팽창</h2><div class="fields"><label for="smTh">열 하중</label><select id="smTh">${opts(TH_LOADS, sim.th)}</select>`;
+  if (sim.th === 'dt') h += `<label for="smDT">온도 변화 ΔT (°C)</label><input id="smDT" value="${esc(String(sim.dT))}">`;
+  if (sim.th === 'field') h += `<label for="smTref">기준 온도 (°C)</label><input id="smTref" value="${esc(String(sim.tRef))}">`;
+  h += `</div>`;
+  if (sim.th === 'none') return h + `<p class="hint" style="margin-top:6px">온도가 바뀌면 재료가 늘거나 줄어듭니다. 고정면이 그 움직임을 막으면 힘이 없어도 응력이 생깁니다 — 켜면 힘 대신(또는 힘과 함께) 온도 변화로 해석합니다.</p>`;
+  const al = [...new Set(list.map(simMatKey))].map(k => `${MECH[k].n} α ${fmtAlpha(MECH[k].a || 0)}`).join(' · ');
+  if (sim.th === 'dt') return h + `<p class="hint" style="margin-top:6px">바디 전체가 ΔT만큼 고르게 데워지거나(+) 식은(−) 것으로 봅니다. ${esc(al)}. 하중면은 고르지 않아도 됩니다.</p>`;
+  const t = thermFor(list);
+  return h + `<p class="hint" style="margin-top:6px">${t ? `열 해석 결과 ${fmtDeg(t.tmin)} ~ ${fmtDeg(t.tmax)} °C를 씁니다 — 곳마다 (온도 − 기준 온도)만큼 늘어납니다. 기준 온도 = 응력이 없던(조립한) 때의 온도.` : '열 해석 결과가 없습니다 — 같은 바디로 위의 "열" 해석을 먼저 실행하세요.'} ${esc(al)}. 하중면은 고르지 않아도 됩니다.</p>`;
+}
 const matOpts = MATERIALS.filter(m => MECH[m[0]]).map(m => [m[0], m[1]]);
 function renderSimPanel() {
   const b = simBody();
@@ -8651,6 +8735,7 @@ function renderSimPanel() {
     <div class="fields" style="margin-top:10px"><label for="smF">힘 (N)</label><input id="smF" inputmode="decimal" value="${esc(sim.force)}">
     <label for="smDir">방향</label><select id="smDir">${opts(DIRS, sim.dir)}</select>
     <label for="smDen">격자</label><select id="smDen">${opts(Object.entries(DENS).map(([k, v]) => [k, v[1]]), sim.density)}</select></div>
+    ${thLoadHTML(list)}
     <p class="hint" style="margin-top:6px">고정면은 움직이지 않게 붙잡는 면(볼트 자리·바닥 등), 하중면은 힘이 걸리는 면입니다. 힘은 고른 하중면 전체에 고르게 나눠 걸립니다. 같은 면을 다시 누르면 빠집니다. 1 kgf ≈ 9.8 N.</p>
     ${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
     <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">해석 실행</button>`}<button class="btn" id="smClose">닫기</button></div></section>`;
@@ -8662,6 +8747,7 @@ function renderSimPanel() {
     const lg = 'linear-gradient(90deg,' + [0, 0.25, 0.5, 0.75, 1].map(t => { const c = heat(t); return `rgb(${c.map(v => Math.round(v * 255)).join(',')})`; }).join(',') + ')';
     h += `<section><h2>결과</h2><dl class="info"><dt>최대 응력 (폰 미제스)</dt><dd>${fmt(r.R.maxVm)} MPa</dd><dt>최대 변위</dt><dd>${fmtSmall(r.R.maxU)} mm</dd>
       <dt>안전율 (항복 ÷ 최대 응력)</dt><dd style="color:${sfc};font-weight:600">${sfTxt(sf)} · ${verdict}</dd>
+      ${r.th ? `<dt>열팽창 하중</dt><dd>${r.th.kind === 'dt' ? `ΔT ${r.th.dT > 0 ? '+' : ''}${fmtDeg(r.th.dT)} °C (고르게)` : `열 해석 온도 ${fmtDeg(r.th.lo)} ~ ${fmtDeg(r.th.hi)} °C · 기준 ${fmtDeg(r.th.ref)} °C`}${r.nLoad ? ` + 힘 ${fmt(r.F)} N` : ''}</dd>` : ''}
       <dt>요소 / 계산</dt><dd>${r.R.ne.toLocaleString()}개 · ${r.R.it}회 · ${(r.time / 1000).toFixed(1)} s</dd></dl>
       ${multi ? `<div class="cfgwrap" style="margin-top:10px"><table class="xtable"><thead><tr><th>바디</th><th>재질</th><th>최대 응력</th><th>안전율</th></tr></thead><tbody>${r.parts.map(p =>
         `<tr${p === r.worst ? ' style="font-weight:600"' : ''}><td translate="no">${esc(p.name)}</td><td>${esc(MATERIALS.find(m => m[0] === p.mat)[1])}</td><td class="n" style="white-space:nowrap">${fmt(p.maxVm)} MPa</td><td class="n" style="color:${sfCol(p.sf)}">${sfTxt(p.sf)}</td></tr>`).join('')}</tbody></table></div>
@@ -8709,6 +8795,9 @@ panel.addEventListener('change', ev => {
   else if (t.id === 'smF') { const v = +t.value; if (v > 0) { sim.force = v; simInvalidate(); rebuildScene(); } renderPanel(); }
   else if (t.id === 'smDir') { sim.dir = t.value; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smDen') { sim.density = t.value; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'smTh') { sim.th = t.value; sim.err = ''; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'smDT') { let v; try { v = exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v !== 0 && Math.abs(v) < 1e4) { sim.dT = v; simInvalidate(); rebuildScene(); } else flash('온도 변화 ΔT는 0이 아닌 수여야 합니다'); renderPanel(); }
+  else if (t.id === 'smTref') { let v; try { v = exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v > -273.15 && v < 1e5) { sim.tRef = v; simInvalidate(); rebuildScene(); } else flash('기준 온도는 −273.15 °C보다 높아야 합니다'); renderPanel(); }
   else if (t.id === 'smShow') { sim.show = t.checked; rebuildScene(); if (sim.show && sim.play && sim.result && sim.result.modal) startModeAnim(); }
   else if (t.dataset.thv != null) { // 고정 온도·열 입력 값
     const [k, i] = t.dataset.thv.split(':'), fc = sim[k] && sim[k][+i], v = exprValue(t.value);

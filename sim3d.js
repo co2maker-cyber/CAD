@@ -1,24 +1,24 @@
-// Draftline 구조 해석 (선형 정적 FEA + 고유 진동수 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
+// Draftline 구조 해석 (선형 정적 FEA·열팽창 응력 + 고유 진동수 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
-// 재질 역학 성질: E 탄성계수(MPa=N/mm²), nu 푸아송비, sy 항복(인장)강도 MPa, k 열전도율 W/m·K — 대표값
+// 재질 역학 성질: E 탄성계수(MPa=N/mm²), nu 푸아송비, sy 항복(인장)강도 MPa, k 열전도율 W/m·K, a 선팽창 계수 1/K — 대표값
 export const MECH = {
-  steel: { E: 200000, nu: 0.29, sy: 250, k: 50, n: '구조용 강 (SS275 급)' },
-  al: { E: 69000, nu: 0.33, sy: 275, k: 167, n: '알루미늄 6061-T6' },
-  brass: { E: 100000, nu: 0.34, sy: 200, k: 109, n: '황동' },
-  copper: { E: 117000, nu: 0.34, sy: 70, k: 391, n: '구리 (어닐링)' },
-  abs: { E: 2200, nu: 0.35, sy: 40, k: 0.17, n: 'ABS' },
-  pla: { E: 3500, nu: 0.36, sy: 50, k: 0.13, n: 'PLA (3D 프린팅)' },
-  wood: { E: 11000, nu: 0.3, sy: 40, k: 0.12, n: '나무 (결 방향)' },
-  ss: { E: 193000, nu: 0.29, sy: 215, k: 16, n: '스테인리스강 (STS304)' },
-  ti: { E: 114000, nu: 0.34, sy: 880, k: 6.7, n: '티타늄 합금 (Ti-6Al-4V)' },
-  nylon: { E: 2800, nu: 0.39, sy: 70, k: 0.25, n: '나일론 (PA6)' },
-  petg: { E: 2100, nu: 0.38, sy: 50, k: 0.2, n: 'PETG (3D 프린팅)' },
-  glass: { E: 70000, nu: 0.22, sy: 50, k: 1.0, n: '유리 (인장 파괴)' },
-  rubber: { E: 5, nu: 0.45, sy: 15, k: 0.16, n: '고무' },
+  steel: { E: 200000, nu: 0.29, sy: 250, k: 50, a: 12e-6, n: '구조용 강 (SS275 급)' },
+  al: { E: 69000, nu: 0.33, sy: 275, k: 167, a: 23.6e-6, n: '알루미늄 6061-T6' },
+  brass: { E: 100000, nu: 0.34, sy: 200, k: 109, a: 19e-6, n: '황동' },
+  copper: { E: 117000, nu: 0.34, sy: 70, k: 391, a: 17e-6, n: '구리 (어닐링)' },
+  abs: { E: 2200, nu: 0.35, sy: 40, k: 0.17, a: 90e-6, n: 'ABS' },
+  pla: { E: 3500, nu: 0.36, sy: 50, k: 0.13, a: 68e-6, n: 'PLA (3D 프린팅)' },
+  wood: { E: 11000, nu: 0.3, sy: 40, k: 0.12, a: 5e-6, n: '나무 (결 방향)' },
+  ss: { E: 193000, nu: 0.29, sy: 215, k: 16, a: 17.3e-6, n: '스테인리스강 (STS304)' },
+  ti: { E: 114000, nu: 0.34, sy: 880, k: 6.7, a: 8.6e-6, n: '티타늄 합금 (Ti-6Al-4V)' },
+  nylon: { E: 2800, nu: 0.39, sy: 70, k: 0.25, a: 80e-6, n: '나일론 (PA6)' },
+  petg: { E: 2100, nu: 0.38, sy: 50, k: 0.2, a: 68e-6, n: 'PETG (3D 프린팅)' },
+  glass: { E: 70000, nu: 0.22, sy: 50, k: 1.0, a: 9e-6, n: '유리 (인장 파괴)' },
+  rubber: { E: 5, nu: 0.45, sy: 15, k: 0.16, a: 160e-6, n: '고무' },
 };
 
 // ---------------------------------------------------------------- 복셀화
@@ -121,6 +121,9 @@ function solverMain(inp, progress) {
   // 8절점 육면체 강성 (2×2×2 가우스), 국부 절점 순서: c → (c&1, c>>1&1, c>>2&1)
   const Dof = (E, nu) => { const lam = E * nu / ((1 + nu) * (1 - 2 * nu)), mu = E / (2 * (1 + nu));
     return [[lam + 2 * mu, lam, lam, 0, 0, 0], [lam, lam + 2 * mu, lam, 0, 0, 0], [lam, lam, lam + 2 * mu, 0, 0, 0], [0, 0, 0, mu, 0, 0], [0, 0, 0, 0, mu, 0], [0, 0, 0, 0, 0, mu]]; };
+  // 열팽창: als(재질마다 선팽창 계수 1/K) + dTn(격자 절점마다 온도 변화 °C) 또는 dTu(고르게 같은 온도 변화). ε_th = α·ΔT·[1,1,1,0,0,0]
+  const als = inp.als || null, dTn = inp.dTn || null, dTu = +inp.dTu || 0, thermo = !!als && (!!dTn || dTu !== 0);
+  const dTat = g => dTn ? dTn[g] : dTu;
   const Ds = Es.map((E, m) => Dof(E, nus[m]));
   const sg = [-1, 1], gp = 1 / Math.sqrt(3);
   const Bat = (xi, eta, ze) => { // 6×24
@@ -132,8 +135,8 @@ function solverMain(inp, progress) {
     }
     return B;
   };
-  const detJ = hx * hy * hz / 8, GB = [];
-  for (const xi of [-gp, gp]) for (const eta of [-gp, gp]) for (const ze of [-gp, gp]) GB.push(Bat(xi, eta, ze));
+  const detJ = hx * hy * hz / 8, GB = [], GN = [];
+  for (const xi of [-gp, gp]) for (const eta of [-gp, gp]) for (const ze of [-gp, gp]) { GB.push(Bat(xi, eta, ze)); GN.push(Array.from({ length: 8 }, (_, c) => (1 + sg[c & 1] * xi) * (1 + sg[(c >> 1) & 1] * eta) * (1 + sg[(c >> 2) & 1] * ze) / 8)); }
   const Kes = Ds.map(D => {
     const Ke = new Float64Array(576);
     for (const B of GB) {
@@ -158,6 +161,23 @@ function solverMain(inp, progress) {
   for (const g of fixed) { const m = map[g]; if (m >= 0) free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; }
   const f = new Float64Array(ndof);
   loadNodes.forEach((g, i) => { const m = map[g]; if (m >= 0) for (let d = 0; d < 3; d++) f[3 * m + d] += loadVec[3 * i + d]; });
+  // 열 하중 f_e = ∫ Bᵀ D ε_th dV (가우스 점의 ΔT = 절점 ΔT 보간). D·[1,1,1,0,0,0] = (3λ+2μ)·[1,1,1,0,0,0] = E/(1−2ν)
+  let fth = 0;
+  if (thermo) {
+    const gT = new Float64Array(8); let e3 = 0;
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      if (!solid[i + nx * (j + ny * k)]) continue;
+      const e = e3++, em = EM[e], kb = als[Math.min(als.length - 1, em)] * Es[em] / (1 - 2 * nus[em]);
+      let any = false; for (let c = 0; c < 8; c++) { gT[c] = dTat((i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))); if (gT[c]) any = true; }
+      if (!any || !kb) continue;
+      for (let q = 0; q < 8; q++) {
+        const B = GB[q], N = GN[q]; let t = 0; for (let c = 0; c < 8; c++) t += N[c] * gT[c];
+        const sth = kb * t * detJ; if (!sth) continue;
+        for (let c = 0; c < 8; c++) { const m = 3 * EL[e * 8 + c]; f[m] += B[0][3 * c] * sth; f[m + 1] += B[1][3 * c + 1] * sth; f[m + 2] += B[2][3 * c + 2] * sth; }
+      }
+    }
+    for (let i = 0; i < ndof; i++) if (free[i]) fth += f[i] * f[i];
+  }
   for (let i = 0; i < ndof; i++) if (!free[i]) f[i] = 0;
   const diag = new Float64Array(ndof);
   for (let e = 0; e < ne; e++) { const Ke = Kes[EM[e]]; for (let c = 0; c < 8; c++) { const m = EL[e * 8 + c]; for (let d = 0; d < 3; d++) diag[3 * m + d] += Ke[(3 * c + d) * 25]; } }
@@ -195,8 +215,8 @@ function solverMain(inp, progress) {
   }
   // 응력: 요소 꼭짓점 8곳에서 계산 → 절점마다 이웃 요소 값을 평균 (표면 섬유 응력을 잡기 위해 중심값 대신 꼭짓점값)
   const Bc = []; for (let c = 0; c < 8; c++) Bc.push(Bat(sg[c & 1], sg[(c >> 1) & 1], sg[(c >> 2) & 1]));
-  const vonMises = (B, ue, D) => {
-    const eps = new Float64Array(6); for (let a = 0; a < 6; a++) { let s = 0; for (let c = 0; c < 24; c++) s += B[a][c] * ue[c]; eps[a] = s; }
+  const vonMises = (B, ue, D, eth = 0) => {
+    const eps = new Float64Array(6); for (let a = 0; a < 6; a++) { let s = 0; for (let c = 0; c < 24; c++) s += B[a][c] * ue[c]; eps[a] = a < 3 ? s - eth : s; }
     const sig = new Float64Array(6); for (let a = 0; a < 6; a++) { let s = 0; for (let b = 0; b < 6; b++) s += D[a][b] * eps[b]; sig[a] = s; }
     const [sx, sy, sz, txy, tyz, tzx] = sig; return Math.sqrt(0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2) + 3 * (txy * txy + tyz * tyz + tzx * tzx));
   };
@@ -210,7 +230,8 @@ function solverMain(inp, progress) {
     for (let c = 0; c < 8; c++) { const m = 3 * EL[e * 8 + c]; ue[3 * c] = u[m]; ue[3 * c + 1] = u[m + 1]; ue[3 * c + 2] = u[m + 2]; }
     let acc = 0;
     for (let c = 0; c < 8; c++) {
-      const v = vonMises(Bc[c], ue, D); acc += v; const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)));
+      const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)));
+      const v = vonMises(Bc[c], ue, D, thermo ? als[Math.min(als.length - 1, em)] * dTat(g) : 0); acc += v;
       NV[g] += v; cnt[g]++; const q = map[g] * nm + em; NVk[q] += v; cntk[q]++;
     }
     vm[e] = acc / 8;
@@ -227,7 +248,7 @@ function solverMain(inp, progress) {
   for (let g = 0; g < map.length; g++) { const m = map[g]; if (m < 0 || fx[g]) continue;
     for (let q = 0; q < nm; q++) { const o = m * nm + q; if (!cntk[o]) continue; const v = NVk[o]; if (v > maxK[q]) maxK[q] = v; const r = v / sys[q]; if (r > maxR) maxR = r; } }
   let maxU = 0; for (let m = 0; m < nn; m++) { const d = Math.hypot(u[3 * m], u[3 * m + 1], u[3 * m + 2]); if (d > maxU) maxU = d; }
-  return { U, NV, cnt, vm, maxVm, maxU, it, res, ne, nn, nm, map, NVk, cntk, maxK: Array.from(maxK), maxR, sys: Array.from(sys) };
+  return { U, NV, cnt, vm, maxVm, maxU, it, res, ne, nn, nm, map, NVk, cntk, maxK: Array.from(maxK), maxR, sys: Array.from(sys), thermo, fth: Math.sqrt(fth) };
 }
 
 // ---------------------------------------------------------------- 고유 진동수 (모드) 해석
@@ -746,7 +767,7 @@ onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res,
 }
 export function cancelSolve() { if (worker) { worker.terminate(); worker = null; } }
 // 워커가 안 되는 환경이면 메인 스레드에서 계산
-export { modalMain, thermalMain, topoMain };
+export { solverMain, modalMain, thermalMain, topoMain };
 export function solve(inp, onProgress) {
   return new Promise((resolve, reject) => {
     cancelSolve();
