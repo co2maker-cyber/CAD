@@ -139,6 +139,24 @@ export function nodeWeight(G, id) {
   for (let c = 0; c < 8; c++) { const a = i - (c & 1), b = j - ((c >> 1) & 1), d = k - ((c >> 2) & 1); if (a >= 0 && b >= 0 && d >= 0 && a < G.nx && b < G.ny && d < G.nz && G.solid[a + G.nx * (b + G.ny * d)]) n++; }
   return n;
 }
+// 압력을 절점 힘으로 나누는 비율: 축에 수직인 면은 그 면을 이루는 칸 면마다 네 꼭짓점에 1/4씩(정확한 등가 절점 힘), 기울어진 면은 nodeWeight
+export function patchShare(G, ids, n) {
+  const ax = [n.x, n.y, n.z].findIndex(v => Math.abs(v) > 0.9999), w = new Map();
+  if (ax >= 0) {
+    const set = new Set(ids), nx1 = G.nx + 1, ny1 = G.ny + 1, D = [G.nx, G.ny, G.nz], up = n.getComponent(ax) > 0, a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+    const sol = c => c.every((v, i) => v >= 0 && v < D[i]) && !!G.solid[c[0] + G.nx * (c[1] + G.ny * c[2])];
+    for (const id of ids) {
+      const p = [id % nx1, Math.floor(id / nx1) % ny1, Math.floor(id / (nx1 * ny1))], q = [];
+      for (let t = 0; t < 4; t++) { const c = p.slice(); c[a1] += t & 1; c[a2] += t >> 1; q.push(nodeId(G, c[0], c[1], c[2])); }
+      const cin = p.slice(), cout = p.slice(); if (up) cin[ax]--; else cout[ax]--;
+      if (!sol(cin) || sol(cout) || !q.every(g => set.has(g))) continue;
+      for (const g of q) w.set(g, (w.get(g) || 0) + 1);
+    }
+  }
+  if (!w.size) for (const id of ids) w.set(id, Math.max(1, nodeWeight(G, id)));
+  let s = 0; for (const v of w.values()) s += v;
+  return [...w].map(([id, v]) => [id, v / s]);
+}
 export function nodesOnPatch(G, used, tris, plane) {
   const h = Math.max(G.hx, G.hy, G.hz), out = [], tri = new THREE.Triangle(), cp = V3(), T = [];
   for (let i = 0; i < tris.length; i += 9) T.push([V3(tris[i], tris[i + 1], tris[i + 2]), V3(tris[i + 3], tris[i + 4], tris[i + 5]), V3(tris[i + 6], tris[i + 7], tris[i + 8])]);
@@ -197,8 +215,11 @@ function solverMain(inp, progress) {
   const ne = elems.length, ndof = 3 * nn, EL = new Int32Array(ne * 8), EM = Uint8Array.from(emats); elems.forEach((e, i) => EL.set(e, i * 8));
   const free = new Uint8Array(ndof).fill(1);
   for (const g of fixed) { const m = map[g]; if (m >= 0) free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; }
+  for (const q of inp.rol || []) { const m = map[Math.floor(q / 3)]; if (m >= 0) free[3 * m + q % 3] = 0; } // 롤러: 한 축만 막음
   const f = new Float64Array(ndof);
   loadNodes.forEach((g, i) => { const m = map[g]; if (m >= 0) for (let d = 0; d < 3; d++) f[3 * m + d] += loadVec[3 * i + d]; });
+  // 자중(관성력): bf = 재질 번호마다 칸 하나의 힘 벡터 N → 꼭짓점 8개에 1/8씩
+  if (inp.bf) for (let e = 0; e < ne; e++) for (let c = 0; c < 8; c++) for (let d = 0; d < 3; d++) f[3 * EL[e * 8 + c] + d] += inp.bf[3 * EM[e] + d] / 8;
   // 열 하중 f_e = ∫ Bᵀ D ε_th dV (가우스 점의 ΔT = 절점 ΔT 보간). D·[1,1,1,0,0,0] = (3λ+2μ)·[1,1,1,0,0,0] = E/(1−2ν)
   let fth = 0;
   if (thermo) {
@@ -368,6 +389,7 @@ function modalMain(inp, progress) {
   }
   const free = new Uint8Array(ndof).fill(1);
   for (const g of fixed) { const m = map[g]; if (m >= 0) free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; }
+  for (const q of inp.rol || []) { const m = map[Math.floor(q / 3)]; if (m >= 0) free[3 * m + q % 3] = 0; } // 롤러: 한 축만 막음
   let nFree = 0; for (let i = 0; i < ndof; i++) nFree += free[i];
   if (nFree < P) throw new Error('고정되지 않은 절점이 너무 적습니다');
   // 고정 자유도의 행·열을 지움 (벡터의 고정 자유도는 늘 0)
