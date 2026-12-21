@@ -1,4 +1,4 @@
-// Draftline 구조 해석 (선형 정적 FEA + 고유 진동수 + 정상 상태 열전도) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
+// Draftline 구조 해석 (선형 정적 FEA + 고유 진동수 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
@@ -571,28 +571,191 @@ function thermalMain(inp, progress) {
   return { thermal: true, T: Tg, map, tmin, tmax, at, atMin, react, qconv, qin, convA, ne, nn, it, res };
 }
 
+// ---------------------------------------------------------------- 위상 최적화 (SIMP 밀도법)
+// 요소 밀도 ρ(0~1), E = E₀(εmin + ρᵖ(1 − εmin)), p = 3 — 컴플라이언스(fᵀu, 작을수록 단단함)를 줄이며 부피 = 목표 비율.
+// 밀도 필터(반지름 rmin 칸, 원뿔 가중치) → 최적성 기준(OC) 갱신(이동 한계 0.2, η = 0.5, 라그랑주 승수 이분법).
+// 고정·하중 절점에 닿은 칸은 늘 1(남김). 강성은 절점 27이웃 3×3 블록으로 매 반복 다시 조립, 자코비 PCG — 앞 반복 변위로 웜 스타트
+function topoMain(inp, progress) {
+  const { nx, ny, nz, hx, hy, hz, solid, fixed, loadNodes, loadVec } = inp;
+  const mat = inp.mat || null, Es = inp.Es, nus = inp.nus, nm = Es.length;
+  const vf = +inp.vf, maxLoop = Math.max(1, Math.min(200, inp.iters | 0 || 40)), pen = +inp.penal || 3, rmin = +inp.rmin || 1.5, EMIN = 1e-3;
+  if (!(vf > 0 && vf < 1)) throw new Error('남길 부피는 1% ~ 99%여야 합니다');
+  const sg = [-1, 1], gp = 1 / Math.sqrt(3), detJ = hx * hy * hz / 8;
+  const hexKe = (E, nu) => {
+    const lam = E * nu / ((1 + nu) * (1 - 2 * nu)), mu = E / (2 * (1 + nu));
+    const D = [[lam + 2 * mu, lam, lam, 0, 0, 0], [lam, lam + 2 * mu, lam, 0, 0, 0], [lam, lam, lam + 2 * mu, 0, 0, 0], [0, 0, 0, mu, 0, 0], [0, 0, 0, 0, mu, 0], [0, 0, 0, 0, 0, mu]];
+    const Ke = new Float64Array(576);
+    for (const xi of [-gp, gp]) for (const eta of [-gp, gp]) for (const ze of [-gp, gp]) {
+      const B = Array.from({ length: 6 }, () => new Float64Array(24));
+      for (let c = 0; c < 8; c++) {
+        const a = sg[c & 1], b = sg[(c >> 1) & 1], d = sg[(c >> 2) & 1];
+        const dx = a * (1 + b * eta) * (1 + d * ze) / 4 / hx, dy = b * (1 + a * xi) * (1 + d * ze) / 4 / hy, dz = d * (1 + a * xi) * (1 + b * eta) / 4 / hz;
+        const o = 3 * c; B[0][o] = dx; B[1][o + 1] = dy; B[2][o + 2] = dz; B[3][o] = dy; B[3][o + 1] = dx; B[4][o + 1] = dz; B[4][o + 2] = dy; B[5][o] = dz; B[5][o + 2] = dx;
+      }
+      for (let r = 0; r < 24; r++) for (let c = 0; c < 24; c++) { let s = 0; for (let k = 0; k < 6; k++) { let db = 0; for (let q = 0; q < 6; q++) db += D[k][q] * B[q][c]; s += B[k][r] * db; } Ke[r * 24 + c] += s * detJ; }
+    }
+    return Ke;
+  };
+  const Kes = Es.map((E, m) => hexKe(E, nus[m]));
+  const nx1 = nx + 1, ny1 = ny + 1, map = new Int32Array(nx1 * ny1 * (nz + 1)).fill(-1), cellE = new Int32Array(nx * ny * nz).fill(-1);
+  const EL = [], EM = [], EC = [];
+  let nn = 0;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const cell = i + nx * (j + ny * k); if (!solid[cell]) continue;
+    cellE[cell] = EC.length; EC.push(cell); EM.push(mat ? Math.min(nm - 1, Math.max(0, mat[cell] - 1)) : 0);
+    for (let c = 0; c < 8; c++) { const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1))); if (map[g] < 0) map[g] = nn++; EL.push(map[g]); }
+  }
+  const ne = EC.length, ndof = 3 * nn, E8 = Int32Array.from(EL);
+  // 이웃 블록 번호: 요소 안 두 절점의 상대 위치 (c1 → c2) → 27칸 중 하나
+  const SL = new Int32Array(64); for (let c1 = 0; c1 < 8; c1++) for (let c2 = 0; c2 < 8; c2++) SL[c1 * 8 + c2] = ((c2 & 1) - (c1 & 1) + 1) + 3 * (((c2 >> 1) & 1) - ((c1 >> 1) & 1) + 1) + 9 * (((c2 >> 2) & 1) - ((c1 >> 2) & 1) + 1);
+  const NB = new Int32Array(nn * 27).fill(-1);
+  for (let e = 0; e < ne; e++) for (let c1 = 0; c1 < 8; c1++) for (let c2 = 0; c2 < 8; c2++) NB[E8[e * 8 + c1] * 27 + SL[c1 * 8 + c2]] = E8[e * 8 + c2];
+  const free = new Uint8Array(ndof).fill(1), nflag = new Uint8Array(map.length);
+  for (const g of fixed) { nflag[g] = 1; const m = map[g]; if (m >= 0) free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; }
+  const f = new Float64Array(ndof);
+  loadNodes.forEach((g, i) => { nflag[g] = 1; const m = map[g]; if (m >= 0) for (let d = 0; d < 3; d++) f[3 * m + d] += loadVec[3 * i + d]; });
+  for (let i = 0; i < ndof; i++) if (!free[i]) f[i] = 0;
+  const fn = Math.sqrt(f.reduce((s, v) => s + v * v, 0)) || 1;
+  // 고정·하중 절점에 닿은 칸 = 늘 남김
+  const pas = new Uint8Array(ne); let npas = 0;
+  for (let e = 0; e < ne; e++) {
+    const cell = EC[e], i = cell % nx, j = Math.floor(cell / nx) % ny, k = Math.floor(cell / (nx * ny));
+    for (let c = 0; c < 8; c++) if (nflag[(i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))]) { pas[e] = 1; npas++; break; }
+  }
+  if (npas >= vf * ne) throw new Error(`고정면·하중면에 닿은 칸만으로 ${Math.round(100 * npas / ne)}%라 목표 부피 ${Math.round(100 * vf)}%를 맞출 수 없습니다 — 남길 부피를 늘리거나 격자를 촘촘하게 하세요`);
+  // 밀도 필터 (원뿔 가중치 rmin − 거리, 칸 단위 — 칸 크기가 거의 같으므로 가장 큰 변을 1로)
+  const hm = Math.max(hx, hy, hz), sx = hx / hm, sy = hy / hm, sz = hz / hm, R = Math.ceil(rmin);
+  const Hp = new Int32Array(ne + 1), Hi = [], Hw = [];
+  for (let e = 0; e < ne; e++) {
+    const cell = EC[e], i = cell % nx, j = Math.floor(cell / nx) % ny, k = Math.floor(cell / (nx * ny));
+    for (let dk = -R; dk <= R; dk++) for (let dj = -R; dj <= R; dj++) for (let di = -R; di <= R; di++) {
+      const a = i + di, b = j + dj, c = k + dk; if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
+      const o = cellE[a + nx * (b + ny * c)]; if (o < 0) continue;
+      const w = rmin - Math.hypot(di * sx, dj * sy, dk * sz); if (w > 0) { Hi.push(o); Hw.push(w); }
+    }
+    Hp[e + 1] = Hi.length;
+  }
+  const HI = Int32Array.from(Hi), HW = Float64Array.from(Hw), Hs = new Float64Array(ne);
+  for (let e = 0; e < ne; e++) for (let t = Hp[e]; t < Hp[e + 1]; t++) Hs[e] += HW[t];
+  const filt = (x, out) => { for (let e = 0; e < ne; e++) { if (pas[e]) { out[e] = 1; continue; } let s = 0; for (let t = Hp[e]; t < Hp[e + 1]; t++) s += HW[t] * x[HI[t]]; out[e] = s / Hs[e]; } };
+  // 조립·풀이
+  const KB = new Float64Array(nn * 243), diag = new Float64Array(ndof);
+  const assemble = sc => {
+    KB.fill(0);
+    for (let e = 0; e < ne; e++) {
+      const Ke = Kes[EM[e]], s = sc[e], o8 = e * 8;
+      for (let c1 = 0; c1 < 8; c1++) { const n1 = E8[o8 + c1]; for (let c2 = 0; c2 < 8; c2++) { const o = (n1 * 27 + SL[c1 * 8 + c2]) * 9, ko = 3 * c1 * 24 + 3 * c2;
+        KB[o] += s * Ke[ko]; KB[o + 1] += s * Ke[ko + 1]; KB[o + 2] += s * Ke[ko + 2]; KB[o + 3] += s * Ke[ko + 24]; KB[o + 4] += s * Ke[ko + 25]; KB[o + 5] += s * Ke[ko + 26]; KB[o + 6] += s * Ke[ko + 48]; KB[o + 7] += s * Ke[ko + 49]; KB[o + 8] += s * Ke[ko + 50]; } }
+    }
+    for (let n = 0; n < nn; n++) for (let d = 0; d < 3; d++) { const v = KB[(n * 27 + 13) * 9 + d * 4]; diag[3 * n + d] = free[3 * n + d] && v > 0 ? 1 / v : 0; }
+  };
+  const Kmul = (x, y) => {
+    for (let n = 0; n < nn; n++) {
+      let a = 0, b = 0, c = 0; const o27 = n * 27;
+      for (let s = 0; s < 27; s++) { const m = NB[o27 + s]; if (m < 0) continue; const o = (o27 + s) * 9, x0 = x[3 * m], x1 = x[3 * m + 1], x2 = x[3 * m + 2];
+        a += KB[o] * x0 + KB[o + 1] * x1 + KB[o + 2] * x2; b += KB[o + 3] * x0 + KB[o + 4] * x1 + KB[o + 5] * x2; c += KB[o + 6] * x0 + KB[o + 7] * x1 + KB[o + 8] * x2; }
+      y[3 * n] = free[3 * n] ? a : 0; y[3 * n + 1] = free[3 * n + 1] ? b : 0; y[3 * n + 2] = free[3 * n + 2] ? c : 0;
+    }
+  };
+  const r = new Float64Array(ndof), z = new Float64Array(ndof), p = new Float64Array(ndof), Ap = new Float64Array(ndof);
+  let totIt = 0;
+  const pcg = (u, tol, cap) => {
+    Kmul(u, Ap); for (let i = 0; i < ndof; i++) r[i] = free[i] ? f[i] - Ap[i] : 0;
+    let rz = 0; for (let i = 0; i < ndof; i++) { z[i] = diag[i] * r[i]; p[i] = z[i]; rz += r[i] * z[i]; }
+    let it = 0, res = 1;
+    for (; it < cap; it++) {
+      let rr = 0; for (let i = 0; i < ndof; i++) rr += r[i] * r[i]; res = Math.sqrt(rr) / fn; if (res < tol) break;
+      Kmul(p, Ap); let pAp = 0; for (let i = 0; i < ndof; i++) pAp += p[i] * Ap[i]; if (!(pAp > 0)) break;
+      const al = rz / pAp; let rz2 = 0;
+      for (let i = 0; i < ndof; i++) { u[i] += al * p[i]; r[i] -= al * Ap[i]; z[i] = diag[i] * r[i]; rz2 += r[i] * z[i]; }
+      const be = rz2 / rz; rz = rz2; for (let i = 0; i < ndof; i++) p[i] = z[i] + be * p[i];
+    }
+    totIt += it; return res;
+  };
+  const cap = Math.min(20000, 4 * Math.cbrt(ndof) * 40 + 500);
+  const ue = new Float64Array(24);
+  // 요소마다 ueᵀ Ke ue (재질 E 포함, 밀도 배율 전)
+  const energy = (u, ce) => {
+    for (let e = 0; e < ne; e++) {
+      const Ke = Kes[EM[e]], o8 = e * 8;
+      for (let c = 0; c < 8; c++) { const m = 3 * E8[o8 + c]; ue[3 * c] = u[m]; ue[3 * c + 1] = u[m + 1]; ue[3 * c + 2] = u[m + 2]; }
+      let s = 0; for (let a = 0; a < 24; a++) { let t = 0; const ra = a * 24; for (let b = 0; b < 24; b++) t += Ke[ra + b] * ue[b]; s += ue[a] * t; }
+      ce[e] = s;
+    }
+  };
+  const maxDisp = u => { let m = 0; for (let n = 0; n < nn; n++) { const d = Math.hypot(u[3 * n], u[3 * n + 1], u[3 * n + 2]); if (d > m) m = d; } return m; };
+  const comp = u => { let c = 0; for (let i = 0; i < ndof; i++) c += f[i] * u[i]; return c; };
+  // 기준: 꽉 찬 바디
+  const sc = new Float64Array(ne).fill(1), u = new Float64Array(ndof);
+  assemble(sc); let res0 = pcg(u, 1e-7, cap);
+  const c0 = comp(u), u0 = maxDisp(u);
+  if (!(c0 > 0) || !isFinite(c0)) throw new Error('꽉 찬 바디의 변형을 계산하지 못했습니다 — 고정면과 하중면을 확인하세요');
+  // 처음 밀도: 남길 칸을 빼고 고르게
+  const x = new Float64Array(ne), xP = new Float64Array(ne), xn = new Float64Array(ne), xt = new Float64Array(ne), ce = new Float64Array(ne), dc = new Float64Array(ne), dv = new Float64Array(ne), dcx = new Float64Array(ne), dvx = new Float64Array(ne);
+  const xa = (vf * ne - npas) / (ne - npas);
+  for (let e = 0; e < ne; e++) x[e] = pas[e] ? 1 : xa;
+  filt(x, xP);
+  const hist = [], vols = []; let change = 1, loop = 0, c = 0;
+  const mean = a => { let s = 0; for (let e = 0; e < ne; e++) s += a[e]; return s / ne; };
+  for (; loop < maxLoop; loop++) {
+    for (let e = 0; e < ne; e++) sc[e] = EMIN + Math.pow(xP[e], pen) * (1 - EMIN);
+    assemble(sc); pcg(u, loop < 3 ? 1e-6 : 1e-5, cap);
+    energy(u, ce); c = 0;
+    for (let e = 0; e < ne; e++) { c += sc[e] * ce[e]; dc[e] = pas[e] ? 0 : -pen * Math.pow(xP[e], pen - 1) * (1 - EMIN) * ce[e]; dv[e] = pas[e] ? 0 : 1; }
+    hist.push(c); vols.push(mean(xP));
+    // 필터 연쇄 법칙: ∂/∂xᵢ = Σⱼ Hⱼᵢ / Hsⱼ · ∂/∂x̃ⱼ (H는 대칭)
+    for (let e = 0; e < ne; e++) { let a = 0, b = 0; for (let t = Hp[e]; t < Hp[e + 1]; t++) { const j = HI[t]; a += HW[t] * dc[j] / Hs[j]; b += HW[t] * dv[j] / Hs[j]; } dcx[e] = a; dvx[e] = b; }
+    // OC 갱신 — 부피는 필터 뒤 밀도로 맞춤
+    let l1 = 0, l2 = 1e9; const mv = 0.2;
+    let dmax = 0; for (let e = 0; e < ne; e++) dmax = Math.max(dmax, -dcx[e]); l2 = Math.max(1e-30, dmax) * 1e3;
+    for (let t = 0; t < 80 && (l2 - l1) / (l1 + l2) > 1e-5; t++) {
+      const lm = 0.5 * (l1 + l2);
+      for (let e = 0; e < ne; e++) {
+        if (pas[e]) { xn[e] = 1; continue; }
+        const be = Math.sqrt(Math.max(0, -dcx[e]) / (Math.max(1e-30, dvx[e]) * lm)), v = x[e] * be;
+        xn[e] = Math.max(0, Math.max(x[e] - mv, Math.min(1, Math.min(x[e] + mv, v))));
+      }
+      filt(xn, xt);
+      if (mean(xt) > vf) l1 = lm; else l2 = lm;
+    }
+    change = 0; for (let e = 0; e < ne; e++) { change = Math.max(change, Math.abs(xn[e] - x[e])); x[e] = xn[e]; }
+    filt(x, xP);
+    progress(loop + 1, c / c0, mean(xP), change);
+    if (loop >= 5 && change < 0.01) { loop++; break; }
+  }
+  // 마지막 밀도로 한 번 더 풀어 결과 컴플라이언스·변위
+  for (let e = 0; e < ne; e++) sc[e] = EMIN + Math.pow(xP[e], pen) * (1 - EMIN);
+  assemble(sc); const resF = pcg(u, 1e-7, cap);
+  const cF = comp(u), uF = maxDisp(u);
+  let gray = 0; for (let e = 0; e < ne; e++) gray += 4 * xP[e] * (1 - xP[e]);
+  const dens = new Float32Array(nx * ny * nz), pc = new Uint8Array(nx * ny * nz);
+  for (let e = 0; e < ne; e++) { dens[EC[e]] = xP[e]; pc[EC[e]] = pas[e]; }
+  return { topo: true, dens, pas: pc, hist, vols, c0, c: cF, u0, u: uF, vol: mean(xP), vf, loops: loop, change, gray: gray / ne, ne, nn, npas, it: totIt, res: Math.max(res0, resF) };
+}
+
 let worker = null;
 function makeWorker() {
   // 정적 풀이(solverMain)와 모드 풀이(modalMain) 둘 다 — inp.modal로 고름. 큰 배열은 복사 없이 넘김
   const src = `const solverMain = ${solverMain.toString()};
 const modalMain = ${modalMain.toString()};
 const thermalMain = ${thermalMain.toString()};
+const topoMain = ${topoMain.toString()};
 const bufs = o => { const s = new Set(); for (const v of Object.values(o)) { if (v && v.buffer instanceof ArrayBuffer) s.add(v.buffer); else if (Array.isArray(v)) for (const w of v) if (w && w.buffer instanceof ArrayBuffer) s.add(w.buffer); } return [...s]; };
-onmessage = ev => { try { const out = ev.data.thermal ? thermalMain(ev.data, (it, res) => postMessage({ progress: true, it, res })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
+onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res, f, ch) => postMessage({ progress: true, it, res, f, ch })) : ev.data.thermal ? thermalMain(ev.data, (it, res) => postMessage({ progress: true, it, res })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
   return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
 }
 export function cancelSolve() { if (worker) { worker.terminate(); worker = null; } }
 // 워커가 안 되는 환경이면 메인 스레드에서 계산
-export { modalMain, thermalMain };
+export { modalMain, thermalMain, topoMain };
 export function solve(inp, onProgress) {
   return new Promise((resolve, reject) => {
     cancelSolve();
     try { worker = makeWorker(); } catch (_) { worker = null; }
-    const main = inp.thermal ? thermalMain : inp.modal ? modalMain : solverMain;
+    const main = inp.topo ? topoMain : inp.thermal ? thermalMain : inp.modal ? modalMain : solverMain;
     if (!worker) { setTimeout(() => { try { resolve(main(inp, onProgress)); } catch (e) { reject(e); } }, 30); return; }
     worker.onmessage = ev => {
       const d = ev.data;
-      if (d.progress) onProgress(d.it, d.res, d.f);
+      if (d.progress) onProgress(d.it, d.res, d.f, d.ch);
       else if (d.done) { worker.terminate(); worker = null; resolve(d.out); }
       else if (d.error) { worker.terminate(); worker = null; reject(new Error(d.error)); }
     };

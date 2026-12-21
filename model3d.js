@@ -8,7 +8,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
-import { MECH, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, modalMain, thermalMain, heat } from './sim3d.js';
+import { MECH, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, modalMain, thermalMain, topoMain, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -4159,6 +4159,10 @@ function rebuildScene() {
       emissive: sel ? new THREE.Color(T.accent) : new THREE.Color(0), emissiveIntensity: sel ? 0.28 : 0 }; // DoubleSide: 불리언 결과에 섞인 뒤집힌 조각 삼각형도 제대로 칠함
     let mat, geom = b.geom, own = false;
     const simPart = sim.open && sim.result && sim.show && sim.disp ? sim.result.parts.find(p => p.bid === b.id && p.geom === b.geom) : null;
+    if (simPart && sim.result.topo) { // 위상 최적화: 원래 바디는 흐리게 (결과 형상은 simOverlays가 그림)
+      const m = new THREE.Mesh(b.geom, new THREE.MeshStandardMaterial({ color: '#9aa6ae', transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: clip }));
+      m.userData = { bid: b.id, keepGeom: true, ex }; gBodies.add(m); return;
+    }
     if (simPart && sim.disp.get(b.id)) {
       const m = new THREE.Mesh(sim.disp.get(b.id), new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: clip }));
       m.userData = { bid: b.id, keepGeom: true, ex }; gBodies.add(m);
@@ -6391,6 +6395,7 @@ cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가�
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
+cad.topo(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면, force: N, dir:'press'|'pull'|'-z'…, volume: 남길 부피 % (기본 40), iterations (기본 40), density:'fast'|'normal'|'fine', threshold: 보일 밀도 기준 0.5, smooth, with, body:true → 새 바디}) → {volume, ratio: 꽉 찬 바디 대비 컴플라이언스, compliance, compliance0, disp, disp0, history, kept, keptVolume, body}  위상 최적화 (SIMP, 계산하는 동안 화면이 멈춤)
 cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id: [x,y,z] 또는 null}}) → {id: 지금 이동량 [x,y,z]} (배율 0 = 끄기)
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
 cad.workplane({offset, base:'XY'|'XZ'|'YZ'} 또는 {angle, axis:'x'|'y', base, offset} 또는 {pts:[[x,y,z],[x,y,z],[x,y,z]], offset}) → 'w1'  작업 평면 — 돌출·회전·스윕·로프트·리브·판금·경로 패턴의 plane:'w1', sketch.section·project에도
@@ -6793,6 +6798,33 @@ function scriptAPI(logf) {
       const R = thermalMain(r.inp, () => {}), rd = v => +(+v).toPrecision(6), G = r.G;
       const probe = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => { const v = sampleScalar(G, R.T, R.map, V3(+q[0], +q[1], +q[2])); return v == null ? null : rd(v); });
       return { tmax: rd(R.tmax), tmin: rd(R.tmin), at: nodePos(G, R.at).toArray().map(rd), atMin: nodePos(G, R.atMin).toArray().map(rd), faces: thermalFlows(R, r.fixFace, tfix.length).map(rd), heatIn: rd(R.qin), convection: rd(r.conv ? R.qconv : 0), probe, elements: R.ne, iterations: R.it };
+    },
+    topo(id, o) {
+      o = o || {}; sync();
+      const one = i => { const b = findBody(String(i)); if (!b || isHole(b)) throw new Error(`cad.topo: 바디 ${i}이(가) 없습니다`); return b; };
+      const list = [one(id)]; for (const i of [].concat(o.with || [])) { const x = one(i); if (!list.includes(x)) list.push(x); }
+      if (list.length > SIM_MAXB) throw new Error(`cad.topo: 바디는 ${SIM_MAXB}개까지입니다`);
+      const faces = (v, nm) => (v == null ? [] : (Array.isArray(v) && !Array.isArray(v[0]) ? [v] : v)).map((q, k) => {
+        const a = [].concat(q).map(Number); if (a.length < 6 || a.slice(0, 6).some(x => !isFinite(x)) || !Math.hypot(a[3], a[4], a[5])) throw new Error(`cad.topo: ${nm} ${k + 1}은(는) [x,y,z,nx,ny,nz] 형식이어야 합니다`);
+        const b = list.find(x => facePatch(x.geom, a.slice(0, 6), geomScale(x.geom)).length); if (!b) throw new Error(`cad.topo: ${nm} ${k + 1}이(가) 바디의 평평한 면 위에 있지 않습니다`);
+        return simFace(a.slice(0, 6), b.id);
+      });
+      const fix = faces(o.fix, '고정면'), load = faces(o.load, '하중면');
+      if (!fix.length) throw new Error('cad.topo: fix에 고정면 [x,y,z,nx,ny,nz]를 하나 이상 주세요');
+      if (!load.length) throw new Error('cad.topo: load에 하중면 [x,y,z,nx,ny,nz]를 하나 이상 주세요');
+      const force = o.force == null ? 1000 : +exprValue(o.force); if (!(force > 0)) throw new Error('cad.topo: force는 0보다 커야 합니다');
+      const dir = o.dir == null ? 'press' : String(o.dir); if (!DIRS.some(d => d[0] === dir)) throw new Error(`cad.topo: dir은 ${DIRS.map(d => "'" + d[0] + "'").join('·')} 가운데 하나입니다`);
+      const vol = o.volume == null ? 40 : +exprValue(o.volume); if (!(vol >= 5 && vol <= 95)) throw new Error('cad.topo: volume은 5 ~ 95(%)여야 합니다');
+      const iters = o.iterations == null ? 40 : +o.iterations; if (!(Number.isInteger(iters) && iters >= 5 && iters <= 200)) throw new Error('cad.topo: iterations는 5 ~ 200 정수여야 합니다');
+      const den = o.density == null ? 'fast' : String(o.density); if (!TOPO_DENS[den]) throw new Error("cad.topo: density는 'fast'·'normal'·'fine' 가운데 하나입니다");
+      const thr = o.threshold == null ? 0.5 : +o.threshold; if (!(thr >= 0.05 && thr <= 0.95)) throw new Error('cad.topo: threshold는 0.05 ~ 0.95여야 합니다');
+      let r; try { r = topoInput(list, fix, load, { force, dir, vf: vol / 100, iters }, TOPO_DENS[den][0]); } catch (e) { throw new Error('cad.topo: ' + e.message); }
+      const t0 = performance.now(); let R; try { R = topoMain(r.inp, () => {}); } catch (e) { throw new Error('cad.topo: ' + e.message); }
+      const res = topoResult(list, r.G, R, r.keys, r.fixed, r.loadNodes, t0), rd = v => +(+v).toPrecision(6);
+      const prevT = sim.tThr, prevS = sim.tSmooth; sim.tThr = thr; sim.tSmooth = o.smooth !== false; topoBuild(res); sim.tThr = prevT; sim.tSmooth = prevS;
+      const out = { volume: rd(100 * R.vol), compliance: rd(R.c), compliance0: rd(R.c0), ratio: rd(R.c / R.c0), disp: rd(R.u), disp0: rd(R.u0), history: R.hist.map(v => rd(v / R.c0)), iterations: R.loops, change: rd(R.change), gray: rd(R.gray), elements: R.ne, kept: res.kept, keptVolume: rd(res.keptVol) };
+      if (o.body) { const nb = topoToBody(res, String(o.name || `${list[0].name} 최적화`).slice(0, 60)); out.body = nb.id; out.open = nb.open; }
+      return out;
     },
     interference(ids, o) {
       if (ids != null && !Array.isArray(ids) && typeof ids === 'object') { o = ids; ids = null; }
@@ -7573,7 +7605,7 @@ function startRange(meta, parts) {
 const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
 const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
 const SIM_MAXB = 8;
-let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20 };
+let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true };
 const simBody = () => findBody(sim.body);
 // 함께 해석하는 바디들 (첫째 = 기준 바디). 붙어 있는 바디는 맞닿은 면이 붙은 것(용접·접착)으로 계산
 function simBodies() {
@@ -7606,7 +7638,8 @@ function simFirstPick() {
   if (sim.kind === 'modal') return sim.fix.length ? null : 'fix';
   return sim.fix.length ? (sim.load.length ? null : 'load') : 'fix';
 }
-const simKindOf = r => r.thermal ? 'thermal' : r.modal ? 'modal' : 'static';
+const simKindOf = r => r.topo ? 'topo' : r.thermal ? 'thermal' : r.modal ? 'modal' : 'static';
+const simKindSegs = () => `<div class="segs fit" role="group" aria-label="해석 종류" style="margin-bottom:10px">${[['static', '정적 응력'], ['modal', '고유 진동수'], ['thermal', '열'], ['topo', '위상 최적화']].map(([k, l]) => `<button data-simkind="${k}" aria-pressed="${sim.kind === k}">${l}</button>`).join('')}</div>`;
 function closeSim() { cancelSolve(); stopModeAnim(); sim.open = false; sim.pick = null; sim.running = false; syncSimButton(); rebuildScene(); renderPanel(); }
 function syncSimButton() { document.querySelectorAll('[data-cmd3d="sim"]').forEach(b => b.setAttribute('aria-pressed', sim.open)); }
 function simInvalidate() { sim.result = null; if (sim.disp) { for (const g of sim.disp.values()) g.dispose(); sim.disp = null; } }
@@ -7637,9 +7670,9 @@ function simPick() {
   }
   simInvalidate(); rebuildScene(); renderPanel();
 }
-function loadDir(fc) {
+function loadDir(fc, dir = sim.dir) {
   const n = faceOf(fc).n;
-  switch (sim.dir) { case 'press': return n.clone().negate(); case 'pull': return n.clone(); case '-z': return V3(0, 0, -1); case '+z': return V3(0, 0, 1); case '-x': return V3(-1, 0, 0); case '+x': return V3(1, 0, 0); case '-y': return V3(0, -1, 0); case '+y': return V3(0, 1, 0); }
+  switch (dir) { case 'press': return n.clone().negate(); case 'pull': return n.clone(); case '-z': return V3(0, 0, -1); case '+z': return V3(0, 0, 1); case '-x': return V3(-1, 0, 0); case '+x': return V3(1, 0, 0); case '-y': return V3(0, -1, 0); case '+y': return V3(0, 1, 0); }
   return V3(0, 0, -1);
 }
 function simSize() { const bb = new THREE.Box3(); for (const b of simBodies()) { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); } return bb.isEmpty() ? 1 : bb.getSize(V3()).length(); }
@@ -7659,6 +7692,10 @@ function simOverlays() {
       const ar = new THREE.ArrowHelper(d, from, L, 0xe07b24, L * 0.28, L * 0.16); ar.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 9; } }); gBodies.add(ar);
     }
   }
+  if (sim.result && sim.result.topo && sim.show && sim.disp && sim.disp.get('topo')) {
+    const m = new THREE.Mesh(sim.disp.get('topo'), new THREE.MeshStandardMaterial({ color: TOPO_COL, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide, clippingPlanes: view.section ? [clipPlane] : [] }));
+    m.userData = { keepGeom: true }; gBodies.add(m);
+  }
   if (sim.result && sim.result.hot && sim.show) {
     const r = sim.result;
     r.hot.forEach((h, i) => {
@@ -7676,6 +7713,7 @@ function simOverlays() {
 async function runSim() {
   if (sim.kind === 'modal') return runModal();
   if (sim.kind === 'thermal') return runThermal();
+  if (sim.kind === 'topo') return runTopo();
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
   sim.err = '';
   if (!sim.fix.length) { sim.err = '고정할 면을 하나 이상 고르세요 — 고정면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
@@ -7945,7 +7983,7 @@ function renderThermalPanel() {
   const b = simBody(), list = simBodies(), mk = simMatKey(b), cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id);
   const kLine = k => `${MECH[k].n} · 열전도율 ${MECH[k].k} W/m·K`;
   let h = `<section><h2>구조 해석 · 정상 상태 열</h2>
-    <div class="segs fit" role="group" aria-label="해석 종류" style="margin-bottom:10px"><button data-simkind="static" aria-pressed="false">정적 응력</button><button data-simkind="modal" aria-pressed="false">고유 진동수</button><button data-simkind="thermal" aria-pressed="true">열</button></div><div class="fields">
+    ${simKindSegs()}<div class="fields">
     <label for="smBody">바디</label><select id="smBody">${opts(cand.map(x => [x.id, x.name]), b.id)}</select>
     <label for="smMat">재질</label><select id="smMat">${opts(matOpts, mk)}</select></div>
     <p class="hint" style="margin-top:6px">${esc(kLine(mk))}</p>${simNoMech(b) ? `<p class="hint">밀도만 직접 넣은 재질이라 강철 값으로 계산합니다.</p>` : ''}</section>`;
@@ -7974,6 +8012,214 @@ function renderThermalPanel() {
   const r = sim.result;
   if (r && r.thermal) h += thermalResultHTML(r);
   else if (!sim.running) h += `<section><p class="hint">순서: ① 고정 온도면이나 ② 열 입력면을 화면에서 클릭하고 값(°C·W)을 넣음 → 필요하면 대류 조건 → 해석 실행. 결과는 온도 색 지도(파랑 = 낮음, 빨강 = 높음)와 최고·최저 온도, 면별 열 흐름으로 보여 줍니다.</p></section>`;
+  panel.innerHTML = h;
+}
+// ---------------------------------------------------------------- 위상 최적화 (SIMP — 정적 해석과 같은 고정면·하중면·힘)
+const TOPO_DENS = { fast: [2500, '빠르게 · 요소 약 2500개'], normal: [6000, '보통 · 요소 약 6000개'], fine: [15000, '정밀 · 요소 약 15000개'] };
+const TOPO_COL = '#2f9d6a';
+// 격자·조건 → 위상 최적화 입력 (화면과 cad.topo가 같이 씀). fix·load = 면 목록, o = {force, dir, vf(0~1), iters}
+function topoInput(list, fix, load, o, target) {
+  const G = voxelizeMulti(list.map(x => x.geom), target);
+  if (G.count < 8) throw new Error('바디가 너무 작거나 얇아 격자를 만들 수 없습니다');
+  list.forEach((x, i) => { if (!G.counts[i]) throw new Error(`${x.name}이(가) 너무 얇거나 다른 바디와 완전히 겹쳐 격자에 잡히지 않습니다 — 격자를 더 촘촘하게 해 보세요`); });
+  const used = usedNodes(G);
+  const nodesOf = fc => { const x = fcBody(fc); return nodesOnPatch(G, used, facePatch(x.geom, fc, geomScale(x.geom)), faceOf(fc)); };
+  const fixed = [...new Set(fix.flatMap(nodesOf))], fixSet = new Set(fixed);
+  if (!fixed.length) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+  const loadNodes = [], dirs = [];
+  for (const fc of load) { const d = loadDir(fc, o.dir); for (const id of nodesOf(fc)) if (!fixSet.has(id) && !loadNodes.includes(id)) { loadNodes.push(id); dirs.push(d); } }
+  if (!loadNodes.length) throw new Error('하중면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+  for (const grp of voxelGroups(G)) {
+    if (grp.cells.some(c => cellNodes(G, c).some(id => fixSet.has(id)))) continue;
+    const names = [...grp.bodies].map(i => list[i].name).join(', ');
+    throw new Error(`${names}이(가) 고정면과 이어져 있지 않습니다 — 다른 바디와 맞닿게 옮기거나, 그 바디에도 고정면을 고르세요`);
+  }
+  const wts = loadNodes.map(id => Math.max(1, nodeWeight(G, id))), wsum = wts.reduce((a, b) => a + b, 0), loadVec = new Float64Array(loadNodes.length * 3);
+  dirs.forEach((d, i) => { const Fn = +o.force * wts[i] / wsum; loadVec[3 * i] = d.x * Fn; loadVec[3 * i + 1] = d.y * Fn; loadVec[3 * i + 2] = d.z * Fn; });
+  const keys = list.map(simMatKey), Ms = keys.map(k => MECH[k]);
+  const inp = { topo: true, nx: G.nx, ny: G.ny, nz: G.nz, hx: G.hx, hy: G.hy, hz: G.hz, solid: G.solid, mat: G.mat, Es: Ms.map(M => M.E), nus: Ms.map(M => M.nu),
+    fixed: Int32Array.from(fixed), loadNodes: Int32Array.from(loadNodes), loadVec, vf: o.vf, iters: o.iters };
+  return { inp, G, fixed, loadNodes, keys };
+}
+// 남길 칸 고르기 (밀도 ≥ 기준, 고정·하중 칸은 늘) → 칸끼리 모서리·꼭짓점으로만 닿은 곳을 채워 매니폴드로 → 바깥 면 → (매끄럽게) → 삼각형 배열
+function topoKeep(G, R, thr) {
+  const { nx, ny, nz } = G, K = new Uint8Array(nx * ny * nz), D = R.dens;
+  for (let c = 0; c < K.length; c++) if (G.solid[c] && (R.pas[c] || D[c] >= thr)) K[c] = 1;
+  const at = (i, j, k) => i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz ? i + nx * (j + ny * k) : -1;
+  const kept = c => c >= 0 && K[c] === 1, canFill = c => c >= 0 && G.solid[c] && !K[c];
+  const fillBest = cs => { let b = -1; for (const c of cs) if (canFill(c) && (b < 0 || D[c] > D[b])) b = c; if (b >= 0) { K[b] = 1; return true; } return false; };
+  for (let pass = 0; pass < 30; pass++) {
+    let ch = false;
+    // ① 모서리: 같은 평면 2×2에서 대각선 두 칸만 남은 곳
+    for (let k = -1; k < nz; k++) for (let j = -1; j < ny; j++) for (let i = -1; i < nx; i++) for (const [a, b, c, d] of [
+      [at(i, j, k), at(i + 1, j, k), at(i, j + 1, k), at(i + 1, j + 1, k)], [at(i, j, k), at(i + 1, j, k), at(i, j, k + 1), at(i + 1, j, k + 1)], [at(i, j, k), at(i, j + 1, k), at(i, j, k + 1), at(i, j + 1, k + 1)]]) {
+      const ka = kept(a), kb = kept(b), kc = kept(c), kd = kept(d);
+      if (ka && kd && !kb && !kc) ch = fillBest([b, c]) || ch; else if (kb && kc && !ka && !kd) ch = fillBest([a, d]) || ch;
+    }
+    // ② 꼭짓점: 2×2×2 안에서 남긴 칸이나 빈 칸이 면으로 이어지지 않고 둘 이상으로 갈린 곳
+    for (let k = -1; k < nz; k++) for (let j = -1; j < ny; j++) for (let i = -1; i < nx; i++) {
+      const cs = [], on = []; for (let q = 0; q < 8; q++) { const c = at(i + (q & 1), j + ((q >> 1) & 1), k + ((q >> 2) & 1)); cs.push(c); on.push(kept(c)); }
+      const comps = want => { const lab = new Int8Array(8).fill(-1), out = []; for (let q = 0; q < 8; q++) { if (on[q] !== want || lab[q] >= 0) continue; const st = [q], g = []; lab[q] = out.length; while (st.length) { const v = st.pop(); g.push(v); for (const m of [v ^ 1, v ^ 2, v ^ 4]) if (on[m] === want && lab[m] < 0) { lab[m] = out.length; st.push(m); } } out.push(g); } return out; };
+      const kc = comps(true); if (!kc.length) continue;
+      if (kc.length > 1) { const cand = []; for (let q = 0; q < 8; q++) if (!on[q] && [q ^ 1, q ^ 2, q ^ 4].some(m => on[m])) cand.push(cs[q]); ch = fillBest(cand) || ch; continue; }
+      const ec = comps(false); if (ec.length > 1) { const small = ec.reduce((a, g) => g.length < a.length ? g : a, ec[0]); if (small.every(q => canFill(cs[q]))) { for (const q of small) K[cs[q]] = 1; ch = true; } }
+    }
+    if (!ch) break;
+  }
+  return K;
+}
+function topoSurface(G, K, freeze, smooth) {
+  const { nx, ny, nz } = G, nx1 = nx + 1, ny1 = ny + 1, vid = new Map(), P = [], T = [];
+  const kept = (i, j, k) => i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && K[i + nx * (j + ny * k)];
+  const V = (i, j, k) => { const g = i + nx1 * (j + ny1 * k); let v = vid.get(g); if (v === undefined) { v = P.length / 3; vid.set(g, v); P.push(G.origin.x + i * G.hx, G.origin.y + j * G.hy, G.origin.z + k * G.hz); } return v; };
+  const gOf = []; // 꼭짓점 → 격자 절점
+  const quad = (a, b, c, d) => { T.push(a, b, c, a, c, d); };
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    if (!K[i + nx * (j + ny * k)]) continue;
+    if (!kept(i - 1, j, k)) quad(V(i, j, k), V(i, j, k + 1), V(i, j + 1, k + 1), V(i, j + 1, k));
+    if (!kept(i + 1, j, k)) quad(V(i + 1, j, k), V(i + 1, j + 1, k), V(i + 1, j + 1, k + 1), V(i + 1, j, k + 1));
+    if (!kept(i, j - 1, k)) quad(V(i, j, k), V(i + 1, j, k), V(i + 1, j, k + 1), V(i, j, k + 1));
+    if (!kept(i, j + 1, k)) quad(V(i, j + 1, k), V(i, j + 1, k + 1), V(i + 1, j + 1, k + 1), V(i + 1, j + 1, k));
+    if (!kept(i, j, k - 1)) quad(V(i, j, k), V(i, j + 1, k), V(i + 1, j + 1, k), V(i + 1, j, k));
+    if (!kept(i, j, k + 1)) quad(V(i, j, k + 1), V(i + 1, j, k + 1), V(i + 1, j + 1, k + 1), V(i, j + 1, k + 1));
+  }
+  for (const [g, v] of vid) gOf[v] = g;
+  const nv = P.length / 3, X = Float64Array.from(P);
+  if (smooth && nv) {
+    // 타우빈 매끄럽게(λ 0.5 / μ −0.53, 8번) — 고정면·하중면 절점은 그대로
+    const nb = Array.from({ length: nv }, () => new Set());
+    for (let t = 0; t < T.length; t += 3) for (let e = 0; e < 3; e++) { const a = T[t + e], b = T[t + (e + 1) % 3]; nb[a].add(b); nb[b].add(a); }
+    const lock = new Uint8Array(nv); for (let v = 0; v < nv; v++) if (freeze.has(gOf[v])) lock[v] = 1;
+    const Y = new Float64Array(X.length);
+    const step = w => { for (let v = 0; v < nv; v++) { if (lock[v] || !nb[v].size) { Y[3 * v] = X[3 * v]; Y[3 * v + 1] = X[3 * v + 1]; Y[3 * v + 2] = X[3 * v + 2]; continue; }
+      let sx = 0, sy = 0, sz = 0; for (const m of nb[v]) { sx += X[3 * m]; sy += X[3 * m + 1]; sz += X[3 * m + 2]; } const n = nb[v].size;
+      Y[3 * v] = X[3 * v] + w * (sx / n - X[3 * v]); Y[3 * v + 1] = X[3 * v + 1] + w * (sy / n - X[3 * v + 1]); Y[3 * v + 2] = X[3 * v + 2] + w * (sz / n - X[3 * v + 2]); } X.set(Y); };
+    for (let it = 0; it < 8; it++) { step(0.5); step(-0.53); }
+  }
+  const tri = new Float32Array(T.length * 3);
+  for (let t = 0; t < T.length; t++) { const v = T[t]; tri[3 * t] = X[3 * v]; tri[3 * t + 1] = X[3 * v + 1]; tri[3 * t + 2] = X[3 * v + 2]; }
+  return tri;
+}
+const triVolume = a => { let v = 0; for (let i = 0; i < a.length; i += 9) v += (a[i] * (a[i + 4] * a[i + 8] - a[i + 5] * a[i + 7]) - a[i + 1] * (a[i + 3] * a[i + 8] - a[i + 5] * a[i + 6]) + a[i + 2] * (a[i + 3] * a[i + 7] - a[i + 4] * a[i + 6])) / 6; return v; };
+// 결과 → 표시용 삼각형 (기준·매끄럽게가 바뀔 때마다 다시)
+function topoBuild(r) {
+  const K = topoKeep(r.G, r.R, sim.tThr), n = K.reduce((s, v) => s + v, 0);
+  const tri = n ? topoSurface(r.G, K, r.freeze, sim.tSmooth) : new Float32Array(0);
+  r.tri = tri; r.kept = n; r.keptVol = Math.abs(triVolume(tri)); r.key = sim.tThr + '|' + sim.tSmooth;
+}
+function buildTopoGeom() {
+  const r = sim.result; if (r.key !== sim.tThr + '|' + sim.tSmooth) topoBuild(r);
+  if (sim.disp) for (const g of sim.disp.values()) g.dispose();
+  sim.disp = new Map();
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(r.tri), 3)); g.computeVertexNormals();
+  sim.disp.set('topo', g);
+}
+async function runTopo() {
+  const list = simBodies(), b = list[0]; if (!b || sim.running) return;
+  sim.err = '';
+  if (!sim.fix.length) { sim.err = '고정할 면을 하나 이상 고르세요 — 고정면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
+  if (!sim.load.length) { sim.err = '힘을 줄 면을 하나 이상 고르세요'; renderPanel(); return; }
+  if (!(+sim.force > 0)) { sim.err = '힘은 0보다 커야 합니다'; renderPanel(); return; }
+  sim.running = true; sim.prog = '격자를 만드는 중…'; simInvalidate(); renderPanel(); rebuildScene();
+  await new Promise(r => setTimeout(r, 30));
+  const t0 = performance.now();
+  try {
+    const { inp, G, fixed, loadNodes, keys } = topoInput(list, sim.fix, sim.load, { force: sim.force, dir: sim.dir, vf: sim.tVf / 100, iters: sim.tIt }, TOPO_DENS[sim.tDen][0]);
+    sim.prog = `최적화 중… 요소 ${G.count}개`; updSimProg();
+    const R = await solve(inp, (it, cr, v, ch) => { sim.prog = `최적화 중… 요소 ${G.count}개 · 반복 ${it}/${sim.tIt} · 부피 ${(100 * v).toFixed(1)}% · 컴플라이언스 ×${(+cr).toFixed(2)}`; updSimProg(); });
+    if (!sim.open || sim.kind !== 'topo' || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
+    sim.result = topoResult(list, G, R, keys, fixed, loadNodes, t0);
+    sim.running = false; buildSimGeom();
+    flash(`위상 최적화 완료 — 부피 ${(100 * R.vol).toFixed(1)}%, 컴플라이언스 꽉 찬 바디의 ${fmt(R.c / R.c0)}배`);
+  } catch (err) { sim.running = false; sim.err = '해석하지 못했습니다: ' + (err && err.message || err); }
+  rebuildScene(); renderPanel();
+}
+function topoResult(list, G, R, keys, fixed, loadNodes, t0) {
+  const r = { topo: true, G, R, parts: list.map((x, k) => ({ bid: x.id, name: x.name, geom: x.geom, mat: keys[k] })), size: simSize(), time: performance.now() - t0,
+    freeze: new Set([...fixed, ...loadNodes]), vol0: list.reduce((s, x) => s + Math.abs(massProps(x.geom).V || 0), 0) };
+  topoBuild(r); return r;
+}
+// 결과 형상을 새 바디(불러온 메시 피처)로 — 원래 바디는 숨김
+function topoToBody(r, name) {
+  if (!r.tri.length) throw new Error('남은 칸이 없습니다 — 보일 밀도 기준을 낮추세요');
+  const m = buildMesh(r.tri, name), key = 'm' + hashStr(b64Of(m.v) + '|' + b64Of(m.i));
+  if (!meshStore.has(key)) meshStore.set(key, m);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity;
+  for (let k = 0; k < m.v.length; k += 3) { x0 = Math.min(x0, m.v[k]); x1 = Math.max(x1, m.v[k]); y0 = Math.min(y0, m.v[k + 1]); y1 = Math.max(y1, m.v[k + 1]); z0 = Math.min(z0, m.v[k + 2]); }
+  const ids = r.parts.map(p => p.bid), fid = state.nextFid;
+  quickAdd('mesh', { exact: true, x: +((x0 + x1) / 2).toFixed(6), y: +((y0 + y1) / 2).toFixed(6), z: +z0.toFixed(6) }, { src: key, fname: name, fext: 'stl', scale: 1, yup: false, fill: false, keep: 100 });
+  const nb = 'b' + fid;
+  if (findBody(nb)) { (state.props[nb] ||= {}).mat = simMatKey(findBody(ids[0]) || { id: '' }); for (const id of ids) (state.props[id] ||= {}).hidden = true; persist(); regen(); }
+  return { id: nb, open: m.open };
+}
+function topoMakeBody() {
+  const r = sim.result; if (!r || !r.topo) return;
+  try {
+    const base = r.parts[0].name, out = topoToBody(r, `${base} 최적화`.slice(0, 60));
+    closeSim(); selectOnly(out.id); rebuildScene(); renderPanel();
+    flash(`최적화 결과를 새 바디로 만들었습니다 — 원래 바디는 숨겼습니다${out.open ? ` (열린 모서리 ${out.open}개)` : ''}`);
+  } catch (e) { flash(e.message || String(e)); }
+}
+function topoExportSTL() {
+  const r = sim.result; if (!r || !r.topo) return;
+  if (propLocked()) { flash(PROP_LOCK_MSG); return; }
+  if (!r.tri.length) { flash('남은 칸이 없습니다 — 보일 밀도 기준을 낮추세요'); return; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(r.tri), 3));
+  const grp = new THREE.Group(), m = new THREE.Mesh(g); m.name = 'topology'; grp.add(m); grp.updateMatrixWorld(true);
+  D.openText('STL 내보내기', '위상 최적화 결과(지금 보이는 형상)를 mm 단위로 내보냈습니다. 3D 프린터 슬라이서(Cura, PrusaSlicer 등)에서 열 수 있습니다.', new STLExporter().parse(grp, { binary: false }), 'draftline-topology.stl');
+  g.dispose();
+}
+function topoChartSVG(h) {
+  if (h.length < 2) return '';
+  const W = 260, H = 70, lo = Math.min(...h), hi = Math.max(...h), sp = hi - lo || 1;
+  const pts = h.map((v, i) => `${(4 + (W - 8) * i / (h.length - 1)).toFixed(1)},${(6 + (H - 12) * (1 - (v - lo) / sp)).toFixed(1)}`).join(' ');
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block;margin-top:6px" role="img" aria-label="반복마다 컴플라이언스"><polyline points="${pts}" fill="none" stroke="${TOPO_COL}" stroke-width="2"/></svg>`;
+}
+function topoResultHTML(r) {
+  const R = r.R, vol = 100 * R.vol, ratio = R.c / R.c0, keptPct = r.vol0 ? 100 * r.keptVol / r.vol0 : 0, h = R.hist.map(v => v / R.c0);
+  return `<section><h2>결과</h2><dl class="info"><dt>남긴 부피 (밀도 합)</dt><dd style="font-weight:600">${vol.toFixed(1)}% (목표 ${fmt(100 * R.vf)}%)</dd>
+    <dt>컴플라이언스 (작을수록 단단함)</dt><dd>꽉 찬 바디의 ${fmt(ratio)}배 · ${fmt(R.c0)} → ${fmt(R.c)} N·mm</dd>
+    <dt>최대 변위</dt><dd>${fmtSmall(R.u0)} → ${fmtSmall(R.u)} mm</dd>
+    <dt>보이는 형상</dt><dd>칸 ${r.kept}개 · 부피 ${fmt(r.keptVol)} mm³ (원래의 ${keptPct.toFixed(1)}%)</dd>
+    <dt>요소 / 계산</dt><dd>${R.ne}개 · 반복 ${R.loops}회 · ${(r.time / 1000).toFixed(1)} s</dd></dl>
+    <p class="hint" style="margin-top:6px">반복마다 컴플라이언스 (꽉 찬 바디 = 1): ${fmt(h[0])} → ${fmt(h[h.length - 1])}</p>${topoChartSVG(h)}
+    ${R.gray > 0.25 ? `<p class="hint">중간 밀도(회색) 칸이 ${Math.round(100 * R.gray)}%로 많습니다 — 반복 수를 늘리거나 격자를 정밀로 올리면 경계가 또렷해집니다.</p>` : ''}
+    ${R.change > 0.01 && R.loops >= sim.tIt ? `<p class="hint">반복 수 안에 다 수렴하지 않았습니다 (마지막 변화 ${R.change.toFixed(3)}) — 반복 수를 늘려 보세요.</p>` : ''}
+    <label class="hint" for="tpThr" style="display:block;margin-top:10px">보일 밀도 기준 ${sim.tThr.toFixed(2)}</label><input type="range" id="tpThr" min="0.1" max="0.9" step="0.05" value="${sim.tThr}" style="width:100%">
+    <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="tpSmooth" ${sim.tSmooth ? 'checked' : ''}> 매끄럽게</label><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 보기</label></div>
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="tpBody">결과를 새 바디로</button><button class="btn" id="tpStl">STL로 내보내기</button></div>
+    <p class="hint" style="margin-top:8px">초록 형상 = 남길 재료, 흐린 형상 = 원래 바디. 고정면·하중면에 닿은 칸은 늘 남깁니다. "결과를 새 바디로"는 지금 보이는 형상을 불러온 메시 바디로 만들고 원래 바디를 숨깁니다(실행 취소 가능) — 이를 참고해 다시 모델링하거나 그대로 3D 프린팅에 쓰세요. 작은 정육면체 격자 위의 SIMP 밀도법(벌점 3, 필터 반지름 1.5칸) 결과라 경계가 계단 모양이고, 같은 하중 조건 하나에 대한 제안입니다 — 만든 뒤 정적 해석으로 응력을 꼭 확인하세요.</p></section>`;
+}
+function renderTopoPanel() {
+  const b = simBody(), list = simBodies(), mk = simMatKey(b), M = MECH[mk], cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id);
+  let h = `<section><h2>구조 해석 · 위상 최적화</h2>${simKindSegs()}<div class="fields">
+    <label for="smBody">바디</label><select id="smBody">${opts(cand.map(x => [x.id, x.name]), b.id)}</select>
+    <label for="smMat">재질</label><select id="smMat">${opts(matOpts, mk)}</select></div>
+    <p class="hint" style="margin-top:6px">${esc(mechLine(M))}</p>${simNoMech(b) ? `<p class="hint">밀도만 직접 넣은 재질이라 강철 값으로 계산합니다.</p>` : ''}</section>`;
+  if (others.length) {
+    h += `<section><h2>함께 해석할 바디</h2><div style="display:flex;flex-direction:column;gap:6px">`;
+    for (const x of others) {
+      const on = sim.with.includes(x.id), xk = simMatKey(x), full = !on && list.length >= SIM_MAXB;
+      h += `<div style="display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px;align-items:center">
+        <input type="checkbox" id="smW_${esc(x.id)}" data-smwith="${esc(x.id)}" ${on ? 'checked' : ''} ${full ? 'disabled' : ''} aria-label="함께 해석">
+        <label for="smW_${esc(x.id)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px" translate="no">${esc(x.name)}</label>
+        <select data-smmat="${esc(x.id)}" aria-label="재질" ${on ? '' : 'disabled'}>${opts(matOpts, xk)}</select></div>`;
+    }
+    h += `</div><p class="hint" style="margin-top:6px">체크한 바디를 한 설계 공간으로 함께 최적화합니다(결과는 바디 하나). 최대 ${SIM_MAXB}개.</p></section>`;
+  }
+  const pickBtn = (k, label, col, n) => `<div class="row" style="align-items:center"><button class="btn${sim.pick === k ? ' primary' : ''}" data-simpick="${k}" style="flex:1"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};margin-right:6px"></span>${label}${sim.pick === k ? ' — 면 클릭' : ''}</button><span class="muted" style="min-width:34px;text-align:right">${n}개</span>${n ? `<button class="btn" data-simclear="${k}" title="모두 지우기">✕</button>` : ''}</div>`;
+  h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', '#3d72c8', sim.fix.length)}${pickBtn('load', '2. 하중면 고르기', '#e07b24', sim.load.length)}</div>
+    <div class="fields" style="margin-top:10px"><label for="smF">힘 (N)</label><input id="smF" inputmode="decimal" value="${esc(sim.force)}">
+    <label for="smDir">방향</label><select id="smDir">${opts(DIRS, sim.dir)}</select>
+    <label for="tpVf">남길 부피 (%)</label><input id="tpVf" value="${esc(String(sim.tVf))}">
+    <label for="tpIt">반복 수</label><input id="tpIt" inputmode="numeric" value="${esc(String(sim.tIt))}">
+    <label for="tpDen">격자</label><select id="tpDen">${opts(Object.entries(TOPO_DENS).map(([k, v]) => [k, v[1]]), sim.tDen)}</select></div>
+    <p class="hint" style="margin-top:6px">하중을 받치는 데 덜 쓰이는 재료를 빼서, 남길 부피(예: 40%)로 가장 단단한 모양을 찾습니다. 고정면·하중면·힘은 정적 해석과 같습니다. 반복마다 바디 전체를 다시 풀기 때문에 보통 격자로 수십 초 걸립니다.</p>
+    ${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
+    <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">최적화 실행</button>`}<button class="btn" id="smClose">닫기</button></div></section>`;
+  const r = sim.result;
+  if (r && r.topo) h += topoResultHTML(r);
+  else if (!sim.running) h += `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → ② 하중면을 클릭 → 힘·방향과 남길 부피 입력 → 최적화 실행. 결과는 남길 재료(초록)를 원래 바디(흐리게) 안에 보여 주고, 새 바디나 STL로 꺼낼 수 있습니다.</p></section>`;
   panel.innerHTML = h;
 }
 // 응력이 높은 곳 찾기: 항복강도 대비 비율이 큰 순서로 고르되(재질마다 견디는 힘이 다르므로) 가까운 곳은 한 부위로 묶음 → 원인 추정
@@ -8041,6 +8287,7 @@ function buildSimGeom() {
   const r = sim.result; if (!r) return; const k = sim.scale;
   if (r.modal) { buildModeGeom(); return; }
   if (r.thermal) { buildThermalGeom(); return; }
+  if (r.topo) { buildTopoGeom(); return; }
   let maxD = 0; if (sim.mode === 'disp') for (const pt of r.parts) for (let i = 0; i < pt.vU.length; i += 3) maxD = Math.max(maxD, Math.hypot(pt.vU[i], pt.vU[i + 1], pt.vU[i + 2]));
   if (sim.disp) for (const g of sim.disp.values()) g.dispose();
   sim.disp = new Map();
@@ -8091,9 +8338,10 @@ function renderSimPanel() {
   const list = simBodies();
   if (sim.result && (simKindOf(sim.result) !== sim.kind || sim.result.parts.length !== list.length || sim.result.parts.some((p, i) => p.geom !== list[i].geom || p.mat !== simMatKey(list[i]) || (p.rho != null && p.rho !== simRho(list[i]))))) simInvalidate();
   if (sim.kind === 'thermal') { renderThermalPanel(); return; }
+  if (sim.kind === 'topo') { renderTopoPanel(); return; }
   const mk = simMatKey(b), M = MECH[mk], cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id), modal = sim.kind === 'modal';
   let h = `<section><h2>${modal ? '구조 해석 · 고유 진동수' : '구조 해석 · 선형 정적'}</h2>
-    <div class="segs fit" role="group" aria-label="해석 종류" style="margin-bottom:10px"><button data-simkind="static" aria-pressed="${!modal}">정적 응력</button><button data-simkind="modal" aria-pressed="${modal}">고유 진동수</button><button data-simkind="thermal" aria-pressed="false">열</button></div><div class="fields">
+    ${simKindSegs()}<div class="fields">
     <label for="smBody">바디</label><select id="smBody">${opts(cand.map(x => [x.id, x.name]), b.id)}</select>
     <label for="smMat">재질</label><select id="smMat">${opts(matOpts, mk)}</select></div>
     <p class="hint" style="margin-top:6px">${esc(mechLine(M))}${modal ? ` · 밀도 ${fmt(simRho(b))} g/cm³` : ''}</p>${simNoMech(b) ? `<p class="hint">밀도만 직접 넣은 재질이라 강철 값으로 계산합니다.</p>` : ''}</section>`;
@@ -8165,6 +8413,8 @@ panel.addEventListener('click', ev => {
   else if (t.dataset.thdel) { const [k, i] = t.dataset.thdel.split(':'); if (sim[k]) { sim[k].splice(+i, 1); simInvalidate(); rebuildScene(); renderPanel(); } }
   else if (t.dataset.simkind) { if (sim.running || sim.kind === t.dataset.simkind) return; sim.kind = t.dataset.simkind; stopModeAnim(); simInvalidate(); sim.err = ''; sim.pick = simFirstPick(); rebuildScene(); renderPanel(); }
   else if (t.dataset.simmi) { sim.modeIdx = +t.dataset.simmi; buildSimGeom(); rebuildScene(); renderPanel(); if (sim.play) startModeAnim(); }
+  else if (t.id === 'tpBody') topoMakeBody();
+  else if (t.id === 'tpStl') topoExportSTL();
   else if (t.id === 'smPlay') { sim.play = !sim.play; if (sim.play) startModeAnim(); else { stopModeAnim(); modeFrame(); } renderPanel(); }
 }, true);
 const setSimMat = (id, v) => { if (!MECH[v]) return; checkpoint(); (state.props[id] ||= {}).mat = v; delete state.props[id].dens; persist(); simInvalidate(); rebuildScene(); renderPanel(); };
@@ -8190,9 +8440,18 @@ panel.addEventListener('change', ev => {
     if (ok) { sim[t.id === 'thH' ? 'hc' : 'tamb'] = v; simInvalidate(); rebuildScene(); } else flash(t.id === 'thH' ? '대류 계수는 0보다 커야 합니다' : '온도는 −273.15 °C보다 높아야 합니다');
     renderPanel();
   }
+  else if (t.id === 'tpVf' || t.id === 'tpIt') {
+    const v = exprValue(t.value), vf = t.id === 'tpVf';
+    if (vf ? isFinite(v) && v >= 5 && v <= 95 : Number.isInteger(v) && v >= 5 && v <= 200) { sim[vf ? 'tVf' : 'tIt'] = v; simInvalidate(); rebuildScene(); }
+    else flash(vf ? '남길 부피는 5 ~ 95%여야 합니다' : '반복 수는 5 ~ 200 사이 정수여야 합니다');
+    renderPanel();
+  }
+  else if (t.id === 'tpDen') { if (TOPO_DENS[t.value]) { sim.tDen = t.value; simInvalidate(); rebuildScene(); } renderPanel(); }
+  else if (t.id === 'tpSmooth') { sim.tSmooth = t.checked; if (sim.result && sim.result.topo) { buildSimGeom(); rebuildScene(); renderPanel(); } }
   else if (t.id === 'smN') { const v = +t.value; if (v >= 1 && v <= MODE_MAX) { sim.nModes = v; simInvalidate(); rebuildScene(); } renderPanel(); }
 }, true);
 panel.addEventListener('input', ev => {
+  if (sim.open && ev.target.id === 'tpThr' && sim.result && sim.result.topo) { sim.tThr = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `보일 밀도 기준 ${sim.tThr.toFixed(2)}`; clearTimeout(panel._tt); panel._tt = setTimeout(() => { buildSimGeom(); rebuildScene(); renderPanel(); }, 150); return; }
   if (sim.open && ev.target.id === 'smRisk' && sim.result) { sim.riskPct = +ev.target.value; clearTimeout(panel._rk); panel._rk = setTimeout(() => { buildSimGeom(); rebuildScene(); renderPanel(); }, 120); return; }
   if (sim.open && ev.target.id === 'smAmp' && sim.result && sim.result.modal) { sim.scale = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `흔들림 크기 ×${fmtSmall(sim.scale)}`; if (!sim.play) modeFrame(); return; }
   if (!sim.open || ev.target.id !== 'smScale' || !sim.result) return;
@@ -8971,6 +9230,7 @@ window.Draftline3D = {
     return gGizmo.children.filter(o => o.userData.handle).map(o => { const w = o.userData.handle.kind === 'rot' ? V3(o.geometry.parameters.radius, 0, 0).applyMatrix4(o.matrixWorld) : o.getWorldPosition(V3()); const q = w.project(camera);
       return { ...o.userData.handle, x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height }; }); },
   _proj(x, y, z) { const r = renderer.domElement.getBoundingClientRect(); camera.updateMatrixWorld(); const q = V3(x, y, z).project(camera); return { x: r.left + (q.x + 1) / 2 * r.width, y: r.top + (1 - q.y) / 2 * r.height }; },
+  async _topo(c) { openSim(); Object.assign(sim, { kind: 'topo' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.topo ? { vol: r.R.vol, ratio: r.R.c / r.R.c0, loops: r.R.loops, kept: r.kept, keptVol: r.keptVol, vol0: r.vol0, ne: r.R.ne, time: r.time, gray: r.R.gray, hist: r.R.hist.map(v => v / r.R.c0) } : { err: sim.err }; },
   async _thermal(c) { openSim(); Object.assign(sim, { kind: 'thermal' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.thermal ? { tmax: r.tmax, tmin: r.tmin, flows: r.flows, qin: r.qin, qconv: r.qconv, ne: r.R.ne, it: r.R.it, time: r.time } : { err: sim.err }; },
   async _modal(c) { openSim(); Object.assign(sim, { kind: 'modal' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.modal ? { freqs: r.freqs, eff: r.eff, mass: r.mass, ne: r.R.ne, outer: r.R.outer, cg: r.R.cg, conv: r.R.conv, time: r.time, nFix: r.fixedN.length } : { err: sim.err }; },
   async _sim(c) { openSim(); Object.assign(sim, c); simInvalidate(); await runSim(); const r = sim.result; return r ? { maxVm: r.R.maxVm, maxS: r.maxS, maxU: r.R.maxU, ne: r.R.ne, it: r.R.it, res: r.R.res, time: r.time, nFix: r.fixedN.length, nLoad: r.nLoad, sf: r.sf, parts: r.parts.map(p => ({ id: p.bid, mat: p.mat, maxVm: p.maxVm, sf: p.sf, cells: p.cells })), hot: r.hot.map(h => ({ vm: +h.vm.toFixed(1), sf: +h.sf.toFixed(2), why: h.why, body: h.body, p: h.p.toArray().map(v => +v.toFixed(1)) })) } : { err: sim.err }; },
