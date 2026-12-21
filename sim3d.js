@@ -1,4 +1,4 @@
-// Draftline 구조 해석 (선형 정적 FEA·열팽창 응력 + 고유 진동수 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
+// Draftline 구조 해석 (선형 정적 FEA·열팽창 응력 + 고유 진동수 + 선형 좌굴 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
@@ -257,7 +257,11 @@ function solverMain(inp, progress) {
 // 단위: 길이 mm, 힘 N, 탄성계수 MPa, 밀도 t/mm³(= g/cm³ × 1e-9) → λ = ω² (1/s²), f = √λ / 2π Hz
 function modalMain(inp, progress) {
   const { nx, ny, nz, hx, hy, hz, solid, fixed } = inp;
-  const mat = inp.mat || null, Es = inp.Es, nus = inp.nus, rhos = inp.rhos, nm = Es.length;
+  const mat = inp.mat || null, Es = inp.Es, nus = inp.nus, rhos = inp.rhos || Es.map(() => 1e-9), nm = Es.length;
+  // 좌굴(inp.buck): 정적 풀이의 격자 절점 변위 inp.Ug로 가우스 점 응력 σ → 기하 강성 Kg (절점 쌍마다 ∫∇Naᵀ σ ∇Nb dV × I3).
+  // (K + λ·Kg)φ = 0 ⇔ G φ = θ K φ (G = −Kg, θ = 1/λ) — 질량 대신 G를 쓰고 리츠 단계에서 K 쪽을 콜레스키, 가장 큰 θ부터 = 가장 작은 하중 배수 λ
+  const buck = !!inp.buck, Ug = inp.Ug || null;
+  const als = inp.als || null, dTn = inp.dTn || null, dTu = +inp.dTu || 0, thermo = buck && !!als && (!!dTn || dTu !== 0);
   const nMode = Math.max(1, Math.min(12, inp.nModes | 0 || 4)), P = nMode + 4;
   const sg = [-1, 1], gp = 1 / Math.sqrt(3), detJ = hx * hy * hz / 8;
   const hexKe = (E, nu) => {
@@ -283,17 +287,44 @@ function modalMain(inp, progress) {
     for (let c = 0; c < 8; c++) { const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1))); if (map[g] < 0) map[g] = nn++; }
   const ndof = 3 * nn, KB = new Float64Array(nn * 243), NB = new Int32Array(nn * 27).fill(-1), md = new Float64Array(ndof);
   const loc = new Int32Array(8); let ne = 0, mass = 0;
+  // 좌굴: 가우스 점 8곳의 형상 함수 기울기(dN) — 격자가 고르므로 모든 칸에 같음
+  const GBk = buck ? new Float64Array(nn * 27) : null, gpN = [], gpD = [], gK = new Float64Array(64), ueB = new Float64Array(24), gTb = new Float64Array(8);
+  let sMin = 0;
+  if (buck) for (const xi of [-gp, gp]) for (const eta of [-gp, gp]) for (const ze of [-gp, gp]) {
+    const d = new Float64Array(24), N = new Float64Array(8);
+    for (let c = 0; c < 8; c++) { const a = sg[c & 1], b = sg[(c >> 1) & 1], e = sg[(c >> 2) & 1];
+      d[3 * c] = a * (1 + b * eta) * (1 + e * ze) / 4 / hx; d[3 * c + 1] = b * (1 + a * xi) * (1 + e * ze) / 4 / hy; d[3 * c + 2] = e * (1 + a * xi) * (1 + b * eta) / 4 / hz;
+      N[c] = (1 + a * xi) * (1 + b * eta) * (1 + e * ze) / 8; }
+    gpD.push(d); gpN.push(N);
+  }
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const cell = i + nx * (j + ny * k); if (!solid[cell]) continue; ne++;
     const em = mat ? Math.min(nm - 1, Math.max(0, mat[cell] - 1)) : 0, Ke = Kes[em], me = rhos[em] * hx * hy * hz;
     mass += me;
     for (let c = 0; c < 8; c++) loc[c] = map[(i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))];
+    if (buck) { // 이 칸의 기하 강성 (8×8 스칼라)
+      const E = Es[em], nu = nus[em], lam = E * nu / ((1 + nu) * (1 - 2 * nu)), mu = E / (2 * (1 + nu)), al = thermo ? als[Math.min(als.length - 1, em)] : 0;
+      let anyT = false;
+      for (let c = 0; c < 8; c++) { const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1))); for (let d = 0; d < 3; d++) ueB[3 * c + d] = Ug[3 * g + d]; gTb[c] = thermo ? (dTn ? dTn[g] : dTu) : 0; if (gTb[c]) anyT = true; }
+      gK.fill(0);
+      for (let q = 0; q < 8; q++) {
+        const d = gpD[q]; let exx = 0, eyy = 0, ezz = 0, gxy = 0, gyz = 0, gzx = 0;
+        for (let c = 0; c < 8; c++) { const ux = ueB[3 * c], uy = ueB[3 * c + 1], uz = ueB[3 * c + 2], dx = d[3 * c], dy = d[3 * c + 1], dz = d[3 * c + 2];
+          exx += dx * ux; eyy += dy * uy; ezz += dz * uz; gxy += dy * ux + dx * uy; gyz += dz * uy + dy * uz; gzx += dz * ux + dx * uz; }
+        if (anyT) { let t = 0; for (let c = 0; c < 8; c++) t += gpN[q][c] * gTb[c]; t *= al; exx -= t; eyy -= t; ezz -= t; }
+        const tr = lam * (exx + eyy + ezz), sx = tr + 2 * mu * exx, sy = tr + 2 * mu * eyy, sz = tr + 2 * mu * ezz, txy = mu * gxy, tyz = mu * gyz, tzx = mu * gzx;
+        sMin = Math.min(sMin, sx, sy, sz);
+        for (let a = 0; a < 8; a++) { const ax = d[3 * a], ay = d[3 * a + 1], az = d[3 * a + 2], wx = (sx * ax + txy * ay + tzx * az) * detJ, wy = (txy * ax + sy * ay + tyz * az) * detJ, wz = (tzx * ax + tyz * ay + sz * az) * detJ;
+          for (let b = 0; b < 8; b++) gK[a * 8 + b] += wx * d[3 * b] + wy * d[3 * b + 1] + wz * d[3 * b + 2]; }
+      }
+    }
     for (let c1 = 0; c1 < 8; c1++) {
       const n1 = loc[c1]; for (let d = 0; d < 3; d++) md[3 * n1 + d] += me / 8;
       for (let c2 = 0; c2 < 8; c2++) {
         const s = ((c2 & 1) - (c1 & 1) + 1) + 3 * (((c2 >> 1) & 1) - ((c1 >> 1) & 1) + 1) + 9 * (((c2 >> 2) & 1) - ((c1 >> 2) & 1) + 1);
         NB[n1 * 27 + s] = loc[c2]; const o = (n1 * 27 + s) * 9;
         for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) KB[o + r * 3 + q] += Ke[(3 * c1 + r) * 24 + 3 * c2 + q];
+        if (buck) GBk[n1 * 27 + s] -= gK[c1 * 8 + c2]; // G = −Kg
       }
     }
   }
@@ -306,6 +337,15 @@ function modalMain(inp, progress) {
     const m = NB[n * 27 + s]; if (m < 0) continue; const o = (n * 27 + s) * 9;
     for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) if (!free[3 * n + r] || !free[3 * m + q]) KB[o + r * 3 + q] = 0;
   }
+  if (buck && !(sMin < 0)) throw new Error('압축 응력이 없어 좌굴하지 않습니다 — 하중이 부재를 누르도록(압축) 방향을 바꿔 보세요');
+  // 좌굴: Y = G X (고정 자유도는 0)
+  const Gmul = (X, Y) => {
+    Y.fill(0);
+    for (let n = 0; n < nn; n++) for (let s = 0; s < 27; s++) {
+      const m = NB[n * 27 + s]; if (m < 0) continue; const w = GBk[n * 27 + s]; if (!w) continue;
+      for (let d = 0; d < 3; d++) { if (!free[3 * n + d] || !free[3 * m + d]) continue; const y0 = (3 * n + d) * P, x0 = (3 * m + d) * P; for (let j = 0; j < P; j++) Y[y0 + j] += w * X[x0 + j]; }
+    }
+  };
   // ---- 기하 멀티그리드 (격자를 축마다 반으로, 3선형 보간, 갈러킨 RᵀKR) — 블록 PCG의 전처리로 V-사이클 하나
   const gi = new Int32Array(nn * 3);
   for (let g = 0; g < map.length; g++) { const m = map[g]; if (m < 0) continue; gi[3 * m] = g % nx1; gi[3 * m + 1] = Math.floor(g / nx1) % ny1; gi[3 * m + 2] = Math.floor(g / (nx1 * ny1)); }
@@ -446,16 +486,25 @@ function modalMain(inp, progress) {
   // 시작 벡터: 오른쪽 변 Y = 방향 X·Y·Z로 민 질량(무게로 처지는 모양) + 의사 난수
   let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff - 0.5;
   const X = new Float64Array(N), Y = new Float64Array(N), Xb = new Float64Array(N);
-  for (let i = 0; i < ndof; i++) for (let j = 0; j < P; j++) Y[i * P + j] = free[i] ? md[i] * (j < 3 ? (i % 3 === j ? 1 : 0) : rnd()) : 0;
+  for (let i = 0; i < ndof; i++) for (let j = 0; j < P; j++) Y[i * P + j] = free[i] ? (buck ? 1 : md[i]) * (j < 3 ? (i % 3 === j ? 1 : 0) : rnd()) : 0;
+  const GX = buck ? new Float64Array(N) : null;
   const maxIt = Math.min(20000, 4 * Math.cbrt(ndof) * 40 + 500), lamOld = new Float64Array(P).fill(0);
   let lam = new Float64Array(P), outer = 0, conv = false;
   for (outer = 1; outer <= 60; outer++) {
-    if (outer > 1) for (let j = 0; j < P; j++) { const s = lam[j] > 0 ? 1 / lam[j] : 0; for (let i = 0; i < ndof; i++) Xb[i * P + j] = X[i * P + j] * s; }
+    if (outer > 1) for (let j = 0; j < P; j++) { const s = buck ? lam[j] : lam[j] > 0 ? 1 / lam[j] : 0; for (let i = 0; i < ndof; i++) Xb[i * P + j] = X[i * P + j] * s; }
     const nIt = pcg(Y, Xb, outer === 1 ? 1e-6 : 1e-8, maxIt); if (inp.dbg) inp.dbg(outer, nIt);
-    // 축소 행렬: Kr = X̄ᵀ Y (K X̄ ≈ Y), Mr = X̄ᵀ M X̄
-    const Kr = new Float64Array(P * P), Mr = new Float64Array(P * P);
+    // 축소 행렬: Kr = X̄ᵀ Y (K X̄ ≈ Y), Mr = X̄ᵀ M X̄ — 좌굴이면 Mr = X̄ᵀ G X̄ 이고 둘의 자리를 바꿈(콜레스키는 늘 양의 정부호인 K 쪽)
+    let Kr = new Float64Array(P * P), Mr = new Float64Array(P * P);
+    if (buck) {
+      // 좌굴: G가 거의 0인 쪽(응력이 없는 부분)의 열은 아주 작아져 리츠 행렬이 특이해지므로, 열마다 크기를 맞추고(0이면 난수로 바꿈) Y = K X̄를 정확히 다시 구함
+      const nr = new Float64Array(P); for (let i = 0; i < N; i++) nr[i % P] += Xb[i] * Xb[i];
+      const top = Math.max(...nr);
+      for (let j = 0; j < P; j++) { const z = !(nr[j] > 1e-24 * top); const k = z ? 0 : 1 / Math.sqrt(nr[j]); for (let i = 0; i < ndof; i++) Xb[i * P + j] = free[i] ? (z ? rnd() : Xb[i * P + j] * k) : 0; }
+      Kmul(L0, Xb, Y); Gmul(Xb, GX);
+    }
     for (let i = 0; i < ndof; i++) { if (!free[i]) continue; const o = i * P, mi = md[i];
-      for (let a = 0; a < P; a++) { const xa = Xb[o + a]; if (!xa) continue; for (let b = a; b < P; b++) { Kr[a * P + b] += xa * Y[o + b]; Mr[a * P + b] += xa * mi * Xb[o + b]; } } }
+      for (let a = 0; a < P; a++) { const xa = Xb[o + a]; if (!xa) continue; for (let b = a; b < P; b++) { Kr[a * P + b] += xa * Y[o + b]; Mr[a * P + b] += xa * (buck ? GX[o + b] : mi * Xb[o + b]); } } }
+    if (buck) { const t = Kr; Kr = Mr; Mr = t; }
     // 위 삼각만 계산했으므로 대칭으로 채움 (Y는 K X̄의 근사라 그대로 두면 살짝 비대칭)
     for (let a = 0; a < P; a++) for (let b = 0; b < a; b++) { Kr[a * P + b] = Kr[b * P + a]; Mr[a * P + b] = Mr[b * P + a]; }
     // Mr = L Lᵀ (콜레스키)
@@ -469,21 +518,23 @@ function modalMain(inp, progress) {
     for (let c = 0; c < P; c++) for (let a = 0; a < P; a++) { let s = Kr[a * P + c]; for (let k = 0; k < a; k++) s -= L[a * P + k] * T[k * P + c]; T[a * P + c] = s / L[a * P + a]; }
     for (let r = 0; r < P; r++) for (let a = 0; a < P; a++) { let s = T[r * P + a]; for (let k = 0; k < a; k++) s -= L[a * P + k] * C[r * P + k]; C[r * P + a] = s / L[a * P + a]; }
     for (let a = 0; a < P; a++) for (let b = a + 1; b < P; b++) { const v = (C[a * P + b] + C[b * P + a]) / 2; C[a * P + b] = C[b * P + a] = v; }
-    const { w, V } = jacobiEig(C, P), ord = w.map((v, i) => i).sort((a, b) => w[a] - w[b]);
+    const { w, V } = jacobiEig(C, P), ord = w.map((v, i) => i).sort((a, b) => buck ? w[b] - w[a] : w[a] - w[b]);
     // Q = L⁻ᵀ V (정렬한 순서)
     const Q = new Float64Array(P * P);
     for (let jj = 0; jj < P; jj++) { const j = ord[jj]; for (let a = P - 1; a >= 0; a--) { let s = V[a * P + j]; for (let k = a + 1; k < P; k++) s -= L[k * P + a] * Q[k * P + jj]; Q[a * P + jj] = s / L[a * P + a]; } }
     lam = Float64Array.from(ord.map(i => w[i]));
     // X = X̄ Q, Y = M X
     for (let i = 0; i < ndof; i++) { const o = i * P; for (let jj = 0; jj < P; jj++) { let s = 0; for (let a = 0; a < P; a++) s += Xb[o + a] * Q[a * P + jj]; X[o + jj] = free[i] ? s : 0; Y[o + jj] = X[o + jj] * md[i]; } }
-    let worst = 0; for (let j = 0; j < nMode; j++) worst = Math.max(worst, Math.abs(lam[j] - lamOld[j]) / Math.max(1e-30, Math.abs(lam[j])));
+    if (buck) Gmul(X, Y);
+    const big = Math.max(1e-300, Math.abs(lam[0]));
+    let worst = 0; for (let j = 0; j < nMode; j++) worst = Math.max(worst, Math.abs(lam[j] - lamOld[j]) / Math.max(buck ? 1e-9 * big : 1e-30, Math.abs(lam[j])));
     lamOld.set(lam);
-    progress(outer, worst, Array.from(lam.slice(0, nMode)).map(v => Math.sqrt(Math.max(0, v)) / (2 * Math.PI)));
+    progress(outer, worst, Array.from(lam.slice(0, nMode)).map(v => buck ? (v > 0 ? 1 / v : Infinity) : Math.sqrt(Math.max(0, v)) / (2 * Math.PI)));
     if (outer > 2 && worst < 1e-6) { conv = true; break; }
   }
   // 같은 주파수 쌍(정사각 단면 보의 두 굽힘처럼)은 두 벡터가 아무 방향으로나 섞여 나오므로, 유효 질량이 가장 큰 축에 맞춰 돌려 놓음
   const gam = j => { const g = [0, 0, 0]; for (let i = 0; i < ndof; i++) g[i % 3] += X[i * P + j] * md[i]; return g; };
-  for (let j = 0; j + 1 < nMode; j++) {
+  for (let j = 0; j + 1 < nMode && !buck; j++) {
     if (Math.abs(lam[j + 1] - lam[j]) > 1e-3 * Math.abs(lam[j])) continue;
     const ga = gam(j), gb = gam(j + 1); let d = 0; for (let q = 1; q < 3; q++) if (ga[q] ** 2 + gb[q] ** 2 > ga[d] ** 2 + gb[d] ** 2) d = q;
     const th = Math.atan2(gb[d], ga[d]), c = Math.cos(th), s = Math.sin(th);
@@ -499,9 +550,20 @@ function modalMain(inp, progress) {
     for (let g = 0; g < map.length; g++) { const m = map[g]; if (m >= 0) for (let d = 0; d < 3; d++) G[3 * g + d] = X[(3 * m + d) * P + j] * k; }
     // X는 M에 대해 정규화되어 있음(φᵀMφ = 1) → 유효 질량 = (φᵀ M r)²
     const ef = gam(j);
+    if (buck) { if (!(lam[j] > 0)) break; freqs.push(1 / lam[j]); U.push(G); continue; }
     eff.push(ef.map(v => v * v / mass)); freqs.push(Math.sqrt(Math.max(0, lam[j])) / (2 * Math.PI)); U.push(G);
   }
+  if (buck) { if (!freqs.length) throw new Error('압축 응력이 없어 좌굴하지 않습니다 — 하중이 부재를 누르도록(압축) 방향을 바꿔 보세요'); return { buckle: true, factors: freqs, U, map, ne, nn, outer, cg: cgTotal, conv }; }
   return { modal: true, freqs, eff, U, map, mass, ne, nn, outer, cg: cgTotal, conv };
+}
+
+// ---------------------------------------------------------------- 선형 좌굴
+// 정적 풀이(같은 고정면·하중·열 하중)로 응력을 구한 뒤 modalMain의 좌굴 갈래로 하중 배수 λ(임계 하중 = λ × 건 하중)와 좌굴 모양
+function buckleMain(inp, progress) {
+  const st = solverMain(inp, (it, res) => progress(0, res));
+  const out = modalMain(Object.assign({}, inp, { buck: true, Ug: st.U, modal: false }), (it, res, f) => progress(it, res, f));
+  out.st = { maxVm: st.maxVm, maxU: st.maxU, it: st.it, maxR: st.maxR, maxK: st.maxK };
+  return out;
 }
 
 // ---------------------------------------------------------------- 정상 상태 열전도 (스칼라 — 절점마다 온도 하나)
@@ -759,20 +821,21 @@ function makeWorker() {
   // 정적 풀이(solverMain)와 모드 풀이(modalMain) 둘 다 — inp.modal로 고름. 큰 배열은 복사 없이 넘김
   const src = `const solverMain = ${solverMain.toString()};
 const modalMain = ${modalMain.toString()};
+const buckleMain = ${buckleMain.toString()};
 const thermalMain = ${thermalMain.toString()};
 const topoMain = ${topoMain.toString()};
 const bufs = o => { const s = new Set(); for (const v of Object.values(o)) { if (v && v.buffer instanceof ArrayBuffer) s.add(v.buffer); else if (Array.isArray(v)) for (const w of v) if (w && w.buffer instanceof ArrayBuffer) s.add(w.buffer); } return [...s]; };
-onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res, f, ch) => postMessage({ progress: true, it, res, f, ch })) : ev.data.thermal ? thermalMain(ev.data, (it, res) => postMessage({ progress: true, it, res })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
+onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res, f, ch) => postMessage({ progress: true, it, res, f, ch })) : ev.data.thermal ? thermalMain(ev.data, (it, res) => postMessage({ progress: true, it, res })) : ev.data.buckle ? buckleMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
   return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
 }
 export function cancelSolve() { if (worker) { worker.terminate(); worker = null; } }
 // 워커가 안 되는 환경이면 메인 스레드에서 계산
-export { solverMain, modalMain, thermalMain, topoMain };
+export { solverMain, modalMain, buckleMain, thermalMain, topoMain };
 export function solve(inp, onProgress) {
   return new Promise((resolve, reject) => {
     cancelSolve();
     try { worker = makeWorker(); } catch (_) { worker = null; }
-    const main = inp.topo ? topoMain : inp.thermal ? thermalMain : inp.modal ? modalMain : solverMain;
+    const main = inp.topo ? topoMain : inp.thermal ? thermalMain : inp.buckle ? buckleMain : inp.modal ? modalMain : solverMain;
     if (!worker) { setTimeout(() => { try { resolve(main(inp, onProgress)); } catch (e) { reject(e); } }, 30); return; }
     worker.onmessage = ev => {
       const d = ev.data;
