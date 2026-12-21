@@ -1,24 +1,24 @@
-// Draftline 구조 해석 (선형 정적 FEA + 고유 진동수) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
+// Draftline 구조 해석 (선형 정적 FEA + 고유 진동수 + 정상 상태 열전도) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
-// 재질 역학 성질: E 탄성계수(MPa=N/mm²), nu 푸아송비, sy 항복(인장)강도 MPa — 대표값
+// 재질 역학 성질: E 탄성계수(MPa=N/mm²), nu 푸아송비, sy 항복(인장)강도 MPa, k 열전도율 W/m·K — 대표값
 export const MECH = {
-  steel: { E: 200000, nu: 0.29, sy: 250, n: '구조용 강 (SS275 급)' },
-  al: { E: 69000, nu: 0.33, sy: 275, n: '알루미늄 6061-T6' },
-  brass: { E: 100000, nu: 0.34, sy: 200, n: '황동' },
-  copper: { E: 117000, nu: 0.34, sy: 70, n: '구리 (어닐링)' },
-  abs: { E: 2200, nu: 0.35, sy: 40, n: 'ABS' },
-  pla: { E: 3500, nu: 0.36, sy: 50, n: 'PLA (3D 프린팅)' },
-  wood: { E: 11000, nu: 0.3, sy: 40, n: '나무 (결 방향)' },
-  ss: { E: 193000, nu: 0.29, sy: 215, n: '스테인리스강 (STS304)' },
-  ti: { E: 114000, nu: 0.34, sy: 880, n: '티타늄 합금 (Ti-6Al-4V)' },
-  nylon: { E: 2800, nu: 0.39, sy: 70, n: '나일론 (PA6)' },
-  petg: { E: 2100, nu: 0.38, sy: 50, n: 'PETG (3D 프린팅)' },
-  glass: { E: 70000, nu: 0.22, sy: 50, n: '유리 (인장 파괴)' },
-  rubber: { E: 5, nu: 0.45, sy: 15, n: '고무' },
+  steel: { E: 200000, nu: 0.29, sy: 250, k: 50, n: '구조용 강 (SS275 급)' },
+  al: { E: 69000, nu: 0.33, sy: 275, k: 167, n: '알루미늄 6061-T6' },
+  brass: { E: 100000, nu: 0.34, sy: 200, k: 109, n: '황동' },
+  copper: { E: 117000, nu: 0.34, sy: 70, k: 391, n: '구리 (어닐링)' },
+  abs: { E: 2200, nu: 0.35, sy: 40, k: 0.17, n: 'ABS' },
+  pla: { E: 3500, nu: 0.36, sy: 50, k: 0.13, n: 'PLA (3D 프린팅)' },
+  wood: { E: 11000, nu: 0.3, sy: 40, k: 0.12, n: '나무 (결 방향)' },
+  ss: { E: 193000, nu: 0.29, sy: 215, k: 16, n: '스테인리스강 (STS304)' },
+  ti: { E: 114000, nu: 0.34, sy: 880, k: 6.7, n: '티타늄 합금 (Ti-6Al-4V)' },
+  nylon: { E: 2800, nu: 0.39, sy: 70, k: 0.25, n: '나일론 (PA6)' },
+  petg: { E: 2100, nu: 0.38, sy: 50, k: 0.2, n: 'PETG (3D 프린팅)' },
+  glass: { E: 70000, nu: 0.22, sy: 50, k: 1.0, n: '유리 (인장 파괴)' },
+  rubber: { E: 5, nu: 0.45, sy: 15, k: 0.16, n: '고무' },
 };
 
 // ---------------------------------------------------------------- 복셀화
@@ -483,23 +483,112 @@ function modalMain(inp, progress) {
   return { modal: true, freqs, eff, U, map, mass, ne, nn, outer, cg: cgTotal, conv };
 }
 
+// ---------------------------------------------------------------- 정상 상태 열전도 (스칼라 — 절점마다 온도 하나)
+// 입력: 격자 + ks(재질마다 열전도율 W/mm·K) + fixed/fixT(고정 온도 절점·°C) + qNodes/qVals(절점 열 입력 W) + h(대류 계수 W/mm²·K, 0 = 없음)·tamb(주위 온도)
+// 대류는 빈 칸(또는 격자 밖)과 맞닿은 칸 면마다(고정 온도·열 입력 면 제외) 넓이 × h를 네 꼭짓점에 1/4씩 (집중). 풀이 = 자코비 전처리 공액경사법
+function thermalMain(inp, progress) {
+  const { nx, ny, nz, hx, hy, hz, solid } = inp;
+  const mat = inp.mat || null, ks = inp.ks, nm = ks.length, h = +inp.h || 0, Ta = +inp.tamb || 0;
+  const sg = [-1, 1], gp = 1 / Math.sqrt(3), detJ = hx * hy * hz / 8, Ke = new Float64Array(64);
+  for (const xi of [-gp, gp]) for (const eta of [-gp, gp]) for (const ze of [-gp, gp]) {
+    const D = [];
+    for (let c = 0; c < 8; c++) { const a = sg[c & 1], b = sg[(c >> 1) & 1], d = sg[(c >> 2) & 1]; D.push([a * (1 + b * eta) * (1 + d * ze) / 4 / hx, b * (1 + a * xi) * (1 + d * ze) / 4 / hy, d * (1 + a * xi) * (1 + b * eta) / 4 / hz]); }
+    for (let a = 0; a < 8; a++) for (let b = 0; b < 8; b++) Ke[a * 8 + b] += (D[a][0] * D[b][0] + D[a][1] * D[b][1] + D[a][2] * D[b][2]) * detJ;
+  }
+  const nx1 = nx + 1, ny1 = ny + 1, map = new Int32Array(nx1 * ny1 * (nz + 1)).fill(-1);
+  let nn = 0;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (solid[i + nx * (j + ny * k)])
+    for (let c = 0; c < 8; c++) { const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1))); if (map[g] < 0) map[g] = nn++; }
+  const KB = new Float64Array(nn * 27), NB = new Int32Array(nn * 27).fill(-1), cv = new Float64Array(nn), q = new Float64Array(nn), loc = new Int32Array(8);
+  const isS = (i, j, k) => i >= 0 && j >= 0 && k >= 0 && i < nx && j < ny && k < nz && solid[i + nx * (j + ny * k)];
+  // 고정 온도·열 입력 절점 4개로만 된 칸 면은 대류에서 뺌 (그 면은 방열판·히터에 닿아 있으므로)
+  const bc = new Uint8Array(map.length); for (const g of inp.fixed || []) bc[g] = 1; for (const g of inp.qNodes || []) bc[g] = 1;
+  let ne = 0, convA = 0;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const cell = i + nx * (j + ny * k); if (!solid[cell]) continue; ne++;
+    const kk = ks[mat ? Math.min(nm - 1, Math.max(0, mat[cell] - 1)) : 0];
+    for (let c = 0; c < 8; c++) loc[c] = map[(i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))];
+    for (let c1 = 0; c1 < 8; c1++) for (let c2 = 0; c2 < 8; c2++) {
+      const s = ((c2 & 1) - (c1 & 1) + 1) + 3 * (((c2 >> 1) & 1) - ((c1 >> 1) & 1) + 1) + 9 * (((c2 >> 2) & 1) - ((c1 >> 2) & 1) + 1);
+      NB[loc[c1] * 27 + s] = loc[c2]; KB[loc[c1] * 27 + s] += kk * Ke[c1 * 8 + c2];
+    }
+    if (h > 0) for (let ax = 0; ax < 3; ax++) for (const sd of [0, 1]) {
+      const di = ax === 0 ? 2 * sd - 1 : 0, dj = ax === 1 ? 2 * sd - 1 : 0, dk = ax === 2 ? 2 * sd - 1 : 0;
+      if (isS(i + di, j + dj, k + dk)) continue;
+      let all = true; for (let c = 0; c < 8; c++) if (((c >> ax) & 1) === sd && !bc[(i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))]) { all = false; break; }
+      if (all) continue;
+      const A = ax === 0 ? hy * hz : ax === 1 ? hx * hz : hx * hy; convA += A;
+      for (let c = 0; c < 8; c++) if (((c >> ax) & 1) === sd) cv[loc[c]] += h * A / 4;
+    }
+  }
+  const qN = inp.qNodes || [], qV = inp.qVals || [];
+  for (let t = 0; t < qN.length; t++) { const m = map[qN[t]]; if (m >= 0) q[m] += qV[t]; }
+  const fx = new Uint8Array(nn), T = new Float64Array(nn), fixed = inp.fixed || [], fT = inp.fixT || [];
+  let tSum = 0, nf = 0;
+  for (let t = 0; t < fixed.length; t++) { const m = map[fixed[t]]; if (m < 0) continue; fx[m] = 1; T[m] = fT[t]; tSum += fT[t]; nf++; }
+  if (!nf && !(h > 0)) throw new Error('온도를 정할 조건이 없습니다 — 고정 온도면을 고르거나 대류를 켜세요');
+  const t0 = nf ? tSum / nf : Ta;
+  for (let n = 0; n < nn; n++) if (!fx[n]) T[n] = t0;
+  const inv = new Float64Array(nn);
+  for (let n = 0; n < nn; n++) { const d = KB[n * 27 + 13] + cv[n]; inv[n] = !fx[n] && d > 0 ? 1 / d : 0; }
+  // A x = (Kc + C) x
+  const Amul = (X, Y) => {
+    for (let n = 0; n < nn; n++) { let s = cv[n] * X[n]; const o = n * 27; for (let t = 0; t < 27; t++) { const m = NB[o + t]; if (m >= 0) s += KB[o + t] * X[m]; } Y[n] = s; }
+  };
+  const R = new Float64Array(nn), Z = new Float64Array(nn), P = new Float64Array(nn), AP = new Float64Array(nn);
+  Amul(T, AP);
+  let bn = 0;
+  for (let n = 0; n < nn; n++) { R[n] = fx[n] ? 0 : q[n] + cv[n] * Ta - AP[n]; bn += (q[n] + cv[n] * Ta) ** 2 + (fx[n] ? 0 : AP[n] ** 2); }
+  bn = Math.sqrt(bn) || 1;
+  let rz = 0; for (let n = 0; n < nn; n++) { Z[n] = inv[n] * R[n]; P[n] = Z[n]; rz += R[n] * Z[n]; }
+  const maxIt = Math.min(60000, Math.max(2000, 60 * Math.cbrt(nn) * 10)), tol = inp.tol || 1e-10;
+  let it = 0, res = 0;
+  for (; it < maxIt; it++) {
+    let rr = 0; for (let n = 0; n < nn; n++) rr += R[n] * R[n];
+    res = Math.sqrt(rr) / bn; if (res < tol) break;
+    Amul(P, AP); let pAp = 0; for (let n = 0; n < nn; n++) { if (fx[n]) AP[n] = 0; pAp += P[n] * AP[n]; }
+    if (!(pAp > 0)) break;
+    const al = rz / pAp; let rz2 = 0;
+    for (let n = 0; n < nn; n++) { T[n] += al * P[n]; R[n] -= al * AP[n]; Z[n] = inv[n] * R[n]; rz2 += R[n] * Z[n]; }
+    const be = rz2 / rz; rz = rz2;
+    for (let n = 0; n < nn; n++) P[n] = Z[n] + be * P[n];
+    if (it % 200 === 0) progress(it, res);
+  }
+  if (!(res < 1e-6)) throw new Error('온도 계산이 수렴하지 않았습니다 — 조건(대류 계수·고정 온도)을 확인하세요');
+  // 고정 절점에서 들어오는 열(W, + = 고정면에서 바디로 들어옴) = (Kc T)ᵢ + cᵢ(Tᵢ − Ta) − qᵢ — 고정 절점 순서대로
+  const react = new Float64Array(fixed.length);
+  for (let t = 0; t < fixed.length; t++) {
+    const m = map[fixed[t]]; if (m < 0) continue;
+    let s = cv[m] * (T[m] - Ta) - q[m]; const o = m * 27; for (let u = 0; u < 27; u++) { const w = NB[o + u]; if (w >= 0) s += KB[o + u] * T[w]; }
+    react[t] = s;
+  }
+  // 같은 절점이 고정 목록에 두 번 있으면 한 번만 셈 (앞의 것에)
+  const seen = new Set(); for (let t = 0; t < fixed.length; t++) { if (seen.has(fixed[t])) react[t] = 0; seen.add(fixed[t]); }
+  let qconv = 0, qin = 0, tmin = Infinity, tmax = -Infinity, at = -1, atMin = -1;
+  for (let n = 0; n < nn; n++) { qconv += cv[n] * (T[n] - Ta); qin += q[n]; }
+  const Tg = new Float32Array(map.length);
+  for (let g = 0; g < map.length; g++) { const m = map[g]; if (m < 0) continue; const v = T[m]; Tg[g] = v; if (v > tmax) { tmax = v; at = g; } if (v < tmin) { tmin = v; atMin = g; } }
+  return { thermal: true, T: Tg, map, tmin, tmax, at, atMin, react, qconv, qin, convA, ne, nn, it, res };
+}
+
 let worker = null;
 function makeWorker() {
   // 정적 풀이(solverMain)와 모드 풀이(modalMain) 둘 다 — inp.modal로 고름. 큰 배열은 복사 없이 넘김
   const src = `const solverMain = ${solverMain.toString()};
 const modalMain = ${modalMain.toString()};
+const thermalMain = ${thermalMain.toString()};
 const bufs = o => { const s = new Set(); for (const v of Object.values(o)) { if (v && v.buffer instanceof ArrayBuffer) s.add(v.buffer); else if (Array.isArray(v)) for (const w of v) if (w && w.buffer instanceof ArrayBuffer) s.add(w.buffer); } return [...s]; };
-onmessage = ev => { try { const out = ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
+onmessage = ev => { try { const out = ev.data.thermal ? thermalMain(ev.data, (it, res) => postMessage({ progress: true, it, res })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
   return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
 }
 export function cancelSolve() { if (worker) { worker.terminate(); worker = null; } }
 // 워커가 안 되는 환경이면 메인 스레드에서 계산
-export { modalMain };
+export { modalMain, thermalMain };
 export function solve(inp, onProgress) {
   return new Promise((resolve, reject) => {
     cancelSolve();
     try { worker = makeWorker(); } catch (_) { worker = null; }
-    const main = inp.modal ? modalMain : solverMain;
+    const main = inp.thermal ? thermalMain : inp.modal ? modalMain : solverMain;
     if (!worker) { setTimeout(() => { try { resolve(main(inp, onProgress)); } catch (e) { reject(e); } }, 30); return; }
     worker.onmessage = ev => {
       const d = ev.data;
@@ -543,6 +632,19 @@ export function sampleVec(G, U, map, p) {
     w += wt; ux += wt * U[3 * g]; uy += wt * U[3 * g + 1]; uz += wt * U[3 * g + 2];
   }
   return w ? V3(ux / w, uy / w, uz / w) : null;
+}
+// 절점 스칼라(온도 등)를 표면 점에서 3선형 보간 (map[g] < 0인 빈 절점은 뺌)
+export function sampleScalar(G, S, map, p) {
+  const fx = (p.x - G.origin.x) / G.hx, fy = (p.y - G.origin.y) / G.hy, fz = (p.z - G.origin.z) / G.hz;
+  const i = Math.min(G.nx - 1, Math.max(0, Math.floor(fx))), j = Math.min(G.ny - 1, Math.max(0, Math.floor(fy))), k = Math.min(G.nz - 1, Math.max(0, Math.floor(fz)));
+  const tx = Math.min(1, Math.max(0, fx - i)), ty = Math.min(1, Math.max(0, fy - j)), tz = Math.min(1, Math.max(0, fz - k));
+  let w = 0, s = 0;
+  for (let c = 0; c < 8; c++) {
+    const a = c & 1, b = (c >> 1) & 1, d = (c >> 2) & 1, g = nodeId(G, i + a, j + b, k + d); if (map[g] < 0) continue;
+    const wt = (a ? tx : 1 - tx) * (b ? ty : 1 - ty) * (d ? tz : 1 - tz) + 1e-6;
+    w += wt; s += wt * S[g];
+  }
+  return w ? s / w : null;
 }
 // 파랑 → 청록 → 초록 → 노랑 → 빨강
 export function heat(t) {
