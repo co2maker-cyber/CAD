@@ -1170,10 +1170,11 @@ export function make3MF(items /* [{name, geom, color}] */) {
 // 영역 regs = [{outer:[{x,y}…], holes:[[{x,y}…]…]}] (XY, mm). 부호 거리장(안 = +)을 격자에 한 번 계산하고
 // 공구 중심이 갈 수 있는 등고선(포켓 = r, r+s, …, 바깥 윤곽 = −r, 안쪽 윤곽 = +r)을 마칭 스퀘어로 뽑음
 export const CAM_RAPID = 5000; // 시간 추정용 급속 이송 mm/min
-export const CAM_DEF = { op: 'pocket', side: 'out', climb: true, tool: 6, depth: 5, step: 2, over: 50, feed: 600, plunge: 200, rpm: 10000, safe: 5, top: 0, tabs: 0, tabW: 4, tabH: 1.5 };
+export const CAM_DEF = { op: 'pocket', side: 'out', climb: true, tool: 6, depth: 5, step: 2, over: 50, feed: 600, plunge: 200, rpm: 10000, safe: 5, top: 0, tabs: 0, tabW: 4, tabH: 1.5, entry: 'plunge', ramp: 3, arcs: false };
+export const CAM_ENTRIES = ['plunge', 'ramp', 'helix'];
 export function camCheck(o) {
   const q = { ...CAM_DEF, ...o };
-  for (const k of ['tool', 'depth', 'step', 'over', 'feed', 'plunge', 'rpm', 'safe', 'top', 'tabs', 'tabW', 'tabH']) { q[k] = +q[k]; if (!isFinite(q[k])) throw new Error(`CNC 설정 ${k}이(가) 숫자가 아닙니다`); }
+  for (const k of ['tool', 'depth', 'step', 'over', 'feed', 'plunge', 'rpm', 'safe', 'top', 'tabs', 'tabW', 'tabH', 'ramp']) { q[k] = +q[k]; if (!isFinite(q[k])) throw new Error(`CNC 설정 ${k}이(가) 숫자가 아닙니다`); }
   if (!(q.tool > 0 && q.tool <= 100)) throw new Error('공구 지름은 0보다 크고 100 mm 이하여야 합니다');
   if (!(q.depth > 0 && q.depth <= 500)) throw new Error('절삭 깊이는 0보다 크고 500 mm 이하여야 합니다');
   if (!(q.step > 0)) throw new Error('한 번 깊이는 0보다 커야 합니다');
@@ -1184,6 +1185,8 @@ export function camCheck(o) {
   if (!(q.safe > 0 && q.safe <= 200)) throw new Error('안전 높이는 0보다 크고 200 mm 이하여야 합니다');
   q.tabs = Math.round(q.tabs); if (!(q.tabs >= 0 && q.tabs <= 20)) throw new Error('탭 개수는 0 ~ 20개여야 합니다');
   if (q.tabs && !(q.tabW > 0 && q.tabH > 0 && q.tabH < q.depth)) throw new Error('탭 폭은 0보다 크고, 탭 높이는 0보다 크고 절삭 깊이보다 작아야 합니다');
+  q.entry = CAM_ENTRIES.includes(q.entry) ? q.entry : 'plunge'; q.arcs = q.arcs === true;
+  if (q.entry !== 'plunge' && !(q.ramp >= 0.5 && q.ramp <= 45)) throw new Error('램프 각도는 0.5 ~ 45°여야 합니다');
   q.op = q.op === 'profile' ? 'profile' : 'pocket'; q.side = q.side === 'in' ? 'in' : 'out'; q.climb = q.climb !== false;
   return q;
 }
@@ -1232,7 +1235,7 @@ export function camField(regs, pad) {
     return (f[j * nx + i] * (1 - s) + f[j * nx + i + 1] * s) * (1 - t) + (f[(j + 1) * nx + i] * (1 - s) + f[(j + 1) * nx + i + 1] * s) * t;
   };
   const area = regs.reduce((s, r) => s + Math.abs(camLoopArea(r.outer)) - (r.holes || []).reduce((h, L) => h + Math.abs(camLoopArea(L)), 0), 0);
-  return { gx, gy, cell, nx, ny, f, max, at, area, segs: S };
+  return { gx, gy, cell, nx, ny, f, max, at, area, segs: S, box: [x0, y0, x1, y1] };
 }
 // 등고선 (닫힌 고리만)
 function camSimplify(P, tol) { // 닫힌 고리 Douglas–Peucker
@@ -1299,17 +1302,63 @@ export function camPaths(regs, opt) {
   const rot = (P, from) => { let k = 0, bd = Infinity; if (from) for (let i = 0; i < P.length; i++) { const d = (P[i].x - from.x) ** 2 + (P[i].y - from.y) ** 2; if (d < bd) { bd = d; k = i; } } return [...P.slice(k), ...P.slice(0, k)]; };
   const moves = [], pos = { x: NaN, y: NaN, z: zSafe };
   const mv = (t, x, y, z) => { if (Math.abs(x - pos.x) < 1e-9 && Math.abs(y - pos.y) < 1e-9 && Math.abs(z - pos.z) < 1e-9) return; moves.push({ t, p: [x, y, z] }); pos.x = x; pos.y = y; pos.z = z; if (moves.length > 400000) throw new Error('경로가 너무 깁니다 — 스텝오버나 한 번 깊이를 늘리세요'); };
-  const goTo = (x, y, z, minL) => { // 같은 깊이에서 안전하게 이어 갈 수 있으면 이송, 아니면 올렸다 내림
+  const travel = (x, y, minL) => { // 다음 시작점으로: 같은 깊이에서 안전하게 이어 갈 수 있으면 이송, 아니면 올렸다가 가공 시작 높이 바로 위까지
     if (isFinite(pos.x) && minL != null && pos.z <= zTop + 1e-9) {
       const d = Math.hypot(x - pos.x, y - pos.y), n = Math.max(2, Math.ceil(d / (F.cell * 0.5))); let ok = true;
       for (let i = 1; i < n && ok; i++) { const t = i / n; if (F.at(pos.x + (x - pos.x) * t, pos.y + (y - pos.y) * t) < minL - F.cell * 0.75) ok = false; }
-      if (ok && d <= o.tool * 4) { mv('feed', x, y, pos.z); if (z < pos.z) mv('plunge', x, y, z); else if (z > pos.z) mv('feed', x, y, z); return; }
+      if (ok && d <= o.tool * 4) { mv('feed', x, y, pos.z); return; }
     }
     if (isFinite(pos.x)) mv('rapid', pos.x, pos.y, zSafe);
-    mv('rapid', x, y, zSafe); mv('rapid', x, y, zTop + Math.min(1, o.safe)); mv('plunge', x, y, z);
+    mv('rapid', x, y, zSafe); mv('rapid', x, y, zTop + Math.min(1, o.safe));
   };
+  const goTo = (x, y, z, minL) => { travel(x, y, minL); if (z < pos.z) { mv('plunge', x, y, z); info.plunges++; } else if (z > pos.z) mv('feed', x, y, z); };
   const ring = (P, z) => { for (let i = 1; i <= P.length; i++) { const q = P[i % P.length]; mv('feed', q.x, q.y, z); } };
-  const info = { loops: 0, levels: 0, passes: nPass, area: F.area, cell: F.cell, max: F.max, last: null };
+  const info = { loops: 0, levels: 0, passes: nPass, area: F.area, cell: F.cell, max: F.max, last: null, box: F.box, entry: o.op === 'profile' && o.entry === 'helix' ? 'ramp' : o.entry, ramps: 0, helix: 0, plunges: 0, helixMiss: 0 };
+  const tanA = Math.tan(o.ramp * Math.PI / 180);
+  // 닫힌 고리 P를 둘레 길이 s0 → s1(여러 바퀴 가능)만큼 따라 이송, 높이 zf(s)
+  const walk = (P, s0, s1, zf) => {
+    const n = P.length, cum = [0]; for (let i = 1; i <= n; i++) cum.push(cum[i - 1] + Math.hypot(P[i % n].x - P[i - 1].x, P[i % n].y - P[i - 1].y));
+    const per = cum[n]; if (!(per > 1e-9)) return;
+    const at = s => { const u = Math.min(per * (1 - 1e-15), Math.max(0, s - Math.floor(s / per) * per)); let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= u) lo = m; else hi = m; } const a = P[lo], b = P[(lo + 1) % n], t = (u - cum[lo]) / ((cum[lo + 1] - cum[lo]) || 1); return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }; };
+    for (let lap = Math.floor(s0 / per); ; lap++) for (let i = 1; i <= n; i++) {
+      const s = lap * per + cum[i]; if (s <= s0 + 1e-9) continue;
+      if (s >= s1 - 1e-9) { const q = at(s1); mv('feed', q.x, q.y, zf(s1)); return; }
+      const q = P[i % n]; mv('feed', q.x, q.y, zf(s));
+    }
+  };
+  const perOf = P => { let s = 0; for (let i = 0; i < P.length; i++) { const q = P[(i + 1) % P.length]; s += Math.hypot(q.x - P[i].x, q.y - P[i].y); } return s; };
+  // 고리 P의 시작점에서 깊이 z로 들어가 고리를 한 바퀴 깎음. floor = 이 자리에서 이미 깎인 높이(그 위는 빈 공간)
+  // s0 = 시작 자리(둘레 길이), 돌려주는 값 = 끝난 자리
+  const cutRing = (P, z, floor, s0 = 0) => {
+    const per = perOf(P), flat = () => { walk(P, s0, s0 + per, () => z); return s0 % per; };
+    if (pos.z <= z + 1e-9) return flat();
+    if (o.entry === 'plunge') { mv('plunge', pos.x, pos.y, z); info.plunges++; return flat(); }
+    const a = Math.max(z, Math.min(floor, pos.z));
+    if (pos.z > a + 1e-9) mv('plunge', pos.x, pos.y, a);
+    if (z >= a - 1e-9) return flat();
+    const Lr = (a - z) / tanA;
+    if (o.entry === 'plunge' || !(per > o.tool * 0.05) || Lr / per > 200) { mv('plunge', pos.x, pos.y, z); info.plunges++; return flat(); }
+    walk(P, s0, s0 + Lr, s => a - (s - s0) * tanA); walk(P, s0 + Lr, s0 + Lr + per, () => z); info.ramps++;
+    return (s0 + Lr) % per;
+  };
+  // 포켓 나선 진입 자리: 가장 안쪽 고리 안에서 거리장이 가장 큰 점, 나선 반지름 hr (공구가 벽을 넘지 않게)
+  const helixSpot = (g) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of g.P) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y); }
+    const i0 = Math.max(0, Math.floor((x0 - F.gx) / F.cell)), i1 = Math.min(F.nx - 1, Math.ceil((x1 - F.gx) / F.cell)), j0 = Math.max(0, Math.floor((y0 - F.gy) / F.cell)), j1 = Math.min(F.ny - 1, Math.ceil((y1 - F.gy) / F.cell));
+    let best = -Infinity, bx = 0, by = 0;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const v = F.f[j * F.nx + i]; if (v <= best) continue; const p = { x: F.gx + i * F.cell, y: F.gy + j * F.cell }; if (!camPip(p, g.P)) continue; best = v; bx = p.x; by = p.y; }
+    const hr = Math.min(r * 0.75, best - r - F.cell);
+    return hr >= r * 0.1 ? { x: bx, y: by, hr } : null;
+  };
+  const helix = (h, floor, z) => { // 시작점 (x+hr, y)에서 나선으로 floor → z, 그 깊이에서 한 바퀴
+    const sg = o.climb ? 1 : -1, a = Math.max(z, Math.min(floor, pos.z)), P = (t, zz) => mv('feed', h.x + h.hr * Math.cos(sg * t), h.y + h.hr * Math.sin(sg * t), zz);
+    if (pos.z > a + 1e-9) mv('plunge', h.x + h.hr, h.y, a);
+    const nRev = Math.max(32, Math.ceil(2 * Math.PI / (2 * Math.acos(Math.max(-1, 1 - 0.004 / h.hr))))), dT = 2 * Math.PI / nRev;
+    const T = (a - z) / (h.hr * tanA), N = Math.ceil(T / dT - 1e-9);
+    for (let k = 1; k <= N; k++) { const t = Math.min(T, k * dT); P(t, a - t * h.hr * tanA); }
+    for (let k = 1; k <= nRev; k++) P(T + k * dT, z);
+    info.helix++;
+  };
   if (o.op === 'pocket') {
     if (F.max < r + F.cell * 0.5) throw new Error('공구가 커서 윤곽 안에 들어가지 않습니다 — 더 작은 공구를 고르세요');
     const lev = []; for (let L = r; L < F.max - F.cell * 0.5; L += s) lev.push(L);
@@ -1327,7 +1376,17 @@ export function camPaths(regs, opt) {
     roots.sort((a, b) => b.A - a.A);
     for (const root of roots) {
       const list = []; const w2 = (g) => { g.kids.sort((a, b) => b.A - a.A).forEach(w2); list.push(g); }; w2(root);
-      for (const z of zs) { let from = isFinite(pos.x) ? pos : null; for (const g of list) { const P = rot(g.P, from); goTo(P[0].x, P[0].y, z, r); ring(P, z); from = pos; info.loops++; } }
+      const hx = o.entry === 'helix' ? helixSpot(list[0]) : null; if (o.entry === 'helix' && !hx) info.helixMiss++;
+      let floor = zTop;
+      for (const z of zs) {
+        let from = isFinite(pos.x) ? pos : null;
+        list.forEach((g, gi) => {
+          if (gi === 0 && hx) { travel(hx.x + hx.hr, hx.y, r); helix(hx, floor, z); mv('feed', hx.x, hx.y, z); const P = rot(g.P, hx); mv('feed', P[0].x, P[0].y, z); ring(P, z); }
+          else { const P = rot(g.P, from); travel(P[0].x, P[0].y, r); cutRing(P, z, floor); }
+          from = pos; info.loops++;
+        });
+        floor = z;
+      }
     }
     info.levels = lev.length; const outer = rings.filter(g => g.k === 0);
     const inner = rings.reduce((m, g) => g.k > m.k ? g : m, rings[0]); const bb = q => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const p of q.P) { a = Math.min(a, p.x); b = Math.min(b, p.y); c = Math.max(c, p.x); d = Math.max(d, p.y); } return [c - a, d - b]; };
@@ -1357,9 +1416,11 @@ export function camPaths(regs, opt) {
     while (done.size < rings.length) {
       let bi = -1, bd = Infinity; rings.forEach((P, i) => { if (done.has(i)) return; const q = from ? rot(P, from)[0] : P[0], d = from ? Math.hypot(q.x - from.x, q.y - from.y) : -i; if (d < bd) { bd = d; bi = i; } });
       done.add(bi); const P = rot(rings[bi], from);
+      let floor = zTop, sc = 0, here = false;
       for (const z of zs) {
-        if (o.tabs && z < zt - 1e-9) { const Q = tabbed(P, z); goTo(P[0].x, P[0].y, Q[Q.length - 1][2], null); for (const q of Q) mv('feed', q[0], q[1], q[2]); }
-        else { if (Math.abs(pos.x - P[0].x) < 1e-9 && Math.abs(pos.y - P[0].y) < 1e-9 && pos.z <= zTop) mv('plunge', P[0].x, P[0].y, z); else goTo(P[0].x, P[0].y, z, null); ring(P, z); }
+        if (o.tabs && z < zt - 1e-9) { const Q = tabbed(P, z); goTo(P[0].x, P[0].y, Q[Q.length - 1][2], null); for (const q of Q) mv('feed', q[0], q[1], q[2]); here = false; }
+        else { if (!here) { travel(P[0].x, P[0].y, null); sc = 0; } sc = cutRing(P, z, floor, sc); here = true; }
+        floor = z;
       }
       from = { x: pos.x, y: pos.y }; info.loops++;
     }
@@ -1371,20 +1432,112 @@ export function camPaths(regs, opt) {
   const time = (st.feed / o.feed + st.plunge / o.plunge + st.rapid / CAM_RAPID) * 60; // 초
   return { moves, opt: o, len: st, time, info, zSafe, zTop, zBot };
 }
+// G2/G3 원호 맞춤: 이어진 이송(feed) 점들이 한 원(XY) 위에 있고 Z가 각도에 비례하면(나선) 원호 하나로
+// 돌려주는 목록: {t, p} 그대로 또는 {t:'arc', p:끝점, c:[cx,cy], cw, n:합친 점 수}
+export const CAM_ARC_TOL = 0.005;
+export function camArcs(moves, tol = CAM_ARC_TOL) {
+  const out = []; let prev = null, i = 0;
+  const fit = (Q, a, b) => { // Q[a..b] 원호인가 → {c, R, sw} | null
+    const A = Q[a], M = Q[(a + b) >> 1], B = Q[b];
+    const ax = A[0], ay = A[1], bx = M[0], by = M[1], cx = B[0], cy = B[1], d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-12) return null;
+    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d, uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d, R = Math.hypot(ax - ux, ay - uy);
+    if (!(R >= 0.05 && R <= 5000)) return null;
+    let sw = 0, sg = 0; const th = [0];
+    for (let k = a; k < b; k++) {
+      const p = Q[k], q = Q[k + 1]; if (Math.abs(Math.hypot(q[0] - ux, q[1] - uy) - R) > tol) return null;
+      const t = Math.atan2((p[0] - ux) * (q[1] - uy) - (p[1] - uy) * (q[0] - ux), (p[0] - ux) * (q[0] - ux) + (p[1] - uy) * (q[1] - uy));
+      if (Math.abs(t) < 1e-9 || Math.abs(t) > Math.PI / 4) return null;
+      const s = Math.sign(t); if (sg && s !== sg) return null; sg = s;
+      if (R * (1 - Math.cos(t / 2)) > 4 * tol) return null; // 긴 직선 변(다각형)은 원호로 보지 않음
+      sw += t; th.push(sw);
+    }
+    if (Math.abs(sw) > 2 * Math.PI * (359 / 360)) return null;
+    const z0 = Q[a][2], z1 = Q[b][2];
+    for (let k = a; k <= b; k++) if (Math.abs(Q[k][2] - (z0 + (z1 - z0) * th[k - a] / sw)) > 1e-3) return null;
+    return { c: [ux, uy], R, sw };
+  };
+  while (i < moves.length) {
+    const m = moves[i];
+    if (m.t !== 'feed' || !prev) { out.push(m); prev = m.p; i++; continue; }
+    let j = i; while (j < moves.length && moves[j].t === 'feed') j++;
+    const Q = [prev, ...moves.slice(i, j).map(x => x.p)]; // Q[0] = 앞 점
+    let a = 0;
+    while (a < Q.length - 1) {
+      let best = null, bb = -1;
+      if (Q.length - 1 - a >= 3) {
+        let lo = a + 3; let f = fit(Q, a, lo);
+        if (f) { best = f; bb = lo; let step = 1; // 늘려 가며 가장 긴 원호
+          for (let b = lo + 1; b < Q.length; b++) { const g = fit(Q, a, b); if (!g) { if (++step > 2) break; continue; } best = g; bb = b; step = 1; } }
+      }
+      if (best) { out.push({ t: 'arc', p: Q[bb], c: best.c, cw: best.sw < 0, n: bb - a }); a = bb; }
+      else { out.push({ t: 'feed', p: Q[a + 1] }); a++; }
+    }
+    prev = Q[Q.length - 1]; i = j;
+  }
+  return out;
+}
 export function camGcode(res, title) {
-  const o = res.opt, n3 = v => { const r = Math.round(v * 1000) / 1000; return String(Object.is(r, -0) ? 0 : r); };
+  const o = res.opt, n3 = v => { const r = Math.round(v * 1000) / 1000; return String(Object.is(r, -0) ? 0 : r); }, n4 = v => { const r = Math.round(v * 10000) / 10000; return String(Object.is(r, -0) ? 0 : r); };
+  const ent = res.info && res.info.entry && res.info.entry !== 'plunge' ? `, entry ${res.info.entry} ${n3(o.ramp)} deg` : '';
   const L = [`(Draftline CAM - ${o.op === 'pocket' ? 'pocket' : 'profile ' + o.side}${title ? ' - ' + String(title).replace(/[()\r\n]/g, ' ').replace(/[^\x20-\x7e]/g, '?').slice(0, 60) : ''})`,
-    `(tool D${n3(o.tool)} mm flat end mill, depth ${n3(o.depth)} mm, step ${n3(o.step)} mm${o.op === 'pocket' ? `, stepover ${n3(o.over)}%` : ''}${o.tabs ? `, tabs ${o.tabs} x ${n3(o.tabW)} x ${n3(o.tabH)} mm` : ''})`,
+    `(tool D${n3(o.tool)} mm flat end mill, depth ${n3(o.depth)} mm, step ${n3(o.step)} mm${o.op === 'pocket' ? `, stepover ${n3(o.over)}%` : ''}${o.tabs ? `, tabs ${o.tabs} x ${n3(o.tabW)} x ${n3(o.tabH)} mm` : ''}${ent})`,
     `(top Z${n3(res.zTop)}, bottom Z${n3(res.zBot)}, safe Z${n3(res.zSafe)}, est. ${Math.ceil(res.time)} s)`,
-    'G21', 'G90', 'G17', 'G94', `G0 Z${n3(res.zSafe)}`, `S${Math.round(o.rpm)} M3`];
-  let x = NaN, y = NaN, z = res.zSafe, fr = NaN, g = -1;
-  for (const m of res.moves) {
-    const [mx, my, mz] = m.p.map(v => +n3(v)); const gc = m.t === 'rapid' ? 0 : 1, s = gc === g ? '' : 'G' + gc;
+    'G21', 'G90', 'G17', 'G94', ...(o.arcs ? ['G91.1'] : []), `G0 Z${n3(res.zSafe)}`, `S${Math.round(o.rpm)} M3`];
+  let x = NaN, y = NaN, z = res.zSafe, fr = NaN, g = -1, arcs = 0;
+  for (const m of (o.arcs ? camArcs(res.moves) : res.moves)) {
+    const [mx, my, mz] = m.p.map(v => +n3(v));
+    if (m.t === 'arc') {
+      const gc = m.cw ? 2 : 3; let w = 'G' + gc + ` X${n3(mx)} Y${n3(my)}`; if (mz !== z) w += ` Z${n3(mz)}`;
+      w += ` I${n4(m.c[0] - x)} J${n4(m.c[1] - y)}`; if (o.feed !== fr) { w += ` F${n3(o.feed)}`; fr = o.feed; }
+      L.push(w); x = mx; y = my; z = mz; g = gc; arcs++; continue;
+    }
+    const gc = m.t === 'rapid' ? 0 : 1, s = gc === g ? '' : 'G' + gc;
     let w = s; if (mx !== x) w += ` X${n3(mx)}`; if (my !== y) w += ` Y${n3(my)}`; if (mz !== z) w += ` Z${n3(mz)}`;
     if (w === s) continue;
     if (m.t !== 'rapid') { const f = m.t === 'plunge' ? o.plunge : o.feed; if (f !== fr) { w += ` F${n3(f)}`; fr = f; } }
     L.push(w.trim()); x = mx; y = my; z = mz; g = gc;
   }
   L.push('M5', 'M30', '');
-  return L.join('\n');
+  const out = L.join('\n'); camGcode.arcs = arcs; return out;
+}
+// 재료 제거 시뮬레이션: 소재(대상 윤곽 bbox + 공구 지름, 가공 시작 높이 → 바닥) 높이 지도에 평엔드밀을 쓸어 남은 재료
+// st = 이전 결과(진행을 늘릴 때 이어서 계산), frac = 가공 길이 기준 진행 0~1
+export function camSim(res, frac, st) {
+  const o = res.opt, r = o.tool / 2, zTop = res.zTop, zBot = res.zBot, B = res.info.box, pad = o.tool + 1;
+  frac = Math.max(0, Math.min(1, +frac || 0));
+  if (!st || st.res !== res || frac < st.frac) {
+    const x0 = B[0] - pad, y0 = B[1] - pad, W = B[2] - B[0] + 2 * pad, H = B[3] - B[1] + 2 * pad;
+    const cell = Math.max(Math.sqrt(W * H / 90000), Math.max(W, H) / 600), nx = Math.max(2, Math.round(W / cell)), ny = Math.max(2, Math.round(H / cell)), cx = W / nx, cy = H / ny;
+    const h = new Float32Array(nx * ny).fill(zTop);
+    let tot = 0; const len = []; let prev = null;
+    for (const m of res.moves) { const l = prev && m.t !== 'rapid' ? Math.hypot(m.p[0] - prev[0], m.p[1] - prev[1], m.p[2] - prev[2]) : 0; len.push(l); tot += l; prev = m.p; }
+    st = { res, frac: 0, h, nx, ny, x0, y0, cx, cy, W, H, len, tot, k: 0, done: 0, part: 0, tool: null, stock: W * H * (zTop - zBot) };
+  }
+  const { h, nx, ny, x0, y0, cx, cy } = st, M = res.moves;
+  const stamp = (A, Bp) => { // A→B 직선을 지나는 평엔드밀 (바닥 = 그 자리를 지날 때 가장 낮은 Z)
+    if (Math.min(A[2], Bp[2]) >= zTop - 1e-9) return;
+    const dx = Bp[0] - A[0], dy = Bp[1] - A[1], d2 = dx * dx + dy * dy;
+    const i0 = Math.max(0, Math.floor((Math.min(A[0], Bp[0]) - r - x0) / cx - 0.5)), i1 = Math.min(nx - 1, Math.ceil((Math.max(A[0], Bp[0]) + r - x0) / cx - 0.5));
+    const j0 = Math.max(0, Math.floor((Math.min(A[1], Bp[1]) - r - y0) / cy - 0.5)), j1 = Math.min(ny - 1, Math.ceil((Math.max(A[1], Bp[1]) + r - y0) / cy - 0.5));
+    for (let j = j0; j <= j1; j++) { const py = y0 + (j + 0.5) * cy - A[1];
+      for (let i = i0; i <= i1; i++) { const px = x0 + (i + 0.5) * cx - A[0], w2 = px * px + py * py; let z;
+        if (d2 < 1e-12) { if (w2 > r * r) continue; z = Math.min(A[2], Bp[2]); }
+        else { const wd = px * dx + py * dy, disc = wd * wd - d2 * (w2 - r * r); if (disc < 0) continue; const sq = Math.sqrt(disc); const t0 = Math.max(0, (wd - sq) / d2), t1 = Math.min(1, (wd + sq) / d2); if (t0 > t1) continue; z = Math.min(A[2] + (Bp[2] - A[2]) * t0, A[2] + (Bp[2] - A[2]) * t1); }
+        const c = j * nx + i; if (z < h[c]) h[c] = z < zBot ? zBot : z; } }
+  };
+  const goal = frac * st.tot; let k = st.k, done = st.done;
+  while (k < M.length) {
+    const l = st.len[k]; if (k === 0 || l === 0) { k++; continue; }
+    const A = M[k - 1].p, P = M[k].p;
+    if (done + l <= goal + 1e-9) { stamp(A, P); done += l; k++; continue; }
+    const t = (goal - done) / l; if (t > 0) stamp(A, [A[0] + (P[0] - A[0]) * t, A[1] + (P[1] - A[1]) * t, A[2] + (P[2] - A[2]) * t]);
+    st.tool = [A[0] + (P[0] - A[0]) * t, A[1] + (P[1] - A[1]) * t, A[2] + (P[2] - A[2]) * t]; break;
+  }
+  if (k >= M.length) st.tool = null;
+  st.k = k; st.done = done; st.frac = frac;
+  let rem = 0; for (let c = 0; c < h.length; c++) rem += zTop - h[c];
+  st.removed = rem * cx * cy; st.remaining = st.stock - st.removed;
+  return st;
 }
