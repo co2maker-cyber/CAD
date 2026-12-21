@@ -8,7 +8,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID, camSim } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
-import { MECH, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, thermalMain, topoMain, heat } from './sim3d.js';
+import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, thermalMain, topoMain, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -7169,6 +7169,7 @@ cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch})
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
 cad.buckle(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 누르는 하중면, force: N, dir, dT: 열팽창 °C, n: 좌굴 모양 수 1~6, density (기본 fast), with}) → {factors:[하중 배수], critical:[임계 하중 N], criticalDT, maxStress, yieldSafety, yieldFirst, elements}  선형 좌굴 (계산하는 동안 화면이 멈춤)
 cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
+cad.fatigue(id, {cad.stress와 같은 조건, R: 하중비 최소/최대 (기본 -1 = 양진, 0 = 편진), target: 목표 반복 수 (기본 1e6), surface: 'polish'|'mach'|'hot'|'forge' 또는 계수 0.1~1, mean:'goodman'|'gerber'|'none'}) → {life: 반복 수 또는 'infinite', safety, amp, meanStress, eq, maxStress, yieldSafety, bodies, probe}  피로 수명 추정
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
 cad.topo(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면, force: N, dir:'press'|'pull'|'-z'…, volume: 남길 부피 % (기본 40), iterations (기본 40), density:'fast'|'normal'|'fine', threshold: 보일 밀도 기준 0.5, smooth, with, body:true → 새 바디}) → {volume, ratio: 꽉 찬 바디 대비 컴플라이언스, compliance, compliance0, disp, disp0, history, kept, keptVolume, body}  위상 최적화 (SIMP, 계산하는 동안 화면이 멈춤)
 cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id: [x,y,z] 또는 null}}) → {id: 지금 이동량 [x,y,z]} (배율 0 = 끄기)
@@ -7695,6 +7696,21 @@ function scriptAPI(logf) {
       const probe = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => { const v = sampleField(G, R, V3(+q[0], +q[1], +q[2]), 0); return v == null ? null : { stress: rd(v.vm), disp: v.u.toArray().map(rd) }; });
       return { maxStress: rd(R.maxVm), maxDisp: rd(R.maxU), safety: rd(1 / Math.max(1e-12, R.maxR)), bodies: list.map((x, k) => ({ id: x.id, maxStress: rd(R.maxK[k]), alpha: MECH[r.keys[k]].a })),
         thermal: r.th ? { kind: r.th.kind, min: rd(r.th.lo), max: rd(r.th.hi), ref: r.th.kind === 'field' ? r.th.ref : undefined } : null, probe, elements: R.ne, iterations: R.it };
+    },
+    fatigue(id, o) {
+      o = o || {};
+      const R = o.R == null ? -1 : +exprValue(o.R); if (!(R >= -1 && R < 1)) throw new Error('cad.fatigue: R은 −1 이상 1 미만이어야 합니다');
+      const N = o.target == null ? 1e6 : +exprValue(o.target); if (!(N >= 1e3 && N <= 1e9)) throw new Error('cad.fatigue: target은 1000 ~ 1000000000이어야 합니다');
+      const mean = o.mean == null ? 'goodman' : String(o.mean); if (!FAT_MEAN.some(m => m[0] === mean)) throw new Error("cad.fatigue: mean은 'goodman'·'gerber'·'none' 가운데 하나입니다");
+      const sf = o.surface == null ? 'mach' : o.surface, sd = FAT_SURF.find(x => x[2] && x[0] === sf), ks = sd ? sd[2] : +sf; if (!(ks >= 0.1 && ks <= 1)) throw new Error("cad.fatigue: surface는 'polish'·'mach'·'hot'·'forge' 또는 0.1 ~ 1이어야 합니다");
+      let r; try { r = cad.stress(id, o); } catch (e) { throw new Error(String(e.message).replace(/cad\.stress/g, 'cad.fatigue')); }
+      const rd = v => +(+v).toPrecision(6), lf = v => v === Infinity ? 'infinite' : rd(v), C = r.bodies.map(b => fatCurve(simMatKey(findBody(b.id)), ks));
+      const ev = (c, S) => c && fatEval(c, S, R, mean, N), fs = r.bodies.map((b, i) => ev(C[i], b.maxStress)); let w = -1; fs.forEach((f, i) => { if (f && (w < 0 || f.n < fs[w].n)) w = i; });
+      if (w < 0) throw new Error('cad.fatigue: 이 재질(유리·고무)은 S-N 곡선으로 수명을 어림할 수 없습니다');
+      const f = fs[w];
+      return { life: lf(f.life), safety: rd(f.n), amp: rd(f.sa), meanStress: rd(f.sm), eq: rd(f.sar), maxStress: r.bodies[w].maxStress, yieldSafety: r.safety, body: r.bodies[w].id,
+        bodies: r.bodies.map((b, i) => ({ id: b.id, maxStress: b.maxStress, life: fs[i] ? lf(fs[i].life) : null, safety: fs[i] ? rd(fs[i].n) : null })),
+        curve: { sf: rd(C[w].sf), b: rd(C[w].b), su: C[w].su, limit: C[w].lim ? rd(C[w].se) : null }, probe: r.probe.map(q => q && { stress: q.stress, life: C[0] ? lf(ev(C[0], q.stress).life) : null }), elements: r.elements };
     },
     thermal(id, o) {
       o = o || {}; sync();
@@ -8523,7 +8539,7 @@ function startRange(meta, parts) {
 const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
 const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
 const SIM_MAXB = 8;
-let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4 };
+let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6 };
 const TH_LOADS = [['none', '없음'], ['dt', '고르게 온도 변화 ΔT'], ['field', '열 해석 결과 온도']];
 const simBody = () => findBody(sim.body);
 // 함께 해석하는 바디들 (첫째 = 기준 바디). 붙어 있는 바디는 맞닿은 면이 붙은 것(용접·접착)으로 계산
@@ -8628,6 +8644,47 @@ function simOverlays() {
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     const m = new THREE.Points(g, new THREE.PointsMaterial({ color: '#3d72c8', size: 3, sizeAttenuation: false, transparent: true, opacity: 0.6 })); m.renderOrder = 8; gBodies.add(m);
   }
+}
+// ---- 피로 수명 (정적 결과의 후처리 — 다시 풀지 않음)
+const FAT_R = [['rev', '양쪽으로 똑같이 (R = −1)'], ['zero', '0 ↔ 최대 (R = 0)'], ['custom', '하중비 직접 입력']];
+const FAT_SURF = [['polish', '연마', 1], ['mach', '기계 가공', 0.9], ['hot', '열간 압연', 0.75], ['forge', '단조·주조 그대로', 0.65], ['custom', '계수 직접 입력', 0]];
+const FAT_MEAN = [['goodman', '굿맨 (Goodman)'], ['gerber', '거버 (Gerber)'], ['none', '보정 안 함']];
+const fatR = () => sim.fR === 'rev' ? -1 : sim.fR === 'zero' ? 0 : sim.fRv;
+const fatKs = () => sim.fSurf === 'custom' ? sim.fKs : FAT_SURF.find(x => x[0] === sim.fSurf)[2];
+const fatOf = (key, S) => { const C = fatCurve(key, fatKs()); return C && Object.assign(fatEval(C, S, fatR(), sim.fMean, sim.fN), { C }); };
+const SUPS = '⁰¹²³⁴⁵⁶⁷⁸⁹', sup = e => String(e).split('').map(c => c === '-' ? '⁻' : SUPS[+c]).join('');
+// 반복 수: 언어와 상관없는 꼴 (∞ · < 10³ · 2.35×10⁵ · > 10¹⁰)
+function fmtLife(N) {
+  if (N === Infinity) return '∞'; if (N < 1e3) return '< 10³'; if (N > FAT_MAX) return `> 10${sup(Math.log10(FAT_MAX))}`;
+  if (N < 1e4) return String(Math.round(N));
+  let e = Math.floor(Math.log10(N)), m = +(N / 10 ** e).toPrecision(3); if (m >= 10) { m /= 10; e++; }
+  return `${m === 1 ? '' : m + '×'}10${sup(e)}`;
+}
+// 수명 색: 10³ 이하 빨강 → 10⁷ 이상 파랑, 피로 한도 아래(무한)는 회색
+const lifeT = N => Math.max(0, Math.min(1, (7 - Math.log10(Math.max(1, N))) / 4));
+function fatHTML(r) {
+  const rows = r.parts.map(p => ({ p, f: fatOf(p.mat, p.maxVm) })), ok = rows.filter(x => x.f), w = ok.reduce((a, x) => !a || x.f.n < a.f.n ? x : a, null), multi = rows.length > 1;
+  let h = `<section><h2>피로 수명 (추정)</h2><div class="fields">
+    <label for="ftR">하중 되풀이</label><select id="ftR">${opts(FAT_R, sim.fR)}</select>
+    ${sim.fR === 'custom' ? `<label for="ftRv">하중비 R</label><input id="ftRv" value="${esc(String(sim.fRv))}">` : ''}
+    <label for="ftS">표면 상태</label><select id="ftS">${opts(FAT_SURF.map(x => [x[0], x[2] ? `${x[1]} (×${x[2]})` : x[1]]), sim.fSurf)}</select>
+    ${sim.fSurf === 'custom' ? `<label for="ftKs">표면 계수</label><input id="ftKs" value="${esc(String(sim.fKs))}">` : ''}
+    <label for="ftM">평균 응력</label><select id="ftM">${opts(FAT_MEAN, sim.fMean)}</select>
+    <label for="ftN">목표 반복 수</label><input id="ftN" value="${esc(String(sim.fN))}"></div>`;
+  if (!w) return h + `<p class="hint" style="margin-top:8px">이 재질(유리·고무)은 S-N 곡선으로 수명을 어림할 수 없습니다.</p></section>`;
+  const f = w.f, C = f.C, col = v => v < 1 ? 'var(--c1)' : v < 1.5 ? 'var(--c2)' : 'var(--c3)', nTxt = v => v >= 100 ? '100 이상' : fmt(v);
+  const verdict = f.life < 1e3 ? '아주 짧음' : f.n < 1 ? '목표보다 짧음' : f.n < 1.5 ? '목표는 넘지만 여유가 적음' : f.life === Infinity ? '피로 한도 아래' : '목표보다 김';
+  h += `<dl class="info" style="margin-top:10px"><dt>예상 수명 (반복 수)</dt><dd style="color:${col(f.n)};font-weight:600"><span id="ftLife">${fmtLife(f.life)}</span> · ${verdict}</dd>
+    <dt>목표에서 피로 안전율</dt><dd style="color:${col(f.n)};font-weight:600">${nTxt(f.n)}</dd>
+    <dt>응력 진폭 / 평균</dt><dd>${fmt(f.sa)} / ${fmt(f.sm)} MPa</dd>
+    <dt>보정한 진폭</dt><dd>${isFinite(f.sar) ? fmt(f.sar) + ' MPa' : '∞'}</dd>
+    <dt>목표에서 견디는 진폭</dt><dd>${fmt(C.strength(sim.fN))} MPa</dd></dl>`;
+  if (multi) h += `<div class="cfgwrap" style="margin-top:10px"><table class="xtable"><thead><tr><th>바디</th><th>예상 수명</th><th>피로 안전율</th></tr></thead><tbody>${rows.map(x =>
+    `<tr${x === w ? ' style="font-weight:600"' : ''}><td translate="no">${esc(x.p.name)}</td><td class="n" style="white-space:nowrap">${x.f ? fmtLife(x.f.life) : '—'}</td><td class="n"${x.f ? ` style="color:${col(x.f.n)}"` : ''}>${x.f ? nTxt(x.f.n) : '—'}</td></tr>`).join('')}</tbody></table></div>${ok.length < rows.length ? '<p class="hint" style="margin-top:6px">— 표시한 바디의 재질(유리·고무)은 수명을 어림하지 않습니다.</p>' : ''}`;
+  if (f.life < 1e3) h += `<p class="dlg-err">수명이 10³회보다 짧은 곳은 재료가 되풀이해 소성 변형하는 영역(저주기 피로)이라 이 방식으로 숫자를 낼 수 없습니다 — 응력을 먼저 낮추세요.</p>`;
+  if (w.p.sf < 1) h += `<p class="dlg-err">최대 응력이 항복강도를 넘습니다 — 첫 하중에서 영구 변형이 생기므로 피로 수명보다 항복을 먼저 해결하세요.</p>`;
+  return h + `<p class="hint" style="margin-top:8px">지금 건 하중이 가장 큰 순간의 응력이라고 보고, 가장 약한 곳의 등가 응력을 재질 S-N 곡선(σa = ${fmt(C.sf)}·(2N)^${C.b.toFixed(4)}, 인장강도 ${C.su} MPa${C.lim ? `, 피로 한도 ${fmt(C.se)} MPa` : ''})에 맞춘 값입니다. 피로 안전율은 하중을 몇 배로 키워도 목표 반복 수를 견디는지입니다.</p>
+    <p class="hint" style="margin-top:6px">대표값으로 구한 추정입니다. 실제 수명은 같은 조건에서도 몇 배씩 흩어지고 용접부·부식·온도·크기는 반영하지 않습니다. 압축도 인장처럼 봅니다(안전 쪽). 피로에 중요한 부품은 시험으로 확인하세요.</p></section>`;
 }
 // 격자·조건 → 정적 풀이 입력 (화면 해석과 cad.stress가 같이 씀). fix·load = 면 목록, o = {force, dir, th:'none'|'dt'|'field', dT, tRef, field:{G, T, map}}
 // 열팽창: 격자 절점마다 ΔT(고르게 = dT, 열 해석 결과 = 그 절점 위치의 온도 − 기준 온도)와 재질마다 선팽창 계수 α
@@ -9314,11 +9371,12 @@ function buildSimGeom() {
   if (sim.disp) for (const g of sim.disp.values()) g.dispose();
   sim.disp = new Map();
   for (const pt of r.parts) {
-    const a = pt.surf, n = a.length / 3, pos = new Float32Array(a.length), col = new Float32Array(a.length);
+    const a = pt.surf, n = a.length / 3, pos = new Float32Array(a.length), col = new Float32Array(a.length), fc = sim.mode === 'fat' ? fatCurve(pt.mat, fatKs()) : null;
     for (let i = 0; i < n; i++) {
       pos[3 * i] = a[3 * i] + pt.vU[3 * i] * k; pos[3 * i + 1] = a[3 * i + 1] + pt.vU[3 * i + 1] * k; pos[3 * i + 2] = a[3 * i + 2] + pt.vU[3 * i + 2] * k;
       let c;
-      if (sim.mode === 'risk') {
+      if (sim.mode === 'fat') { const N = fc ? fatEval(fc, pt.vVm[i], fatR(), sim.fMean, sim.fN).life : Infinity; c = N === Infinity ? [0.74, 0.77, 0.8] : heat(lifeT(N)); }
+      else if (sim.mode === 'risk') {
         // 그 바디 재질의 항복강도 대비 비율: 기준 미만은 회색, 기준~100%는 노랑→빨강, 항복 초과는 보라
         const q = pt.vR[i], th = sim.riskPct / 100;
         c = q < th ? [0.74, 0.77, 0.8] : q >= 1 ? [0.55, 0.16, 0.62] : heat(0.75 + 0.25 * (q - th) / Math.max(1e-9, 1 - th));
@@ -9425,12 +9483,15 @@ function renderSimPanel() {
         `<tr${p === r.worst ? ' style="font-weight:600"' : ''}><td translate="no">${esc(p.name)}</td><td>${esc(MATERIALS.find(m => m[0] === p.mat)[1])}</td><td class="n" style="white-space:nowrap">${fmt(p.maxVm)} MPa</td><td class="n" style="color:${sfCol(p.sf)}">${sfTxt(p.sf)}</td></tr>`).join('')}</tbody></table></div>
       <p class="hint" style="margin-top:6px">전체 안전율은 가장 약한 바디(굵게 표시) 기준입니다. 같은 힘이라도 항복강도가 낮은 재질(플라스틱·고무 등)이 먼저 무리합니다.</p>` : ''}
       ${r.R.maxU > 0.02 * r.size ? `<p class="dlg-err">변형이 부품 크기의 ${fmt(100 * r.R.maxU / r.size)}%로 큽니다 — 작은 변형을 가정한 선형 해석이라 실제와 차이가 날 수 있고, 이 정도로 휘면 기능상 문제일 가능성이 높습니다.</p>` : ''}
-      <div class="segs" style="margin-top:10px" role="group" aria-label="색으로 볼 값"><button data-simmode="vm" aria-pressed="${sim.mode === 'vm'}">응력</button><button data-simmode="disp" aria-pressed="${sim.mode === 'disp'}">변위</button><button data-simmode="risk" aria-pressed="${sim.mode === 'risk'}">무리</button></div>
+      <div class="segs" style="margin-top:10px" role="group" aria-label="색으로 볼 값"><button data-simmode="vm" aria-pressed="${sim.mode === 'vm'}">응력</button><button data-simmode="disp" aria-pressed="${sim.mode === 'disp'}">변위</button><button data-simmode="risk" aria-pressed="${sim.mode === 'risk'}">무리</button><button data-simmode="fat" aria-pressed="${sim.mode === 'fat'}">수명</button></div>
       ${sim.mode === 'risk' ? `<div class="legend"><i style="background:#bcc4cc"></i><span>여유 있음 — 항복강도의 ${sim.riskPct}% 미만</span><i style="background:linear-gradient(90deg,#fbcc26,#db261f)"></i><span>무리가 감 — ${multi ? `항복강도의 ${sim.riskPct}~100% (바디마다 그 재질 기준)` : `${sim.riskPct}~100% (${fmt(r.M.sy * sim.riskPct / 100)}~${r.M.sy} MPa)`}</span><i style="background:#8c2a9e"></i><span>항복 초과 — 영구 변형·파손 위험</span></div>
       <label class="hint" for="smRisk" style="display:block;margin-top:8px">기준: 항복강도의 ${sim.riskPct}%</label><input type="range" id="smRisk" min="10" max="100" step="5" value="${sim.riskPct}" style="width:100%">`
+      : sim.mode === 'fat' ? `<div style="height:12px;border-radius:3px;margin-top:10px;background:${lg}"></div>
+      <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px"><span>≥ 10⁷</span><span>10⁵</span><span>≤ 10³</span></div>
+      <div class="legend"><i style="background:#bcc4cc"></i><span>피로 한도 아래이거나 어림하지 않는 재질</span></div>`
       : `<div style="height:12px;border-radius:3px;margin-top:10px;background:${lg}"></div>
       <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px"><span>0</span><span>${sim.mode === 'disp' ? fmtSmall(r.legendMax) + ' mm' : fmt(r.legendMax) + ' MPa'}</span></div>`}
-    </section><section><h2>무리가 가는 부분</h2>${hotList(r)}
+    </section>${fatHTML(r)}<section><h2>무리가 가는 부분</h2>${hotList(r)}
       <label class="hint" for="smScale" style="display:block;margin-top:10px">변형 배율 ×${fmtSmall(sim.scale)} ${sim.scale === r.auto ? '(자동)' : ''}</label>
       <input type="range" id="smScale" min="0" max="${r.auto * 3}" step="${r.auto / 20}" value="${sim.scale}" style="width:100%">
       <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
@@ -9458,6 +9519,8 @@ panel.addEventListener('click', ev => {
   else if (t.id === 'tpStl') topoExportSTL();
   else if (t.id === 'smPlay') { sim.play = !sim.play; if (sim.play) startModeAnim(); else { stopModeAnim(); modeFrame(); } renderPanel(); }
 }, true);
+// 피로 설정은 정적 결과를 그대로 두고 수명만 다시 계산
+const fatChanged = () => { if (sim.mode === 'fat' && sim.result) { buildSimGeom(); rebuildScene(); } renderPanel(); };
 const setSimMat = (id, v) => { if (!MECH[v]) return; checkpoint(); (state.props[id] ||= {}).mat = v; delete state.props[id].dens; persist(); simInvalidate(); rebuildScene(); renderPanel(); };
 panel.addEventListener('change', ev => {
   if (!sim.open) return; const t = ev.target;
@@ -9471,6 +9534,12 @@ panel.addEventListener('change', ev => {
   else if (t.id === 'smTh') { sim.th = t.value; sim.err = ''; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smDT') { let v; try { v = exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v !== 0 && Math.abs(v) < 1e4) { sim.dT = v; simInvalidate(); rebuildScene(); } else flash('온도 변화 ΔT는 0이 아닌 수여야 합니다'); renderPanel(); }
   else if (t.id === 'smTref') { let v; try { v = exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v > -273.15 && v < 1e5) { sim.tRef = v; simInvalidate(); rebuildScene(); } else flash('기준 온도는 −273.15 °C보다 높아야 합니다'); renderPanel(); }
+  else if (t.id === 'ftR' || t.id === 'ftS' || t.id === 'ftM') { sim[{ ftR: 'fR', ftS: 'fSurf', ftM: 'fMean' }[t.id]] = t.value; fatChanged(); }
+  else if (t.id === 'ftRv' || t.id === 'ftKs' || t.id === 'ftN') {
+    let v; try { v = +exprValue(t.value); } catch (_) { v = NaN; }
+    const [k, ok, msg] = { ftRv: ['fRv', v >= -1 && v < 1, '하중비 R은 −1 이상 1 미만이어야 합니다'], ftKs: ['fKs', v >= 0.1 && v <= 1, '표면 계수는 0.1 ~ 1이어야 합니다'], ftN: ['fN', v >= 1e3 && v <= 1e9, '목표 반복 수는 1000 ~ 1000000000이어야 합니다'] }[t.id];
+    if (ok) { sim[k] = v; fatChanged(); } else { flash(msg); renderPanel(); }
+  }
   else if (t.id === 'smShow') { sim.show = t.checked; rebuildScene(); if (sim.show && sim.play && sim.result && sim.result.modal) startModeAnim(); }
   else if (t.dataset.thv != null) { // 고정 온도·열 입력 값
     const [k, i] = t.dataset.thv.split(':'), fc = sim[k] && sim[k][+i], v = exprValue(t.value);

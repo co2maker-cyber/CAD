@@ -1,4 +1,4 @@
-// Draftline 구조 해석 (선형 정적 FEA·열팽창 응력 + 고유 진동수 + 선형 좌굴 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
+// Draftline 구조 해석 (선형 정적 FEA·열팽창 응력 + 고유 진동수 + 선형 좌굴 + 피로 수명 추정 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
@@ -20,6 +20,44 @@ export const MECH = {
   glass: { E: 70000, nu: 0.22, sy: 50, k: 1.0, a: 9e-6, n: '유리 (인장 파괴)' },
   rubber: { E: 5, nu: 0.45, sy: 15, k: 0.16, a: 160e-6, n: '고무' },
 };
+
+// 피로 성질 (매끈한 시험편, 완전 양진 R = −1, 대표값 MPa): su 인장강도, s3 = 10³회에 견디는 진폭, se = nk회에 견디는 진폭, lim = 그 아래면 무한 수명(피로 한도)인 재질
+// 유리(정적 피로)·고무(큰 변형)는 S-N 직선으로 어림할 수 없어 없음
+export const FAT = {
+  steel: { su: 410, s3: 369, se: 205, nk: 1e6, lim: true },
+  ss: { su: 520, s3: 468, se: 240, nk: 1e6, lim: true },
+  ti: { su: 950, s3: 800, se: 510, nk: 1e7, lim: true },
+  al: { su: 310, s3: 240, se: 97, nk: 5e8 },
+  brass: { su: 340, s3: 270, se: 100, nk: 1e8 },
+  copper: { su: 220, s3: 175, se: 70, nk: 1e8 },
+  wood: { su: 60, s3: 40, se: 16, nk: 1e7 },
+  abs: { su: 40, s3: 28, se: 10, nk: 1e7 },
+  pla: { su: 50, s3: 30, se: 8, nk: 1e7 },
+  petg: { su: 50, s3: 30, se: 10, nk: 1e7 },
+  nylon: { su: 75, s3: 48, se: 20, nk: 1e7 },
+};
+export const FAT_MAX = 1e10; // 피로 한도가 없는 재질은 이보다 긴 수명을 숫자로 말하지 않음
+// 재질 + 표면 계수 ks → S-N 직선(바스퀸 σa = σf'·(2N)^b). 표면은 긴 수명 쪽(nk)만 낮추고 10³회 쪽은 그대로
+export function fatCurve(key, ks = 1) {
+  const m = FAT[key]; if (!m) return null;
+  const se = m.se * ks, b = Math.log10(se / m.s3) / (Math.log10(m.nk) - 3), sf = m.s3 / Math.pow(2e3, b);
+  return { su: m.su, se, nk: m.nk, lim: !!m.lim, b, sf,
+    strength: N => m.lim && N >= m.nk ? se : sf * Math.pow(2 * N, b),
+    life: s => s <= 0 || (m.lim && s <= se) ? Infinity : 0.5 * Math.pow(s / sf, 1 / b) };
+}
+// 최대 응력 S가 하중비 R(= 최소 ÷ 최대, −1 ≤ R < 1)로 되풀이될 때: 진폭·평균·등가 완전 양진 진폭·수명·목표 횟수 N에서의 안전율(하중을 몇 배까지)
+export function fatEval(C, S, R, mean, N) {
+  const sa = S * (1 - R) / 2, sm = S * (1 + R) / 2, x = sm / C.su, Sn = C.strength(N);
+  const den = mean === 'goodman' ? 1 - x : mean === 'gerber' ? 1 - x * x : 1;
+  const broke = S >= C.su || den <= 0, sar = den > 0 ? sa / den : Infinity;
+  const a = sa / Sn; let n;
+  if (!(S > 0)) n = Infinity;
+  else if (mean === 'goodman') n = 1 / (a + x);
+  else if (mean === 'gerber') n = 2 / (a + Math.sqrt(a * a + 4 * x * x)); // n·a + (n·x)² = 1
+  else n = 1 / a;
+  n = Math.min(n, C.su / Math.max(1e-12, S)); // 한 번에 부러지는 하중을 넘지 않게
+  return { sa, sm, sar, life: broke ? 0 : C.life(sar), n };
+}
 
 // ---------------------------------------------------------------- 복셀화
 // 바디 메시를 한 변 h인 정육면체 격자로: 각 (x,y) 기둥마다 +Z 광선 한 번으로 안쪽 구간을 채움
