@@ -5,7 +5,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
-import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER } from './extras3d.js';
+import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodeWeight, nodePos, solve, cancelSolve, sampleField, heat } from './sim3d.js';
@@ -458,6 +458,21 @@ function cleanDwGdt(v) {
     return b;
   }).filter(Boolean).slice(0, GDT_MAX);
 }
+// 도면 표면 거칠기·용접 기호 [{k:'sr', view, p, at, ra, par, proc} | {k:'weld', view, p, at, type, side, size, len, around, field}] — 값 검사는 도면을 그릴 때
+function cleanDwSym(v) {
+  const pt = a => Array.isArray(a) && a.length === 2 && a.every(x => x !== null && x !== '' && isFinite(+x)) ? a.map(x => +(+x).toFixed(6)) : null;
+  const num = x => x !== '' && x != null && isFinite(+x);
+  return (Array.isArray(v) ? v : []).map(q => {
+    if (!q || typeof q !== 'object' || !['front', 'top', 'right', 'section'].includes(q.view) || !pt(q.p) || !pt(q.at)) return null;
+    const b = { k: q.k, view: q.view, p: pt(q.p), at: pt(q.at) };
+    if (q.k === 'sr') { if (!num(q.ra)) return null; return Object.assign(b, { ra: +q.ra, par: SR_PARAMS.includes(q.par) ? q.par : 'Ra', proc: SR_PROCS.some(x => x[0] === q.proc) ? q.proc : 'any' }); }
+    if (q.k !== 'weld' || !WELD_TYPES.some(x => x[0] === q.type)) return null;
+    Object.assign(b, { type: q.type, side: WELD_SIDES.some(x => x[0] === q.side) ? q.side : 'arrow' });
+    if (num(q.size) && +q.size) b.size = +q.size; if (num(q.len) && +q.len) b.len = +q.len;
+    if (q.around) b.around = true; if (q.field) b.field = true;
+    return b;
+  }).filter(Boolean).slice(0, SYM_MAX);
+}
 // 치수 공차 {t:'pm', v} | {t:'dev', up, lo} | {t:'fit', fit:'H7'|'H7/g6'} (+ show 'dev'|'lim'|'code') — 값 검사는 도면을 그릴 때(오류 문구)
 const DW_TOL_KINDS = [['none', '없음'], ['pm', '± 대칭'], ['dev', '위·아래 따로'], ['fit', '끼워맞춤 (ISO 286)']];
 const DW_TOL_SHOW = [['dev', '치수 허용차'], ['lim', '한계 치수'], ['code', '기호만']];
@@ -501,6 +516,7 @@ function sanitizeState(d) {
   if (Number.isInteger(d.roll) && d.roll >= 0 && d.roll < feats.length) out.roll = d.roll;
   const dwdims = cleanDwDims(d.dwdims); if (dwdims.length) out.dwdims = dwdims;
   const dwgdt = cleanDwGdt(d.dwgdt); if (dwgdt.length) out.dwgdt = dwgdt;
+  const dwsym = cleanDwSym(d.dwsym); if (dwsym.length) out.dwsym = dwsym;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
 }
@@ -5835,8 +5851,8 @@ function dwGdtWire(d, o) {
   const go = () => openDrawing({ keepPick: 1 });
   const L = () => clone(state.dwgdt || []);
   const set = patch => { const M = L(), q = M[gdN]; if (!q) return; Object.assign(q, patch); for (const k of ['dia', 'mc', 'd']) if (!q[k] || (Array.isArray(q[k]) && !q[k].length)) delete q[k]; dwSetGdt(M); go(); };
-  const a = $('#gdAdd'); if (a) a.onclick = () => { gdPick = gdPick && gdPick.k === 'fcf' ? null : { k: 'fcf', p: null }; dwPick = null; go(); };
-  const t = $('#gdDat'); if (t) t.onclick = () => { gdPick = gdPick && gdPick.k === 'dat' ? null : { k: 'dat', p: null }; dwPick = null; go(); };
+  const a = $('#gdAdd'); if (a) a.onclick = () => { gdPick = gdPick && gdPick.k === 'fcf' ? null : { k: 'fcf', p: null }; dwPick = null; syPick = null; go(); };
+  const t = $('#gdDat'); if (t) t.onclick = () => { gdPick = gdPick && gdPick.k === 'dat' ? null : { k: 'dat', p: null }; dwPick = null; syPick = null; go(); };
   const nw = $('#gdNew'); if (nw) nw.onchange = e => { o.gs = e.target.value; };
   const c = $('#gdClr'); if (c) c.onclick = () => { dwSetGdt([]); gdN = 0; go(); };
   document.querySelectorAll('.dwgdt + .dwdlist [data-gsel]').forEach(b => { b.onclick = () => { gdN = +b.dataset.gsel; go(); }; });
@@ -5869,24 +5885,78 @@ function dwGdtClick(d, o, q, mark) {
   }
   dwSetGdt(L); gdN = L.length - 1; gdPick = { k: gdPick.k, p: null }; openDrawing({ keepPick: 1 }); return true;
 }
+// 도면 표면 거칠기·용접 기호 — 추가 중: null 또는 {k:'sr'|'weld', p}
+let syPick = null, syN = 0;
+function dwSetSym(list) { checkpoint(); const L = cleanDwSym(list); if (L.length) state.dwsym = L; else delete state.dwsym; persist(); }
+const syLabel = q => q.k === 'sr' ? `거칠기 <span translate="no">${esc(q.par + ' ' + q.ra)}</span>` : `용접 ${(WELD_TYPES.find(x => x[0] === q.type) || [0, q.type])[1]}${q.size ? ` <span translate="no">${esc(String(q.size))}</span>` : ''}`;
+function dwSymHTML(d, o) {
+  const L = state.dwsym || [], n = L.length;
+  syN = Math.max(0, Math.min(n - 1, syN));
+  const opt = (list, cur) => list.map(k => `<option value="${k[0]}" ${k[0] === cur ? 'selected' : ''}>${k[1]}</option>`).join('');
+  const chips = L.map((q, i) => { const u = (d.syms || []).find(x => x.n === i + 1); return `<button class="btn sm${i === syN ? ' on' : ''}" data-ysel="${i}" aria-label="기호 ${i + 1} 고르기">${i + 1}. ${DW_VNAME[q.view]} ${syLabel(q)}${u ? '' : ' ⚠'}</button><button class="btn sm" data-ydel="${i}" aria-label="기호 ${i + 1} 지우기" title="기호 ${i + 1} 지우기">✕</button>`; }).join('');
+  const q = L[syN]; let ed = '';
+  if (q && q.k === 'sr') ed = `<label>거칠기 종류 <select id="syPar" aria-label="거칠기 종류">${opt(SR_PARAMS.map(x => [x, x]), q.par)}</select></label><label>거칠기 값 (µm) <input id="syRa" class="num" value="${q.ra}" style="width:5em" aria-label="거칠기 값 (µm)"></label><label>가공 <select id="syProc" aria-label="가공 방법">${opt(SR_PROCS, q.proc)}</select></label>`;
+  else if (q) ed = `<label>용접 종류 <select id="syType" aria-label="용접 종류">${opt(WELD_TYPES, q.type)}</select></label><label>용접 쪽 <select id="sySide" aria-label="용접 쪽">${opt(WELD_SIDES, q.side)}</select></label><label>용접 크기 (mm) <input id="sySize" class="num" value="${q.size || ''}" placeholder="0" style="width:4.5em" aria-label="용접 크기 (mm)"></label><label>용접 길이 (mm) <input id="syLen" class="num" value="${q.len || ''}" placeholder="0" style="width:4.5em" aria-label="용접 길이 (mm)"></label><label><input type="checkbox" id="syAround" ${q.around ? 'checked' : ''}> 온 둘레 용접</label><label><input type="checkbox" id="syField" ${q.field ? 'checked' : ''}> 현장 용접</label>`;
+  const info = syPick ? (syPick.p ? (syPick.k === 'sr' ? '거칠기 기호의 끝을 놓을 자리를 클릭하세요 — 가리킬 자리와 같으면 지시선 없이 면 위에 섭니다' : '용접 기준선이 시작할 자리를 클릭하세요') : (syPick.k === 'sr' ? '표면 거칠기를 줄 면(선) 위를 클릭하세요' : '용접할 이음(모서리) 위를 클릭하세요 — 화살표가 여기를 가리킵니다'))
+    : d.symErr ? d.symErr : n ? '' : '[거칠기 기호 추가]·[용접 기호 추가]를 누르고 투상도에서 가리킬 자리와 기호 자리를 차례로 클릭하세요';
+  const on = k => syPick && syPick.k === k;
+  return `<div class="row dwdims dwsym" style="font-size:13px"><button id="sySr" class="btn${on('sr') ? ' on' : ''}" aria-pressed="${on('sr') ? 'true' : 'false'}">${on('sr') ? '거칠기 기호 추가 끝내기' : '거칠기 기호 추가'}</button><button id="syWeld" class="btn${on('weld') ? ' on' : ''}" aria-pressed="${on('weld') ? 'true' : 'false'}">${on('weld') ? '용접 기호 추가 끝내기' : '용접 기호 추가'}</button><label>새 용접 <select id="syNew" aria-label="새로 더할 용접 종류">${opt(WELD_TYPES, o.wt)}</select></label>${n ? `<button id="syClr" class="btn">거칠기·용접 기호 모두 지우기</button>` : ''}</div>${n ? `<div class="row dwdlist">${chips}</div><div class="row dwtol syedit" style="font-size:13px">${ed}</div>` : ''}<p class="hint${!syPick && d.symErr ? ' err' : ''}" id="syInfo">${esc(info)}</p>`;
+}
+function dwSymWire(d, o) {
+  const go = () => openDrawing({ keepPick: 1 });
+  const L = () => clone(state.dwsym || []);
+  const set = patch => { const M = L(), q = M[syN]; if (!q) return; Object.assign(q, patch); for (const k of ['size', 'len', 'around', 'field']) if (!q[k]) delete q[k]; dwSetSym(M); go(); };
+  const tg = k => () => { syPick = syPick && syPick.k === k ? null : { k, p: null }; dwPick = null; gdPick = null; go(); };
+  const a = $('#sySr'); if (a) a.onclick = tg('sr');
+  const w = $('#syWeld'); if (w) w.onclick = tg('weld');
+  const nw = $('#syNew'); if (nw) nw.onchange = e => { o.wt = e.target.value; };
+  const c = $('#syClr'); if (c) c.onclick = () => { dwSetSym([]); syN = 0; go(); };
+  document.querySelectorAll('.dwsym + .dwdlist [data-ysel]').forEach(b => { b.onclick = () => { syN = +b.dataset.ysel; go(); }; });
+  document.querySelectorAll('.dwsym + .dwdlist [data-ydel]').forEach(b => { b.onclick = () => { const M = L(), i = +b.dataset.ydel; M.splice(i, 1); if (syN >= i && syN > 0) syN--; dwSetSym(M); go(); }; });
+  const numIn = (id, key, ok, msg) => { const el = $(id); if (el) el.onchange = () => { let v = NaN; const raw = el.value.trim(); if (raw === '' && key !== 'ra') v = 0; else { try { v = exprValue(raw); } catch (e) { v = NaN; } } if (!ok(v)) { flash(msg); el.value = (state.dwsym || [])[syN]?.[key] ?? ''; return; } set({ [key]: +(+v).toFixed(6) }); }; };
+  numIn('#syRa', 'ra', v => v > 0 && v <= 1000, '거칠기 값은 0보다 크고 1000 이하여야 합니다');
+  numIn('#sySize', 'size', v => v >= 0 && v < 1000, '용접 크기는 0 이상 1000 미만이어야 합니다 (0 = 쓰지 않음)');
+  numIn('#syLen', 'len', v => v >= 0 && v < 100000, '용접 길이는 0 이상이어야 합니다 (0 = 쓰지 않음)');
+  for (const [id, key] of [['#syPar', 'par'], ['#syProc', 'proc'], ['#syType', 'type'], ['#sySide', 'side']]) { const el = $(id); if (el) el.onchange = e => set({ [key]: e.target.value }); }
+  for (const [id, key] of [['#syAround', 'around'], ['#syField', 'field']]) { const el = $(id); if (el) el.onchange = e => set({ [key]: e.target.checked }); }
+  document.querySelectorAll('.syedit input').forEach(el => el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }));
+}
+// 도면 클릭: 거칠기·용접 기호 추가 중이면 처리하고 true
+function dwSymClick(d, o, q, mark) {
+  if (!syPick) return false;
+  const hint = t => { const h = $('#syInfo'); if (h) { h.textContent = t; h.classList.remove('err'); } };
+  if (!syPick.p) {
+    const p = dwModelAt(d, q); if (!p) { flash('투상도(정면도·평면도·우측면도·단면) 안을 클릭하세요'); return true; }
+    const v = d.vrects[p.view]; p.px = v.ox + (p.x - v.x0) * v.s; p.py = v.oy + (v.y1 - p.y) * v.s;
+    syPick.p = p; mark(p); hint(syPick.k === 'sr' ? '거칠기 기호의 끝을 놓을 자리를 클릭하세요 — 가리킬 자리와 같으면 지시선 없이 면 위에 섭니다' : '용접 기준선이 시작할 자리를 클릭하세요'); return true;
+  }
+  const L = clone(state.dwsym || []); if (L.length >= SYM_MAX) { flash(`거칠기·용접 기호는 ${SYM_MAX}개까지입니다`); return true; }
+  const P = syPick.p, c = dwModelAt(d, q, P.view), v = d.vrects[P.view];
+  const near = Math.hypot(q.x - P.px, q.y - P.py) < 1.5; // 같은 자리를 다시 누르면 가리킬 자리에 바로 섬
+  const base = { view: P.view, p: [P.x, P.y], at: near ? [P.x, P.y] : [c.x, c.y] };
+  if (syPick.k === 'sr') L.push(Object.assign(base, { k: 'sr', ra: 3.2, par: 'Ra', proc: 'mrr' }));
+  else L.push(Object.assign(base, { k: 'weld', type: o.wt || 'fillet', side: 'arrow', size: 5 }));
+  dwSetSym(L); syN = L.length - 1; syPick = { k: syPick.k, p: null }; openDrawing({ keepPick: 1 }); return true;
+}
 function dwDimsWire(d, o) {
   const svg = document.querySelector('.drawing svg');
-  const add = $('#dwDimAdd'); if (add) add.onclick = () => { dwPick = dwPick ? null : { a: null, b: null }; gdPick = null; openDrawing({ keepPick: 1 }); };
+  const add = $('#dwDimAdd'); if (add) add.onclick = () => { dwPick = dwPick ? null : { a: null, b: null }; gdPick = null; syPick = null; openDrawing({ keepPick: 1 }); };
   const dk = $('#dwDk'); if (dk) dk.onchange = e => { o.dk = e.target.value; };
   const un = $('#dwDimUndo'); if (un) un.onclick = () => { dwSetDims((state.dwdims || []).slice(0, -1)); openDrawing({ keepPick: 1 }); };
   const cl = $('#dwDimClr'); if (cl) cl.onclick = () => { dwSetDims([]); openDrawing({ keepPick: 1 }); };
   document.querySelectorAll('.dwdlist [data-dd]').forEach(b => { b.onclick = () => { const L = (state.dwdims || []).slice(), i = +b.dataset.dd; L.splice(i, 1); if (dwTolN >= i && dwTolN > 0) dwTolN--; dwSetDims(L); openDrawing({ keepPick: 1 }); }; });
-  dwTolWire(); dwGdtWire(d, o);
+  dwTolWire(); dwGdtWire(d, o); dwSymWire(d, o);
   if (!svg) return;
-  if (dwPick || gdPick || o.zm) svg.style.cursor = 'crosshair';
+  if (dwPick || gdPick || syPick || o.zm) svg.style.cursor = 'crosshair';
   const NS = 'http://www.w3.org/2000/svg';
   const mark = p => { const c = document.createElementNS(NS, 'circle'); c.setAttribute('cx', p.px); c.setAttribute('cy', p.py); c.setAttribute('r', 1.2); c.setAttribute('fill', 'none'); c.setAttribute('stroke', '#e0115f'); c.setAttribute('stroke-width', 0.4); c.classList.add('dwmark'); svg.appendChild(c); };
-  for (const p of dwPick ? [dwPick.a, dwPick.b] : gdPick ? [gdPick.p] : []) if (p) mark(p);
+  for (const p of dwPick ? [dwPick.a, dwPick.b] : gdPick ? [gdPick.p] : syPick ? [syPick.p] : []) if (p) mark(p);
   const hint = t => { const h = $('#dwDimInfo'); if (h) { h.textContent = t; h.classList.remove('err'); } };
   svg.onclick = e => {
     const m = svg.getScreenCTM(); if (!m) return;
     const q = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
     if (dwGdtClick(d, o, q, mark)) return;
+    if (dwSymClick(d, o, q, mark)) return;
     if (dwPick) {
       if (dwPick.a && dwPick.b) {
         const c = dwModelAt(d, q, dwPick.a.view);
@@ -5937,7 +6007,7 @@ function drawZoom(z) {
 }
 function drawingOf(list, o) {
   const br = bomRows(), parts = br.map(r => ({ no: r.no, name: r.name, mat: r.mat, qty: r.qty, mass: fmt(r.mass1) })), noOf = id => { const r = br.find(r => r.ids.includes(id)); return r ? r.no : null; };
-  return makeDrawing(list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25), no: noOf(b.id), name: b.name })), { title: list.length === 1 ? list[0].name : 'Draftline 조립품', parts, date: new Date().toISOString().slice(0, 10), hidden: o.hidden, iso: o.iso, detail: o.detail, section: o.section, sy: drawSy(o.sy), zoom: o.zm ? drawZoom(o.zoom) : null, dims: o.dims === undefined ? state.dwdims || [] : o.dims, gdt: o.gdt === undefined ? state.dwgdt || [] : o.gdt, htab: o.ht ? o.hv || 'top' : null, balloons: o.bl ? o.bv || 'iso' : null });
+  return makeDrawing(list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25), no: noOf(b.id), name: b.name })), { title: list.length === 1 ? list[0].name : 'Draftline 조립품', parts, date: new Date().toISOString().slice(0, 10), hidden: o.hidden, iso: o.iso, detail: o.detail, section: o.section, sy: drawSy(o.sy), zoom: o.zm ? drawZoom(o.zoom) : null, dims: o.dims === undefined ? state.dwdims || [] : o.dims, gdt: o.gdt === undefined ? state.dwgdt || [] : o.gdt, syms: o.syms === undefined ? state.dwsym || [] : o.syms, htab: o.ht ? o.hv || 'top' : null, balloons: o.bl ? o.bv || 'iso' : null });
 }
 // 투상을 2D 스케치 도형으로 (1:1, 3각법 배치, 기존 스케치 오른쪽에) → {ids, lines, hatches, dx, dy}
 function entBox(list) {
@@ -6010,7 +6080,8 @@ function openDrawing(opt) {
   if (o.zoom && o.zoom.view === 'section' && !o.section) o.zoom.view = 'front';
   if (!DW_DIM_KINDS.some(k => k[0] === o.dk)) o.dk = 'auto';
   if (!GDT_SYMS.some(k => k[0] === o.gs)) o.gs = 'flat';
-  if (!opt || !('keepPick' in opt)) { dwPick = null; gdPick = null; } delete o.keepPick;
+  if (!WELD_TYPES.some(k => k[0] === o.wt)) o.wt = 'fillet';
+  if (!opt || !('keepPick' in opt)) { dwPick = null; gdPick = null; syPick = null; } delete o.keepPick;
   flash('도면을 만드는 중…');
   setTimeout(() => {
     let d;
@@ -6018,13 +6089,14 @@ function openDrawing(opt) {
     catch (err) { flash('도면을 만들지 못했습니다: ' + (err && err.message || err)); return; }
     lastDrawing = { opt: o, d };
     const body = `<div class="row" style="font-size:13px"><label><input type="checkbox" id="dwHid" ${o.hidden ? 'checked' : ''}> 숨은 선 (파선)</label><label><input type="checkbox" id="dwIso" ${o.iso ? 'checked' : ''}> 등각도</label><label><input type="checkbox" id="dwDet" ${o.detail ? 'checked' : ''}> 상세 치수 (구멍 Ø·R·위치)</label><label><input type="checkbox" id="dwSec" ${o.section ? 'checked' : ''}> 단면도 A-A</label>${o.section ? `<label>단면 위치 Y <input id="dwSy" value="${esc(o.sy)}" placeholder="${fmt(d.sy)}" style="width:6em" aria-label="단면 위치 Y (mm)"></label>` : ''}<label><input type="checkbox" id="dwZm" ${o.zm ? 'checked' : ''}> 상세도 B (부분 확대)</label><label><input type="checkbox" id="dwHt" ${o.ht ? 'checked' : ''}> 구멍 표</label>${o.ht ? `<select id="dwHv" aria-label="구멍 표를 만들 투상도">${DW_HV.map(w => `<option value="${w[0]}" ${w[0] === o.hv ? 'selected' : ''}>${w[1]}</option>`).join('')}</select>` : ''}<label><input type="checkbox" id="dwBl" ${o.bl ? 'checked' : ''}> 부품 번호 풍선</label>${o.bl ? `<select id="dwBv" aria-label="부품 번호 풍선을 달 투상도">${DW_BV.map(w => `<option value="${w[0]}" ${w[0] === o.bv ? 'selected' : ''}>${w[1]}</option>`).join('')}</select>` : ''}<span class="muted">척도 ${d.scale} · A3 · 3각법 · 선 ${d.counts.vis + d.counts.hid}개</span></div>${o.zm ? `<div class="row dwzoom" style="font-size:13px"><label>상세도 투상 <select id="dwZv" aria-label="상세도로 키울 투상">${[['front', '정면도'], ['top', '평면도'], ['right', '우측면도']].concat(o.section ? [['section', '단면 A-A']] : []).map(w => `<option value="${w[0]}" ${w[0] === o.zoom.view ? 'selected' : ''}>${w[1]}</option>`).join('')}</select></label>${[['x', '중심 X'], ['y', '중심 Y'], ['r', '반지름'], ['k', '확대 배율']].map(([f, lab]) => `<label>${lab} <input data-zf="${f}" value="${esc(o.zoom[f] == null ? '' : o.zoom[f])}" style="width:4.5em" aria-label="상세도 ${lab}"></label>`).join('')}</div>
-      <p class="hint${d.zoomErr ? ' err' : ''}" id="dwZmInfo">${d.zoomErr ? esc(d.zoomErr) : d.details.length ? `상세 ${d.details[0].label}: 척도 ${d.details[0].scale} · 선 ${d.details[0].lines}개 — 도면에서 투상도를 클릭하면 그 자리가 상세도 중심이 됩니다` : ''}</p>` : ''}${dwDimsHTML(d, o)}${dwGdtHTML(d, o)}${dwHbHTML(d, o)}<div class="drawing">${d.svg}</div>
+      <p class="hint${d.zoomErr ? ' err' : ''}" id="dwZmInfo">${d.zoomErr ? esc(d.zoomErr) : d.details.length ? `상세 ${d.details[0].label}: 척도 ${d.details[0].scale} · 선 ${d.details[0].lines}개 — 도면에서 투상도를 클릭하면 그 자리가 상세도 중심이 됩니다` : ''}</p>` : ''}${dwDimsHTML(d, o)}${dwGdtHTML(d, o)}${dwSymHTML(d, o)}${dwHbHTML(d, o)}<div class="drawing">${d.svg}</div>
       <div class="row" style="font-size:13px;margin-top:6px"><label>스케치로 가져오기 <select id="dwSk" aria-label="스케치로 가져올 투상">${DW_SK.filter(w => w[0] !== 'section' || o.section).map(w => `<option value="${w[0]}" ${w[0] === o.sk ? 'selected' : ''}>${w[1]}</option>`).join('')}</select></label><button id="dwToSk" class="btn">스케치에 넣기</button></div>
       <p class="hint">보이는 바디(구멍 제외)를 정면(앞) · 평면(위) · 우측면에서 투상하고 전체 치수, 구멍·보스 지름(Ø)과 둥근 모서리 반지름(R), 중심선, 구멍 위치 치수(왼쪽·아래 모서리 기준)와 부품표를 넣었습니다. 모델을 고친 뒤 다시 [도면]을 누르면 새로 그립니다.</p>
       <p class="hint">상세도 B: 고른 투상도에서 (중심 X, Y) 둘레 반지름 원 안을 배율만큼 키워 도면의 빈 자리(원래 원과 가까운 곳)에 "상세 B (척도)"로 넣습니다 — 원래 투상도에는 가는 원과 글자 B. 중심은 그 투상도의 가로·세로 모델 좌표(정면도 = X·Z, 평면도 = X·Y, 우측면도 = Y·Z)이고 변수 수식도 됩니다.</p>
       <p class="hint">도면 위 치수: [치수 추가]를 누른 뒤 투상도에서 두 점(선 끝점·원 중심 가까이면 거기에 붙음)과 치수선 자리를 클릭하면 치수를 더합니다 — 자동은 치수선 자리에 따라 수평·수직, 정렬은 두 점을 잇는 방향의 거리. 더한 치수는 모델과 함께 저장되고 SVG·DXF·인쇄에 들어가며, 아래 목록의 단추로 하나씩 지웁니다.</p>
       <p class="hint">치수 공차: "공차 대상"에서 치수를 고르고 ± 대칭, 위·아래 치수 허용차, ISO 286 끼워맞춤(구멍 대문자 H7·축 소문자 g6, 짝은 H7/g6 — IT5~IT11, 500 mm까지)을 고르면 치수 글자 옆에 작게 붙습니다. 표기는 치수 허용차·한계 치수(최대·최소 치수를 위아래로)·기호만, 끼워맞춤 짝은 틈새·죔새와 헐거운·중간·억지 끼워맞춤을 알려 줍니다.</p>
       <p class="hint">기하 공차: [기하 공차 추가]를 누르고 "새 기호"(진직도·평면도·진원도·원통도·선과 면의 윤곽도·평행도·직각도·경사도·위치도·동심도·대칭도·원주 흔들림·온 흔들림)를 고른 뒤 투상도에서 공차를 줄 자리(선 끝점·원 중심에 붙음)와 공차 기입 틀 자리를 클릭합니다 — 틀에는 기호·공차 값(Ø 공차 영역)·재료 조건 Ⓜ/Ⓛ·데이텀 문자(3개까지)가 칸으로 들어가고 지시선 화살표가 그 자리를 가리킵니다. [데이텀 추가]는 데이텀 면에 검은 삼각형과 문자 상자(A, B, C… 차례로)를 놓습니다. 모양 공차(진직도·평면도·진원도·원통도)는 데이텀을 쓰지 않고, 자세·흔들림 공차와 동심도·대칭도는 데이텀이 있어야 하며, 틀에 쓴 데이텀 기호가 도면에 없으면 알려 줍니다. 모델과 함께 저장되고 SVG·DXF·인쇄에 들어갑니다.</p>
+      <p class="hint">표면 거칠기·용접 기호: [거칠기 기호 추가]를 누르고 면(선) 위와 기호 끝 자리를 클릭하면(같은 자리를 두 번 누르면 지시선 없이 면 위에) √ 기호와 Ra·Rz 값이 들어갑니다 — 가공은 지정 없음 √, 제거 가공 필요(가로 막대), 제거 가공 안 함(원). [용접 기호 추가]는 이음 자리(화살표 끝)와 기준선 시작 자리를 클릭합니다 — 필릿·I형·V형·베벨형 맞대기, 화살표 쪽(기준선 아래)·반대쪽(위)·양쪽, 크기(기호 왼쪽)·길이(오른쪽), 온 둘레 용접(원)·현장 용접(깃발). 저장되고 SVG·DXF·인쇄에 들어갑니다.</p>
       <p class="hint">구멍 표: 고른 투상도(평면·정면·우측면)의 구멍마다 A1, A2…(위에서 아래로, 왼쪽에서 오른쪽으로) 번호를 붙이고, 투상도에는 번호만 두고 지름·종류 지시선과 위치 치수 대신 표에 X·Y(그 투상도의 왼쪽 아래 모서리 기준)와 크기(Ø·관통·깊이·카운터보어)를 모읍니다 — 표는 부품표 위쪽 빈 자리에 놓입니다. 부품 번호 풍선: 바디마다 부품표와 같은 번호를 원 안에 쓰고, 보이는 면 위 점에서 지시선을 끌어 투상도 바깥에 겹치지 않게 놓습니다(같은 부품은 하나만).</p>
       <p class="hint">단면도 A-A: 평면도의 자르는 선(정면과 나란한 평면, 위치 Y)에서 앞쪽을 잘라 내고 본 정면 — 자른 면에 빗금(바디마다 방향이 엇갈림). 스케치로 가져오기: 투상 선을 1:1 크기 2D 도형(외형선·숨은선 레이어, 단면은 해치)으로 기존 스케치 오른쪽에 넣습니다 — 스케치 화면에서 치수를 달거나 다듬을 수 있습니다.</p>`;
     openSheet('2D 도면', body, [['SVG', () => { closeSheet(); D.openText('도면 SVG', '브라우저·일러스트레이터·잉크스케이프에서 열 수 있습니다. 실제 크기(mm)로 인쇄됩니다.', d.svg, 'draftline-drawing.svg'); }], ['DXF', () => { closeSheet(); D.openText('도면 DXF', 'AutoCAD R12 형식 (도면 종이 좌표, mm). 레이어: VISIBLE / HIDDEN / DIM / BORDER / HATCH.', d.dxf, 'draftline-drawing.dxf'); }], ['인쇄', () => printSVG(d.svg), true]]);
@@ -6126,6 +6198,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   zoom: {view:'front'|'top'|'right'|'section', x, y, r, k} 또는 그 배열(3개까지) = 상세도 B·C·D — 그 투상도 좌표 (x, y) 둘레 반지름 r 원 안을 k배(기본 2)로 키워 빈 자리에
   dims: [{view, a:[x,y], b:[x,y], at:[x,y], kind:'auto'|'h'|'v'|'a'}] = 도면 위 치수 (생략 = 도면 창에서 더한 치수)   cad.drawingDims(목록 | null) → 저장한 도면 치수 (인자 없으면 지금 목록)
   gdt: [{k:'fcf', view, p:[x,y], at:[x,y], sym:'flat'|'par'|'perp'|'pos'|…, tol, dia, mc:'M'|'L', d:['A','B']} | {k:'dat', view, p, at, L:'A'}] = 기하 공차 틀·데이텀 (생략 = 도면 창에서 더한 것)   cad.drawingGdt(목록 | null)
+  syms: [{k:'sr', view, p:[x,y], at:[x,y], ra:3.2, par:'Ra'|'Rz', proc:'any'|'mrr'|'nmr'} | {k:'weld', view, p, at, type:'fillet'|'square'|'v'|'bevel', side:'arrow'|'other'|'both', size, len, around, field}] = 표면 거칠기·용접 기호 (생략 = 도면 창에서 더한 것)   cad.drawingSymbols(목록 | null)
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
 sketch.fromDrawing('all'|'front'|'top'|'right'|'section', {hidden, section, sy}) → {ids, lines, hatches, dx, dy}  투상을 1:1 스케치 도형으로 (3각법 배치, 기존 스케치 오른쪽)
@@ -6457,18 +6530,30 @@ function scriptAPI(logf) {
     drawing(o) {
       o = o || {}; sync();
       const list = drawBodies(); if (!list.length) throw new Error('cad.drawing: 도면으로 만들 바디가 없습니다');
-      let d; try { d = drawingOf(list, { hidden: o.hidden !== false, iso: o.iso !== false, detail: o.detail !== false, section: !!o.section, sy: o.sy, zm: !!o.zoom, zoom: o.zoom, dims: o.dims, gdt: o.gdt, ht: !!o.holeTable, hv: o.holeTable === true ? 'top' : o.holeTable, bl: !!o.balloons, bv: o.balloons === true ? 'iso' : o.balloons }); } catch (e) { throw new Error('cad.drawing: ' + e.message); }
+      let d; try { d = drawingOf(list, { hidden: o.hidden !== false, iso: o.iso !== false, detail: o.detail !== false, section: !!o.section, sy: o.sy, zm: !!o.zoom, zoom: o.zoom, dims: o.dims, gdt: o.gdt, syms: o.syms, ht: !!o.holeTable, hv: o.holeTable === true ? 'top' : o.holeTable, bl: !!o.balloons, bv: o.balloons === true ? 'iso' : o.balloons }); } catch (e) { throw new Error('cad.drawing: ' + e.message); }
       if (d.htabErr) throw new Error('cad.drawing: ' + d.htabErr);
       if (d.balErr && !d.balloons.length) throw new Error('cad.drawing: ' + d.balErr);
       if (d.zoomErr) throw new Error('cad.drawing: ' + d.zoomErr);
       if (d.dimErr) throw new Error('cad.drawing: ' + d.dimErr);
       if (d.gdtErr) throw new Error('cad.drawing: ' + d.gdtErr);
-      return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
+      if (d.symErr) throw new Error('cad.drawing: ' + d.symErr);
+      return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), syms: d.syms.map(q => ({ n: q.n, k: q.k, view: q.view, label: q.label, paper: q.tip })), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
     },
     fit(size, code) {
       const v = exprValue(size); if (!isFinite(v)) throw new Error('cad.fit: 치수는 숫자여야 합니다');
       const f = isoFit(v, code); if (typeof f === 'string') throw new Error('cad.fit: ' + f);
       return Object.assign({ size: v, code: f.code, zones: f.zones.map(z => ({ code: z.code, hole: z.hole, up: z.up, lo: z.lo, max: +(v + z.up).toFixed(6), min: +(v + z.lo).toFixed(6) })) }, f.pair ? { fit: f.pair.kind === 'c' ? 'clearance' : f.pair.kind === 'i' ? 'interference' : 'transition', maxClearance: f.pair.maxC, minClearance: f.pair.minC } : {});
+    },
+    drawingSymbols(list) {
+      if (list === undefined) return clone(state.dwsym || []);
+      if (list !== null && !Array.isArray(list)) throw new Error('cad.drawingSymbols: 기호 목록은 배열이어야 합니다 (null = 모두 지우기)');
+      const L = list || [];
+      if (L.length > SYM_MAX) throw new Error(`cad.drawingSymbols: 거칠기·용접 기호는 ${SYM_MAX}개까지입니다`);
+      const C = cleanDwSym(L);
+      if (C.length !== L.length) throw new Error("cad.drawingSymbols: 항목은 {k:'sr', view, p:[x,y], at:[x,y], ra, par?:'Ra'|'Rz', proc?:'any'|'mrr'|'nmr'} 또는 {k:'weld', view, p, at, type:'" + WELD_TYPES.map(x => x[0]).join("'|'") + "', side?:'arrow'|'other'|'both', size?, len?, around?, field?} 형식이어야 합니다");
+      const list2 = drawBodies();
+      if (list2.length) { const d = drawingOf(list2, { hidden: false, iso: false, detail: false, section: C.some(q => q.view === 'section'), dims: [], gdt: [], syms: C }); if (d.symErr) throw new Error('cad.drawingSymbols: ' + d.symErr); }
+      dwSetSym(C); return clone(state.dwsym || []);
     },
     drawingGdt(list) {
       if (list === undefined) return clone(state.dwgdt || []);

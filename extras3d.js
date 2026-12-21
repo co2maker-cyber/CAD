@@ -540,6 +540,12 @@ export const DIM_MAX = 40;
 // 기하 공차 기호 [키, 이름, 데이텀: 0 = 쓰지 않음(모양 공차) · 1 = 꼭 필요 · 2 = 있어도 없어도]
 export const GDT_SYMS = [['str', '진직도', 0], ['flat', '평면도 (평탄도)', 0], ['circ', '진원도', 0], ['cyl', '원통도', 0], ['pline', '선의 윤곽도', 2], ['psurf', '면의 윤곽도', 2], ['par', '평행도', 1], ['perp', '직각도', 1], ['ang', '경사도', 1], ['pos', '위치도', 2], ['conc', '동심도', 1], ['sym', '대칭도', 1], ['run', '원주 흔들림', 1], ['trun', '온 흔들림', 1]];
 export const GDT_MAX = 30, GDT_LETTER = /^[A-HJ-NPR-Z]$/;
+// 표면 거칠기·용접 기호 — 거칠기 가공 [키, 이름] · 용접 종류 [키, 이름] · 용접 쪽 [키, 이름]
+export const SR_PROCS = [['any', '가공 방법 지정 없음'], ['mrr', '제거 가공 필요'], ['nmr', '제거 가공 안 함']];
+export const SR_PARAMS = ['Ra', 'Rz'];
+export const WELD_TYPES = [['fillet', '필릿'], ['square', 'I형 맞대기'], ['v', 'V형 맞대기'], ['bevel', '베벨형 맞대기']];
+export const WELD_SIDES = [['arrow', '화살표 쪽'], ['other', '반대쪽'], ['both', '양쪽']];
+export const SYM_MAX = 30;
 export function makeDrawing(items, info) {
   const box = new THREE.Box3(); for (const it of items) { it.geom.computeBoundingBox(); box.union(it.geom.boundingBox); }
   const size = box.getSize(V3()), scale = Math.max(1, size.length());
@@ -819,6 +825,69 @@ export function makeDrawing(items, info) {
     const miss = ds.filter(x => !gdtLetters.has(x));
     ugdt.push(Object.assign({ n, k: 'fcf', view: q.view, sym: q.sym, label: `${S[1]} ${tt}${q.mc ? ' ' + q.mc : ''}${ds.length ? ' | ' + ds.join(' | ') : ''}`, box: [b.x0, b.y0, b.x1, b.y1].map(v => +v.toFixed(3)) }, miss.length ? { miss } : {}));
   });
+  // 표면 거칠기 기호 {k:'sr', view, p(가리킬 자리), at(기호 끝), ra, par:'Ra'|'Rz', proc} · 용접 기호 {k:'weld', view, p(화살표 끝), at(기준선 시작), type, side, size, len, around, field}
+  const usym = []; let symErr = '';
+  const syl = [].concat(info.syms || []).filter(Boolean).slice(0, SYM_MAX);
+  const arrowAt = (x0, y0, x1, y1, fill) => { // (x0,y0) → (x1,y1) 선 + 끝 화살표
+    const dx = x1 - x0, dy = y1 - y0, l = Math.hypot(dx, dy); if (l < 0.3) return;
+    const ux = dx / l, uy = dy / l, ah = Math.min(2.2, l / 2), aw = ah * (fill ? 0.32 : 0.3);
+    if (fill) { out.fill.push([x1 - ux * ah - uy * aw, y1 - uy * ah + ux * aw, x1 - ux * ah + uy * aw, y1 - uy * ah - ux * aw, x1, y1]); out.thin.push([x0, y0, x1 - ux * ah, y1 - uy * ah]); }
+    else out.thin.push([x0, y0, x1, y1], [x1, y1, x1 - ux * ah - uy * aw, y1 - uy * ah + ux * aw], [x1, y1, x1 - ux * ah + uy * aw, y1 - uy * ah - ux * aw]);
+  };
+  const numOk = (v, lo, hi) => v !== '' && v != null && isFinite(+v) && +v > lo && +v <= hi;
+  const nfmt = v => String(+(+v).toFixed(4));
+  syl.forEach((q, i) => {
+    const n = i + 1, bad = m => { if (!symErr) symErr = `기호 ${n}: ${m}`; return m; };
+    const vk = q.view === 'section' ? 'sec' : q.view, p = ['front', 'top', 'right', 'sec'].includes(vk) ? place[vk] : null;
+    if (!['front', 'top', 'right', 'section'].includes(q.view)) return bad("투상은 'front', 'top', 'right', 'section' 중 하나여야 합니다");
+    if (!p) return bad('단면도 A-A를 켜야 단면에 단 기호가 보입니다');
+    const pt = a => Array.isArray(a) && a.length === 2 && a.every(v => v !== null && v !== '' && isFinite(+v));
+    if (!pt(q.p) || !pt(q.at)) return bad('p·at은 [x, y] 숫자여야 합니다');
+    const [pax, pay] = tx(p, +q.p[0], +q.p[1]); let [ax, ay] = tx(p, +q.at[0], +q.at[1]);
+    if (q.k === 'sr') {
+      const P = SR_PROCS.find(x => x[0] === (q.proc || 'any')); if (!P) return bad("가공(proc)은 'any', 'mrr', 'nmr' 중 하나여야 합니다");
+      const par = q.par || 'Ra'; if (!SR_PARAMS.includes(par)) return bad("거칠기 종류(par)는 'Ra' 또는 'Rz'여야 합니다");
+      if (!numOk(q.ra, 0, 1000)) return bad('거칠기 값은 0보다 크고 1000 이하여야 합니다');
+      const h = 3.6, t = `${par} ${nfmt(q.ra)}`, ts = 2.5, w = tw(t) * ts / 3;
+      ax = Math.max(M + 3, Math.min(SW - M - 6 - w - 1.155 * h, ax)); ay = Math.max(M + 2 * h + 2, Math.min(SH - M - 1, ay));
+      const L = (x0, y0, x1, y1) => out.thin.push([ax + x0, ay + y0, ax + x1, ay + y1]);
+      L(0, 0, -0.577 * h, -h); L(0, 0, 1.155 * h, -2 * h);
+      if (P[0] === 'mrr') L(-0.577 * h, -h, 0.577 * h, -h);
+      if (P[0] === 'nmr') circ0(ax, ay - h * 0.62, h * 0.3, 20);
+      const tx0 = ax + 0.577 * (h + ts + 0.6) + 0.5, ty0 = ay - h - 0.5;
+      out.text.push({ x: tx0, y: ty0, s: ts, t, a: 'start' });
+      L(1.155 * h, -2 * h, Math.max(tx0 + w + 0.6, ax + 1.155 * h + 2) - ax, -2 * h);
+      if (Math.hypot(pax - ax, pay - ay) > 0.8) arrowAt(ax, ay, pax, pay, false);
+      usym.push({ n, k: 'sr', view: q.view, label: `${t} · ${P[1]}`, tip: [+ax.toFixed(3), +ay.toFixed(3)], box: [ax - 0.577 * h, ay - 2 * h, tx0 + w + 0.6, ay].map(v => +v.toFixed(3)) });
+      return;
+    }
+    if (q.k !== 'weld') return bad("종류(k)는 'sr'(표면 거칠기) 또는 'weld'(용접)이어야 합니다");
+    const T = WELD_TYPES.find(x => x[0] === q.type); if (!T) return bad("용접 종류(type)는 " + WELD_TYPES.map(x => `'${x[0]}'`).join(', ') + ' 중 하나여야 합니다');
+    const S = WELD_SIDES.find(x => x[0] === (q.side || 'arrow')); if (!S) return bad("용접 쪽(side)은 'arrow', 'other', 'both' 중 하나여야 합니다");
+    const sz = q.size === '' || q.size == null ? 0 : +q.size, ln = q.len === '' || q.len == null ? 0 : +q.len;
+    if (!(isFinite(sz) && sz >= 0 && sz < 1000)) return bad('용접 크기는 0 이상 1000 미만이어야 합니다 (0 = 쓰지 않음)');
+    if (!(isFinite(ln) && ln >= 0 && ln < 100000)) return bad('용접 길이는 0 이상이어야 합니다 (0 = 쓰지 않음)');
+    const LR = 20, dir = pax > ax + 0.5 ? -1 : 1;
+    ax = Math.max(M + (dir < 0 ? LR + 2 : 6), Math.min(SW - M - (dir > 0 ? LR + 2 : 6), ax)); ay = Math.max(M + 7, Math.min(SH - M - 7, ay));
+    const xe = ax + dir * LR, sx = ax + dir * 9.5;
+    out.thin.push([ax, ay, xe, ay]);
+    if (Math.hypot(pax - ax, pay - ay) > 0.8) arrowAt(ax, ay, pax, pay, true);
+    const glyph = sg => { const L = (x0, y0, x1, y1) => out.thin.push([sx + x0, ay + sg * y0, sx + x1, ay + sg * y1]);
+      switch (q.type) {
+        case 'fillet': L(-1.6, 0, -1.6, 3.2); L(-1.6, 3.2, 1.6, 0); break;
+        case 'square': L(-0.8, 0, -0.8, 3); L(0.8, 0, 0.8, 3); break;
+        case 'v': L(-1.8, 3, 0, 0); L(0, 0, 1.8, 3); break;
+        case 'bevel': L(-1.2, 0, -1.2, 3); L(-1.2, 0, 1.6, 3); break;
+      }
+      const yT = sg > 0 ? ay + 3.1 : ay - 0.9;
+      if (sz > 0) out.text.push({ x: sx - 2.4, y: yT, s: 2.5, t: nfmt(sz), a: 'end' });
+      if (ln > 0) out.text.push({ x: sx + 2.4, y: yT, s: 2.5, t: nfmt(ln), a: 'start' });
+    };
+    if (S[0] !== 'other') glyph(1); if (S[0] !== 'arrow') glyph(-1);
+    if (q.around) circ0(ax, ay, 1.3, 24);
+    if (q.field) { out.thin.push([ax, ay, ax, ay - 4.5]); out.fill.push([ax, ay - 4.5, ax, ay - 2.9, ax + dir * 2.4, ay - 3.7]); }
+    usym.push({ n, k: 'weld', view: q.view, tip: [+ax.toFixed(3), +ay.toFixed(3)], label: `${T[1]} · ${S[1]}${sz > 0 ? ' ' + nfmt(sz) : ''}${ln > 0 ? ' × ' + nfmt(ln) : ''}${q.around ? ' · 온 둘레' : ''}${q.field ? ' · 현장' : ''}`, box: [Math.min(ax, xe), ay - 5, Math.max(ax, xe), ay + 4].map(v => +v.toFixed(3)) });
+  });
   // 빈 자리 찾기 (구멍 표·풍선): 선·글자·투상도·표제란이 차지한 칸
   const tbx0 = SW - M - 180, tby0 = SH - M - 28, nBom = Math.min(8, info.parts.length), bomTop = nBom ? tby0 - 6 * (nBom + (info.parts.length > nBom ? 1 : 0) + 1) : tby0;
   const noGo = [];
@@ -1011,7 +1080,7 @@ export function makeDrawing(items, info) {
   const vrects = {};
   for (const k of ['front', 'top', 'right', 'sec']) if (place[k]) { const p = place[k]; vrects[k === 'sec' ? 'section' : k] = { ox: p.ox, oy: p.oy, x0: p.bb.x0, y0: p.bb.y0, x1: p.bb.x1, y1: p.bb.y1, s: p.s }; }
 
-  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects, dims: udims, dimErr, gdt: ugdt, gdtErr, snaps, htab, htabErr, balloons, balErr };
+  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects, dims: udims, dimErr, gdt: ugdt, gdtErr, syms: usym, symErr, snaps, htab, htabErr, balloons, balErr };
 }
 function arrowLine(out, x0, y0, x1, y1) {
   out.thin.push([x0, y0, x1, y1]);
