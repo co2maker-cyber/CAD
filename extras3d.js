@@ -537,6 +537,9 @@ export function tolText(val, tol, dia) {
  * 반환: { svg, dxf, scale }
  */
 export const DIM_MAX = 40;
+// 기하 공차 기호 [키, 이름, 데이텀: 0 = 쓰지 않음(모양 공차) · 1 = 꼭 필요 · 2 = 있어도 없어도]
+export const GDT_SYMS = [['str', '진직도', 0], ['flat', '평면도 (평탄도)', 0], ['circ', '진원도', 0], ['cyl', '원통도', 0], ['pline', '선의 윤곽도', 2], ['psurf', '면의 윤곽도', 2], ['par', '평행도', 1], ['perp', '직각도', 1], ['ang', '경사도', 1], ['pos', '위치도', 2], ['conc', '동심도', 1], ['sym', '대칭도', 1], ['run', '원주 흔들림', 1], ['trun', '온 흔들림', 1]];
+export const GDT_MAX = 30, GDT_LETTER = /^[A-HJ-NPR-Z]$/;
 export function makeDrawing(items, info) {
   const box = new THREE.Box3(); for (const it of items) { it.geom.computeBoundingBox(); box.union(it.geom.boundingBox); }
   const size = box.getSize(V3()), scale = Math.max(1, size.length());
@@ -603,7 +606,7 @@ export function makeDrawing(items, info) {
   const tx = (p, x, y) => [p.ox + (x - p.bb.x0) * p.s, p.oy + (p.bb.y1 - y) * p.s];
 
   // 출력 모음 (종이 좌표, mm, y 아래로)
-  const out = { vis: [], hid: [], thin: [], center: [], text: [], hatch: [] };
+  const out = { vis: [], hid: [], thin: [], center: [], text: [], hatch: [], fill: [] };
   for (const k in place) {
     const p = place[k];
     for (const l of views[k].vis) out.vis.push([...tx(p, l[0], l[1]), ...tx(p, l[2], l[3])]);
@@ -728,6 +731,88 @@ export function makeDrawing(items, info) {
     const label = T.up == null ? T.main : T.limOnly ? `${T.main}${T.lo}~${T.up}${T.tail || ''}` : `${T.main} ${T.up}/${T.lo}`;
     udims.push(Object.assign({ n, view: q.view, kind, value: +val.toFixed(6), line: [...l0, ...l1].map(v => +v.toFixed(3)), at: [+mx.toFixed(3), +my.toFixed(3)], label }, T.info && !T.err ? { tol: T.info } : {}, T.err ? { err: T.err } : {}));
   });
+  // 기하 공차(GD&T): 공차 기입 틀 {k:'fcf', view, p:[x,y](가리킬 자리), at:[x,y](틀 가운데), sym, tol, dia, mc, d:[데이텀…]} · 데이텀 기호 {k:'dat', view, p, at, L}
+  const ugdt = []; let gdtErr = ''; const gdtLetters = new Set();
+  const gdl = [].concat(info.gdt || []).filter(Boolean).slice(0, GDT_MAX);
+  gdl.forEach(q => { if (q.k === 'dat' && typeof q.L === 'string') gdtLetters.add(q.L); });
+  const circ0 = (cx, cy, r, n = 32) => { for (let i = 0; i < n; i++) { const a0 = i / n * 2 * Math.PI, a1 = (i + 1) / n * 2 * Math.PI; out.thin.push([cx + r * Math.cos(a0), cy + r * Math.sin(a0), cx + r * Math.cos(a1), cy + r * Math.sin(a1)]); } };
+  const gsym = (key, cx, cy) => {
+    const s = 1.75, L = (a, b, c, d) => out.thin.push([cx + a * s, cy + b * s, cx + c * s, cy + d * s]), head = (a, b, c, d) => { const ux = c - a, uy = d - b, l = Math.hypot(ux, uy), h = 0.55 / l, w = 0.22 / l; L(c, d, c - ux * h - uy * w, d - uy * h + ux * w); L(c, d, c - ux * h + uy * w, d - uy * h - ux * w); };
+    const arc = (oy, r, close) => { const n = 16; for (let i = 0; i < n; i++) { const a0 = Math.PI * i / n, a1 = Math.PI * (i + 1) / n; L(r * Math.cos(a0), oy - r * Math.sin(a0), r * Math.cos(a1), oy - r * Math.sin(a1)); } if (close) L(-r, oy, r, oy); };
+    switch (key) {
+      case 'str': L(-1, 0, 1, 0); break;
+      case 'flat': L(-1, 0.5, 0.6, 0.5); L(0.6, 0.5, 1, -0.5); L(1, -0.5, -0.6, -0.5); L(-0.6, -0.5, -1, 0.5); break;
+      case 'circ': circ0(cx, cy, 0.85 * s); break;
+      case 'cyl': { circ0(cx, cy, 0.62 * s); const dx = 0.5, dy = -0.866, nx = 0.866, ny = 0.5; for (const k of [-0.62, 0.62]) L(nx * k - dx, ny * k - dy, nx * k + dx, ny * k + dy); break; }
+      case 'pline': arc(0.45, 0.9, false); break;
+      case 'psurf': arc(0.45, 0.9, true); break;
+      case 'par': L(-0.75, 0.9, -0.15, -0.9); L(0.15, 0.9, 0.75, -0.9); break;
+      case 'perp': L(0, -0.95, 0, 0.9); L(-1, 0.9, 1, 0.9); break;
+      case 'ang': L(-1, 0.9, 1, 0.9); L(-1, 0.9, 0.75, -0.9); break;
+      case 'pos': circ0(cx, cy, 0.58 * s); L(-1, 0, 1, 0); L(0, -1, 0, 1); break;
+      case 'conc': circ0(cx, cy, 0.9 * s); circ0(cx, cy, 0.48 * s); break;
+      case 'sym': L(-1, 0, 1, 0); L(-0.6, -0.5, 0.6, -0.5); L(-0.6, 0.5, 0.6, 0.5); break;
+      case 'run': L(-0.7, 0.9, 0.7, -0.9); head(-0.7, 0.9, 0.7, -0.9); break;
+      case 'trun': L(-0.95, 0.9, -0.2, -0.9); head(-0.95, 0.9, -0.2, -0.9); L(0.2, 0.9, 0.95, -0.9); head(0.2, 0.9, 0.95, -0.9); L(-0.95, 0.9, 0.2, 0.9); break;
+    }
+  };
+  // 틀·상자 가장자리에서 가리킬 자리까지 지시선 시작점 (가리킬 자리가 상자 안이면 null)
+  const edgeTo = (b, x, y) => {
+    if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return null;
+    const mx = (b.x0 + b.x1) / 2, my = (b.y0 + b.y1) / 2;
+    if (x < b.x0 && Math.abs(y - my) <= (b.x0 - x) * 2) return [b.x0, my];
+    if (x > b.x1 && Math.abs(y - my) <= (x - b.x1) * 2) return [b.x1, my];
+    return [Math.max(b.x0 + 1, Math.min(b.x1 - 1, x)), y < b.y0 ? b.y0 : b.y1];
+  };
+  gdl.forEach((q, i) => {
+    const n = i + 1, bad = m => { if (!gdtErr) gdtErr = `기하 공차 ${n}: ${m}`; return m; };
+    const vk = q.view === 'section' ? 'sec' : q.view, p = ['front', 'top', 'right', 'sec'].includes(vk) ? place[vk] : null;
+    if (!['front', 'top', 'right', 'section'].includes(q.view)) return bad("투상은 'front', 'top', 'right', 'section' 중 하나여야 합니다");
+    if (!p) return bad('단면도 A-A를 켜야 단면에 단 기하 공차가 보입니다');
+    const pt = a => Array.isArray(a) && a.length === 2 && a.every(v => v !== null && v !== '' && isFinite(+v));
+    if (!pt(q.p) || !pt(q.at)) return bad('p·at은 [x, y] 숫자여야 합니다');
+    const [pax, pay] = tx(p, +q.p[0], +q.p[1]), at0 = tx(p, +q.at[0], +q.at[1]);
+    let pcx = at0[0], pcy = at0[1]; const inPaper = hw => { pcx = Math.max(M + hw + 1, Math.min(SW - M - hw - 1, pcx)); pcy = Math.max(M + 4, Math.min(SH - M - 4, pcy)); }; // 틀·상자는 테두리 안에
+    if (q.k === 'dat') {
+      const Lt = String(q.L || '');
+      if (!GDT_LETTER.test(Lt)) return bad('데이텀 문자는 A~Z 한 글자여야 합니다 (I·O·Q 제외)');
+      if (gdl.some((x, j) => j < i && x.k === 'dat' && x.L === Lt)) return bad(`데이텀 ${Lt}이(가) 두 번 있습니다`);
+      const h = 2.6; inPaper(h); const b = { x0: pcx - h, y0: pcy - h, x1: pcx + h, y1: pcy + h };
+      out.thin.push([b.x0, b.y0, b.x1, b.y0], [b.x1, b.y0, b.x1, b.y1], [b.x1, b.y1, b.x0, b.y1], [b.x0, b.y1, b.x0, b.y0]);
+      out.text.push({ x: pcx, y: pcy + 1.15, s: 3.2, t: Lt, a: 'middle' });
+      const e = edgeTo(b, pax, pay);
+      if (e) {
+        const dx = e[0] - pax, dy = e[1] - pay, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, th = Math.min(2.2, l * 0.6), hw = 1.4;
+        out.fill.push([pax - uy * hw, pay + ux * hw, pax + uy * hw, pay - ux * hw, pax + ux * th, pay + uy * th]);
+        if (l > th) out.thin.push([pax + ux * th, pay + uy * th, e[0], e[1]]);
+      }
+      ugdt.push({ n, k: 'dat', view: q.view, label: Lt, box: [b.x0, b.y0, b.x1, b.y1].map(v => +v.toFixed(3)) });
+      return;
+    }
+    if (q.k !== 'fcf') return bad("종류(k)는 'fcf'(공차 기입 틀) 또는 'dat'(데이텀)이어야 합니다");
+    const S = GDT_SYMS.find(x => x[0] === q.sym); if (!S) return bad('기호(sym)가 올바르지 않습니다');
+    const tol = +q.tol; if (!(tol > 0 && tol < 100)) return bad('공차 값은 0보다 크고 100보다 작아야 합니다');
+    const ds = [].concat(q.d || []).filter(x => x !== '' && x != null).map(String);
+    if (ds.length > 3) return bad('데이텀은 3개까지입니다');
+    if (ds.some(x => !GDT_LETTER.test(x))) return bad('데이텀 문자는 A~Z 한 글자여야 합니다 (I·O·Q 제외)');
+    if (new Set(ds).size !== ds.length) return bad('같은 데이텀을 두 번 넣었습니다');
+    if (S[2] === 0 && ds.length) return bad(`${S[1]}는 모양 공차라 데이텀을 쓰지 않습니다`);
+    if (S[2] === 1 && !ds.length) return bad(`${S[1]}에는 데이텀이 하나 이상 있어야 합니다`);
+    if (q.mc && !['M', 'L'].includes(q.mc)) return bad("재료 조건은 'M' 또는 'L'이어야 합니다");
+    const H = 6, tt = (q.dia ? 'Ø' : '') + String(+tol.toFixed(4)), wT = tw(tt) + 2.2 + (q.mc ? 3.8 : 0), W = H + wT + ds.length * H; inPaper(W / 2);
+    const b = { x0: pcx - W / 2, y0: pcy - H / 2, x1: pcx + W / 2, y1: pcy + H / 2 };
+    out.thin.push([b.x0, b.y0, b.x1, b.y0], [b.x1, b.y0, b.x1, b.y1], [b.x1, b.y1, b.x0, b.y1], [b.x0, b.y1, b.x0, b.y0]);
+    let x = b.x0 + H; out.thin.push([x, b.y0, x, b.y1]);
+    gsym(q.sym, b.x0 + H / 2, pcy);
+    out.text.push({ x: x + 1.1, y: pcy + 1.05, s: 3, t: tt, a: 'start' });
+    if (q.mc) { const mx = x + wT - 2.3; circ0(mx, pcy, 1.55, 24); out.text.push({ x: mx, y: pcy + 0.75, s: 2.1, t: q.mc, a: 'middle' }); }
+    x += wT;
+    for (const dl of ds) { out.thin.push([x, b.y0, x, b.y1]); out.text.push({ x: x + H / 2, y: pcy + 1.05, s: 3, t: dl, a: 'middle' }); x += H; }
+    const e = edgeTo(b, pax, pay);
+    if (e) { const dx = pax - e[0], dy = pay - e[1], l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, ah = Math.min(2.2, l / 2), aw = ah * 0.3; out.thin.push([e[0], e[1], pax, pay], [pax, pay, pax - ux * ah - uy * aw, pay - uy * ah + ux * aw], [pax, pay, pax - ux * ah + uy * aw, pay - uy * ah - ux * aw]); }
+    const miss = ds.filter(x => !gdtLetters.has(x));
+    ugdt.push(Object.assign({ n, k: 'fcf', view: q.view, sym: q.sym, label: `${S[1]} ${tt}${q.mc ? ' ' + q.mc : ''}${ds.length ? ' | ' + ds.join(' | ') : ''}`, box: [b.x0, b.y0, b.x1, b.y1].map(v => +v.toFixed(3)) }, miss.length ? { miss } : {}));
+  });
   // 클릭으로 치수 점을 고를 때 붙을 자리: 투상도마다 선 끝점 + 원 중심 (모델 좌표 [x, y, …])
   const snaps = {};
   for (const k of ['front', 'top', 'right', 'sec']) {
@@ -825,7 +910,7 @@ export function makeDrawing(items, info) {
   const vrects = {};
   for (const k of ['front', 'top', 'right', 'sec']) if (place[k]) { const p = place[k]; vrects[k === 'sec' ? 'section' : k] = { ox: p.ox, oy: p.oy, x0: p.bb.x0, y0: p.bb.y0, x1: p.bb.x1, y1: p.bb.y1, s: p.s }; }
 
-  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects, dims: udims, dimErr, snaps };
+  return { svg: toSVG(out, frame, tbl, SW, SH), dxf: toDXF(out, frame, tbl, SH), scale: scaleLabel(s), counts: { vis: out.vis.length, hid: out.hid.length, notes: nHoleNotes, hatch: nHatch, cut: sec ? sec.cut.length : 0 }, sy: sec ? sec.y : null, details, zoomErr, vrects, dims: udims, dimErr, gdt: ugdt, gdtErr, snaps };
 }
 function arrowLine(out, x0, y0, x1, y1) {
   out.thin.push([x0, y0, x1, y1]);
@@ -843,6 +928,7 @@ function toSVG(o, frame, tbl, SW, SH) {
   h += `<path d="${o.vis.map(L).join('')}" stroke="#111" stroke-width="0.5" fill="none" stroke-linecap="round"/>`;
   if (o.center.length) h += `<path d="${o.center.map(L).join('')}" stroke="#2f7d6d" stroke-width="0.18" stroke-dasharray="4 0.8 0.8 0.8" fill="none"/>`;
   h += `<path d="${o.thin.map(L).join('')}" stroke="#2456a6" stroke-width="0.18" fill="none"/>`;
+  if (o.fill && o.fill.length) h += `<path d="${o.fill.map(f => `M${r(f[0])} ${r(f[1])}L${r(f[2])} ${r(f[3])}L${r(f[4])} ${r(f[5])}Z`).join('')}" fill="#2456a6" stroke="#2456a6" stroke-width="0.18"/>`;
   for (const t of o.text) h += `<text x="${r(t.x)}" y="${r(t.y)}" font-size="${t.s}" text-anchor="${t.a}" fill="${t.muted ? '#666' : '#111'}"${t.rot ? ` transform="rotate(${t.rot} ${r(t.x)} ${r(t.y)})"` : ''}>${escX(t.t)}</text>`;
   return h + `</svg>`;
 }
@@ -860,6 +946,7 @@ function toDXF(o, frame, tbl, SH) {
   const line = (s, layer) => { g(0, 'LINE'); g(8, layer); g(10, s[0]); g(20, SH - s[1]); g(30, 0); g(11, s[2]); g(21, SH - s[3]); g(31, 0); };
   frame.forEach(s => line(s, 'BORDER')); tbl.forEach(s => line(s, 'BORDER'));
   o.vis.forEach(s => line(s, 'VISIBLE')); o.hid.forEach(s => line(s, 'HIDDEN')); o.center.forEach(s => line(s, 'CENTER')); o.thin.forEach(s => line(s, 'DIM')); (o.hatch || []).forEach(s => line(s, 'HATCH'));
+  for (const f of o.fill || []) { g(0, 'SOLID'); g(8, 'DIM'); g(10, f[0]); g(20, SH - f[1]); g(30, 0); g(11, f[2]); g(21, SH - f[3]); g(31, 0); g(12, f[4]); g(22, SH - f[5]); g(32, 0); g(13, f[4]); g(23, SH - f[5]); g(33, 0); }
   for (const t of o.text) { const al = t.a === 'middle' ? 1 : 0; g(0, 'TEXT'); g(8, 'DIM'); g(10, t.x); g(20, SH - t.y); g(30, 0); g(40, t.s * 0.8); g(1, t.t); if (t.rot) g(50, -t.rot); if (al) { g(72, 1); g(11, t.x); g(21, SH - t.y); g(31, 0); } }
   g(0, 'ENDSEC'); g(0, 'EOF');
   return out.join('\n');
