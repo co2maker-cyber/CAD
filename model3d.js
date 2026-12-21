@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', wrap: '감아 새기기', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', wrap: '⟲', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', wrap: '감아 새기기', cthread: '원통 나사산', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', wrap: '⟲', cthread: '≋', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -50,6 +50,7 @@ const DEFAULTS = {
   taper: { body: '', faces: [], dir: 'z', dx: 0, dy: 0, dz: 1, ang: 3, ref: 'min', h0: 0 },
   rib: { profiles: [], path: [], plane: 'XZ', offset: 0, thick: 3, mode: 'para', side: 'auto', op: 'join', target: '' },
   sheet: { profiles: [], path: [], plane: 'XZ', offset: 0, thick: 2, width: 40, br: 2, kf: 0.44, side: 'pos', dir: 'one', op: 'new', target: '' },
+  cthread: { body: '', at: null, size: 'auto', p: 1, len: 0, off: 0, flip: false, left: false },
   wrap: { body: '', at: null, src: 'text', txt: 'Draftline', ch: 6, font: 'sans', bold: true, profiles: [], h: 1, sink: false, ang: 0, dz: 0 },
   remove: { body: '' },
   wedge: { w: 30, d: 20, h: 20, x: 0, y: 0, z: 0, op: 'new', target: '' },
@@ -473,6 +474,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'scale') { if (f.mode !== 'axes') f.mode = 'uni'; if (!SCALE_REFS.some(r => r[0] === f.ref)) f.ref = 'center'; f.copy = !!f.copy; for (const [k, v] of [['s', 2], ['sx', 1], ['sy', 1], ['sz', 1], ['px', 0], ['py', 0], ['pz', 0]]) if (!numOk(f[k])) f[k] = v; }
   for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; }
   for (const f of feats) if (f.type === 'fillet3d') { f.vr = !!f.vr; if (!numOk(f.r2)) f.r2 = 1; f.vpts = String(f.vpts ?? '').slice(0, 200); if (f.vmode !== 'smooth') f.vmode = 'lin'; f.vflip = !!f.vflip; }
+  for (const f of feats) if (f.type === 'cthread') { const at = Array.isArray(f.at) && f.at.length === 6 && f.at.every(v => isFinite(+v)) ? f.at.map(Number) : null; f.at = at; if (!THREAD_SIZES.some(t => t[0] === f.size)) f.size = 'auto'; f.flip = !!f.flip; f.left = !!f.left; for (const [k, v] of [['p', 1], ['len', 0], ['off', 0]]) if (!numOk(f[k])) f[k] = v; }
   for (const f of feats) if (f.type === 'wrap') { const at = Array.isArray(f.at) && f.at.length === 6 && f.at.every(v => isFinite(+v)) ? f.at.map(Number) : null; f.at = at; if (f.src !== 'sketch') f.src = 'text'; f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; f.bold = !!f.bold; f.sink = !!f.sink; f.profiles = (Array.isArray(f.profiles) ? f.profiles : []).map(String); for (const [k, v] of [['ch', 6], ['h', 1], ['ang', 0], ['dz', 0]]) if (!numOk(f[k])) f[k] = v; }
   for (const f of feats) if (f.type === 'pushpull') { f.faces = (Array.isArray(f.faces) ? f.faces : []).filter(q => Array.isArray(q) && q.length === 6 && q.every(v => isFinite(+v))).map(q => q.map(Number)); if (!numOk(f.dist)) f.dist = 5; }
   const nextFid = Math.max(d.nextFid | 0, ...feats.map(f => (f.id | 0) + 1), 1);
@@ -2421,7 +2423,7 @@ function textInfoText(f) {
 const WRAP_SRC = [['text', '글자'], ['sketch', '스케치 프로파일']];
 let wrapDraft = null; // 편집 중 찾은 원통 {r, ...} — 안내 문구용
 // 바디 형상 g에서 at(면 위 점 + 바깥 법선; 법선 0이면 가장 가까운 면)이 놓인 원통 → {o, d(축, 위쪽), r, x0(클릭 쪽 반지름 방향), y0, h(클릭 점 축 높이)} 또는 오류 문구
-function wrapCyl(g, at) {
+function wrapCyl(g, at, opt = {}) {
   const a = g.attributes.position.array, nT = a.length / 9, P = V3(+at[0], +at[1], +at[2]), N = V3(+at[3] || 0, +at[4] || 0, +at[5] || 0), hasN = N.lengthSq() > 1e-12;
   if (hasN) N.normalize();
   const tri = new THREE.Triangle(), q = V3(), nn = V3(), setT = k => { const i = k * 9; tri.a.set(a[i], a[i + 1], a[i + 2]); tri.b.set(a[i + 3], a[i + 4], a[i + 5]); tri.c.set(a[i + 6], a[i + 7], a[i + 8]); return tri; };
@@ -2461,8 +2463,11 @@ function wrapCyl(g, at) {
   const w = V3().subVectors(P, o), h = w.dot(d), x0 = w.addScaledVector(d, -h);
   if (!(r > 1e-6) || x0.length() < 1e-9) return '원통 면이 아닙니다 — 원통 옆면(보스·축·병 몸통)을 클릭하세요';
   x0.normalize();
-  if (n.dot(x0) < 0) return '구멍 안쪽 면에는 감을 수 없습니다 — 바깥 원통 면을 고르세요';
-  return { o, d, r, x0, y0: V3().crossVectors(d, x0), h };
+  const inner = n.dot(x0) < 0;
+  if (inner && !opt.inner) return '구멍 안쪽 면에는 감을 수 없습니다 — 바깥 원통 면을 고르세요';
+  let z0 = Infinity, z1 = -Infinity; // 원통 옆면이 차지한 축 방향 범위 (o 기준)
+  for (const k of set) { if (Math.abs(nor[k].dot(d)) > 0.05) continue; for (let j = 0; j < 3; j++) { const i = k * 9 + j * 3, t = (a[i] - o.x) * d.x + (a[i + 1] - o.y) * d.y + (a[i + 2] - o.z) * d.z; if (t < z0) z0 = t; if (t > z1) z1 = t; } }
+  return { o, d, r, x0, y0: V3().crossVectors(d, x0), h, inner, z0, z1 };
 }
 // 감을 2D 윤곽 → [{outer:[[u,v]…], holes:[[[u,v]…]]}], 가운데(바운딩 상자) = (0,0)
 function wrapShapes(f) {
@@ -2537,6 +2542,88 @@ function wrapInfoText(f) {
   if (!f.at) return `화면에서 바디의 원통 옆면을 클릭하세요 — 클릭한 자리가 가운데가 됩니다 · ${sz}`;
   if (!c) return sz;
   return `원통 반지름 ${+c.r.toFixed(3)} mm · 둘레 ${+(TAU * c.r).toFixed(2)} mm · ${sz} · 감는 각도 ${+(S.W / c.r / DEG).toFixed(1)}°`;
+}
+// ---------------------------------------------------------------- 원통 면 나사산 (cthread)
+// 바디의 원통 옆면(외부 나사산)이나 구멍 안쪽 면(내부 나사산)을 골라 나선 홈을 깎음 — 산 높이 = 0.5413 × 피치 (ISO 미터 나사 H1)
+const THREAD_SIZES = [['auto', '자동 (지름에 맞춤)'], ...Object.keys(STD_SIZES).map(k => [k, k]), ['', '직접 입력 (피치)']];
+let threadDraft = null; // 편집 중 계산한 나사산 {cyl, sp, lo, hi, …} — 안내 문구용
+// 규격 → {name, d(호칭), p, warn}; 자동은 외부면 원통 지름 ≈ 호칭, 내부면 구멍 지름 ≈ 탭 드릴(호칭 − 피치)
+function threadSpec(f, cyl) {
+  const D = 2 * cyl.r; let key = f.size;
+  if (key === 'auto') { let bd = Infinity; for (const k of Object.keys(STD_SIZES)) { const d = +k.slice(1), ref = cyl.inner ? d - STD_SIZES[k][0] : d, e = Math.abs(ref - D) / ref; if (e < bd) { bd = e; key = k; } } }
+  if (key && STD_SIZES[key]) {
+    const d = +key.slice(1), p = STD_SIZES[key][0], ref = cyl.inner ? d - p : d;
+    return { name: key, d, p, warn: Math.abs(ref - D) > ref * 0.1 };
+  }
+  const p = +f.p; return { name: '', d: cyl.inner ? D + p : D, p, warn: false };
+}
+// 나사산 자리 계산 → {cyl, sp, H1, mg, lo, hi, aLo, aHi, sLo, sHi, turns} 또는 오류(throw)
+function threadPlan(f, base) {
+  if (!f.at) throw new Error('나사산을 낼 원통 면을 고르세요 — 화면에서 바디의 원통 옆면이나 구멍 안쪽 면을 클릭');
+  const cyl = wrapCyl(base, f.at, { inner: true }); if (typeof cyl === 'string') throw new Error(cyl);
+  const sp = threadSpec(f, cyl), p = sp.p, r = cyl.r, H1 = 0.54127 * p;
+  if (!(p > 0)) throw new Error('피치는 0보다 커야 합니다');
+  if (!cyl.inner && H1 >= r * 0.8) throw new Error('피치가 원통 지름에 비해 너무 큽니다 — 피치를 줄이세요');
+  if (p > r * 2 * 0.6) throw new Error('피치가 지름에 비해 너무 큽니다');
+  const len = +f.len, off = +f.off;
+  if (!(len >= 0)) throw new Error('나사 길이는 0 이상이어야 합니다 (0 = 원통 끝까지)');
+  if (!(off >= 0)) throw new Error('시작 위치는 0 이상이어야 합니다');
+  const z0 = cyl.z0, z1 = cyl.z1, L = z1 - z0;
+  if (!(L > 1e-6)) throw new Error('원통 면의 길이를 잴 수 없습니다 — 원통 옆면을 다시 고르세요');
+  let top = Math.abs(z1 - cyl.h) < Math.abs(cyl.h - z0); if (f.flip) top = !top; // 클릭한 자리에 가까운 끝에서 시작
+  const s = top ? -1 : 1, E = top ? z1 : z0;
+  if (off >= L - 1e-6) throw new Error(`시작 위치가 원통 길이 ${+L.toFixed(2)} mm를 넘습니다`);
+  const a = E + s * off, b = len > 0 ? a + s * len : (top ? z0 : z1);
+  let lo = Math.max(z0, Math.min(a, b)), hi = Math.min(z1, Math.max(a, b));
+  if (len > 0 && len > L - off + 1e-6) throw new Error(`나사 길이가 원통에 남은 길이 ${+(L - off).toFixed(2)} mm보다 깁니다`);
+  if ((hi - lo) / p > 250) throw new Error('피치가 길이에 비해 너무 작습니다 — 피치를 키우거나 길이를 줄이세요');
+  if (hi - lo < p * 0.5) throw new Error('나사 길이가 피치의 반보다 짧습니다');
+  // 그 구간의 원통 겉(외부) / 안(내부)을 고리 모양으로 걷어 낸 뒤(A) 나사 모양 슬리브(S)를 붙임 — 나선 면이 원래 원통 면과 엇갈리지 않아 불리언이 빠르고 깨끗함
+  // 원통 끝까지 가는 쪽은 끝 너머가 빈 곳이면 A만 끝 너머로 늘리고 S는 끝에 딱 맞춤, 다른 형상에 붙어 있으면(판 위 보스·막힌 구멍 바닥) A는 조금 못 미치게, S는 남은 쪽으로 조금 겹치게
+  const bvh = bvhOf(base), ex = Math.max(0.2, p * 0.5), back = Math.min(0.05, p * 0.05), sgn = cyl.inner ? 1 : -1;
+  const at = (z, rad) => cyl.o.clone().addScaledVector(cyl.d, z).addScaledVector(cyl.x0, rad);
+  const freeAt = z => !insideBVH(bvh, at(z, r + sgn * H1 * 0.5));
+  const mg = Math.min(0.3, 0.25 * H1 + 0.05), zm = (lo + hi) / 2;
+  if (!insideBVH(bvh, at(zm, r + sgn * (H1 + 2.2 * mg)))) throw new Error(cyl.inner ? '구멍 둘레 벽이 나사산 깊이보다 얇습니다' : '원통 벽이 나사산 깊이보다 얇습니다 — 속이 빈 원통이면 벽을 두껍게 하세요');
+  const end = (z, atEnd, dir) => { // dir −1 = 아래 끝, +1 = 위 끝 → [A 끝, S 끝]
+    if (!atEnd) return [z, z + dir * back];
+    if (freeAt(z + dir * Math.min(ex, 0.3 * p + 0.05))) return [z + dir * ex, z];
+    const za = z - dir * back; return [za, za + dir * back / 2];
+  };
+  const [aLo, sLo] = end(lo, lo - z0 < 1e-6, -1), [aHi, sHi] = end(hi, z1 - hi < 1e-6, 1);
+  return { cyl, sp, H1, mg, lo, hi, aLo, aHi, sLo, sHi, turns: (hi - lo) / p, L };
+}
+// 지역 좌표(z = 원통 축) 고리 → 월드 형상
+function threadRings(rings, n, cyl) {
+  const g = prep(ringsGeom(rings, n, true)); if (massProps(g).V < 0) flipWinding(g);
+  g.applyMatrix4(new THREE.Matrix4().makeBasis(cyl.x0, cyl.y0, cyl.d).setPosition(cyl.o)); g.computeVertexNormals(); g.computeBoundingBox();
+  return g;
+}
+// {A: 걷어 낼 고리, S: 나사 슬리브} — 외부: A = 골 안쪽 ~ 원통 바깥, S = 속 ~ min(나선, 원통) / 내부: A = 구멍 안 ~ 골 바깥, S = max(나선, 구멍) ~ 벽 속
+function threadTool(f, pl) {
+  const { cyl, sp, H1, mg } = pl, p = sp.p, r = cyl.r, ov = H1 * 0.12, sg = f.left ? -1 : 1;
+  const m = Math.max(2, Math.ceil((pl.sHi - pl.sLo) / p * 8)), n = r > 12 ? 96 : 64, eo = Math.max(0.05, 0.2 * H1);
+  const thr = z => cyl.inner ? (t => Math.max(threadR(z, sg * t, p, r - ov, r + H1), r)) : (t => Math.min(threadR(z, sg * t, p, r - H1, r + ov), r));
+  const S = [];
+  if (!cyl.inner) {
+    const rc = r - H1 - mg, rs = r - H1 - 2 * mg;
+    for (let i = 0; i <= m; i++) { const z = pl.sLo + (pl.sHi - pl.sLo) * i / m; S.push([z, thr(z)]); }
+    S.push([pl.sHi, () => rs], [pl.sLo, () => rs]);
+    return { A: threadRings([[pl.aLo, () => r + eo], [pl.aHi, () => r + eo], [pl.aHi, () => rc], [pl.aLo, () => rc]], n, cyl), S: threadRings(S, n, cyl) };
+  }
+  const rc = r + H1 + mg, rs = r + H1 + 2 * mg;
+  S.push([pl.sLo, () => rs], [pl.sHi, () => rs]);
+  for (let i = m; i >= 0; i--) { const z = pl.sLo + (pl.sHi - pl.sLo) * i / m; S.push([z, thr(z)]); }
+  return { A: threadRings([[pl.aLo, () => rc], [pl.aHi, () => rc], [pl.aHi, () => r - eo], [pl.aLo, () => r - eo]], n, cyl), S: threadRings(S, n, cyl) };
+}
+function threadInfoText(f) {
+  const t = threadDraft;
+  if (!f.at) return '화면에서 바디의 원통 옆면(외부 나사산)이나 구멍 안쪽 면(내부 나사산)을 클릭하세요 — 클릭한 자리에 가까운 끝에서 시작합니다';
+  if (!t) return '';
+  const nm = t.sp.name ? `${t.sp.name} × ${t.sp.p}` : `피치 ${t.sp.p}`;
+  let s = `${t.cyl.inner ? '내부 나사산' : '외부 나사산'} ${nm} · ${t.cyl.inner ? '구멍' : '원통'} Ø${+(2 * t.cyl.r).toFixed(2)} mm · 나사 길이 ${+(t.hi - t.lo).toFixed(2)} mm · 약 ${+t.turns.toFixed(1)}바퀴 · 산 높이 ${+t.H1.toFixed(3)} mm`;
+  if (t.sp.warn) s += t.cyl.inner ? ` — 구멍 지름이 ${t.sp.name} 탭 드릴 지름 ${+(t.sp.d - t.sp.p).toFixed(2)} mm와 많이 다릅니다` : ` — 원통 지름이 ${t.sp.name} 호칭 지름과 많이 다릅니다`;
+  return s;
 }
 // 이미지 파일 → 밝기 격자 (긴 쪽 최대 n칸)
 function imageToGrid(file, n = 80) {
@@ -3074,6 +3161,16 @@ function runFeature(f, ents, isDraft) {
       });
       b.geom = g; return;
     }
+    case 'cthread': {
+      const b = targetOf(f, 'body'), base = b.geom;
+      if (isDraft) { pickGeom = base; draftFaces = []; }
+      const pl = threadPlan(f, base); if (isDraft) threadDraft = pl;
+      const tl = threadTool(f, pl); if (isDraft) draftTool = tl.S;
+      const V0 = massProps(base).V, r = csg(csg(base, tl.A, 'cut'), tl.S, 'join');
+      if (!triCount(r)) throw new Error('결과가 비어 있습니다');
+      if (Math.abs(massProps(r).V - V0) < 1e-6 * Math.max(1, Math.abs(V0))) throw new Error('바디가 바뀌지 않았습니다 — 원통 면을 다시 고르세요');
+      b.geom = r; return;
+    }
     case 'wrap': {
       const b = targetOf(f, 'body'), base = b.geom;
       if (isDraft) { pickGeom = base; draftFaces = []; }
@@ -3595,7 +3692,7 @@ function regen() {
 function buildModel() {
   const ents = D.entsFor ? D.entsFor(state.vars || {}) : D.getEnts(); // 구동 치수 값이 변수면 그 값으로 푼 스케치
   regions = sketchRegions(ents); regionsByKey = new Map(regions.map(r => [r.key, r]));
-  bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; scaleDraft = null; wrapDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
+  bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; scaleDraft = null; wrapDraft = null; threadDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
   // 바뀌지 않은 앞쪽 피처는 저장해 둔 결과를 다시 씀 (서명 = 스케치 + 이름 + 지금까지의 피처)
   let sig = hashStr(JSON.stringify(ents) + '|' + JSON.stringify(Object.entries(state.props).map(([k, v]) => [k, v && v.name])));
   const list = activeList(), nextMemo = [];
@@ -3743,7 +3840,7 @@ function rebuildScene() {
     const rb = findBody(f.ref);
     arrow(f.fa, md.base, md.m, T.accent || '#e0115f', '①'); arrow(f.fb, rb && rb.id !== md.mid ? rb.geom : null, null, '#3d72c8', '②');
   }
-  if (editing && pickGeom && (editing.feat.type === 'shell' || editing.feat.type === 'pushpull' || editing.feat.type === 'taper' || editing.feat.type === 'wrap')) {
+  if (editing && pickGeom && (editing.feat.type === 'shell' || editing.feat.type === 'pushpull' || editing.feat.type === 'taper' || editing.feat.type === 'wrap' || editing.feat.type === 'cthread')) {
     pickMesh = new THREE.Mesh(pickGeom, new THREE.MeshBasicMaterial({ visible: false })); pickMesh.userData.keepGeom = true; gBodies.add(pickMesh);
     for (const pos of draftFaces) {
       if (!pos.length) continue; const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -4184,6 +4281,8 @@ function fieldDefs(f) {
       ...(f.area === 'circ' ? [N('ad', '영역 지름')] : [N('aw', '영역 폭'), N('ah', '영역 높이')]), N('m', '테두리 여백'),
       ...(f.kind === 'round' ? [N('hd', '구멍 지름'), { k: 'stag', l: '엇갈리게 (벌집 배치)', t: 'chk' }] : [N('sw', '슬롯 폭'), N('sl', '슬롯 최대 길이 (0 = 끝까지)'), ...(f.area === 'circ' ? [] : [S('dir', '슬롯 방향', VENT_DIRS)])]),
       N('rib', '살 두께'), N('ang', '영역 돌리기°'), { k: 'thru', l: '관통', t: 'chk', rr: 1 }, ...(f.thru ? [] : [N('depth', '깊이')]), { k: 'ventinfo', t: 'ventinfo' }, { k: 'pts', t: 'holepts' }];
+    case 'cthread': return [{ k: 'body', l: '바디', t: 'body' }, { k: 'cthinfo', t: 'cthinfo' }, S('size', '나사 규격', THREAD_SIZES), ...(f.size === '' ? [N('p', '피치')] : []),
+      N('len', '나사 길이 (0 = 끝까지)'), N('off', '끝에서 띄우기'), { k: 'flip', l: '반대쪽 끝에서', t: 'chk', rr: 1 }, { k: 'left', l: '왼나사', t: 'chk', rr: 1 }];
     case 'wrap': return [{ k: 'body', l: '바디', t: 'body' }, { k: 'wrapinfo', t: 'wrapinfo' }, S('src', '감을 것', WRAP_SRC),
       ...(f.src === 'sketch' ? [{ k: 'profiles', t: 'profiles' }] : [{ k: 'txt', l: '글자', t: 'txt', ph: 'Draftline', nt: 1 }, N('ch', '글자 높이 (대문자)'), S('font', '글꼴', TEXT_FONTS), { k: 'bold', l: '굵게', t: 'chk', rr: 1 }]),
       N('h', '높이·깊이'), { k: 'sink', l: '새기기 (안쪽으로)', t: 'chk', rr: 1 }, N('ang', '둘레 방향 돌리기°'), N('dz', '축 방향 옮기기')];
@@ -4202,6 +4301,7 @@ function renderDialog() {
     if (d.t === 'num') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}"${Object.keys(state.vars || {}).length || isExpr(f[d.k]) ? ' autocomplete="off" spellcheck="false"' : ' inputmode="decimal"'} value="${esc(f[d.k])}">`;
     else if (d.t === 'txt') h += `<label for="${id}">${d.l}</label><input id="${id}" data-tk="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}"${d.nt ? ' translate="no" autocomplete="off" maxlength="80"' : ''}>`;
     else if (d.t === 'textinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="textInfo">${esc(textInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
+    else if (d.t === 'cthinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="cthInfo"></p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'wrapinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="wrapInfo">${esc(wrapInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'loftinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="loftInfo">${esc(loftInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'sheetinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="sheetInfo">${esc(sheetInfoText(rv(f)))}</p><p style="margin:0 0 8px"><button class="btn" id="shFlat">전개도를 스케치로</button></p><div class="fields" style="margin-top:8px">`;
@@ -4342,6 +4442,7 @@ function updateDlgStatus() {
   const sci = $('#scaleInfo'); if (sci && editing.feat.type === 'scale') { const t = scaleInfoHTML(); if (sci.dataset.raw !== t) { sci.dataset.raw = t; sci.innerHTML = t; } }
   const vni = $('#ventInfo'); if (vni && editing.feat.type === 'vent') { const t = ventInfoText(rv(editing.feat)); if (vni.dataset.raw !== t) { vni.dataset.raw = t; vni.textContent = t; } }
   const bsi = $('#bossInfo'); if (bsi && editing.feat.type === 'boss') { const t = bossInfoText(rv(editing.feat)); if (bsi.dataset.raw !== t) { bsi.dataset.raw = t; bsi.textContent = t; } }
+  const cti = $('#cthInfo'); if (cti && editing.feat.type === 'cthread') { const t = threadInfoText(rv(editing.feat)); if (cti.dataset.raw !== t) { cti.dataset.raw = t; cti.textContent = t; } }
   const wi = $('#wrapInfo'); if (wi && editing.feat.type === 'wrap') wi.textContent = wrapInfoText(rv(editing.feat));
   const ti = $('#textInfo'); if (ti && editing.feat.type === 'text3d') ti.textContent = textInfoText(rv(editing.feat));
   const sk = $('#f-skip'); if (sk && document.activeElement !== sk) sk.value = editing.feat.skip ?? '';
@@ -4482,7 +4583,7 @@ function startFeature(type) {
   if (PROFILED.includes(type)) {
     if (!view.sketch) { view.sketch = true; }
   }
-  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'scale' || type === 'split' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'hole' || type === 'boss' || type === 'vent' || type === 'pushpull' || type === 'taper' || type === 'rib' || type === 'copy' || type === 'mate' || type === 'wrap') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
+  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'scale' || type === 'split' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'hole' || type === 'boss' || type === 'vent' || type === 'pushpull' || type === 'taper' || type === 'rib' || type === 'copy' || type === 'mate' || type === 'wrap' || type === 'cthread') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
   if (selBody) { if ('body' in f) f.body = selBody; if (type === 'pattern') f.more = [...selSet].filter(x => x !== selBody); if (type === 'boolean') { f.target = selBody; f.tools = [...selSet].filter(x => x !== selBody); } }
   const last = bodies.length ? bodies[bodies.length - 1].id : '';
   if (type === 'mate') { // 고른 바디(없으면 마지막 바디)를 움직이고, 함께 고른 다른 바디(없으면 그 앞 바디)를 기준으로
@@ -5746,6 +5847,7 @@ cad.taper(id, {faces:[[x,y,z,nx,ny,nz]...], ang, dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|
 cad.rib(id, {path:id 또는 [id...], thick, mode:'para'|'norm', side:'auto'|'pos'|'neg', plane, offset})  리브: 열린 선에서 바디까지 채움 (para = 평면에 수직 두께, norm = 평면 안 두께로 법선 방향)
 cad.sheet({path:id 또는 [id...], thick, width, br, kf, side:'pos'|'neg'|'mid', dir:'one'|'sym', plane, offset, op, target})  판금: 열린 선(직선 구간)을 단면으로 두께 판을 굽혀 폭만큼 (br = 안쪽 굽힘 반지름, kf = K 계수) → 바디 id
 cad.flat(바디 id)  판금 전개 → {length, width, thick, bends:[{ang, dir, allowance}], straight}
+cad.thread(id, {at:[x,y,z(,nx,ny,nz)], size:'auto'|'M6'…, p, len, off, flip, left})  원통 옆면 = 외부 나사산, 구멍 안쪽 면 = 내부 나사산 (len 0 = 끝까지, off = 시작 끝에서 띄우기, p만 주면 피치 직접 입력)
 cad.wrap(id, {at:[x,y,z(,nx,ny,nz)], text, ch, font, bold, h, sink, ang, dz} 또는 {at, profiles:[id...], h, sink})  원통 옆면에 글자·스케치를 감아 돋을새김 (sink: 새김) — at = 원통 옆면 위 점(가운데 자리)
 cad.copy(id, {dx,dy,dz})   cad.remove(id)   cad.set(id, {name,color,mat,dens,hole,hidden})  dens = 밀도 g/cm³ 직접 입력 (mat:'custom')
 cad.mass(id 또는 [id...], 생략 = 모든 솔리드) → {volume mm³, mass g, density, com:[x,y,z], inertia:{xx,yy,zz,xy,yz,xz} kg·mm² (무게중심 기준, xy… = ∫xy dm), principal, axes}
@@ -5878,6 +5980,17 @@ function scriptAPI(logf) {
     },
     flat(fid) { sync(); const f = state.features.find(x => String(x.id) === String(fid).replace(/^b/, '') && x.type === 'sheet'); if (!f) throw new Error('flat: 판금 피처 id가 없습니다 — ' + fid);
       const pl = sheetPlan(resolveFeat(f, true), D.getEnts()); return { length: +pl.flat.toFixed(6), width: pl.w, thick: pl.t, bends: pl.bends.map((bd, i) => ({ ang: +(bd.th / DEG).toFixed(6), dir: bd.s > 0 ? 'left' : 'right', allowance: +pl.kb[i].toFixed(6) })), straight: pl.seg.map(v => +v.toFixed(6)) }; },
+    thread(id, p = {}) { // 원통 면 나사산 → 피처 cthread
+      sync(); if (!findBody(id)) throw new Error('thread: 바디 id가 없습니다 — ' + id);
+      const at = (p.at || []).map(Number); if (at.length !== 3 && at.length !== 6 || at.some(v => !isFinite(v))) throw new Error('thread.at: 원통 옆면(또는 구멍 안쪽 면) 위의 점 [x,y,z] 또는 [x,y,z,nx,ny,nz]이 필요합니다');
+      while (at.length < 6) at.push(0);
+      const q = { type: 'cthread', body: String(id), at };
+      if (p.size != null) { if (!THREAD_SIZES.some(t => t[0] === p.size)) throw new Error(`thread.size: 'auto', ${Object.keys(STD_SIZES).join(', ')} 또는 '' (피치 직접 입력)`); q.size = p.size; }
+      if (p.p != null && p.size == null) q.size = '';
+      for (const k of ['p', 'len', 'off']) if (p[k] != null) { if (!isFinite(+p[k]) && !isExpr(p[k])) throw new Error(`thread.${k} 값이 숫자가 아닙니다`); q[k] = isFinite(+p[k]) ? +p[k] : String(p[k]); }
+      if (p.flip != null) q.flip = !!p.flip; if (p.left != null) q.left = !!p.left;
+      push(q); return id;
+    },
     wrap(id, p = {}) {
       sync(); if (!findBody(id)) throw new Error('wrap: 바디 id가 없습니다 — ' + id);
       const at = (p.at || []).map(Number); if (at.length !== 3 && at.length !== 6 || at.some(v => !isFinite(v))) throw new Error('wrap.at: 원통 옆면 위의 점 [x,y,z] 또는 [x,y,z,nx,ny,nz]이 필요합니다');
@@ -7720,6 +7833,12 @@ renderer.domElement.addEventListener('pointerup', e => {
       editing.feat.faces.push([p.x, p.y, p.z, n.x, n.y, n.z].map(v => +v.toFixed(5)));
     }
     regen(); return;
+  }
+  if (editing && pickMesh && editing.feat.type === 'cthread') {
+    const hit = ray.intersectObject(pickMesh, false)[0]; if (!hit) return;
+    const n = hit.face.normal.clone().normalize(), p = hit.point, at = [p.x, p.y, p.z, n.x, n.y, n.z].map(v => +v.toFixed(5));
+    const c = wrapCyl(pickGeom, at, { inner: true }); if (typeof c === 'string') { flash(c.replace(/감을 수 없습니다.*/, '').replace('원통 옆면(보스·축·병 몸통)', '원통 옆면이나 구멍 안쪽 면')); return; }
+    editing.feat.at = at; regen(); updateDlgStatus(); return;
   }
   if (editing && pickMesh && editing.feat.type === 'wrap') {
     const hit = ray.intersectObject(pickMesh, false)[0]; if (!hit) return;
