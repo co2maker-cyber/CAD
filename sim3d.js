@@ -1,4 +1,4 @@
-// Draftline 구조 해석 (선형 정적 FEA) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
+// Draftline 구조 해석 (선형 정적 FEA + 고유 진동수) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
@@ -230,26 +230,284 @@ function solverMain(inp, progress) {
   return { U, NV, cnt, vm, maxVm, maxU, it, res, ne, nn, nm, map, NVk, cntk, maxK: Array.from(maxK), maxR, sys: Array.from(sys) };
 }
 
+// ---------------------------------------------------------------- 고유 진동수 (모드) 해석
+// K φ = λ M φ 의 가장 낮은 고유값 몇 개: 부분 공간 반복(Bathe) — 블록 자코비 PCG로 K X̄ = M X를 풀고(앞 반복의 리츠 벡터로 웜 스타트)
+// 작은 일반 고유값 문제(콜레스키 + 자코비 회전)로 리츠 값·벡터를 얻음. 질량은 집중 질량(칸 질량 ρh³을 꼭짓점 8개에 1/8씩)
+// 단위: 길이 mm, 힘 N, 탄성계수 MPa, 밀도 t/mm³(= g/cm³ × 1e-9) → λ = ω² (1/s²), f = √λ / 2π Hz
+function modalMain(inp, progress) {
+  const { nx, ny, nz, hx, hy, hz, solid, fixed } = inp;
+  const mat = inp.mat || null, Es = inp.Es, nus = inp.nus, rhos = inp.rhos, nm = Es.length;
+  const nMode = Math.max(1, Math.min(12, inp.nModes | 0 || 4)), P = nMode + 4;
+  const sg = [-1, 1], gp = 1 / Math.sqrt(3), detJ = hx * hy * hz / 8;
+  const hexKe = (E, nu) => {
+    const lam = E * nu / ((1 + nu) * (1 - 2 * nu)), mu = E / (2 * (1 + nu));
+    const D = [[lam + 2 * mu, lam, lam, 0, 0, 0], [lam, lam + 2 * mu, lam, 0, 0, 0], [lam, lam, lam + 2 * mu, 0, 0, 0], [0, 0, 0, mu, 0, 0], [0, 0, 0, 0, mu, 0], [0, 0, 0, 0, 0, mu]];
+    const Ke = new Float64Array(576);
+    for (const xi of [-gp, gp]) for (const eta of [-gp, gp]) for (const ze of [-gp, gp]) {
+      const B = Array.from({ length: 6 }, () => new Float64Array(24));
+      for (let c = 0; c < 8; c++) {
+        const a = sg[c & 1], b = sg[(c >> 1) & 1], d = sg[(c >> 2) & 1];
+        const dx = a * (1 + b * eta) * (1 + d * ze) / 4 / hx, dy = b * (1 + a * xi) * (1 + d * ze) / 4 / hy, dz = d * (1 + a * xi) * (1 + b * eta) / 4 / hz;
+        const o = 3 * c; B[0][o] = dx; B[1][o + 1] = dy; B[2][o + 2] = dz; B[3][o] = dy; B[3][o + 1] = dx; B[4][o + 1] = dz; B[4][o + 2] = dy; B[5][o] = dz; B[5][o + 2] = dx;
+      }
+      for (let r = 0; r < 24; r++) for (let c = 0; c < 24; c++) { let s = 0; for (let k = 0; k < 6; k++) { let db = 0; for (let q = 0; q < 6; q++) db += D[k][q] * B[q][c]; s += B[k][r] * db; } Ke[r * 24 + c] += s * detJ; }
+    }
+    return Ke;
+  };
+  const Kes = Es.map((E, m) => hexKe(E, nus[m]));
+  // 절점 압축 번호 + 27칸 블록 저장(이웃 절점 오프셋마다 3×3)
+  const nx1 = nx + 1, ny1 = ny + 1, map = new Int32Array(nx1 * ny1 * (nz + 1)).fill(-1);
+  let nn = 0;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (solid[i + nx * (j + ny * k)])
+    for (let c = 0; c < 8; c++) { const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1))); if (map[g] < 0) map[g] = nn++; }
+  const ndof = 3 * nn, KB = new Float64Array(nn * 243), NB = new Int32Array(nn * 27).fill(-1), md = new Float64Array(ndof);
+  const loc = new Int32Array(8); let ne = 0, mass = 0;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const cell = i + nx * (j + ny * k); if (!solid[cell]) continue; ne++;
+    const em = mat ? Math.min(nm - 1, Math.max(0, mat[cell] - 1)) : 0, Ke = Kes[em], me = rhos[em] * hx * hy * hz;
+    mass += me;
+    for (let c = 0; c < 8; c++) loc[c] = map[(i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))];
+    for (let c1 = 0; c1 < 8; c1++) {
+      const n1 = loc[c1]; for (let d = 0; d < 3; d++) md[3 * n1 + d] += me / 8;
+      for (let c2 = 0; c2 < 8; c2++) {
+        const s = ((c2 & 1) - (c1 & 1) + 1) + 3 * (((c2 >> 1) & 1) - ((c1 >> 1) & 1) + 1) + 9 * (((c2 >> 2) & 1) - ((c1 >> 2) & 1) + 1);
+        NB[n1 * 27 + s] = loc[c2]; const o = (n1 * 27 + s) * 9;
+        for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) KB[o + r * 3 + q] += Ke[(3 * c1 + r) * 24 + 3 * c2 + q];
+      }
+    }
+  }
+  const free = new Uint8Array(ndof).fill(1);
+  for (const g of fixed) { const m = map[g]; if (m >= 0) free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; }
+  let nFree = 0; for (let i = 0; i < ndof; i++) nFree += free[i];
+  if (nFree < P) throw new Error('고정되지 않은 절점이 너무 적습니다');
+  // 고정 자유도의 행·열을 지움 (벡터의 고정 자유도는 늘 0)
+  for (let n = 0; n < nn; n++) for (let s = 0; s < 27; s++) {
+    const m = NB[n * 27 + s]; if (m < 0) continue; const o = (n * 27 + s) * 9;
+    for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) if (!free[3 * n + r] || !free[3 * m + q]) KB[o + r * 3 + q] = 0;
+  }
+  // ---- 기하 멀티그리드 (격자를 축마다 반으로, 3선형 보간, 갈러킨 RᵀKR) — 블록 PCG의 전처리로 V-사이클 하나
+  const gi = new Int32Array(nn * 3);
+  for (let g = 0; g < map.length; g++) { const m = map[g]; if (m < 0) continue; gi[3 * m] = g % nx1; gi[3 * m + 1] = Math.floor(g / nx1) % ny1; gi[3 * m + 2] = Math.floor(g / (nx1 * ny1)); }
+  const mkLevel = (nn, NB, KB, gi, dims, act) => {
+    const n3 = 3 * nn, inv = new Float64Array(n3);
+    for (let n = 0; n < nn; n++) for (let d = 0; d < 3; d++) { const v = KB[(n * 27 + 13) * 9 + d * 4]; inv[3 * n + d] = act[3 * n + d] && v > 0 ? 1 / v : 0; }
+    return { nn, NB, KB, gi, dims, inv, act: inv.map(v => v > 0 ? 1 : 0), T: new Float64Array(n3 * P), Rr: new Float64Array(n3 * P), X: new Float64Array(n3 * P), B: new Float64Array(n3 * P) };
+  };
+  const levels = [mkLevel(nn, NB, KB, gi, [nx1, ny1, nz + 1], free)];
+  const par = (i, nE) => nE < 2 ? [[i, 1]] : i % 2 === 0 ? [[i / 2, 1]] : [[(i - 1) / 2, 0.5], [(i + 1) / 2, 0.5]];
+  while (true) {
+    const F = levels[levels.length - 1];
+    if (3 * F.nn <= 1500) break;
+    const [fx, fy, fz] = F.dims, ex = fx - 1, ey = fy - 1, ez = fz - 1;
+    if (ex < 2 && ey < 2 && ez < 2) break;
+    const cx = ex < 2 ? fx : Math.ceil(ex / 2) + 1, cy = ey < 2 ? fy : Math.ceil(ey / 2) + 1, cz = ez < 2 ? fz : Math.ceil(ez / 2) + 1;
+    const cmap = new Map(), cgi = [], Pc = new Int32Array(F.nn * 8).fill(-1), Pw = new Float64Array(F.nn * 8);
+    for (let n = 0; n < F.nn; n++) {
+      const A = par(F.gi[3 * n], ex), Bq = par(F.gi[3 * n + 1], ey), C = par(F.gi[3 * n + 2], ez); let e = 0;
+      for (const [a, wa] of A) for (const [b, wb] of Bq) for (const [c, wc] of C) {
+        const key = a + cx * (b + cy * c); let id = cmap.get(key);
+        if (id === undefined) { id = cgi.length / 3; cmap.set(key, id); cgi.push(a, b, c); }
+        Pc[n * 8 + e] = id; Pw[n * 8 + e] = wa * wb * wc; e++;
+      }
+    }
+    const cn = cgi.length / 3; if (cn >= F.nn * 0.8) break;
+    const CG = Int32Array.from(cgi), CNB = new Int32Array(cn * 27).fill(-1), CKB = new Float64Array(cn * 243);
+    for (let n = 0; n < F.nn; n++) for (let s = 0; s < 27; s++) {
+      const m = F.NB[n * 27 + s]; if (m < 0) continue; const o = (n * 27 + s) * 9;
+      let nz2 = false; for (let t = 0; t < 9; t++) if (F.KB[o + t]) { nz2 = true; break; } if (!nz2) continue;
+      for (let ea = 0; ea < 8; ea++) { const I = Pc[n * 8 + ea]; if (I < 0) break; const wa = Pw[n * 8 + ea];
+        for (let eb = 0; eb < 8; eb++) { const J = Pc[m * 8 + eb]; if (J < 0) break; const w = wa * Pw[m * 8 + eb];
+          const cs = (CG[3 * J] - CG[3 * I] + 1) + 3 * (CG[3 * J + 1] - CG[3 * I + 1] + 1) + 9 * (CG[3 * J + 2] - CG[3 * I + 2] + 1);
+          CNB[I * 27 + cs] = J; const co = (I * 27 + cs) * 9; for (let t = 0; t < 9; t++) CKB[co + t] += w * F.KB[o + t]; } }
+    }
+    F.Pc = Pc; F.Pw = Pw;
+    levels.push(mkLevel(cn, CNB, CKB, CG, [cx, cy, cz], new Uint8Array(3 * cn).fill(1)));
+  }
+  // 가장 거친 격자: 밀집 콜레스키 (쓰는 자유도만)
+  const LC = levels[levels.length - 1], cAct = [];
+  for (let i = 0; i < 3 * LC.nn; i++) if (LC.inv[i] > 0) cAct.push(i);
+  const na = cAct.length, cPos = new Int32Array(3 * LC.nn).fill(-1); cAct.forEach((d, k) => cPos[d] = k);
+  const CH = new Float64Array(na * na);
+  for (let n = 0; n < LC.nn; n++) for (let s = 0; s < 27; s++) {
+    const m = LC.NB[n * 27 + s]; if (m < 0) continue; const o = (n * 27 + s) * 9;
+    for (let r = 0; r < 3; r++) { const a = cPos[3 * n + r]; if (a < 0) continue; for (let q = 0; q < 3; q++) { const b = cPos[3 * m + q]; if (b >= 0) CH[a * na + b] += LC.KB[o + r * 3 + q]; } }
+  }
+  const cOk = new Uint8Array(na);
+  for (let j = 0; j < na; j++) {
+    let s = CH[j * na + j]; for (let k = 0; k < j; k++) s -= CH[j * na + k] * CH[j * na + k];
+    const d0 = LC.KB[(Math.floor(cAct[j] / 3) * 27 + 13) * 9 + (cAct[j] % 3) * 4];
+    if (!(s > 1e-10 * d0)) { CH[j * na + j] = 1; for (let i = j + 1; i < na; i++) CH[i * na + j] = 0; continue; }
+    cOk[j] = 1; const l = Math.sqrt(s); CH[j * na + j] = l;
+    for (let i = j + 1; i < na; i++) { let t = CH[i * na + j]; for (let k = 0; k < j; k++) t -= CH[i * na + k] * CH[j * na + k]; CH[i * na + j] = t / l; }
+  }
+  const cTmp = new Float64Array(na);
+  const coarseSolve = (B, X) => {
+    X.fill(0);
+    for (let c = 0; c < P; c++) {
+      for (let k = 0; k < na; k++) { let s = cOk[k] ? B[cAct[k] * P + c] : 0; for (let t = 0; t < k; t++) s -= CH[k * na + t] * cTmp[t]; cTmp[k] = cOk[k] ? s / CH[k * na + k] : 0; }
+      for (let k = na - 1; k >= 0; k--) { let s = cTmp[k]; for (let t = k + 1; t < na; t++) s -= CH[t * na + k] * cTmp[t]; cTmp[k] = cOk[k] ? s / CH[k * na + k] : 0; }
+      for (let k = 0; k < na; k++) X[cAct[k] * P + c] = cTmp[k];
+    }
+  };
+  // 블록 곱 Y = K X (열 P개를 섞어 둔 배열: X[dof*P + j]) — K 블록을 한 번 읽어 모든 열에 씀
+  const Kmul = (Lv, X, Y) => {
+    const { nn, NB, KB, act } = Lv; Y.fill(0);
+    for (let n = 0; n < nn; n++) {
+      const y0 = 3 * n * P, y1 = y0 + P, y2 = y1 + P;
+      for (let s = 0; s < 27; s++) {
+        const m = NB[n * 27 + s]; if (m < 0) continue; const o = (n * 27 + s) * 9, x0 = 3 * m * P, x1 = x0 + P, x2 = x1 + P;
+        const a = KB[o], b = KB[o + 1], c = KB[o + 2], d = KB[o + 3], e = KB[o + 4], f = KB[o + 5], g = KB[o + 6], h = KB[o + 7], q = KB[o + 8];
+        for (let j = 0; j < P; j++) { const u = X[x0 + j], v = X[x1 + j], w = X[x2 + j]; Y[y0 + j] += a * u + b * v + c * w; Y[y1 + j] += d * u + e * v + f * w; Y[y2 + j] += g * u + h * v + q * w; }
+      }
+    }
+    for (let i = 0; i < 3 * nn; i++) if (!act[i]) for (let j = 0; j < P; j++) Y[i * P + j] = 0;
+  };
+  const OM = 0.6;
+  const smooth = (Lv, B, X) => { Kmul(Lv, X, Lv.T); const { inv, T } = Lv; for (let i = 0; i < 3 * Lv.nn; i++) { const w = OM * inv[i]; if (!w) continue; for (let j = 0, t = i * P; j < P; j++, t++) X[t] += w * (B[t] - T[t]); } };
+  const vcycle = (l, B, X) => {
+    const Lv = levels[l]; if (l === levels.length - 1) { coarseSolve(B, X); return; }
+    const { inv, Rr, T, Pc, Pw } = Lv, n3 = 3 * Lv.nn, C = levels[l + 1];
+    for (let i = 0; i < n3; i++) { const w = OM * inv[i]; for (let j = 0, t = i * P; j < P; j++, t++) X[t] = w * B[t]; }
+    smooth(Lv, B, X);
+    Kmul(Lv, X, T); for (let t = 0; t < n3 * P; t++) Rr[t] = B[t] - T[t];
+    C.B.fill(0);
+    for (let n = 0; n < Lv.nn; n++) for (let e = 0; e < 8; e++) { const I = Pc[n * 8 + e]; if (I < 0) break; const w = Pw[n * 8 + e];
+      for (let d = 0; d < 3; d++) { const f0 = (3 * n + d) * P, c0 = (3 * I + d) * P; for (let j = 0; j < P; j++) C.B[c0 + j] += w * Rr[f0 + j]; } }
+    vcycle(l + 1, C.B, C.X);
+    for (let n = 0; n < Lv.nn; n++) for (let e = 0; e < 8; e++) { const I = Pc[n * 8 + e]; if (I < 0) break; const w = Pw[n * 8 + e];
+      for (let d = 0; d < 3; d++) { if (!inv[3 * n + d]) continue; const f0 = (3 * n + d) * P, c0 = (3 * I + d) * P; for (let j = 0; j < P; j++) X[f0 + j] += w * C.X[c0 + j]; } }
+    smooth(Lv, B, X); smooth(Lv, B, X);
+  };
+  const L0 = levels[0], N = ndof * P;
+  const R = new Float64Array(N), Z = new Float64Array(N), Pv = new Float64Array(N), AP = new Float64Array(N);
+  let cgTotal = 0;
+  // 블록 PCG: K X = B (X는 초기값을 받아 덮어씀), 열마다 따로 수렴, 전처리 = V-사이클
+  const pcg = (B, X, tol, maxIt) => {
+    Kmul(L0, X, AP);
+    const rz = new Float64Array(P), bn = new Float64Array(P), on = new Uint8Array(P).fill(1);
+    for (let i = 0; i < N; i++) { R[i] = free[(i / P) | 0] ? B[i] - AP[i] : 0; bn[i % P] += B[i] * B[i]; }
+    vcycle(0, R, Z); Pv.set(Z);
+    for (let i = 0; i < N; i++) rz[i % P] += R[i] * Z[i];
+    for (let j = 0; j < P; j++) bn[j] = Math.sqrt(bn[j]) || 1;
+    const pAp = new Float64Array(P), rr = new Float64Array(P), al = new Float64Array(P), rz2 = new Float64Array(P);
+    let it = 0;
+    for (; it < maxIt; it++) {
+      Kmul(L0, Pv, AP); pAp.fill(0);
+      for (let i = 0; i < N; i++) pAp[i % P] += Pv[i] * AP[i];
+      for (let j = 0; j < P; j++) al[j] = on[j] && pAp[j] > 0 ? rz[j] / pAp[j] : 0;
+      rr.fill(0);
+      for (let i = 0; i < N; i++) { const j = i % P; X[i] += al[j] * Pv[i]; R[i] -= al[j] * AP[i]; rr[j] += R[i] * R[i]; }
+      let any = 0; for (let j = 0; j < P; j++) { if (on[j] && (Math.sqrt(rr[j]) / bn[j] < tol || !(pAp[j] > 0))) on[j] = 0; any |= on[j]; }
+      if (!any) { it++; break; }
+      vcycle(0, R, Z); rz2.fill(0);
+      for (let i = 0; i < N; i++) rz2[i % P] += R[i] * Z[i];
+      for (let j = 0; j < P; j++) { const be = on[j] && rz[j] ? rz2[j] / rz[j] : 0; rz[j] = rz2[j]; al[j] = be; }
+      for (let i = 0; i < N; i++) { const j = i % P; Pv[i] = on[j] ? Z[i] + al[j] * Pv[i] : 0; }
+    }
+    cgTotal += it; return it;
+  };
+  // 작은 대칭 행렬 고유값 (자코비 회전) — A(n×n, 행 우선) → {w, V(열 = 고유 벡터)}
+  const jacobiEig = (A, n) => {
+    const V = new Float64Array(n * n); for (let i = 0; i < n; i++) V[i * n + i] = 1;
+    for (let sweep = 0; sweep < 100; sweep++) {
+      let off = 0, tot = 0; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const v = A[i * n + j] ** 2; tot += v; if (i !== j) off += v; }
+      if (off <= 1e-30 * tot) break;
+      for (let p = 0; p < n - 1; p++) for (let q = p + 1; q < n; q++) {
+        const apq = A[p * n + q]; if (Math.abs(apq) < 1e-300) continue;
+        const th = (A[q * n + q] - A[p * n + p]) / (2 * apq), t = Math.sign(th || 1) / (Math.abs(th) + Math.sqrt(th * th + 1)), c = 1 / Math.sqrt(t * t + 1), s = t * c;
+        for (let k = 0; k < n; k++) { const akp = A[k * n + p], akq = A[k * n + q]; A[k * n + p] = c * akp - s * akq; A[k * n + q] = s * akp + c * akq; }
+        for (let k = 0; k < n; k++) { const apk = A[p * n + k], aqk = A[q * n + k]; A[p * n + k] = c * apk - s * aqk; A[q * n + k] = s * apk + c * aqk; }
+        for (let k = 0; k < n; k++) { const vkp = V[k * n + p], vkq = V[k * n + q]; V[k * n + p] = c * vkp - s * vkq; V[k * n + q] = s * vkp + c * vkq; }
+      }
+    }
+    return { w: Array.from({ length: n }, (_, i) => A[i * n + i]), V };
+  };
+  // 시작 벡터: 오른쪽 변 Y = 방향 X·Y·Z로 민 질량(무게로 처지는 모양) + 의사 난수
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff - 0.5;
+  const X = new Float64Array(N), Y = new Float64Array(N), Xb = new Float64Array(N);
+  for (let i = 0; i < ndof; i++) for (let j = 0; j < P; j++) Y[i * P + j] = free[i] ? md[i] * (j < 3 ? (i % 3 === j ? 1 : 0) : rnd()) : 0;
+  const maxIt = Math.min(20000, 4 * Math.cbrt(ndof) * 40 + 500), lamOld = new Float64Array(P).fill(0);
+  let lam = new Float64Array(P), outer = 0, conv = false;
+  for (outer = 1; outer <= 60; outer++) {
+    if (outer > 1) for (let j = 0; j < P; j++) { const s = lam[j] > 0 ? 1 / lam[j] : 0; for (let i = 0; i < ndof; i++) Xb[i * P + j] = X[i * P + j] * s; }
+    const nIt = pcg(Y, Xb, outer === 1 ? 1e-6 : 1e-8, maxIt); if (inp.dbg) inp.dbg(outer, nIt);
+    // 축소 행렬: Kr = X̄ᵀ Y (K X̄ ≈ Y), Mr = X̄ᵀ M X̄
+    const Kr = new Float64Array(P * P), Mr = new Float64Array(P * P);
+    for (let i = 0; i < ndof; i++) { if (!free[i]) continue; const o = i * P, mi = md[i];
+      for (let a = 0; a < P; a++) { const xa = Xb[o + a]; if (!xa) continue; for (let b = a; b < P; b++) { Kr[a * P + b] += xa * Y[o + b]; Mr[a * P + b] += xa * mi * Xb[o + b]; } } }
+    // 위 삼각만 계산했으므로 대칭으로 채움 (Y는 K X̄의 근사라 그대로 두면 살짝 비대칭)
+    for (let a = 0; a < P; a++) for (let b = 0; b < a; b++) { Kr[a * P + b] = Kr[b * P + a]; Mr[a * P + b] = Mr[b * P + a]; }
+    // Mr = L Lᵀ (콜레스키)
+    const L = new Float64Array(P * P);
+    for (let a = 0; a < P; a++) for (let b = 0; b <= a; b++) {
+      let s = Mr[a * P + b]; for (let k = 0; k < b; k++) s -= L[a * P + k] * L[b * P + k];
+      if (a === b) { if (!(s > 0)) throw new Error('고유 벡터 계산이 불안정합니다 — 격자를 바꿔 보세요'); L[a * P + a] = Math.sqrt(s); } else L[a * P + b] = s / L[b * P + b];
+    }
+    // C = L⁻¹ Kr L⁻ᵀ
+    const T = new Float64Array(P * P), C = new Float64Array(P * P);
+    for (let c = 0; c < P; c++) for (let a = 0; a < P; a++) { let s = Kr[a * P + c]; for (let k = 0; k < a; k++) s -= L[a * P + k] * T[k * P + c]; T[a * P + c] = s / L[a * P + a]; }
+    for (let r = 0; r < P; r++) for (let a = 0; a < P; a++) { let s = T[r * P + a]; for (let k = 0; k < a; k++) s -= L[a * P + k] * C[r * P + k]; C[r * P + a] = s / L[a * P + a]; }
+    for (let a = 0; a < P; a++) for (let b = a + 1; b < P; b++) { const v = (C[a * P + b] + C[b * P + a]) / 2; C[a * P + b] = C[b * P + a] = v; }
+    const { w, V } = jacobiEig(C, P), ord = w.map((v, i) => i).sort((a, b) => w[a] - w[b]);
+    // Q = L⁻ᵀ V (정렬한 순서)
+    const Q = new Float64Array(P * P);
+    for (let jj = 0; jj < P; jj++) { const j = ord[jj]; for (let a = P - 1; a >= 0; a--) { let s = V[a * P + j]; for (let k = a + 1; k < P; k++) s -= L[k * P + a] * Q[k * P + jj]; Q[a * P + jj] = s / L[a * P + a]; } }
+    lam = Float64Array.from(ord.map(i => w[i]));
+    // X = X̄ Q, Y = M X
+    for (let i = 0; i < ndof; i++) { const o = i * P; for (let jj = 0; jj < P; jj++) { let s = 0; for (let a = 0; a < P; a++) s += Xb[o + a] * Q[a * P + jj]; X[o + jj] = free[i] ? s : 0; Y[o + jj] = X[o + jj] * md[i]; } }
+    let worst = 0; for (let j = 0; j < nMode; j++) worst = Math.max(worst, Math.abs(lam[j] - lamOld[j]) / Math.max(1e-30, Math.abs(lam[j])));
+    lamOld.set(lam);
+    progress(outer, worst, Array.from(lam.slice(0, nMode)).map(v => Math.sqrt(Math.max(0, v)) / (2 * Math.PI)));
+    if (outer > 2 && worst < 1e-6) { conv = true; break; }
+  }
+  // 같은 주파수 쌍(정사각 단면 보의 두 굽힘처럼)은 두 벡터가 아무 방향으로나 섞여 나오므로, 유효 질량이 가장 큰 축에 맞춰 돌려 놓음
+  const gam = j => { const g = [0, 0, 0]; for (let i = 0; i < ndof; i++) g[i % 3] += X[i * P + j] * md[i]; return g; };
+  for (let j = 0; j + 1 < nMode; j++) {
+    if (Math.abs(lam[j + 1] - lam[j]) > 1e-3 * Math.abs(lam[j])) continue;
+    const ga = gam(j), gb = gam(j + 1); let d = 0; for (let q = 1; q < 3; q++) if (ga[q] ** 2 + gb[q] ** 2 > ga[d] ** 2 + gb[d] ** 2) d = q;
+    const th = Math.atan2(gb[d], ga[d]), c = Math.cos(th), s = Math.sin(th);
+    for (let i = 0; i < ndof; i++) { const a = X[i * P + j], b = X[i * P + j + 1]; X[i * P + j] = c * a + s * b; X[i * P + j + 1] = -s * a + c * b; }
+    j++;
+  }
+  // 결과: 모드마다 격자 절점 변위(최대 1로 맞춤), 주파수, 방향별 유효 질량 비율
+  const freqs = [], eff = [], U = [];
+  for (let j = 0; j < nMode; j++) {
+    let mx = 0, at = 0; for (let n = 0; n < nn; n++) { const d = Math.hypot(X[3 * n * P + j], X[(3 * n + 1) * P + j], X[(3 * n + 2) * P + j]); if (d > mx) { mx = d; at = n; } }
+    const big = [0, 1, 2].reduce((b, d) => Math.abs(X[(3 * at + d) * P + j]) > Math.abs(X[(3 * at + b) * P + j]) ? d : b, 0), sgn = X[(3 * at + big) * P + j] < 0 ? -1 : 1;
+    const G = new Float32Array(map.length * 3), k = mx ? sgn / mx : 0;
+    for (let g = 0; g < map.length; g++) { const m = map[g]; if (m >= 0) for (let d = 0; d < 3; d++) G[3 * g + d] = X[(3 * m + d) * P + j] * k; }
+    // X는 M에 대해 정규화되어 있음(φᵀMφ = 1) → 유효 질량 = (φᵀ M r)²
+    const ef = gam(j);
+    eff.push(ef.map(v => v * v / mass)); freqs.push(Math.sqrt(Math.max(0, lam[j])) / (2 * Math.PI)); U.push(G);
+  }
+  return { modal: true, freqs, eff, U, map, mass, ne, nn, outer, cg: cgTotal, conv };
+}
+
 let worker = null;
 function makeWorker() {
+  // 정적 풀이(solverMain)와 모드 풀이(modalMain) 둘 다 — inp.modal로 고름. 큰 배열은 복사 없이 넘김
   const src = `const solverMain = ${solverMain.toString()};
-onmessage = ev => { try { const out = solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, [out.U.buffer, out.NV.buffer, out.vm.buffer, out.cnt.buffer, out.map.buffer, out.NVk.buffer, out.cntk.buffer]); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
+const modalMain = ${modalMain.toString()};
+const bufs = o => { const s = new Set(); for (const v of Object.values(o)) { if (v && v.buffer instanceof ArrayBuffer) s.add(v.buffer); else if (Array.isArray(v)) for (const w of v) if (w && w.buffer instanceof ArrayBuffer) s.add(w.buffer); } return [...s]; };
+onmessage = ev => { try { const out = ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
   return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
 }
 export function cancelSolve() { if (worker) { worker.terminate(); worker = null; } }
 // 워커가 안 되는 환경이면 메인 스레드에서 계산
+export { modalMain };
 export function solve(inp, onProgress) {
   return new Promise((resolve, reject) => {
     cancelSolve();
     try { worker = makeWorker(); } catch (_) { worker = null; }
-    if (!worker) { setTimeout(() => { try { resolve(solverMain(inp, onProgress)); } catch (e) { reject(e); } }, 30); return; }
+    const main = inp.modal ? modalMain : solverMain;
+    if (!worker) { setTimeout(() => { try { resolve(main(inp, onProgress)); } catch (e) { reject(e); } }, 30); return; }
     worker.onmessage = ev => {
       const d = ev.data;
-      if (d.progress) onProgress(d.it, d.res);
+      if (d.progress) onProgress(d.it, d.res, d.f);
       else if (d.done) { worker.terminate(); worker = null; resolve(d.out); }
       else if (d.error) { worker.terminate(); worker = null; reject(new Error(d.error)); }
     };
-    worker.onerror = e => { worker.terminate(); worker = null; try { resolve(solverMain(inp, onProgress)); } catch (err) { reject(err); } e.preventDefault && e.preventDefault(); };
+    worker.onerror = e => { worker.terminate(); worker = null; try { resolve(main(inp, onProgress)); } catch (err) { reject(err); } e.preventDefault && e.preventDefault(); };
     worker.postMessage(inp);
   });
 }
@@ -272,6 +530,19 @@ export function sampleField(G, R, p, mk) {
   }
   if (!w) return null;
   return { vm: s / w, u: V3(ux / w, uy / w, uz / w) };
+}
+// 모드 모양처럼 절점 벡터만 있는 결과를 표면 점에서 3선형 보간 (map[g] < 0인 빈 절점은 뺌)
+export function sampleVec(G, U, map, p) {
+  const fx = (p.x - G.origin.x) / G.hx, fy = (p.y - G.origin.y) / G.hy, fz = (p.z - G.origin.z) / G.hz;
+  const i = Math.min(G.nx - 1, Math.max(0, Math.floor(fx))), j = Math.min(G.ny - 1, Math.max(0, Math.floor(fy))), k = Math.min(G.nz - 1, Math.max(0, Math.floor(fz)));
+  const tx = Math.min(1, Math.max(0, fx - i)), ty = Math.min(1, Math.max(0, fy - j)), tz = Math.min(1, Math.max(0, fz - k));
+  let w = 0, ux = 0, uy = 0, uz = 0;
+  for (let c = 0; c < 8; c++) {
+    const a = c & 1, b = (c >> 1) & 1, d = (c >> 2) & 1, g = nodeId(G, i + a, j + b, k + d); if (map[g] < 0) continue;
+    const wt = (a ? tx : 1 - tx) * (b ? ty : 1 - ty) * (d ? tz : 1 - tz) + 1e-6;
+    w += wt; ux += wt * U[3 * g]; uy += wt * U[3 * g + 1]; uz += wt * U[3 * g + 2];
+  }
+  return w ? V3(ux / w, uy / w, uz / w) : null;
 }
 // 파랑 → 청록 → 초록 → 노랑 → 빨강
 export function heat(t) {
