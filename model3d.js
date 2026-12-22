@@ -125,7 +125,7 @@ let selBody = null, selSet = new Set();
 function selectOnly(id) { selBody = id || null; selSet = new Set(id ? [id] : []); }
 function toggleSel(id) { if (selSet.has(id)) { selSet.delete(id); if (selBody === id) selBody = [...selSet].pop() || null; } else { selSet.add(id); selBody = id; } }
 let regions = [], regionsByKey = new Map(), sketchLinesCache = [];
-let view = { display: 'edges', sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, thMin: 1, thMax: 5, clGap: 0, clTouch: false, prDir: 'z', prAng: 45, prLayer: 0.2, prGrid: 2, prSup: true, prSlice: 0, prInfill: 20, prSpeed: 50, prMat: 'pla' };
+let view = { display: 'edges', sfKind: 'zebra', sfN: 12, sfAxis: 'z', sfMeas: 'max', sfR: 5, sfAng: 25, sfSeam: true, sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, thMin: 1, thMax: 5, clGap: 0, clTouch: false, prDir: 'z', prAng: 45, prLayer: 0.2, prGrid: 2, prSup: true, prSlice: 0, prInfill: 20, prSpeed: 50, prMat: 'pla' };
 let clash = null;            // 간섭 검사 결과 {pairs:[{a,b,V,geom}], geoms:{id:geom}}
 let measure = { on: false, pts: [] };
 let dirty = true;
@@ -461,6 +461,7 @@ function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
   try { const v = JSON.parse(localStorage.getItem(KEY + '.view') || 'null'); if (v) view = Object.assign(view, v); } catch (_) {}
   if (!(+view.thMin >= 0 && +view.thMin < 1e4)) view.thMin = 1; if (!(+view.thMax > +view.thMin && +view.thMax <= 1e4)) view.thMax = Math.max(5, +view.thMin * 2 || 5);
+  if (sfOpts(view)) Object.assign(view, SF_DEF); for (const [k, L] of [['sfKind', SF_KINDS], ['sfAxis', SF_AXES], ['sfMeas', SF_MEAS]]) if (!L.some(q => q[0] === view[k])) view[k] = SF_DEF[k];
   if (typeof prOpts(view) === 'string') Object.assign(view, PR_DEF); view.prSlice = 0;
 }
 function seed() {
@@ -583,7 +584,7 @@ let varsSeen = null;
 function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines, prDir: view.prDir, prAng: +view.prAng, prLayer: +view.prLayer, prGrid: +view.prGrid, prSup: !!view.prSup, prInfill: +view.prInfill, prSpeed: +view.prSpeed, prMat: view.prMat })); } catch (_) {}
+  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, sfKind: view.sfKind, sfN: +view.sfN, sfAxis: view.sfAxis, sfMeas: view.sfMeas, sfR: +view.sfR, sfAng: +view.sfAng, sfSeam: !!view.sfSeam, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines, prDir: view.prDir, prAng: +view.prAng, prLayer: +view.prLayer, prGrid: +view.prGrid, prSup: !!view.prSup, prInfill: +view.prInfill, prSpeed: +view.prSpeed, prMat: view.prMat })); } catch (_) {}
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
@@ -6044,7 +6045,7 @@ function rebuildScene() {
   disposeGroup(gBodies); disposeGroup(gSketch);
   const clip = view.section ? [clipPlane] : [];
   if (view.section) { const n = { x: V3(-1, 0, 0), y: V3(0, -1, 0), z: V3(0, 0, -1) }[view.secAxis]; clipPlane.set(n, +view.secPos); }
-  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick', prt = view.display === 'print', pro = prt ? viewPrOpts() : null;
+  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick', srf = view.display === 'surf', prt = view.display === 'print', pro = prt ? viewPrOpts() : null;
   scene.environment = real ? envMap() : null; renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = real ? 1.2 : 1;
   hemi.intensity = real ? 0.35 : 1.4; key.intensity = real ? 1.1 : 2.2; sun.visible = real; gHelpers.visible = !real;
   const exo = explodeOffsets();
@@ -6071,6 +6072,7 @@ function rebuildScene() {
     else if (infillDraft && editing && editing.feat.type === 'infill' && b.id === editing.feat.body) mat = new THREE.MeshStandardMaterial({ ...common, color: bodyColor(b, i), roughness: 0.55, metalness: 0.08, transparent: true, opacity: 0.25, depthWrite: false }); // 속 채움 편집 중: 안쪽 칸이 보이게
     else if (dra && !hole) { geom = draftGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (thk && !hole) { geom = thickGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
+    else if (srf && !hole) { geom = surfGeom(b.geom); own = true; mat = view.sfKind === 'curv' ? new THREE.MeshLambertMaterial({ ...common, vertexColors: true }) : zebraMat(clip, sel); if (view.sfSeam) for (const o of surfSeams(b, ex, clip)) gBodies.add(o); }
     else if (prt && !hole) { geom = printGeom(b.geom, pro); own = true; const pc = printClip(b, pro, ex); mat = new THREE.MeshLambertMaterial({ ...common, clippingPlanes: pc ? [pc, ...clip] : clip, vertexColors: true }); for (const o of printOverlay(b, pro, ex)) gBodies.add(o); }
     else if (real && !hole) {
       const p = state.props[b.id] || {}, ap = p.mat ? APPEAR[p.mat] : null;
@@ -6405,7 +6407,7 @@ function rebuildMeasure() {
   if (cam.on) for (const l of camLines()) gMeasure.add(l);
   if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
   if (view.com && !editing && bodies.length) comMarker();
-  if (!editing) thickMarker();
+  if (!editing) { thickMarker(); surfMarker(); }
   if (measure.pts.length === 2) { const g = new THREE.BufferGeometry().setFromPoints(measure.pts); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
 }
 const sizeAt = p => camera.position.distanceTo(p);
@@ -6901,13 +6903,14 @@ function renderPanel() {
   }
   h += jointsHTML() + varsHTML() + configsHTML() + wpHTML() + p3HTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
-  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석'], ['print', '3D 프린팅 준비']], view.display)}</select>
+  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석'], ['surf', '곡면 매끄러움'], ['print', '3D 프린팅 준비']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
     ${view.section ? `<input type="range" id="vSecPos" min="${box.min[ax] - 1}" max="${box.max[ax] + 1}" step="0.1" value="${view.secPos}" style="width:100%;margin-top:8px" aria-label="단면 위치"><p class="hint">단면 위치 ${fmt(view.secPos)} mm</p>` : ''}
     ${view.display === 'render' ? `<p class="hint" style="margin-top:8px">바디의 <b>재질</b>(강철·황동·유리 등)에 따라 겉모습이 바뀝니다. PNG 버튼으로 이미지를 저장하세요.</p>` : ''}
     ${view.display === 'draft' ? `<div class="fields" style="margin-top:8px"><label for="vDDir">빼는 방향</label><select id="vDDir">${opts([['z', '+Z (위로)'], ['-z', '−Z (아래로)'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']], view.draftDir)}</select><label for="vDAng">최소 구배°</label><input id="vDAng" inputmode="decimal" value="${view.draftAng}"></div>
       <div class="legend"><i style="background:#3fa34d"></i><span>양(+) 구배 — 금형에서 잘 빠짐</span><i style="background:#e0b23a"></i><span>구배 부족 (±${fmt(view.draftAng)}° 안, 수직에 가까움)</span><i style="background:#d0453a"></i><span>음(−) 구배 — 언더컷, 반대쪽 금형</span></div>` : ''}
     ${view.display === 'thick' ? thickPanelHTML() : ''}
+    ${view.display === 'surf' ? surfPanelHTML() : ''}
     ${view.display === 'print' ? printPanelHTML() : ''}
     ${exPanelHTML()}
     </section>`;
@@ -8271,6 +8274,249 @@ function thickMarker() {
   }
   const sp = labelSprite(thickPick.d == null ? '—' : `${fmtS(thickPick.d)} mm`, col, sz * 0.7); sp.position.copy(p).addScaledVector(camera.up, sz * 0.6); gMeasure.add(sp);
 }
+// ---- 곡면 매끄러움: 얼룩말 무늬·곡률 색·이음매 (메시에서 되살린 법선과 곡률)
+// 메시는 다각형이라 그대로는 곡률이 없음 → 한 평면의 삼각형을 조각(facet)으로 묶고, 조각끼리 꺾인 각으로
+//   모서리(각짐) / 곡면을 나눈 자국 / 평평한 면과 접하는 자리를 가려 꼭짓점 법선을 정한 뒤, 삼각형마다 법선이 바뀌는 빠르기 = 곡률 텐서를 구함
+const SF_KINDS = [['zebra', '얼룩말 무늬'], ['curv', '곡률 색']], SF_AXES = [['z', 'Z축 둘레'], ['x', 'X축 둘레'], ['y', 'Y축 둘레']];
+const SF_MEAS = [['max', '가장 급한 방향'], ['mean', '평균 곡률'], ['gauss', '가우스 곡률']];
+const SF_DEF = { sfKind: 'zebra', sfN: 12, sfAxis: 'z', sfMeas: 'max', sfR: 5, sfAng: 25, sfSeam: true };
+const SF_FLAT = 0.1 * DEG, SF_WIDE = 2.5, SF_JUMP = 0.3; // 같은 평면으로 볼 각도 · 이웃보다 이만큼 넓으면 평평한 쪽 · 곡률이 이 비율 넘게 달라지면 이음매
+function sfOpts(v) { // 검사: 문제면 문구
+  if (!(Number.isInteger(+v.sfN) && +v.sfN >= 2 && +v.sfN <= 60)) return '줄 수는 2 ~ 60 정수여야 합니다';
+  if (!(+v.sfR > 0 && +v.sfR <= 1e5)) return '기준 반지름은 0보다 크고 100000 이하여야 합니다';
+  if (!(+v.sfAng >= 1 && +v.sfAng <= 60)) return '모서리로 볼 각도는 1 ~ 60°여야 합니다';
+  return null;
+}
+const surfCache = new WeakMap();
+function surfData(g, ang = +view.sfAng) {
+  const hit = surfCache.get(g); if (hit && hit.ang === ang) return hit;
+  const t0 = performance.now(), src = g.index ? g.toNonIndexed() : g, a = src.attributes.position.array, nT = a.length / 9 | 0;
+  g.computeBoundingBox(); const sc = Math.max(1e-6, g.boundingBox.getSize(V3()).length());
+  // 1) 꼭짓점 합치기, 삼각형 법선·넓이·가는 조각(sl)
+  const pool = vertPool(1e-4), vid = new Int32Array(nT * 3), fn = new Float64Array(nT * 3), ar = new Float64Array(nT), sl = new Uint8Array(nT);
+  for (let i = 0; i < nT * 3; i++) vid[i] = pool.id([a[i * 3], a[i * 3 + 1], a[i * 3 + 2]]);
+  const VP = pool.V, nV = VP.length, sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]], dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2], len = p => Math.hypot(p[0], p[1], p[2]);
+  const crs = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const C = (t, k) => { const i = (t * 3 + k) * 3; return [a[i], a[i + 1], a[i + 2]]; };
+  for (let t = 0; t < nT; t++) {
+    const A = C(t, 0), e1 = sub(C(t, 1), A), e2 = sub(C(t, 2), A), n = crs(e1, e2), L = len(n), lm = Math.max(len(e1), len(e2), len(sub(e2, e1)));
+    ar[t] = L / 2; if (!(L > 0) || L / lm < Math.max(2e-4, sc * 2e-6) || (L / lm < 0.02 && L / lm < lm / 50) || vid[t * 3] === vid[t * 3 + 1] || vid[t * 3 + 1] === vid[t * 3 + 2] || vid[t * 3] === vid[t * 3 + 2]) sl[t] = 1;
+    const m = L > 0 ? 1 / L : 0; fn[t * 3] = n[0] * m; fn[t * 3 + 1] = n[1] * m; fn[t * 3 + 2] = n[2] * m;
+  }
+  const FN = t => [fn[t * 3], fn[t * 3 + 1], fn[t * 3 + 2]];
+  // 2) 변마다 맞은편 삼각형 (둘이 딱 맞는 변만)
+  const eMap = new Map(), opp = new Int32Array(nT * 3).fill(-1);
+  for (let t = 0; t < nT; t++) for (let k = 0; k < 3; k++) { const u = vid[t * 3 + k], v = vid[t * 3 + (k + 1) % 3]; if (u === v) continue; const key = u < v ? u * nV + v : v * nV + u, l = eMap.get(key); if (l === undefined) eMap.set(key, [t * 3 + k]); else l.push(t * 3 + k); }
+  let open = 0;
+  for (const l of eMap.values()) if (l.length === 2) { opp[l[0]] = l[1]; opp[l[1]] = l[0]; } else open++;
+  // 3) 같은 평면의 이어진 삼각형 = 조각. 가는 조각 삼각형은 가장 긴 변의 이웃을 따라감
+  const fac = new Int32Array(nT).fill(-1), F = [], cosF = Math.cos(SF_FLAT);
+  const order = [...Array(nT).keys()].sort((p, q) => ar[q] - ar[p]);
+  for (const s of order) {
+    if (fac[s] >= 0 || sl[s]) continue; const id = F.length, n = FN(s), st = [s], tl = []; fac[s] = id;
+    while (st.length) { const t = st.pop(); tl.push(t); for (let k = 0; k < 3; k++) { const o = opp[t * 3 + k]; if (o < 0) continue; const q = o / 3 | 0; if (fac[q] >= 0 || sl[q] || dot(n, FN(q)) < cosF) continue; fac[q] = id; st.push(q); } }
+    F.push({ id, n, o: dot(n, VP[vid[s * 3]]), tl, ar: tl.reduce((x, t) => x + ar[t], 0), nb: [], w: new Map(), T: null });
+  }
+  for (let it = 0, more = true; more && it < 12; it++) { more = false; for (let t = 0; t < nT; t++) { if (fac[t] >= 0) continue; let bl = -1, bf = -1; for (let k = 0; k < 3; k++) { const o = opp[t * 3 + k]; if (o < 0) continue; const q = o / 3 | 0, L = len(sub(C(t, k), C(t, (k + 1) % 3))); if (fac[q] >= 0 && L > bl) { bl = L; bf = fac[q]; } } if (bf >= 0) { fac[t] = bf; F[bf].tl.push(t); more = true; } } }
+  // 조각의 폭: 변 방향 d에 수직으로 잰 크기 (0.05°마다 기억)
+  const width = (f, d) => {
+    if (!f.u) { const x = Math.abs(f.n[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0], u = crs(f.n, x), l = len(u); f.u = u.map(c => c / l); f.v = crs(f.n, f.u); const s = new Set(); for (const t of f.tl) if (!sl[t]) for (let k = 0; k < 3; k++) s.add(vid[t * 3 + k]); f.P = [...s].map(i => [dot(VP[i], f.u), dot(VP[i], f.v)]); }
+    let th = Math.atan2(dot(d, f.v), dot(d, f.u)) / DEG; th = Math.round(((th % 180) + 180) % 180 * 20) / 20; const h = f.w.get(th); if (h !== undefined) return h;
+    const c = Math.cos(th * DEG), s = Math.sin(th * DEG); let lo = Infinity, hi = -Infinity; for (const [x, y] of f.P) { const q = -x * s + y * c; if (q < lo) lo = q; if (q > hi) hi = q; }
+    const r = Math.max(1e-9, hi - lo); if (f.w.size < 400) f.w.set(th, r); return r;
+  };
+  // 불리언이 만든 아주 가는 띠(폭 0.15 mm 아래, 법선이 흔들림)는 훨씬 넓은 이웃 조각에, 바늘 삼각형 때문에 둘로 나뉜 같은 평면은 하나로 붙임
+  for (let it = 0; it < 8; it++) {
+    const c = [];
+    for (let i = 0; i < nT * 3; i++) {
+      const j = opp[i]; if (j < i) continue; const fa = fac[i / 3 | 0], fb = fac[j / 3 | 0]; if (fa < 0 || fb < 0 || fa === fb) continue; const s = F[fa].ar < F[fb].ar ? fa : fb, b = s === fa ? fb : fa, th = Math.acos(Math.min(1, dot(F[s].n, F[b].n))); if (th < SF_FLAT || (th < 0.4 * DEG && F[s].ar * 2 < F[b].ar)) { c.push([0, s, b]); continue; } if (th > 1.6 * DEG || F[s].ar * 1.5 > F[b].ar) continue;
+      const e = sub(VP[vid[i]], VP[vid[(i / 3 | 0) * 3 + (i % 3 + 1) % 3]]), L = len(e); if (!(L > 0)) continue; const d = e.map(x => x / L), w = width(F[s], d); if (w < 0.15 && width(F[b], d) > 1.5 * w) c.push([w, s, b]);
+    }
+    if (!c.length) break; const used = new Set(); c.sort((x, y) => x[0] - y[0]);
+    for (const [, s, b] of c) { if (used.has(s) || used.has(b)) continue; used.add(s); used.add(b); const A = F[b], N = F[s]; for (const t of N.tl) { fac[t] = b; A.tl.push(t); } A.ar += N.ar; A.u = null; A.w.clear(); N.tl = []; N.ar = 0; N.P = null; N.u = null; }
+  }
+  // 4) 조각 사이 변: 꺾인 각 th, 방향 d
+  const E = [], eOf = new Int32Array(nT * 3).fill(-1), lim = ang * DEG;
+  for (let i = 0; i < nT * 3; i++) {
+    const j = opp[i]; if (j < i) continue; const t = i / 3 | 0, q = j / 3 | 0, fa = fac[t], fb = fac[q]; if (fa < 0 || fb < 0 || fa === fb) continue;
+    const p0 = VP[vid[i]], p1 = VP[vid[t * 3 + (i % 3 + 1) % 3]], dv = sub(p1, p0), L = len(dv); if (!(L > 0)) continue; const d = dv.map(c => c / L), A = F[fa], B = F[fb];
+    const th = Math.atan2(len(crs(A.n, B.n)), dot(A.n, B.n)), e = { a: fa, b: fb, p0, p1, L, d, th, hard: th >= lim, dom: -1 }, x = crs(A.n, B.n), xl = len(x);
+    if (sl[t] || sl[q]) if (!e.hard && xl > 1e-4 && Math.abs(dot(d, x)) < 0.97 * xl) continue; // 바늘 삼각형이 엉뚱한 조각에 붙어 생긴 가짜 변
+    eOf[i] = eOf[j] = E.length; E.push(e); if (!e.hard) { A.nb.push({ f: fb, d, th, L }); B.nb.push({ f: fa, d, th, L }); }
+  }
+  for (const f of F) { // 이웃 줄이기: 같은 이웃·같은 방향은 하나로
+    const m = new Map(); for (const x of f.nb) { const k = x.f + ':' + x.d.map(c => Math.round(Math.abs(c) * 20)).join(), o = m.get(k); if (!o) m.set(k, { ...x }); else o.L += x.L; } f.nb = [...m.values()];
+  }
+  // 이 변을 넘어온 곡면이 조각 f 안에서도 계속 휘는지: 거의 나란한 다른 변 너머에 비슷한 폭의 이웃이 있으면 그 꺾인 각, 없으면 -1 (그 방향으로 평평)
+  // 사각형을 둘로 나눈 대각선처럼 거의 안 꺾인 변은 건너 다음 조각까지 봄 (세 조각까지)
+  const goesOn = (f, e, other, w0 = width(f, e.d), deep = 0) => {
+    let best = -1, n = 0;
+    for (const x of f.nb) {
+      if (x.f === other) continue; if (++n > 300) break; const g = F[x.f], flat = deep < 2 && x.th < e.th * 0.6;
+      if (Math.abs(dot(x.d, e.d)) < 0.3) { if (flat && f.tl.length === 1) best = Math.max(best, goesOn(g, e, f.id, w0, deep + 1)); continue; }
+      if (width(g, e.d) * SF_WIDE < w0 && width(g, x.d) * SF_WIDE < width(f, x.d)) continue;
+      if (x.th > best) best = x.th;
+      if (flat) best = Math.max(best, goesOn(g, e, f.id, w0, deep + 1));
+    }
+    return best;
+  };
+  for (const e of E) {
+    if (e.hard) continue; const A = F[e.a], B = F[e.b], ga = goesOn(A, e, e.b), gb = goesOn(B, e, e.a), m = Math.max(ga, gb);
+    const wa = width(A, e.d), wb = width(B, e.d); if (Math.min(wa, wb) < 0.05) continue; // 불리언이 남긴 아주 가는 띠
+    if (m < 0 && e.th < 5 * DEG && Math.max(wa, wb) < Math.min(sc * 0.05, 1.05 * Math.min(wa, wb))) continue; // 두 조각뿐인 짧은 호 (기어 이끝 등)
+    if (m < 0 ? e.th > 0.3 * DEG : e.th > 1.5 * m + 0.5 * DEG) { e.hard = true; e.kink = true; continue; } // 이어지는 곡면의 자국보다 크게 꺾임 = 살짝 각진 이음매
+    if (ga < 0 && wa > wb * SF_WIDE) e.dom = 0; else if (gb < 0 && wb > wa * SF_WIDE) e.dom = 1; // 평평한 쪽의 법선이 이음매의 법선
+  }
+  // 5) 꼭짓점 법선: 각지지 않은 변으로 이어진 삼각형 묶음마다, 평평한 쪽이 있으면 그 법선만
+  const nrm = new Float64Array(nT * 9), free = [], inc = Array.from({ length: nV }, () => []); for (let i = 0; i < nT * 3; i++) inc[vid[i]].push(i);
+  const seen = new Uint8Array(nT * 3), G = [];
+  for (let v = 0; v < nV; v++) {
+    const at = new Map(); for (const c of inc[v]) at.set(c / 3 | 0, c);
+    for (const c0 of inc[v]) {
+      if (seen[c0]) continue; seen[c0] = 1; const st = [c0], cs = [], W = new Map(), Ws = new Map(), drop = new Set();
+      while (st.length) {
+        const c = st.pop(), t = c / 3 | 0, k = c % 3; cs.push(c);
+        if (fac[t] >= 0) { const e1 = sub(C(t, (k + 1) % 3), C(t, k)), e2 = sub(C(t, (k + 2) % 3), C(t, k)); const m = sl[t] ? Ws : W; m.set(fac[t], (m.get(fac[t]) || 0) + Math.atan2(len(crs(e1, e2)), dot(e1, e2))); }
+        for (const h of [c, t * 3 + (k + 2) % 3]) { const o = opp[h]; if (o < 0) continue; const e = eOf[h] >= 0 ? E[eOf[h]] : null; if (e && e.hard) continue; if (e && e.dom >= 0) drop.add(e.dom ? e.a : e.b); const c2 = at.get(o / 3 | 0); if (c2 !== undefined && !seen[c2]) { seen[c2] = 1; st.push(c2); } }
+      }
+      // 바늘 삼각형은 다른 조각 삼각형이 없고 그 조각 평면 위에 있을 때만 셈
+      for (const [f, w] of Ws) if (!W.has(f) && Math.abs(dot(F[f].n, VP[v]) - F[f].o) < 2e-3) W.set(f, w);
+      let use = [...W].filter(([f]) => !drop.has(f)); if (!use.length) use = [...W]; if (use.length === 2) use = use.map(([f]) => [f, 1]); let n = [0, 0, 0]; for (const [f, w] of use) for (let d = 0; d < 3; d++) n[d] += F[f].n[d] * w;
+      let L = len(n); if (!use.length || !(L > 1e-9)) { const f = fac[c0 / 3 | 0]; n = f >= 0 ? F[f].n : FN(c0 / 3 | 0); L = len(n) || 1; }
+      for (const c of cs) { for (let d = 0; d < 3; d++) nrm[c * 3 + d] = n[d] / L; }
+      if (W.size === 1) free.push([use[0][0], v, cs]); else for (const f of W.keys()) (F[f].det ||= new Map()).set(v, n.map(c => c / L));
+      G.push(cs);
+    }
+  }
+  // 조각 하나에만 닿은 꼭짓점(끝 모서리 가운데에 생긴 점): 양옆의 정해진 두 점 사이를 이어서 법선을 정함
+  for (const [fi, v, cs] of free) {
+    const f = F[fi]; if (!f.det || f.det.size < 2) continue; const P = VP[v], l = [...f.det].map(([u, n]) => ({ p: VP[u], n })).sort((x, y) => len(sub(x.p, P)) - len(sub(y.p, P))).slice(0, 40); let bd = Infinity, bn = null;
+    for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) { const e = sub(l[j].p, l[i].p), q = dot(e, e), s = q > 0 ? dot(sub(P, l[i].p), e) / q : -1; if (s < 0 || s > 1) continue; const h = len(sub(sub(P, l[i].p), e.map(c => c * s))) + 1e-9 * Math.sqrt(q); if (h < bd) { bd = h; bn = l[i].n.map((c, d) => c * (1 - s) + l[j].n[d] * s); } }
+    if (!bn) { if (l.every(x => dot(x.n, l[0].n) > 1 - 1e-12)) bn = l[0].n; else continue; }
+    const L = len(bn) || 1; for (const c of cs) for (let d = 0; d < 3; d++) nrm[c * 3 + d] = bn[d] / L;
+  }
+  // 6) 삼각형마다 곡률 텐서(법선 변화를 변 셋에 최소제곱). 볼록 +, 오목 −. 폭에 비해 가는 삼각형은 조각 평균을 씀
+  const K = new Float64Array(nT * 2), Tn = new Array(F.length), zero = 1e-3 / sc;
+  const main = S => { const h = (S[0] + S[2]) / 2, r = Math.hypot((S[0] - S[2]) / 2, S[1]), z = Math.max(zero, 0.02 * (Math.abs(h) + r)), c0 = v => Math.abs(v) < z ? 0 : v; return [c0(h + r), c0(h - r)]; }; // k1 ≥ k2
+  F.forEach((f, fi) => {
+    if (!f.tl.length) { Tn[fi] = [0, 0, 0]; return; }
+    width(f, [1, 0, 0]); const S = [0, 0, 0], own = []; let sw = 0;
+    let wmin = Infinity; for (let th = 0; th < 180; th += 15) wmin = Math.min(wmin, width(f, f.u.map((c, d) => c * Math.cos(th * DEG) + f.v[d] * Math.sin(th * DEG))));
+    for (const t of f.tl) {
+      if (sl[t]) continue; const M = [0, 0, 0, 0, 0, 0], R = [0, 0, 0]; let lm = 0; // 미지수 (uu, uv, vv)
+      for (let k = 0; k < 3; k++) {
+        const k2 = (k + 1) % 3, e = sub(C(t, k2), C(t, k)), i = (t * 3 + k) * 3, j = (t * 3 + k2) * 3, dn = [nrm[j] - nrm[i], nrm[j + 1] - nrm[i + 1], nrm[j + 2] - nrm[i + 2]]; lm = Math.max(lm, len(e));
+        const x = dot(e, f.u), y = dot(e, f.v), p = dot(dn, f.u), q = dot(dn, f.v);
+        M[0] += x * x; M[1] += x * y; M[3] += x * x + y * y; M[5] += y * y; R[0] += x * p; R[1] += y * p + x * q; R[2] += y * q;
+      }
+      const [A, B, , D, , I] = M, det = A * (D * I - B * B) - B * (B * I); if (!(Math.abs(det) > 1e-30)) continue; // [[A,B,0],[B,D,B],[0,B,I]]
+      const s = [(R[0] * (D * I - B * B) - B * (R[1] * I - B * R[2])) / det, (A * (R[1] * I - B * R[2]) - R[0] * B * I) / det, (A * (D * R[2] - B * R[1]) - B * (B * R[2]) + R[0] * B * B) / det];
+      for (let d = 0; d < 3; d++) S[d] += s[d] * ar[t]; sw += ar[t]; if (2 * ar[t] / lm > 0.3 * wmin) own.push([t, s]);
+    }
+    f.thin = wmin < 0.05; if (sw > 0) for (let d = 0; d < 3; d++) S[d] /= sw; Tn[fi] = S; const m = main(S); for (const t of f.tl) { K[t * 2] = m[0]; K[t * 2 + 1] = m[1]; } if (own.length < 3) for (const [t, s] of own) { const q = main(s); K[t * 2] = q[0]; K[t * 2 + 1] = q[1]; }
+  });
+  // 조각 하나만 이웃 곡면과 다르게 튀는 값(접하는 자리의 첫 띠 등)은 통계에서 이웃들의 가운데 값으로 봄
+  const av = Tn.map(main), calm = F.map((f, i) => [0, 1].map(s => { const v = av[i][s], g = s ? -1 : 1; if (!(v * g > 0)) return 1; const l = [v * g]; const see = new Set([i]), ring = L => L.flatMap(h => F[h].nb.map(x => x.f)).filter(h => !see.has(h) && see.add(h)), r1 = ring([i]); if (f.nb.length < 4) ring(r1.filter(h => av[h][s] * g > 0)); see.delete(i);
+    for (const h of see) { const q = av[h][s] * g; if (q > 0) l.push(q); } if (l.length < 2) return 1; l.sort((x, y) => x - y); const md = l[(l.length - 1) >> 1]; return Math.min(1, md / (v * g)); }));
+  // 7) 이음매: 각지지 않은 변에서 변을 가로지르는 곡률이 갑자기 바뀌는 곳, 살짝 각진 곳
+  const across = (f, d) => { const g = F[f], c = crs(g.n, d), x = dot(c, g.u), y = dot(c, g.v), S = Tn[f]; return S[0] * x * x + 2 * S[1] * x * y + S[2] * y * y; };
+  const side = (f, o, d) => { const own = across(f, d); let bx = null; for (const x of F[f].nb) if (x.f !== o && Math.abs(dot(x.d, d)) > 0.3 && (!bx || Math.abs(dot(x.d, d)) > Math.abs(dot(bx.d, d)))) bx = x; return bx ? [own, across(o, d), across(bx.f, bx.d)].sort((x, y) => x - y)[1] : own; }; // 한 조각만 튀는 값은 거름
+  const seams = [], kinks = []; let kinkMax = 0;
+  for (const e of E) { if (e.kink) { kinks.push(e); kinkMax = Math.max(kinkMax, e.th); } if (e.hard) continue; let p = across(e.a, e.d), q = across(e.b, e.d); if (Math.abs(p - q) > SF_JUMP * Math.max(Math.abs(p), Math.abs(q))) { if (e.dom !== 0) p = side(e.a, e.b, e.d); if (e.dom !== 1) q = side(e.b, e.a, e.d); } const m = Math.max(Math.abs(p), Math.abs(q)); if (m > 1e-2 / sc && Math.abs(p - q) > SF_JUMP * m) { e.j = [p, q]; seams.push(e); } }
+  let cur = 0, odd = 0; F.forEach((f, i) => { const v = av[i], k = Math.abs(v[0]) > Math.abs(v[1]) ? v[0] : v[1]; if (!k) return; cur += f.ar; const l = [k]; for (const x of f.nb) { const q = av[x.f]; l.push(Math.abs(q[0]) > Math.abs(q[1]) ? q[0] : q[1]); } const m = l.filter(q => q).sort((x, y) => x - y)[l.filter(q => q).length >> 1]; if (Math.abs(k - m) > SF_JUMP * Math.max(Math.abs(k), Math.abs(m))) odd += f.ar; });
+  const d = { ang, rough: cur > 0 ? 100 * odd / cur : 0, src, a, nT, sc, fac, F, K, nrm, sl, G, ar, calm, seams, kinks, kinkMax, open, ms: 0 };
+  d.ms = performance.now() - t0; surfCache.set(g, d); return d;
+}
+// 통계: 볼록·오목 가장 작은 반지름과 자리, 평평/볼록/오목/안장 넓이 %, 이음매 길이
+function surfStats(g) {
+  const d = surfData(g); if (d.st) return d.st; let tot = 0, fl = 0, vx = 0, cv = 0, sd = 0, k1 = 0, k2 = 0, i1 = -1, i2 = -1;
+  for (let i = 0; i < d.nT; i++) { const p = d.K[i * 2], q = d.K[i * 2 + 1], ar = d.ar[i]; if (d.sl[i] || d.F[d.fac[i]].thin) continue; tot += ar; if (!p && !q) fl += ar; else if (p > 0 && q < 0 && Math.min(p, -q) > 0.05 * Math.max(p, -q)) sd += ar; else if (p + q > 0) vx += ar; else cv += ar; const c = d.calm[d.fac[i]]; if (!c) continue; if (p * c[0] > k1) { k1 = p * c[0]; i1 = i; } if (q * c[1] < k2) { k2 = q * c[1]; i2 = i; } }
+  const mid = i => { if (i < 0) return null; const t = i * 9, c = V3(); for (let k = 0; k < 9; k += 3) c.add(V3(d.a[t + k], d.a[t + k + 1], d.a[t + k + 2])); return { p: c.multiplyScalar(1 / 3), n: V3(...d.F[d.fac[i]].n) }; };
+  const sum = l => l.reduce((s, e) => s + e.L, 0), pc = v => tot > 0 ? 100 * v / tot : 0;
+  return d.st = { vexR: k1 > 0 ? 1 / k1 : Infinity, caveR: k2 < 0 ? -1 / k2 : Infinity, vexAt: mid(i1), caveAt: mid(i2), flat: pc(fl), vex: pc(vx), cave: pc(cv), saddle: pc(sd), seam: sum(d.seams), kink: sum(d.kinks), kinkMax: d.kinkMax / DEG, open: d.open, rough: d.rough };
+}
+// 표면의 한 점: 그 자리 조각의 주곡률 (n을 주면 그쪽을 보는 면 우선)
+function surfAt(b, p, n) {
+  const g = b.geom, d = surfData(g), bv = bvhOf(g), q = n ? p.clone().addScaledVector(n, d.sc * 1e-5) : p, h = bv.closestPointToPoint(q, {}); if (!h) return null;
+  const ix = bv.geometry.index, t = (ix ? ix.getX(h.faceIndex * 3) : h.faceIndex * 3) / 3 | 0, f = d.fac[t]; if (f < 0) return null;
+  return { k1: d.K[t * 2], k2: d.K[t * 2 + 1], n: V3(...d.F[f].n), dist: h.distance };
+}
+const sfVal = (p, q, m) => m === 'mean' ? (p + q) / 2 : m === 'gauss' ? Math.sign(p * q) * Math.sqrt(Math.abs(p * q)) : Math.abs(p) >= Math.abs(q) ? p : q;
+// 곡률 색: 오목 파랑 ← 평평 회색 → 볼록 빨강, 제곱근 눈금(기준 반지름의 4배 = 절반 색)
+const SF_COL = ['#1f5fb4', '#6fa3dc', '#d9dcdf', '#e8957f', '#c0392b'].map(c => new THREE.Color(c));
+function sfTint(k, out) { const t = Math.max(-1, Math.min(1, Math.sign(k) * Math.sqrt(Math.abs(k) * +view.sfR))) * 2 + 2, i = Math.min(3, Math.floor(t)); return out.copy(SF_COL[i]).lerp(SF_COL[i + 1], t - i); }
+function surfGeom(g) {
+  const d = surfData(g), out = new THREE.BufferGeometry(); out.setAttribute('position', d.src.attributes.position); out.setAttribute('normal', new THREE.Float32BufferAttribute(d.nrm, 3));
+  if (view.sfKind !== 'curv') return out;
+  const fv = Array.from({ length: d.nT }, (_, i) => sfVal(d.K[i * 2], d.K[i * 2 + 1], view.sfMeas)), col = new Float32Array(d.nT * 9), c = new THREE.Color();
+  for (const cs of d.G) for (const v of cs) { // 비슷한 이웃끼리만 섞어 색을 매끄럽게 (뛰는 곳은 그대로)
+    const k = fv[v / 3 | 0]; let s = 0, w = 0;
+    if (cs.length < 200) for (const u of cs) { const q = fv[u / 3 | 0]; if (Math.abs(q - k) <= SF_JUMP * Math.max(Math.abs(q), Math.abs(k))) { const r = d.ar[u / 3 | 0] + 1e-12; s += q * r; w += r; } }
+    sfTint(w > 0 ? s / w : k, c); col[v * 3] = c.r; col[v * 3 + 1] = c.g; col[v * 3 + 2] = c.b;
+  }
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3)); return out;
+}
+// 얼룩말 무늬: 줄무늬 조명이 표면에 비친 모습 = 반사 방향과 축이 이루는 각을 줄 수로 나눔
+function zebraMat(clip, sel) {
+  const ax = { x: V3(1, 0, 0), y: V3(0, 1, 0), z: V3(0, 0, 1) }[view.sfAxis] || V3(0, 0, 1);
+  return new THREE.ShaderMaterial({
+    uniforms: { uN: { value: +view.sfN }, uA: { value: ax }, uSel: { value: new THREE.Color(sel ? T.accent : '#000') }, uS: { value: sel ? 0.22 : 0 } },
+    side: THREE.DoubleSide, clipping: true, clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    vertexShader: `#include <clipping_planes_pars_vertex>
+      varying vec3 vN; varying vec3 vP;
+      void main() { vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; vN = mat3(modelMatrix) * normal; vec4 mvPosition = viewMatrix * w; gl_Position = projectionMatrix * mvPosition;
+      #include <clipping_planes_vertex>
+      }`,
+    fragmentShader: `#include <clipping_planes_pars_fragment>
+      uniform float uN; uniform vec3 uA; uniform vec3 uSel; uniform float uS; varying vec3 vN; varying vec3 vP;
+      void main() {
+      #include <clipping_planes_fragment>
+        vec3 n = normalize(vN), v = normalize(vP - cameraPosition), r = reflect(v, n);
+        float s = acos(clamp(dot(r, uA), -1.0, 1.0)) / 3.14159265 * uN, w = max(fwidth(s), 1e-4), f = abs(fract(s) - 0.5);
+        float k = mix(smoothstep(0.25 - w, 0.25 + w, f), 0.5, smoothstep(0.35, 0.8, w));
+        vec3 c = mix(vec3(0.07, 0.08, 0.1), vec3(0.95), k) * (0.8 + 0.2 * abs(dot(n, v)));
+        gl_FragColor = vec4(mix(c, uSel, uS), 1.0);
+        #include <colorspace_fragment>
+      }` });
+}
+function surfSeams(b, ex, clip) { // 곡률이 뛰는 이음매(주황)·살짝 각진 이음매(분홍)
+  const d = surfData(b.geom), out = [];
+  for (const [l, col] of [[d.seams, '#f08a00'], [d.kinks, '#e0115f']]) { if (!l.length) continue; const p = []; for (const e of l) p.push(...e.p0, ...e.p1); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); const s = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col, clippingPlanes: clip })); s.position.copy(ex); s.userData.seam = true; s.userData.bidE = b.id; s.userData.ex = ex; s.renderOrder = 3; out.push(s); }
+  return out;
+}
+const sfR = k => k ? `${k > 0 ? 'R' : '−R'}${fmtS(1 / Math.abs(k))}` : '∞';
+const sfRt = r => isFinite(r) ? `R${fmtS(r)} mm` : '—';
+let surfPick = null; // 누른 자리 {bid, p, n, r}
+function surfPanelHTML() {
+  const R = +view.sfR, list = (selSet.size ? selected() : bodies).filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden)), zb = view.sfKind !== 'curv';
+  let h = `<div class="fields" style="margin-top:8px"><label for="vSfKind">보는 방법</label><select id="vSfKind">${opts(SF_KINDS, view.sfKind)}</select>
+    ${zb ? `<label for="vSfN">줄무늬 수</label><input id="vSfN" inputmode="numeric" value="${fmt(+view.sfN)}"><label for="vSfAxis">줄무늬 방향</label><select id="vSfAxis">${opts(SF_AXES, view.sfAxis)}</select>`
+      : `<label for="vSfMeas">곡률 종류</label><select id="vSfMeas">${opts(SF_MEAS, view.sfMeas)}</select><label for="vSfR">기준 반지름 (mm)</label><input id="vSfR" inputmode="decimal" value="${fmt(R)}">`}
+    <label for="vSfAng">모서리로 볼 각도°</label><input id="vSfAng" inputmode="decimal" value="${fmt(+view.sfAng)}"></div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="vSfSeam"${view.sfSeam ? ' checked' : ''}> <span>이음매 표시</span></label>`;
+  h += zb ? `<p class="hint">이음매에서 줄이 끊기면 각진 곳, 줄이 꺾이기만 하면 접하지만 곡률이 다른 곳, 매끈하게 이어지면 곡률까지 이어진 곳입니다. 화면을 돌리면 줄이 흐릅니다.</p>`
+    : `<div class="sfbar" translate="no" style="background:linear-gradient(90deg,${['#1f5fb4', '#6fa3dc', '#d9dcdf', '#e8957f', '#c0392b'].join(',')})"></div><div class="sftick" translate="no"><span>−R${fmtS(R)}</span><span>−R${fmtS(R * 4)}</span><span>∞</span><span>R${fmtS(R * 4)}</span><span>R${fmtS(R)}</span></div><div class="sftick"><span>오목하게 휨</span><span>볼록하게 휨</span></div>`;
+  if (view.sfSeam) h += `<div class="legend"><i style="background:#f08a00"></i><span>곡률이 갑자기 바뀌는 이음매</span><i style="background:#e0115f"></i><span>살짝 각진 이음매</span></div>`;
+  if (surfPick && surfPick.r) h += `<p class="hint" id="sfPick"><span>누른 점의 휨 반지름:</span> <b translate="no">${sfR(surfPick.r.k1)} · ${sfR(surfPick.r.k2)}</b> <span>(볼록 +, 오목 −, ∞ = 곧음)</span></p>`;
+  else h += `<p class="hint">바디 표면을 누르면 그 점의 휨 반지름을 잽니다.</p>`;
+  if (!list.length) return h;
+  h += '<div class="thres">';
+  for (const b of list.slice(0, 12)) {
+    const s = surfStats(b.geom);
+    h += `<p class="hint"><b translate="no">${esc(b.name)}</b> <span>· 가장 작은 볼록 반지름 ${sfRt(s.vexR)}</span> <span>· 가장 작은 오목 반지름 ${sfRt(s.caveR)}</span> <span>· 평평한 넓이 ${fmtS(s.flat)}%</span> <span>· 곡률이 바뀌는 이음매 ${fmtS(s.seam)} mm</span>${s.kink ? ` <span>· 살짝 각진 이음매 ${fmtS(s.kink)} mm (최대 ${fmtS(s.kinkMax)}°)</span>` : ''}${s.open || s.rough > 8 ? ` <span>· 메시가 고르지 않아 값이 어긋날 수 있음</span>` : ''}
+      ${s.vexAt ? `<button class="btn" data-sfgo="${esc(b.id)}:vexAt">볼록한 곳</button> ` : ''}${s.caveAt ? `<button class="btn" data-sfgo="${esc(b.id)}:caveAt">오목한 곳</button>` : ''}</p>`;
+  }
+  if (list.length > 12) h += `<p class="hint">바디를 고르면 그 바디만 봅니다 (${list.length}개 중 12개 표시)</p>`;
+  return h + '</div>';
+}
+function surfMarker() {
+  if (view.display !== 'surf' || !surfPick) return;
+  const b = findBody(surfPick.bid); if (!b) { surfPick = null; return; }
+  surfPick.r = surfAt(b, surfPick.p, surfPick.n); if (!surfPick.r) return;
+  const p = surfPick.p.clone().add(explodeOffsets().get(b.id) || V3()), col = '#e0115f', sz = Math.max(2, sizeAt(p) * 0.03);
+  const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); s.position.copy(p); s.scale.setScalar(sizeAt(p) * 0.007); s.renderOrder = 12; gMeasure.add(s);
+  const sp = labelSprite(sfR(sfVal(surfPick.r.k1, surfPick.r.k2, 'max')), col, sz * 0.7); sp.position.copy(p).addScaledVector(camera.up, sz * 0.6); gMeasure.add(sp);
+}
 // 3D 프린팅 준비: 출력 방향(위쪽)·임계 각도로 오버행 면, 서포트 기둥(격자), 층 슬라이스, 재료·시간 대략 추정
 // 바디마다 따로 출력한다고 보고 각 바디의 가장 낮은 점이 출력판(베드)
 const PR_DIRS = [['z', '+Z (위로)'], ['-z', '−Z (뒤집어서)'], ['x', '+X'], ['-x', '−X'], ['y', '+Y'], ['-y', '−Y']];
@@ -9494,6 +9740,7 @@ cad.cnc({op:'surf', body: id, tool(볼 지름), gap(줄 간격) 또는 scal(남�
 cad.cnc({op:'drill', body: id, face:[x,y,z] 또는 regions:[원 키], hd(이 지름 구멍만, 0 = 모두), tool(드릴 지름), cyc:'drill'|'peck'|'chip', peck, dwell(초), tip(끝 각도°), depth(생략 = 바디 구멍에서), dref:'full'|'tip', brk(관통 여유), rh(R 높이), can(false = 고정 사이클 없이), plunge, rpm, safe, sim, show}) → 드릴 가공 {cycle, holes:[{x, y, d, z(드릴 끝), thru, pecks}], count, tooBig, intoBody, time(초), sim, gcode, lines}
 cad.cncList([{op, tool, …}, …], {g43, sim, save}) → 가공 여러 개를 공구 교환(M6)이 든 G-code 하나로 {tools:[{no, type, d}], ops:[{tool, time(초), rest:{spots, before, after(mm²)}, check:''|'none'|'over'}], time, sim, gcode} (save:true면 공구 목록에 저장, 인자 없이 = 저장된 목록, null = 지우기)
 cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
+cad.curvature(id, {edge: 모서리로 볼 각도°}) → {convexR, concaveR: 가장 작은 볼록·오목 반지름 mm, convexAt, concaveAt, flatPct, convexPct, concavePct, saddlePct, seam: 곡률이 바뀌는 이음매 mm, kink: 살짝 각진 이음매 mm, kinkMax°, rough: 이웃과 값이 어긋난 넓이 % (크면 메시가 고르지 않음)}   cad.curvature(id, {at:[x,y,z]}) → {k1, k2, r1, r2: 휨 반지름 mm (볼록 +, 오목 −, null = 곧음)}
 cad.print(id, {dir:'z'|'-z'|'x'|'-x'|'y'|'-y', angle, layer, grid, infill, speed, mat:'pla'|'petg'|'abs'|'nylon'|'tpu', supports, slice}) → 3D 프린팅 준비 {overhang, overhangPct, base, supportVolume, columns, height, layers, volume, grams, minutes, slice:{area, loops}}
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
@@ -10021,6 +10268,17 @@ function scriptAPI(logf) {
       const r = { dir: q.dir, overhang: rd(s.over), overhangPct: rd(s.overPct), base: rd(s.base), area: rd(s.area), supportVolume: rd(s.supVol), columns: s.nCol, grid: rd(s.gs), height: rd(s.H), layers: s.layers, volume: rd(s.vol), grams: rd(s.grams), minutes: rd(s.min) };
       if (o.slice != null) { const k = Math.floor(+o.slice); if (!(k >= 1 && k <= s.layers)) throw new Error(`cad.print: slice는 1 ~ ${s.layers} 층 번호입니다`); const sl = printSlice(b.geom, q, k); r.slice = { layer: k, height: rd(sl.h - s.hmin), area: rd(sl.area), loops: sl.loops.length }; }
       return r;
+    },
+    curvature(id, o) {
+      o = o || {}; sync();
+      const b = findBody(String(id)); if (!b) throw new Error(`cad.curvature: 바디 ${id}이(가) 없습니다`);
+      const ang = o.edge == null ? +view.sfAng : +exprValue(o.edge), m = sfOpts({ ...view, sfAng: ang }); if (m) throw new Error('cad.curvature: ' + m);
+      const rd = v => isFinite(v) ? +(+v).toPrecision(10) : null, keep = view.sfAng, xyz = q => q ? q.p.toArray().map(rd) : null;
+      try {
+        view.sfAng = ang;
+        if (o.at) { const q = o.at.map(Number); if ((q.length !== 3 && q.length !== 6) || q.some(v => !isFinite(v))) throw new Error('cad.curvature: at = [x,y,z] 또는 [x,y,z,nx,ny,nz]'); const r = surfAt(b, V3(q[0], q[1], q[2]), q.length === 6 ? V3(q[3], q[4], q[5]).normalize() : null); return r ? { k1: rd(r.k1), k2: rd(r.k2), r1: r.k1 ? rd(1 / r.k1) : null, r2: r.k2 ? rd(1 / r.k2) : null, normal: r.n.toArray().map(rd) } : null; }
+        const s = surfStats(b.geom); return { convexR: rd(s.vexR), concaveR: rd(s.caveR), convexAt: xyz(s.vexAt), concaveAt: xyz(s.caveAt), flatPct: rd(s.flat), convexPct: rd(s.vex), concavePct: rd(s.cave), saddlePct: rd(s.saddle), seam: rd(s.seam), kink: rd(s.kink), kinkMax: rd(s.kinkMax), open: s.open, rough: rd(s.rough) };
+      } finally { view.sfAng = keep; }
     },
     thickness(id, o) {
       o = o || {}; sync();
@@ -12785,6 +13043,8 @@ panel.addEventListener('change', ev => {
   if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) || wpOf(t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'vThMin' || t.id === 'vThMax') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} const lo = t.id === 'vThMin' ? v : +view.thMin, hi = t.id === 'vThMax' ? v : +view.thMax;
     if (isFinite(v) && lo >= 0 && hi > lo && hi <= 1e4) { view.thMin = lo; view.thMax = hi; persist(); rebuildScene(); } else flash('기준 두께는 0 이상이고 두꺼운 기준이 얇은 기준보다 커야 합니다'); renderPanel(); return; }
+  if (t.id && t.id.startsWith('vSf')) { const k = 'sf' + t.id.slice(3), nv = { ...view }; if (t.type === 'checkbox') nv[k] = t.checked; else if (t.tagName === 'SELECT') nv[k] = t.value; else { let v = NaN; try { v = exprValue(t.value); } catch (_) {} nv[k] = v; }
+    const m = sfOpts(nv); if (m) { flash(m); renderPanel(); return; } view[k] = nv[k]; persist(); rebuildScene(); rebuildMeasure(); renderPanel(); draw(); const el = $('#' + t.id); if (el) el.focus(); return; }
   if (t.id === 'vPrSlice') { renderPanel(); const el = $('#vPrSlice'); if (el) el.focus(); return; }
   if (t.id && t.id.startsWith('vPr')) { const k = 'pr' + t.id.slice(3), nv = { ...view }; if (t.type === 'checkbox') nv[k] = t.checked; else if (k === 'prDir' || k === 'prMat') nv[k] = t.value; else { let v = NaN; try { v = exprValue(t.value); } catch (_) {} nv[k] = v; }
     const o = prOpts(nv); if (typeof o === 'string') { flash(o); renderPanel(); return; } view[k] = nv[k]; prCmp = ''; persist(); rebuildScene(); renderPanel(); return; }
@@ -12814,6 +13074,7 @@ panel.addEventListener('click', ev => {
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
   if (t.id === 'prCmp') { t.textContent = '계산 중…'; t.disabled = true; setTimeout(() => { prCmp = printCompare(); renderPanel(); }, 30); return; }
   if (t.dataset.prdir) { view.prDir = t.dataset.prdir; view.prSlice = 0; prCmp = printCompare(); persist(); rebuildScene(); renderPanel(); draw(); return; }
+  if (t.dataset.sfgo) { const [id, k] = t.dataset.sfgo.split(':'), b = findBody(id), q = b && surfStats(b.geom)[k]; if (q) { surfPick = { bid: b.id, p: q.p, n: q.n, r: null }; rebuildMeasure(); draw(); renderPanel(); } return; }
   if (t.dataset.thin) { const b = findBody(t.dataset.thin), s = b && thickStats(b.geom, +view.thMin); if (s) { thickPick = { bid: b.id, p: s.at, n: s.nrm, d: s.min }; rebuildMeasure(); draw(); renderPanel(); } return; }
   if (t.id === 'vExPlay') { if (view.explode > 0) animateExplode(0); else { view.explode = 0; animateExplode(1); } return; }
   if (t.id === 'vExReset') { checkpoint(); for (const id in state.props) if (state.props[id]) delete state.props[id].ex; persist(); rebuildScene(); renderPanel(); return; }
@@ -13481,6 +13742,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (editing) return;
   const id = hits.length ? hits[0].object.userData.bid : null;
   if (view.display === 'thick') { const b = id && findBody(id); if (b && !isHole(b)) { const h0 = hits[0], p = h0.point.clone().sub(h0.object.userData.ex || V3()), n = h0.face.normal.clone().transformDirection(h0.object.matrixWorld); thickPick = { bid: id, p, n, d: thickAt(b, p, n) }; } else thickPick = null; rebuildMeasure(); }
+  if (view.display === 'surf') { const b = id && findBody(id), h0 = hits[0]; surfPick = b && !isHole(b) ? { bid: id, p: h0.point.clone().sub(h0.object.userData.ex || V3()), n: h0.face.normal.clone().transformDirection(h0.object.matrixWorld), r: null } : null; rebuildMeasure(); }
   if (e.shiftKey && id) toggleSel(id); else selectOnly(id);
   rebuildScene(); renderPanel();
 });
