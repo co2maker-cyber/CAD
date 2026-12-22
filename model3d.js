@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', cam: '판 캠', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', fpanel: '맞물림 판', cam: '판 캠', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', fpanel: '⊞', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -77,6 +77,7 @@ const DEFAULTS = {
   wormwheel: { m: 2, n: 40, n2: 1, d: 20, h: 12, bore: 8, pa: 20, left: false, bl: 0, lay: false, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   iring: { m: 2, n: 60, n2: 20, h: 8, hb: 6, pa: 20, beta: 0, left: false, dbl: false, bl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   carrier: { n: 3, r: 40, d: 6, l: 9, h: 4, d2: 96, bore: 8, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  fpanel: { w: 200, d: 150, h: 100, t: 3, fw: 0, lid: true, side: 'front', grp: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   cam: { r: 25, d: 10, e: 0, h: 8, seg: '120:10, 60, 120:0, 60', law: 'cyc', cw: false, bore: 8, hd: 0, hl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   pulley: { spec: 'GT2', n: 20, h: 7, bore: 5, fl: true, ft: 1, hd: 0, hl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   sprocket: { spec: '40', n: 17, h: 0, bore: 12, hd: 0, hl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
@@ -91,7 +92,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'cam', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'coil', 'text3d', 'mesh'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'cam', 'fpanel', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'coil', 'text3d', 'mesh'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -534,6 +535,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'scale') { if (f.mode !== 'axes') f.mode = 'uni'; if (!SCALE_REFS.some(r => r[0] === f.ref)) f.ref = 'center'; f.copy = !!f.copy; for (const [k, v] of [['s', 2], ['sx', 1], ['sy', 1], ['sz', 1], ['px', 0], ['py', 0], ['pz', 0]]) if (!numOk(f[k])) f[k] = v; }
   for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; if (!JOINT_KINDS.includes(f.joint)) f.joint = 'none'; if (!numOk(f.jmin)) f.jmin = 0; else f.jmin = numV(f.jmin); if (!numOk(f.jmax)) f.jmax = f.joint === 'slide' ? 20 : 90; else f.jmax = numV(f.jmax); f.jlink = /^\d+$/.test(String(f.jlink ?? '')) ? String(f.jlink) : ''; if (!numOk(f.jratio)) f.jratio = 1; else f.jratio = numV(f.jratio); if (!numOk(f.joff)) f.joff = 0; else f.joff = numV(f.joff); }
   for (const f of feats) if (f.type === 'fillet3d') { f.vr = !!f.vr; if (!numOk(f.r2)) f.r2 = 1; f.vpts = String(f.vpts ?? '').slice(0, 200); if (f.vmode !== 'smooth') f.vmode = 'lin'; f.vflip = !!f.vflip; }
+  for (const f of feats) if (f.type === 'fpanel') { if (!FP_SIDES[f.side]) f.side = 'front'; f.lid = f.lid !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of ['w', 'd', 'h', 't', 'fw']) if (!numOk(f[k])) f[k] = DEFAULTS.fpanel[k]; }
   for (const f of feats) if (f.type === 'cam') { f.seg = String(f.seg ?? '').slice(0, 300); if (!CAM_LAWS.some(q => q[0] === f.law)) f.law = 'cyc'; f.cw = !!f.cw; for (const k of ['r', 'd', 'e', 'h', 'bore', 'hd', 'hl', 'rz']) if (!numOk(f[k])) f[k] = DEFAULTS.cam[k]; }
   for (const f of feats) if (f.type === 'bearing') { f.spec = String(f.spec ?? ''); const t = bearingDims(f.spec); if (!t || t.d !== +f.d || t.d2 !== +f.d2 || t.h !== +f.h) f.spec = ''; f.seal = !!f.seal; f.lay = !!f.lay; }
   for (const f of feats) if (f.type === 'slot') { f.at = Array.isArray(f.at) && f.at.length === 6 && f.at.every(v => isFinite(+v)) ? f.at.map(Number) : null; if (f.kind !== 'ring') f.kind = 'key'; if (f.size !== 'auto') f.size = ''; if (f.ends !== 'square') f.ends = 'round'; f.snap = f.snap !== false; f.flip = !!f.flip; for (const k of ['b', 't', 'm', 'dg', 'len', 'off', 'cnt', 'ang']) if (!numOk(f[k])) f[k] = DEFAULTS.slot[k]; }
@@ -1951,6 +1953,7 @@ function toolGeom(f, ents) {
     case 'bevel': g = bevelGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'worm': g = wormGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'iring': g = iringGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'fpanel': g = fpGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'cam': g = camGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'carrier': g = carrierGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'wormwheel': g = wormWheelGeom(f); g.translate(+f.x, +f.y, +f.z); break;
@@ -2386,10 +2389,88 @@ function wormPair(f0, f, n, norm) {
 }
 // 치수 창·편집 창 안내
 const CAM_HINT = '<p class="hint">구간표는 0°부터 차례로 "각도:높이"를 쉼표로 나눠 적습니다. 높이 없이 각도만 적으면 그 높이에서 정지, 끝에 곡선 이름을 붙이면 그 구간만 다른 곡선(cyc 사이클로이드 · harm 단현 · par 등가속 · poly 다항식 · lin 등속)입니다. 각도의 합은 360°, 마지막 높이는 0이어야 합니다.</p>';
-const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'carrier' || t === 'cam' || GEARS.includes(t) || DRIVES.includes(t);
+// ---- 판재 상자 (핑거 조인트): 상자 껍데기를 두께 t의 판 여섯 장(뚜껑이 없으면 다섯 장)으로 나눔
+//  상자 모서리의 t×t 막대를 홀수 개 손가락으로 나눠 두 판이 번갈아 가짐. 양 끝 손가락과 꼭짓점 칸은 순위가 높은 판(앞·뒤 > 왼·오른 > 바닥·뚜껑) 몫
+//  → 판끼리 겹치거나 비는 곳이 없음 (판 부피 합 = 겉 부피 − 속 부피). 피처 하나 = 판 하나, 같은 grp = 한 상자
+const FP_SIDES = { front: ['앞판', 2], back: ['뒤판', 2], left: ['왼쪽 판', 1], right: ['오른쪽 판', 1], bottom: ['바닥판', 0], top: ['뚜껑 판', 0] };
+const FP_KEYS = ['w', 'd', 'h', 't', 'fw', 'lid', 'x', 'y', 'z'];
+const fpSides = lid => Object.keys(FP_SIDES).filter(k => k !== 'top' || lid);
+function fpPlan(f) {
+  const w = +f.w, d = +f.d, h = +f.h, t = +f.t, fw = +f.fw || 0, lid = f.lid !== false;
+  if (!(w > 0 && d > 0 && h > 0)) throw new Error('상자 크기는 0보다 커야 합니다'); if (!(t > 0)) throw new Error('판재 두께는 0보다 커야 합니다');
+  if (!(fw >= 0)) throw new Error('손가락 폭은 0 이상이어야 합니다 (0 = 두께의 3배)');
+  const inner = [w - 2 * t, d - 2 * t, h - (lid ? 2 : 1) * t], want = fw || 3 * t; // 안쪽 크기 = 손가락을 나누는 길이
+  if (!(Math.min(...inner) >= 1.5 * t)) throw new Error('상자가 판재 두께에 비해 너무 작습니다 — 안쪽이 두께의 1.5배는 되어야 합니다');
+  const n = inner.map(L => Math.max(3, 2 * Math.round((L / want - 1) / 2) + 1)); if (Math.max(...n) > 199) throw new Error('손가락이 너무 많습니다 — 손가락 폭을 키우세요');
+  return { w, d, h, t, lid, inner, n, fing: inner.map((L, i) => L / n[i]) };
+}
+// 판의 윤곽 (바깥에서 본 모양, 반시계 방향, 왼쪽 아래 = 0,0)
+function fpLoop(P, side) {
+  const { w, d, h, t, lid, inner, n } = P, rk = FP_SIDES[side][1], flat = rk === 0, W = side === 'left' || side === 'right' ? d : w, H = flat ? d : h, iu = W === d && rk === 1 ? 1 : 0, iv = flat ? 1 : 2, out = [];
+  // 변마다: 길이, 시작 쪽 여유, 맞은 판에게 양 끝을 주는지, 손가락 축 (축 −1 = 이웃 판 없음)
+  const E = [[W, t, rk > 0, iu], [H, t, rk === 2, iv], [W, t, rk > 0, !flat && !lid ? -1 : iu], [H, !flat && !lid ? 0 : t, rk === 2, iv]];
+  E.forEach(([L, a, own, ax], k) => {
+    const put = (s, q) => out.push(k === 0 ? V2(s, q) : k === 1 ? V2(W - q, s) : k === 2 ? V2(W - s, H - q) : V2(q, H - s));
+    if (rk === 2) put(0, 0); if (ax < 0) { if (rk === 1) { put(t, 0); put(L - t, 0); } return; }
+    for (let i = 0; i < n[ax]; i++) { const q = own === (i % 2 === 0) ? 0 : t; put(a + inner[ax] * i / n[ax], q); put(a + inner[ax] * (i + 1) / n[ax], q); }
+  });
+  const near = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-9; let R = out.filter((p, i) => !near(p, out[(i + 1) % out.length]));
+  return R.filter((p, i) => { const a = R[(i + R.length - 1) % R.length], b = R[(i + 1) % R.length]; return Math.abs((p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x)) > 1e-12; });
+}
+function fpGeom(f) {
+  const P = fpPlan(f), { w, d, h, t } = P, g = new THREE.ExtrudeGeometry(new THREE.Shape(fpLoop(P, f.side)), { depth: t, bevelEnabled: false });
+  const [u, v, o] = { front: [V3(1, 0, 0), V3(0, 0, 1), [0, t, 0]], back: [V3(-1, 0, 0), V3(0, 0, 1), [w, d - t, 0]], left: [V3(0, -1, 0), V3(0, 0, 1), [t, d, 0]], right: [V3(0, 1, 0), V3(0, 0, 1), [w - t, 0, 0]], bottom: [V3(1, 0, 0), V3(0, -1, 0), [0, d, t]], top: [V3(1, 0, 0), V3(0, 1, 0), [0, 0, h - t]] }[f.side];
+  g.applyMatrix4(new THREE.Matrix4().makeBasis(u, v, u.clone().cross(v)).setPosition(o[0] - w / 2, o[1] - d / 2, o[2])); return g;
+}
+function fpInfoText(f) {
+  try { const P = fpPlan(f), q = v => +v.toFixed(3); return `안쪽 크기 ${P.inner.map(q).join(' × ')} mm · 손가락 X ${q(P.fing[0])} mm × ${P.n[0]}칸 · Y ${q(P.fing[1])} mm × ${P.n[1]}칸 · Z ${q(P.fing[2])} mm × ${P.n[2]}칸` + (f.grp ? ' · 치수를 고치면 이 상자의 판이 모두 함께 바뀝니다' : ''); } catch (e) { return e.message; }
+}
+// 한 판의 치수를 고치면 같은 상자의 다른 판도 같은 값으로
+function fpSync(f) { if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
+// o = {w, d, h, t, fw, lid, inside(치수 = 안쪽 크기), x, y, z} → 판 피처 목록 (수식 문자열 그대로 둠)
+function fpBox(o) {
+  const add = (v, k) => isExpr(v) || isExpr(o.t) ? `(${v})+${k}*(${o.t})` : +v + k * +o.t, f = { ...clone(DEFAULTS.fpanel), type: 'fpanel' };
+  for (const k of FP_KEYS) if (o[k] != null) f[k] = o[k]; f.lid = o.lid !== false;
+  if (o.inside) { for (const k of ['w', 'd', 'h']) if (!(exprValue(f[k]) > 0)) throw new Error('상자 크기는 0보다 커야 합니다'); f.w = add(f.w, 2); f.d = add(f.d, 2); f.h = add(f.h, f.lid ? 2 : 1); }
+  const plan = fpPlan(resolveFeat(f, true)); return { plan, feats: fpSides(f.lid).map(side => ({ ...f, side })) };
+}
+function fpInsert(B, put) { // 상자 하나 넣기 → {side: 바디 id}
+  const no = new Set(state.features.filter(x => x.type === 'fpanel').map(x => x.grp || -x.id)).size + 1, tr = s => window.DLi18n ? DLi18n.tr(s) : s, ids = {}; let grp = 0;
+  for (const q of B.feats) { const f = put({ ...q, grp }); if (!grp) grp = f.grp = f.id; ids[q.side] = 'b' + f.id; (state.props['b' + f.id] ||= {}).name = tr(FP_SIDES[q.side][0]) + (no > 1 ? ' ' + no : ''); }
+  return ids;
+}
+function fpSVG(B) { // 판 배치 그림: 앞·왼쪽·바닥 / 뒤·오른쪽·뚜껑
+  const P = B.plan, G = Math.max(P.w, P.d, P.h) * 0.06, rows = [['front', 'left', 'bottom'], ['back', 'right', 'top']]; let s = '', y = 0, wide = 0; const n2 = v => +v.toFixed(3);
+  for (const r of rows) {
+    const L = r.filter(k => k !== 'top' || P.lid).map(k => { const R = fpLoop(P, k); return { k, R, w: Math.max(...R.map(p => p.x)), h: Math.max(...R.map(p => p.y)) }; }), H = Math.max(...L.map(q => q.h)); let x = 0;
+    for (const q of L) { s += `<g class="nsP nsc${FP_SIDES[q.k][1] + 1}"><path d="M${q.R.map(p => `${n2(x + p.x)} ${n2(y + H - p.y)}`).join('L')}Z"/><text x="${n2(x + q.w / 2)}" y="${n2(y + H - q.h / 2)}" font-size="${n2(Math.min(q.w / 5, q.h / 2, G * 1.1))}">${FP_SIDES[q.k][0]}</text></g>`; x += q.w + G; }
+    wide = Math.max(wide, x - G); y += H + G;
+  }
+  return `<svg class="nsv" style="max-height:34vh" viewBox="${n2(-G / 4)} ${n2(-G / 4)} ${n2(wide + G / 2)} ${n2(y - G / 2)}" role="img" aria-label="상자 판 미리보기">${s}</svg>`;
+}
+function openBox() {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; } if (placing) endPlace(); measureOff();
+  const o = { w: 200, d: 150, h: 100, t: 3, fw: 0, lid: true, inside: false, ...(lastDims.fbox || {}) }, body = $('#xsBody'), ex = ' autocomplete="off" spellcheck="false"';
+  const inp = (k, l) => `<label for="fb-${k}">${l}</label><input id="fb-${k}" data-fb="${k}" value="${esc(o[k])}"${ex}>`;
+  const h = `<p class="hint">손가락처럼 맞물리는 판으로 상자를 만듭니다. 판마다 바디가 하나씩 생겨 네스팅에서 바로 레이저 절단용 DXF로 보낼 수 있습니다. 단위 mm · 변수 수식 가능</p><div class="fields dimf"><label for="fb-inside">치수 기준</label><select id="fb-inside" data-fb="inside">${opts([['', '바깥 크기'], ['1', '안쪽 크기']], o.inside ? '1' : '')}</select>
+    ${inp('w', '폭 X')}${inp('d', '깊이 Y')}${inp('h', '높이 Z')}${inp('t', '판재 두께')}${inp('fw', '손가락 폭 (0 = 자동)')}<label for="fb-lid">뚜껑 판</label><input id="fb-lid" data-fb="lid" type="checkbox" ${o.lid ? 'checked' : ''} style="width:auto;justify-self:start"></div><p class="hint" id="fbInfo"></p><div id="fbView"></div><p class="hint">자동 손가락 폭은 두께의 3배입니다. 딱 맞게 끼우려면 네스팅의 절단 폭에 레이저가 태우는 폭을 넣으세요.</p><p class="dlg-err" id="fbErr"></p>`;
+  const read = () => { const q = {}; for (const el of body.querySelectorAll('[data-fb]')) { const k = el.dataset.fb; if (k === 'lid') q.lid = el.checked; else if (k === 'inside') q.inside = !!el.value; else { const v = stkStr(el.value); if (v === '') throw new Error(`${el.previousElementSibling.textContent}: 숫자를 입력하세요`); exprValue(v); q[k] = isExpr(v) ? v : +v; } } return q; };
+  const show = () => { const err = $('#fbErr'), info = $('#fbInfo'), vw = $('#fbView'); try { const B = fpBox(read()); err.textContent = ''; info.textContent = fpInfoText(resolveFeat(B.feats[0], true)); vw.innerHTML = fpSVG(B); return B; } catch (e) { err.textContent = e.message; info.textContent = ''; vw.innerHTML = ''; return null; } };
+  const make = () => {
+    const B = show(); if (!B) return null; lastDims.fbox = read(); try { localStorage.setItem(DIMS_KEY, JSON.stringify(lastDims)); } catch (_) {}
+    if (bodies.length) { const x = +(sceneBox().max.x + B.plan.w / 2 + 20).toFixed(3); for (const f of B.feats) f.x = x; } // 있는 바디 오른쪽에
+    checkpoint(); const ids = fpInsert(B, q => insertFeat({ ...q, id: state.nextFid++ })), L = Object.values(ids); closeSheet(); selSet = new Set(L); selBody = L[L.length - 1]; persist(); regen(); setView(); return L;
+  };
+  openSheet('판재 상자 (핑거 조인트)', h, [['취소', closeSheet], ['만들고 네스팅 열기', () => { if (make()) openNest(); }], ['상자 만들기', () => { const L = make(); if (L) flash(`맞물리는 판 ${L.length}장을 만들었습니다`); }, true]]);
+  xsheet.querySelector('.sheet').classList.add('sm'); show();
+  for (const el of body.querySelectorAll('[data-fb]')) { el.oninput = el.onchange = show; el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); make(); } }; }
+  const w = $('#fb-w'); w.focus(); w.select();
+}
+const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'carrier' || t === 'cam' || t === 'fpanel' || GEARS.includes(t) || DRIVES.includes(t);
 function gearInfoText(f) {
   if (f.type === 'bearing') return bearingInfoText(f);
   if (f.type === 'cam') return camInfoText(f);
+  if (f.type === 'fpanel') return fpInfoText(f);
   if (DRIVES.includes(f.type)) return driveInfoText(f);
   const q = v => +v.toFixed(3);
   try {
@@ -6332,6 +6413,7 @@ function fieldDefs(f) {
     case 'bevel': return [N('m', '모듈 (큰 쪽)'), N('n', '잇수'), N('n2', '짝 기어 잇수'), N('sig', '축 사이 각°'), N('h', '이 폭'), N('hb', '받침 높이'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), N('bl', '백래시'), { k: 'pair', l: '짝 기어 자세', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'worm': return [N('m', '모듈 (축 방향)'), N('n', '나사 줄 수'), N('d', '피치원 지름'), N('l', '나사부 길이'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, N('bl', '백래시'), { k: 'lay', l: '눕히기', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'iring': return [N('m', '모듈 (이 직각)'), N('n', '잇수'), N('n2', '안쪽 기어 잇수'), N('h', '이 폭'), N('hb', '테 두께'), N('pa', '압력각°'), N('beta', '나선각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, { k: 'dbl', l: '헤링본', t: 'chk' }, N('bl', '백래시'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'fpanel': return [N('w', '바깥 폭 X'), N('d', '바깥 깊이 Y'), N('h', '바깥 높이 Z'), N('t', '판재 두께'), N('fw', '손가락 폭 (0 = 자동)'), ...pos, { k: 'gearinfo', t: 'gearinfo' }];
     case 'cam': return [N('r', '기초원 반지름'), N('d', '롤러 지름'), N('e', '종동절 오프셋'), { k: 'seg', l: '구간표', t: 'txt', ph: '120:10, 60, 120:0, 60' }, S('law', '운동 곡선', CAM_LAWS), { k: 'cw', l: '시계 방향 회전', t: 'chk' }, N('h', '캠 두께'), N('bore', '축 구멍 지름'), N('hd', '허브 지름'), N('hl', '허브 길이'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'carrier': return [N('n', '핀 개수'), N('r', '중심에서 핀까지'), N('d', '핀 지름'), N('l', '핀 길이'), N('h', '판 두께'), N('d2', '판 지름'), N('bore', '축 구멍 지름'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'wormwheel': return [N('m', '모듈 (축 방향)'), N('n', '잇수'), N('n2', '웜 줄 수'), N('d', '웜 피치원 지름'), N('h', '이 폭'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, N('bl', '백래시'), { k: 'lay', l: '눕히기', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
@@ -6614,7 +6696,7 @@ function renderPanel() {
       <div class="row" style="margin-top:8px"><button class="btn" data-cmd="dup">복제 (Ctrl+D)</button><button class="btn" data-cmd="drop">바닥에 (D)</button>${src ? `<button class="btn" data-editf="${src.id}">피처 편집</button>` : ''}</div>`;
     if (src && PRIMS.includes(src.type)) {
       h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}"${Object.keys(state.vars || {}).length ? ' autocomplete="off"' : ' inputmode="decimal"'} value="${esc(src[d.k])}">`).join('') + `</div>`;
-      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier') h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
+      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel') h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
       if (src.type === 'cam') h += `<div class="fields"><label for="cmSeg">구간표</label><input id="cmSeg" data-cmseg="${src.id}" translate="no" autocomplete="off" maxlength="300" value="${esc(src.seg)}"></div><p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>${camGraph(rv(src))}<div class="row" style="margin-top:8px"><button class="btn" id="camRoller">롤러 만들기</button></div><p class="hint" style="margin-top:6px">지금 캠 각도에서 캠에 닿는 자리에 롤러를 만듭니다. 돌리기°를 바꾸면 캠이 그만큼 돈 자세가 됩니다.</p>`;
       if (src.type === 'pulley' || src.type === 'sprocket') h += `<div class="fields"><label for="dvN">짝 잇수</label><input id="dvN" data-dv="n" inputmode="numeric" value="${esc(drv.n)}"><label for="dvC">중심 거리</label><input id="dvC" data-dv="c" inputmode="decimal" placeholder="자동" value="${esc(drv.c)}"><label for="dvA">둘째 바퀴 방향°</label><input id="dvA" data-dv="ang" inputmode="decimal" value="${esc(drv.ang)}"><label for="dvB">${src.type === 'pulley' ? '벨트도 만들기' : '체인도 만들기'}</label><input id="dvB" data-dv="belt" type="checkbox" ${drv.belt ? 'checked' : ''} style="width:auto;justify-self:start"></div><p class="hint" style="margin-top:6px">${src.type === 'pulley' ? '벨트 잇수가 정수가 되도록 중심 거리를 가장 가까운 값으로 맞춥니다.' : '링크 수가 짝수가 되도록 중심 거리를 가장 가까운 값으로 맞춥니다.'}</p><div class="row" style="margin-top:8px"><button class="btn" id="driveMate">${src.type === 'pulley' ? '짝 풀리 만들기' : '짝 스프로킷 만들기'}</button></div>`;
       if (GEARS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p><div class="fields">${src.type === 'bevel' || src.type === 'wormwheel' ? '' : `<label for="gpN">짝 잇수</label><input id="gpN" inputmode="numeric" value="${src.type === 'worm' ? 40 : src.type === 'iring' ? esc(rv(src).n2) : 20}">`}</div><div class="row" style="margin-top:8px"><button class="btn" id="gearPair">짝 기어 만들기</button>${src.type === 'gear' || src.type === 'hgear' ? '<button class="btn" id="gearRack">짝 랙 만들기</button>' : ''}</div>`;
@@ -6745,7 +6827,7 @@ function commitEdit() {
   if (errors[editing.feat.id] && !editing.feat.suppressed) return;
   checkpoint();
   const f = editing.feat, i = state.features.findIndex(x => x.id === f.id);
-  if (i >= 0) state.features[i] = f; else { insertFeat(f); state.nextFid = f.id + 1; }
+  if (i >= 0) { state.features[i] = f; fpSync(f); } else { insertFeat(f); state.nextFid = f.id + 1; }
   editing = null; persist(); regen();
 }
 function cancelEdit(re = true) { editing = null; if (re) regen(); }
@@ -7977,6 +8059,23 @@ function meshDist(ga, gb, max) {
   return r && isFinite(t1.distance) ? { d: t1.distance, pa: t1.point.clone(), pb: t2.point.clone() } : null;
 }
 // 간섭 계산 (화면 상태는 안 건드림): 겹침 = 교집합 부피·무게중심·크기·작은 바디 대비 비율, 틈새 기준 안의 가까운 쌍 = 최소 거리·가장 가까운 두 점, 맞닿음 = 부피 없이 표면이 닿음
+// 겹친 조각이 진짜인지: 불리언 전에 한쪽을 CSG_EPS만큼 키워서, 딱 닿은 면도 (닿은 넓이 × CSG_EPS)만큼 겹친 얇은 막으로 나옴
+//  평균 두께가 막보다 훨씬 두꺼우면 간섭. 아니면 조각의 면마다 안쪽으로 들어간 가운데 점을 보고, 두 바디 표면에서 막 두께보다 깊이 들어간 점이 하나라도 있으면 간섭
+function realOverlap(g, V, ga, gb) {
+  const a = g.attributes.position.array, T = [], A = V3(), B = V3(), C = V3(); let S = 0;
+  for (let i = 0; i < a.length; i += 9) {
+    A.fromArray(a, i); B.fromArray(a, i + 3).sub(A); C.fromArray(a, i + 6).sub(A); const n = B.clone().cross(C), l = n.length(); S += l / 2;
+    if (l > 1e-9) T.push({ l, n: n.multiplyScalar(-1 / l), c: A.clone().addScaledVector(B, 1 / 3).addScaledVector(C, 1 / 3) });
+  }
+  if (2 * V > 5 * CSG_EPS * S) return true;
+  const ta = bvhOf(ga), tb = bvhOf(gb), lim = 1.5 * CSG_EPS, r = new THREE.Ray(), deep = (t, p) => { const h = t.closestPointToPoint(p); return h && h.distance > lim && insideBVH(t, p); };
+  for (const q of T.sort((x, y) => y.l - x.l).slice(0, 20000)) {
+    r.origin.copy(q.c).addScaledVector(q.n, 2 * CSG_EPS); r.direction.copy(q.n);
+    const ha = ta.raycastFirst(r, THREE.DoubleSide), hb = tb.raycastFirst(r, THREE.DoubleSide), t = Math.min(ha ? ha.distance : Infinity, hb ? hb.distance : Infinity); if (!isFinite(t)) continue;
+    const p = r.at(t / 2, V3()); if (deep(ta, p) && deep(tb, p)) return true;
+  }
+  return false;
+}
 function clashCompute(pool, o = {}) {
   const gap = Math.min(CL_GAP_MAX, Math.max(0, +o.gap || 0)), touch = !!o.touch, reach = Math.max(gap, CL_TOUCH);
   const pairs = [], near = [], contact = [], geoms = {}, vol = new Map(); let skipped = 0;
@@ -7988,7 +8087,7 @@ function clashCompute(pool, o = {}) {
     if (!box.isEmpty() && Math.min(...box.getSize(V3()).toArray()) >= 1e-4) {
       try {
         const g = csg(A.geom, B.geom, 'intersect'), mp = triCount(g) ? massProps(g) : null, V = mp ? Math.abs(mp.V) : 0, gs = mp ? mp.bb.getSize(V3()) : V3();
-        if (V > 1e-3 && Math.min(gs.x, gs.y, gs.z) > 10 * CSG_EPS) { over = true; pairs.push({ ...nm, V, c: mp.c.clone(), size: gs.clone(), ratio: V / Math.max(1e-12, Math.min(volOf(A), volOf(B))), geom: g }); } /* 맞닿기만 한 면은 간섭 아님 */
+        if (V > 1e-3 && Math.min(gs.x, gs.y, gs.z) > 10 * CSG_EPS && realOverlap(g, V, A.geom, B.geom)) { over = true; pairs.push({ ...nm, V, c: mp.c.clone(), size: gs.clone(), ratio: V / Math.max(1e-12, Math.min(volOf(A), volOf(B))), geom: g }); } /* 맞닿기만 한 면은 간섭 아님 */
         else g.dispose();
       } catch (_) { skipped++; continue; }
     }
@@ -8363,15 +8462,15 @@ function boltScript(o) {
 // ---------------------------------------------------------------- 판재 네스팅 (판 부품·판금 전개도를 판재에 배치)
 // state.nest = {W, H, gap, margin, rot, inHoles, label, qty:{바디 id: 개수}} — 숫자 칸은 변수 수식 가능. 배치 결과(nst.res)는 저장하지 않음
 const NEST_ROT_L = [['none', '돌리지 않음'], ['half', '180°만 (결 방향 유지)'], ['quarter', '90°씩'], ['eighth', '45°씩']];
-const NEST_DEF = { W: 1000, H: 500, gap: 2, margin: 5, rot: 'quarter', inHoles: true, label: true };
+const NEST_DEF = { W: 1000, H: 500, gap: 2, margin: 5, kerf: 0, rot: 'quarter', inHoles: true, label: true };
 let nst = { res: null, msg: '' };
 function cleanNest(v) {
   if (!v || typeof v !== 'object') return null;
   const num = k => { const x = stkStr(v[k]); return x === '' ? NEST_DEF[k] : x; }, qty = {};
   for (const [k, q] of Object.entries(v.qty && typeof v.qty === 'object' ? v.qty : {}).slice(0, 500)) { const x = stkStr(q); if (/^b\d+c?$/.test(k) && x !== '') qty[k] = x; }
-  return { W: num('W'), H: num('H'), gap: num('gap'), margin: num('margin'), rot: NEST_ROTS[v.rot] ? v.rot : 'quarter', inHoles: v.inHoles !== false, label: v.label !== false, qty };
+  return { W: num('W'), H: num('H'), gap: num('gap'), margin: num('margin'), kerf: num('kerf'), rot: NEST_ROTS[v.rot] ? v.rot : 'quarter', inHoles: v.inHoles !== false, label: v.label !== false, qty };
 }
-function nestRename(sub) { const n = state.nest; if (!n) return; for (const k of ['W', 'H', 'gap', 'margin']) if (isExpr(n[k])) n[k] = sub(n[k]); for (const k in n.qty) if (isExpr(n.qty[k])) n.qty[k] = sub(n.qty[k]); }
+function nestRename(sub) { const n = state.nest; if (!n) return; for (const k of ['W', 'H', 'gap', 'margin', 'kerf']) if (isExpr(n[k])) n[k] = sub(n[k]); for (const k in n.qty) if (isExpr(n.qty[k])) n.qty[k] = sub(n.qty[k]); }
 const nestNow = () => cleanNest(state.nest || NEST_DEF);
 function nestSet(fn) { checkpoint(); const n = nestNow(); fn(n); state.nest = n; persist(); }
 // 두께가 고른 바디 → 두께 가운데 단면의 윤곽 {ents:[바깥, 구멍…], thick, rough}
@@ -8432,17 +8531,35 @@ function nestRows(only) {
   return { rows, skip };
 }
 function nestCheck(o) {
-  const W = stkNum(o.W, '판재 폭 W'), H = stkNum(o.H, '판재 높이 H'), gap = stkNum(o.gap, '부품 간격'), margin = stkNum(o.margin, '가장자리 여백');
+  const W = stkNum(o.W, '판재 폭 W'), H = stkNum(o.H, '판재 높이 H'), gap = stkNum(o.gap, '부품 간격'), margin = stkNum(o.margin, '가장자리 여백'), kerf = stkNum(o.kerf ?? 0, '절단 폭');
+  if (!(kerf >= 0 && kerf <= 20)) throw new Error('절단 폭은 0 ~ 20 mm 사이여야 합니다');
   if (!(W > 0 && H > 0 && W <= 1e5 && H <= 1e5)) throw new Error('판재 크기는 0보다 크고 100000 mm 이하여야 합니다');
   if (!(gap >= 0 && gap <= 1000)) throw new Error('부품 간격은 0 ~ 1000 mm 사이여야 합니다');
   if (!(margin >= 0) || 2 * margin >= Math.min(W, H)) throw new Error('가장자리 여백이 판재보다 큽니다');
-  return { W, H, gap, margin, rot: o.rot, inHoles: o.inHoles };
+  return { W, H, gap, margin, kerf, rot: o.rot, inHoles: o.inHoles };
+}
+// 절단 폭 보정: 자르는 선의 가운데가 지나갈 윤곽 — 바깥은 k만큼 키우고 구멍은 k만큼 줄임 (k = 절단 폭 ÷ 2)
+function kerfEnt(e, k, name) {
+  const bad = () => { throw new Error(`홈이나 구멍이 절단 폭보다 좁아 보정할 수 없습니다 — ${name}`); };
+  if (e.type === 'circle') { if (!(e.r + k > 1e-3)) bad(); return { ...e, r: e.r + k }; }
+  const P = nestPts(e), m = P.length, ccw = THREE.ShapeUtils.area(P) > 0 ? 1 : -1; let bi = 0, bl = 0;
+  for (let i = 0; i < m; i++) { const q = P[(i + 1) % m], l = Math.hypot(q.x - P[i].x, q.y - P[i].y); if (l > bl) { bl = l; bi = i; } }
+  const a = P[bi], b = P[(bi + 1) % m], s = 0.02 * ccw * Math.sign(k), o = D.offsetEnt(e, { x: (a.x + b.x) / 2 + (b.y - a.y) * s, y: (a.y + b.y) / 2 - (b.x - a.x) * s }, Math.abs(k));
+  if (!o) bad(); const n = e.pts.length;
+  if (o.pts.length === n) for (let i = 0; i < n; i++) { const j = (i + 1) % n; if ((o.pts[j].x - o.pts[i].x) * (e.pts[j].x - e.pts[i].x) + (o.pts[j].y - o.pts[i].y) * (e.pts[j].y - e.pts[i].y) < 0) bad(); } // 뒤집힌 변 = 사라진 홈
+  const R = nestPts(o), z = R.length, cr = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  if (z <= 3000) for (let i = 0; i < z; i++) for (let j = i + 2; j < z; j++) { // 스스로 엇갈리면 안 됨
+    if (!i && j === z - 1) continue; const p = R[i], q = R[i + 1], u = R[j], v = R[(j + 1) % z];
+    if (Math.max(p.x, q.x) < Math.min(u.x, v.x) || Math.max(u.x, v.x) < Math.min(p.x, q.x) || Math.max(p.y, q.y) < Math.min(u.y, v.y) || Math.max(u.y, v.y) < Math.min(p.y, q.y)) continue;
+    if (cr(p, q, u) * cr(p, q, v) < -1e-12 && cr(u, v, p) * cr(u, v, q) < -1e-12) bad();
+  }
+  return { ...e, pts: o.pts };
 }
 const nestQty = (v, name) => { const q = stkNum(v, '개수'); if (!(Number.isInteger(q) && q >= 0 && q <= NEST_MAX)) throw new Error(`개수는 0 ~ ${NEST_MAX} 사이의 정수여야 합니다 — ${name}`); return q; };
 // 두께·재질마다 따로 배치 → {groups:[{thick, mat, rows, pack}], opt, sheets, parts, util, unplaced}
 function nestRun(rows, o, ms = 1500) {
   const opt = nestCheck(o), G = new Map(); let total = 0;
-  for (const r of rows) { const q = nestQty(r.q, r.name); total += q; if (!q) continue; if (!G.has(r.gk)) G.set(r.gk, []); G.get(r.gk).push({ ...r, q }); }
+  for (const r of rows) { const q = nestQty(r.q, r.name); total += q; if (!q) continue; if (!G.has(r.gk)) G.set(r.gk, []); G.get(r.gk).push({ ...r, q, ...(opt.kerf > 0 ? { ents: r.ents.map((e, i) => kerfEnt(e, (i ? -1 : 1) * opt.kerf / 2, r.name)) } : {}) }); }
   if (!G.size) throw new Error('배치할 부품이 없습니다 — 개수를 1 이상으로 하세요');
   if (total > NEST_MAX) throw new Error(`부품은 한 번에 ${NEST_MAX}개까지입니다`);
   const groups = [...G.values()].map(L => ({ thick: L[0].thick, mat: L[0].mat, rows: L, pack: nestPack(L.map(r => ({ ents: r.ents, qty: r.q })), { ...opt, ms: ms / G.size }) }));
@@ -8516,7 +8633,7 @@ function nestHTML(R) {
   const n = nestNow(), ex = ' autocomplete="off" spellcheck="false"', { rows, skip } = R;
   if (!rows.length) return `<p class="hint">판재에 놓을 부품이 없습니다 — 두께가 고른 판 바디나 판금 바디를 만들어 보이게 해 두세요.</p>` + nestSkipHTML(skip);
   const inp = (k, l) => `<label>${l} <input data-ns="${k}" value="${esc(n[k])}"${ex}></label>`;
-  let h = `<div class="row stkh">${inp('W', '판재 폭 W')}${inp('H', '판재 높이 H')}${inp('gap', '부품 간격')}${inp('margin', '가장자리 여백')}<label>부품 돌리기 <select data-ns="rot">${opts(NEST_ROT_L, n.rot)}</select></label></div>
+  let h = `<div class="row stkh">${inp('W', '판재 폭 W')}${inp('H', '판재 높이 H')}${inp('gap', '부품 간격')}${inp('margin', '가장자리 여백')}${inp('kerf', '절단 폭')}<label>부품 돌리기 <select data-ns="rot">${opts(NEST_ROT_L, n.rot)}</select></label></div>
     <div class="row stkh"><label><input type="checkbox" data-ns="inHoles" ${n.inHoles ? 'checked' : ''}> 큰 구멍 안에도 놓기</label><label><input type="checkbox" data-ns="label" ${n.label ? 'checked' : ''}> 번호 글자 넣기</label></div>
     <div class="cfgwrap"><table class="cfgt stkt nst"><thead><tr><th>번호</th><th>부품명</th><th>두께</th><th>재질</th><th>크기 (mm)</th><th>개수</th><th></th></tr></thead><tbody>`;
   for (const r of rows) h += `<tr><td class="n">${r.no}</td><td translate="no" title="${esc(r.ids.map(i => (findBody(i) || {}).name).join(', '))}">${esc(r.name)}${r.ids.length > 1 ? ` ×${r.ids.length}` : ''}</td><td class="n">${fmt(r.thick)}</td><td>${esc(r.mat)}</td><td class="n">${fmt(+r.w.toFixed(2))} × ${fmt(+r.h.toFixed(2))}</td><td><input data-nq="${r.id}" value="${esc(r.q)}" aria-label="개수"${ex}></td><td class="hint">${esc(r.note)}</td></tr>`;
@@ -8528,7 +8645,7 @@ function nestHTML(R) {
   let no = 0; for (const g of res.groups) for (const sh of g.pack.sheets) {
     no++; h += `<div class="nsh"><div class="row stkh"><b>판 ${no}</b><span>두께 ${fmt(g.thick)} mm</span><span>${esc(g.mat)}</span><span>부품 ${sh.items.length}개</span><span>이용률 ${pct1(sh.util)}%</span><span>쓴 자리 ${fmt(+Math.min(res.opt.W, sh.ux + res.opt.margin).toFixed(1))} × ${fmt(+Math.min(res.opt.H, sh.uy + res.opt.margin).toFixed(1))} mm</span><button class="btn sm" data-nsd="${no}">이 판만 DXF</button></div>${nestSVG(g, sh, res, no)}</div>`;
   }
-  return h + `<p class="hint">이용률은 부품의 실제 넓이(구멍 제외) ÷ 판재 넓이입니다. 자를 때 녹거나 깎이는 폭은 보정하지 않으니 부품 간격에 넣어 두세요. DXF 레이어: CUT 자를 윤곽 · SHEET 판재 · BEND 굽힘선 · BEND_CENTER 굽힘 중심 · LABEL 번호.</p>`;
+  return h + `<p class="hint">이용률은 자를 윤곽의 넓이(구멍 제외) ÷ 판재 넓이입니다. 절단 폭을 넣으면 레이저·공구가 깎는 폭의 절반만큼 바깥 윤곽은 키우고 구멍은 줄여, 자른 부품이 원래 치수가 됩니다 (0 = 보정 안 함). DXF 레이어: CUT 자를 윤곽 · SHEET 판재 · BEND 굽힘선 · BEND_CENTER 굽힘 중심 · LABEL 번호.</p>`;
 }
 const nestSkipHTML = L => L.length ? `<details class="hint"><summary>판재에 놓을 수 없는 바디 ${L.length}개</summary>${L.slice(0, 50).map(s => `<div><b translate="no">${esc(s.name)}</b> — <span>${esc(s.why)}</span></div>`).join('')}</details>` : '';
 function openNest() {
@@ -8966,6 +9083,7 @@ const SCRIPT_HELP = `cad.<도형>({...})  상자 box{w,d,h} 원통 cylinder{r,h}
                    링 기어 iring{m, n, n2(안쪽 기어 잇수), h, hb(테 두께), pa, beta, left, dbl, bl, rz} 유성 캐리어 carrier{n(핀 개수), r(중심에서 핀까지), d(핀 지름), l(핀 길이), h(판 두께), d2(판 지름), bore, rz}
 cad.camInfo(캠 id, [각도, …]) → {lift, pressureRise, pressureReturn, minRadius, maxDiameter, at:[{angle, lift, x, y, pressure}]}  cad.camRoller(캠 id) → 지금 각도에서 캠에 닿는 롤러 바디 id
 cad.planetary(선 기어 id, {n(유성 잇수), count(유성 개수), hb(링 테 두께), bore(유성 축 구멍), carrier:false(캐리어 없이)}) → {planets, ring, carrier, ringTeeth, center, ratio}  유성 기어 세트
+cad.fingerBox({w, d, h, t(판재 두께), finger(손가락 폭, 0 = 두께의 3배), lid:false(뚜껑 없이), inside:true(치수 = 안쪽 크기), x, y, z}) → {panels:{front, back, left, right, bottom, top}, outer, inner, fingers:{x, y, z}}  맞물리는 판재 상자
 cad.driveMate(풀리·스프로킷 id, {n(짝 잇수), c(바라는 중심 거리) 또는 nl(벨트 잇수·링크 수), ang(방향°), belt:false(바퀴만)}) → {id, belt, center, teeth, length}
 cad.gearPair(기어id, {n(짝 잇수), rack:true(랙으로), name, color})  맞물리는 자리에 짝 기어 만들기 → 새 바디 id
                    볼 베어링 bearing{spec:'608'|'6004'|'6204'|'6304'|'6804'|'6904'…, 또는 d(안지름), d2(바깥지름), h(폭), seal(양쪽 실드), lay(눕히기)}
@@ -9035,7 +9153,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   gdt: [{k:'fcf', view, p:[x,y], at:[x,y], sym:'flat'|'par'|'perp'|'pos'|…, tol, dia, mc:'M'|'L', d:['A','B']} | {k:'dat', view, p, at, L:'A'}] = 기하 공차 틀·데이텀 (생략 = 도면 창에서 더한 것)   cad.drawingGdt(목록 | null)
   syms: [{k:'sr', view, p:[x,y], at:[x,y], ra:3.2, par:'Ra'|'Rz', proc:'any'|'mrr'|'nmr'} | {k:'weld', view, p, at, type:'fillet'|'square'|'v'|'bevel', side:'arrow'|'other'|'both', size, len, around, field}] = 표면 거칠기·용접 기호 (생략 = 도면 창에서 더한 것)   cad.drawingSymbols(목록 | null)
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
-cad.nest({W, H, gap, margin, rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
+cad.nest({W, H, gap, margin, kerf(절단 폭), rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
 cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', washer, n, torque, mu, alpha, muJoint, grip, hole, mat, embed, axial, shear, bend, twist, circle, repeat, target, save}) → {torque, preloadMax, preloadMin, checks, ok, smallest}  볼트 체결 (torque N·m 생략 = 항복의 90%, axial·shear N, bend·twist N·m은 이음 전체 값)   cad.boltJoints() → 저장한 볼트 이음
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
@@ -9302,6 +9420,14 @@ function scriptAPI(logf) {
       return { lift: r6(P.lift), pressureRise: r6(P.up), pressureReturn: r6(P.dn), minRadius: r6(P.rho - P.rr), maxDiameter: r6(2 * P.rmax), at: (angles == null ? [null] : [].concat(angles)).map(a => { if (a != null && !isFinite(+a)) throw new Error('camInfo: 각도는 숫자여야 합니다'); const q = camPose(f, a); return { angle: r6(q.angle), lift: r6(q.lift), x: r6(q.x), y: r6(q.y), pressure: r6(q.pressure) }; }) };
     },
     camRoller(id, o = {}) { sync(); const f = push(camRoller(id)); props('b' + f.id, o); return 'b' + f.id; },
+    fingerBox(o = {}) { // 맞물리는 판재 상자 — 판마다 바디 하나
+      const bad = m => { throw new Error('cad.fingerBox: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {w, d, h, t, finger, lid} 형식이어야 합니다');
+      const q = { w: 200, d: 150, h: 100, t: 3, lid: o.lid !== false, inside: !!o.inside }, K = { finger: 'fw' };
+      for (const [k, v] of Object.entries(o)) { if (['lid', 'inside', 'mat', 'color'].includes(k)) continue; if (!['w', 'd', 'h', 't', 'finger', 'x', 'y', 'z'].includes(k)) bad(`모르는 항목: ${k}`); q[K[k] || k] = numOrExpr(v, 'fingerBox.' + k); }
+      let B; try { B = fpBox(q); } catch (e) { bad(e.message); } const P = B.plan, panels = fpInsert(B, push), r6 = v => +v.toFixed(6), fin = i => ({ n: P.n[i], width: r6(P.fing[i]) });
+      for (const id of Object.values(panels)) props(id, { mat: o.mat, color: o.color });
+      return { panels, outer: [P.w, P.d, P.h], inner: P.inner.map(r6), fingers: { x: fin(0), y: fin(1), z: fin(2) } };
+    },
     planetary(id, o = {}) { // 고른 기어를 선 기어로 유성·링·캐리어
       sync(); const num = k => { if (o[k] == null) return undefined; const v = +o[k]; if (!isFinite(v)) throw new Error(`planetary.${k} 값이 숫자가 아닙니다`); return v; };
       const r = planetSet(id, { n: num('n'), count: num('count'), hb: num('hb'), bore: num('bore'), carrier: o.carrier }), add = q => 'b' + push(q).id;
@@ -9763,7 +9889,7 @@ function scriptAPI(logf) {
     },
     wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
-  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh') cad[t] = prim(t);
+  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel') cad[t] = prim(t);
   cad.text = cad.text3d;
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
   const P = (x, y) => ({ x: +x, y: +y });
@@ -11984,7 +12110,7 @@ panel.addEventListener('change', ev => {
     const f = state.features.find(x => x.id === +t.dataset.qid), raw = t.value.trim(); let v = +raw;
     if (f && raw !== '' && !isFinite(v)) { try { exprValue(raw); v = raw; } catch (_) { v = NaN; } } // 수식 (변수 표)
     if (!f || raw === '' || (typeof v === 'number' && !isFinite(v))) { renderPanel(); return; }
-    checkpoint(); f[t.dataset.qf] = v; persist(); regen(); return;
+    checkpoint(); f[t.dataset.qf] = v; fpSync(f); persist(); regen(); return;
   }
   if (t.id === 'vSec') { view.section = t.value !== 'off'; if (view.section) { view.secAxis = t.value; const bx = sceneBox(); view.secPos = +((bx.min[t.value] + bx.max[t.value]) / 2).toFixed(1); } rebuildScene(); renderPanel(); return; }
 });
@@ -12416,6 +12542,7 @@ function command(c) {
     case 'tolstack': return openStack();
     case 'boltcalc': return openBolt();
     case 'nest': return openNest();
+    case 'fbox': return openBox();
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
     case 'bom': return openBOM();
     case 'script': return openScript();
