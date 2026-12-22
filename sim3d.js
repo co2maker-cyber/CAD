@@ -1,24 +1,24 @@
-// Draftline 구조 해석 (선형 정적 FEA·열팽창 응력 + 고유 진동수 + 선형 좌굴 + 피로 수명 추정 + 정상 상태 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
+// Draftline 구조 해석 (선형 정적 FEA·열팽창 응력 + 고유 진동수 + 선형 좌굴 + 피로 수명 추정 + 정상 상태·과도 열전도 + 위상 최적화) — 복셀(정육면체 8절점) 요소, 자코비 전처리 공액경사법, 웹 워커에서 계산
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 
-// 재질 역학 성질: E 탄성계수(MPa=N/mm²), nu 푸아송비, sy 항복(인장)강도 MPa, k 열전도율 W/m·K, a 선팽창 계수 1/K — 대표값
+// 재질 역학 성질: E 탄성계수(MPa=N/mm²), nu 푸아송비, sy 항복(인장)강도 MPa, k 열전도율 W/m·K, a 선팽창 계수 1/K, c 비열 J/kg·K — 대표값
 export const MECH = {
-  steel: { E: 200000, nu: 0.29, sy: 250, k: 50, a: 12e-6, n: '구조용 강 (SS275 급)' },
-  al: { E: 69000, nu: 0.33, sy: 275, k: 167, a: 23.6e-6, n: '알루미늄 6061-T6' },
-  brass: { E: 100000, nu: 0.34, sy: 200, k: 109, a: 19e-6, n: '황동' },
-  copper: { E: 117000, nu: 0.34, sy: 70, k: 391, a: 17e-6, n: '구리 (어닐링)' },
-  abs: { E: 2200, nu: 0.35, sy: 40, k: 0.17, a: 90e-6, n: 'ABS' },
-  pla: { E: 3500, nu: 0.36, sy: 50, k: 0.13, a: 68e-6, n: 'PLA (3D 프린팅)' },
-  wood: { E: 11000, nu: 0.3, sy: 40, k: 0.12, a: 5e-6, n: '나무 (결 방향)' },
-  ss: { E: 193000, nu: 0.29, sy: 215, k: 16, a: 17.3e-6, n: '스테인리스강 (STS304)' },
-  ti: { E: 114000, nu: 0.34, sy: 880, k: 6.7, a: 8.6e-6, n: '티타늄 합금 (Ti-6Al-4V)' },
-  nylon: { E: 2800, nu: 0.39, sy: 70, k: 0.25, a: 80e-6, n: '나일론 (PA6)' },
-  petg: { E: 2100, nu: 0.38, sy: 50, k: 0.2, a: 68e-6, n: 'PETG (3D 프린팅)' },
-  glass: { E: 70000, nu: 0.22, sy: 50, k: 1.0, a: 9e-6, n: '유리 (인장 파괴)' },
-  rubber: { E: 5, nu: 0.45, sy: 15, k: 0.16, a: 160e-6, n: '고무' },
+  steel: { E: 200000, nu: 0.29, sy: 250, k: 50, a: 12e-6, c: 475, n: '구조용 강 (SS275 급)' },
+  al: { E: 69000, nu: 0.33, sy: 275, k: 167, a: 23.6e-6, c: 896, n: '알루미늄 6061-T6' },
+  brass: { E: 100000, nu: 0.34, sy: 200, k: 109, a: 19e-6, c: 380, n: '황동' },
+  copper: { E: 117000, nu: 0.34, sy: 70, k: 391, a: 17e-6, c: 385, n: '구리 (어닐링)' },
+  abs: { E: 2200, nu: 0.35, sy: 40, k: 0.17, a: 90e-6, c: 1400, n: 'ABS' },
+  pla: { E: 3500, nu: 0.36, sy: 50, k: 0.13, a: 68e-6, c: 1800, n: 'PLA (3D 프린팅)' },
+  wood: { E: 11000, nu: 0.3, sy: 40, k: 0.12, a: 5e-6, c: 1700, n: '나무 (결 방향)' },
+  ss: { E: 193000, nu: 0.29, sy: 215, k: 16, a: 17.3e-6, c: 500, n: '스테인리스강 (STS304)' },
+  ti: { E: 114000, nu: 0.34, sy: 880, k: 6.7, a: 8.6e-6, c: 526, n: '티타늄 합금 (Ti-6Al-4V)' },
+  nylon: { E: 2800, nu: 0.39, sy: 70, k: 0.25, a: 80e-6, c: 1700, n: '나일론 (PA6)' },
+  petg: { E: 2100, nu: 0.38, sy: 50, k: 0.2, a: 68e-6, c: 1200, n: 'PETG (3D 프린팅)' },
+  glass: { E: 70000, nu: 0.22, sy: 50, k: 1.0, a: 9e-6, c: 840, n: '유리 (인장 파괴)' },
+  rubber: { E: 5, nu: 0.45, sy: 15, k: 0.16, a: 160e-6, c: 1900, n: '고무' },
 };
 
 // 피로 성질 (매끈한 시험편, 완전 양진 R = −1, 대표값 MPa): su 인장강도, s3 = 10³회에 견디는 진폭, se = nk회에 견디는 진폭, lim = 그 아래면 무한 수명(피로 한도)인 재질
@@ -736,7 +736,7 @@ function thermalMain(inp, progress) {
   const fx = new Uint8Array(nn), T = new Float64Array(nn), fixed = inp.fixed || [], fT = inp.fixT || [];
   let tSum = 0, nf = 0;
   for (let t = 0; t < fixed.length; t++) { const m = map[fixed[t]]; if (m < 0) continue; fx[m] = 1; T[m] = fT[t]; tSum += fT[t]; nf++; }
-  if (!nf && !(h > 0)) throw new Error('온도를 정할 조건이 없습니다 — 고정 온도면을 고르거나 대류를 켜세요');
+  if (!inp.tr && !nf && !(h > 0)) throw new Error('온도를 정할 조건이 없습니다 — 고정 온도면을 고르거나 대류를 켜세요');
   const t0 = nf ? tSum / nf : Ta;
   for (let n = 0; n < nn; n++) if (!fx[n]) T[n] = t0;
   const inv = new Float64Array(nn);
@@ -745,6 +745,84 @@ function thermalMain(inp, progress) {
   const Amul = (X, Y) => {
     for (let n = 0; n < nn; n++) { let s = cv[n] * X[n]; const o = n * 27; for (let t = 0; t < 27; t++) { const m = NB[o + t]; if (m >= 0) s += KB[o + t] * X[m]; } Y[n] = s; }
   };
+  if (inp.tr) return transient();
+  // 과도(시간) 열전도: M dT/dt = b − A T. M = 절점마다 모은 열용량(ρc·부피/8 — 온도가 처음 범위 밖으로 튀지 않음), 시간 적분 = 2차 L-안정 SDIRK(γ = 1 − 1/√2),
+  // 첫 간격만 뒤로 오일러 16번(처음에 온도가 갑자기 바뀌는 것을 눌러 줌). inp.rcs = 재질마다 ρc J/mm³·K,
+  // inp.tr = {total 초(0 = 알아서: 끄는 시각 + 시정수 × 5), N 간격 수, T0 시작 온도, off 열 입력을 끄는 시각(0 = 계속), ground 온도 기준이 있는지}
+  function transient() {
+    const tr = inp.tr, N = tr.N, T0 = tr.T0, V8 = hx * hy * hz / 8, M = new Float64Array(nn), W = new Float64Array(nn);
+    for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const cell = i + nx * (j + ny * k); if (!solid[cell]) continue;
+      const rc = inp.rcs[mat ? Math.min(nm - 1, Math.max(0, mat[cell] - 1)) : 0];
+      for (let c = 0; c < 8; c++) { const m = map[(i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))]; M[m] += rc * V8; W[m] += V8; }
+    }
+    const r = new Float64Array(nn), z = new Float64Array(nn), p = new Float64Array(nn), Ap = new Float64Array(nn), di = new Float64Array(nn), B = new Float64Array(nn), Y = new Float64Array(nn);
+    let its = 0, worst = 0;
+    // (m·M + g·A) x = B 를 고정 절점은 x = 0으로 두고 풂 (x = 처음 짐작)
+    const cg = (x, m, g, tol, floor) => {
+      Amul(x, Ap); let bb = 0, rz = 0, rr = 0;
+      for (let n = 0; n < nn; n++) {
+        if (fx[n]) { r[n] = z[n] = p[n] = di[n] = 0; x[n] = 0; continue; }
+        di[n] = 1 / (m * M[n] + g * (KB[n * 27 + 13] + cv[n])); r[n] = B[n] - m * M[n] * x[n] - g * Ap[n]; z[n] = p[n] = di[n] * r[n]; bb += B[n] * B[n]; rr += r[n] * r[n]; rz += r[n] * z[n];
+      }
+      const lim = Math.max(tol * Math.sqrt(bb), floor); let i = 0;
+      for (; i < 60000 && Math.sqrt(rr) > lim; i++) {
+        Amul(p, Ap); let pq = 0; for (let n = 0; n < nn; n++) if (!fx[n]) { Ap[n] = m * M[n] * p[n] + g * Ap[n]; pq += p[n] * Ap[n]; }
+        if (!(pq > 0)) break;
+        const al = rz / pq; let r2 = 0; rr = 0;
+        for (let n = 0; n < nn; n++) if (!fx[n]) { x[n] += al * p[n]; r[n] -= al * Ap[n]; z[n] = di[n] * r[n]; r2 += r[n] * z[n]; rr += r[n] * r[n]; }
+        const be = r2 / rz; rz = r2; for (let n = 0; n < nn; n++) p[n] = z[n] + be * p[n];
+      }
+      its += i; if (bb > 0) worst = Math.max(worst, Math.sqrt(rr) / Math.max(Math.sqrt(bb), floor / tol));
+      return x;
+    };
+    const rhs = (X, w) => { Amul(X, Y); for (let n = 0; n < nn; n++) B[n] = fx[n] ? 0 : w * q[n] + cv[n] * Ta - Y[n]; };
+    const norm = () => { let a = 0; for (let n = 0; n < nn; n++) a += B[n] * B[n]; return Math.sqrt(a); };
+    for (let n = 0; n < nn; n++) if (!fx[n]) T[n] = T0;
+    const off = tr.off > 0 ? tr.off : 0, stat = X => { let hi = -Infinity, lo = Infinity, a = 0, w = 0, e = 0; for (let n = 0; n < nn; n++) { const v = X[n]; if (v > hi) hi = v; if (v < lo) lo = v; a += W[n] * v; w += W[n]; e += M[n] * (v - T0); } return [hi, lo, a / w, e]; };
+    // 정상 상태(오래 둔 뒤)와 가장 느린 시정수 τ: A⁻¹M 거듭 곱하기, 레일리 몫
+    let steady = null, tau = 0;
+    if (tr.ground) {
+      const far = w => { rhs(T, w); const x = cg(new Float64Array(nn), 0, 1, 1e-10, 0); for (let n = 0; n < nn; n++) x[n] += T[n]; return x; };
+      let S = far(1), v = new Float64Array(nn), top = 0; for (let n = 0; n < nn; n++) if (!fx[n]) { v[n] = S[n] - T0; top = Math.max(top, Math.abs(v[n])); }
+      if (!(top > 1e-9)) for (let n = 0; n < nn; n++) v[n] = fx[n] ? 0 : 1;
+      if (off) S = far(0);
+      steady = stat(S);
+      for (let k = 0; k < 12; k++) {
+        let nv = 0; for (let n = 0; n < nn; n++) { B[n] = fx[n] ? 0 : M[n] * v[n]; nv = Math.max(nv, Math.abs(v[n])); }
+        if (!(nv > 0)) break;
+        const u = cg(new Float64Array(nn), 0, 1, 1e-8, 0); let a = 0, b = 0; for (let n = 0; n < nn; n++) { a += u[n] * M[n] * u[n]; b += u[n] * M[n] * v[n]; }
+        const t2 = a / b, done = Math.abs(t2 - tau) < 1e-4 * t2; tau = t2; v = u; let m = 0; for (let n = 0; n < nn; n++) m = Math.max(m, Math.abs(v[n])); for (let n = 0; n < nn; n++) v[n] /= m || 1;
+        if (done) break;
+      }
+    }
+    let total = +tr.total || 0;
+    if (!(total > 0)) {
+      if (!(tau > 0)) throw new Error('온도의 기준(고정 온도면·대류)이 없어 걸리는 시간을 알아서 정할 수 없습니다 — 계산할 시간을 넣으세요');
+      const x = off + 5 * tau, un = x < 120 ? 1 : x < 7200 ? 60 : x < 172800 ? 3600 : 86400, y = x / un, e = Math.pow(10, Math.floor(Math.log10(y)));
+      total = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(m => m * e >= y * (1 - 1e-9)) * e * un;
+      if (off) total = off * N / Math.max(1, Math.floor(off * N / total)); // 끄는 순간이 시각 하나와 딱 맞게 (꼭대기 온도를 놓치지 않게)
+    }
+    const ht = total / N, ts = new Float64Array(N + 1), hi = new Float64Array(N + 1), lo = new Float64Array(N + 1), av = new Float64Array(N + 1), en = new Float64Array(N + 1), frames = new Float32Array((N + 1) * nn);
+    const save = s => { ts[s] = s * ht; const a = stat(T); hi[s] = a[0]; lo[s] = a[1]; av[s] = a[2]; en[s] = a[3]; frames.set(T, s * nn); };
+    const on = (a, b) => off ? Math.max(0, Math.min(b, off) - a) / (b - a) : 1; // 그 간격에서 열 입력이 켜져 있는 비율
+    save(0);
+    const gam = 1 - Math.SQRT1_2, k1 = new Float64Array(nn), k2 = new Float64Array(nn), X = new Float64Array(nn);
+    rhs(T, 1); let big = norm(); const FL = () => 1e-10 * big, TOL = 1e-8;
+    for (let s = 1; s <= N; s++) {
+      const a = (s - 1) * ht;
+      if (s === 1) for (let u = 0; u < 16; u++) { const d = ht / 16; rhs(T, on(a + u * d, a + (u + 1) * d)); cg(k1, 1, d, TOL, FL()); for (let n = 0; n < nn; n++) T[n] += d * k1[n]; }
+      else for (const [d, w] of off > a + 1e-9 * ht && off < a + ht * (1 - 1e-9) ? [[off - a, 1], [a + ht - off, 0]] : [[ht, on(a, a + ht)]]) { // 끄는 시각이 간격 안이면 거기서 나눔
+        rhs(T, w); big = Math.max(big, norm()); cg(k1, 1, gam * d, TOL, FL());
+        for (let n = 0; n < nn; n++) { X[n] = T[n] + (1 - gam) * d * k1[n]; if (s === 2) k2[n] = k1[n]; }
+        rhs(X, w); cg(k2, 1, gam * d, TOL, FL());
+        for (let n = 0; n < nn; n++) T[n] += d * ((1 - gam) * k1[n] + gam * k2[n]);
+      }
+      save(s); progress(s, 0, N);
+    }
+    if (!(worst < 1e-5) || !isFinite(hi[N])) throw new Error('온도 계산이 수렴하지 않았습니다 — 조건(대류 계수·고정 온도)을 확인하세요');
+    return { thermal: true, tr: true, map, frames, ts, hi, lo, av, en, total, tau, steady, off, T0, ne, nn, it: its, res: worst };
+  }
   const R = new Float64Array(nn), Z = new Float64Array(nn), P = new Float64Array(nn), AP = new Float64Array(nn);
   Amul(T, AP);
   let bn = 0;
@@ -953,7 +1031,7 @@ const buckleMain = ${buckleMain.toString()};
 const thermalMain = ${thermalMain.toString()};
 const topoMain = ${topoMain.toString()};
 const bufs = o => { const s = new Set(); for (const v of Object.values(o)) { if (v && v.buffer instanceof ArrayBuffer) s.add(v.buffer); else if (Array.isArray(v)) for (const w of v) if (w && w.buffer instanceof ArrayBuffer) s.add(w.buffer); } return [...s]; };
-onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res, f, ch) => postMessage({ progress: true, it, res, f, ch })) : ev.data.thermal ? thermalMain(ev.data, (it, res) => postMessage({ progress: true, it, res })) : ev.data.buckle ? buckleMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
+onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res, f, ch) => postMessage({ progress: true, it, res, f, ch })) : ev.data.thermal ? thermalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.buckle ? buckleMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
   return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
 }
 export function cancelSolve() { if (worker) { worker.terminate(); worker = null; } }

@@ -9137,6 +9137,7 @@ cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열
 cad.loadCases(id, {fix, roller, pin, density, with} 같이 쓰는 받침, {이름: {load, force, dir, pressure, gravity, dT, thermal, ref}, ...}) → {cases:[{name, maxStress, maxDisp, safety, reactions, ...} 또는 {name, error}], worst: 안전율이 가장 낮은 케이스, maxStress, maxDisp, safety}  하중 케이스 비교
 cad.fatigue(id, {cad.stress와 같은 조건, R: 하중비 최소/최대 (기본 -1 = 양진, 0 = 편진), target: 목표 반복 수 (기본 1e6), surface: 'polish'|'mach'|'hot'|'forge' 또는 계수 0.1~1, mean:'goodman'|'gerber'|'none'}) → {life: 반복 수 또는 'infinite', safety, amp, meanStress, eq, maxStress, yieldSafety, bodies, probe}  피로 수명 추정
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
+cad.thermal(id, {..., transient:{time: 초 (생략 = 알아서), steps: 간격 수, init: 시작 온도 °C, heatOff: 열 끄는 시각 초, goal: 목표 온도 °C}}) → {times, max, avg, min, stored:[J], probe:[[°C]...], total, tau, steady, goal:{max, avg, min, probe}}  시간에 따른 열 (닿는 시각은 초, null = 안 닿음)
 cad.topo(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면, force: N, dir:'press'|'pull'|'-z'…, volume: 남길 부피 % (기본 40), iterations (기본 40), density:'fast'|'normal'|'fine', threshold: 보일 밀도 기준 0.5, smooth, with, body:true → 새 바디}) → {volume, ratio: 꽉 찬 바디 대비 컴플라이언스, compliance, compliance0, disp, disp0, history, kept, keptVolume, body}  위상 최적화 (SIMP, 계산하는 동안 화면이 멈춤)
 cad.explode(배율 0~1.5, {mode: 'radial'|'x'|'y'|'z', seq, lines, offsets: {id: [x,y,z] 또는 null}}) → {id: 지금 이동량 [x,y,z]} (배율 0 = 끄기)
 cad.vars({ L:40, W:'L/2' }) → {L:40, W:20}  변수 표 (null이면 지움) — 치수 값 자리에 수식 문자열: cad.box({ w:'L', d:'W', h:'L/4' })  + − * / ^ ( ) sin cos tan(°) sqrt abs min max round pi
@@ -9777,9 +9778,22 @@ function scriptAPI(logf) {
       const tfix = faces(o.temp, '고정 온도면', '°C', v => v > -273.15), hin = faces(o.heat, '열 입력면', 'W', v => v >= 0);
       const hc = o.h == null ? 10 : +exprValue(o.h); if (!(hc >= 0 && hc <= 1e6)) throw new Error('cad.thermal: h는 0 ~ 1000000 W/m²·K여야 합니다');
       const tamb = o.ambient == null ? 20 : +exprValue(o.ambient); if (!(tamb > -273.15)) throw new Error('cad.thermal: ambient가 잘못되었습니다');
-      if (!tfix.length && !hin.length) throw new Error('cad.thermal: temp(고정 온도면)이나 heat(열 입력면)을 하나 이상 주세요');
+      if (!tfix.length && !hin.length && !(o.transient && hc > 0)) throw new Error('cad.thermal: temp(고정 온도면)이나 heat(열 입력면)을 하나 이상 주세요');
       const den = o.density == null ? 'normal' : String(o.density); if (!DENS[den]) throw new Error("cad.thermal: density는 'fast'·'normal'·'fine' 가운데 하나입니다");
-      let r; try { r = thermalInput(list, tfix, hin, { conv: hc > 0, hc, tamb }, DENS[den][0]); } catch (e) { throw new Error('cad.thermal: ' + e.message); }
+      let time = null; const tq = o.transient === true ? {} : o.transient;
+      if (tq) {
+        if (typeof tq !== 'object' || Array.isArray(tq)) throw new Error('cad.thermal: transient는 {time, steps, init, heatOff, goal} 형식이어야 합니다');
+        try { time = trOpts({ T: tq.time, U: 's', N: tq.steps == null ? 60 : tq.steps, I: tq.init == null ? 20 : tq.init, off: tq.heatOff }); } catch (e) { throw new Error('cad.thermal: ' + e.message); }
+      }
+      let r; try { r = thermalInput(list, tfix, hin, { conv: hc > 0, hc, tamb, time }, DENS[den][0]); } catch (e) { throw new Error('cad.thermal: ' + e.message); }
+      if (time) {
+        let R; try { R = thermalMain(r.inp, () => {}); } catch (e) { throw new Error('cad.thermal: ' + e.message); }
+        const f6 = v => +(+v).toPrecision(6), L = a => Array.from(a, f6), pr = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => trCurve(r.G, R, q));
+        const goal = tq.goal == null ? null : +exprValue(tq.goal); if (goal != null && !(goal > -273.15)) throw new Error('cad.thermal: goal이 잘못되었습니다');
+        const go = y => { const t = y && trReach(R, y, goal); return t == null ? null : f6(t); };
+        return { times: L(R.ts), max: L(R.hi), avg: L(R.av), min: L(R.lo), stored: L(R.en), probe: pr.map(y => y && L(y)), total: f6(R.total), tau: R.tau ? f6(R.tau) : null, steady: R.steady ? { max: f6(R.steady[0]), min: f6(R.steady[1]), avg: f6(R.steady[2]) } : null,
+          goal: goal == null ? null : { temp: goal, max: go(R.hi), avg: go(R.av), min: go(R.lo), probe: pr.map(go) }, elements: R.ne, iterations: R.it };
+      }
       const R = thermalMain(r.inp, () => {}), rd = v => +(+v).toPrecision(6), G = r.G;
       const probe = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => { const v = sampleScalar(G, R.T, R.map, V3(+q[0], +q[1], +q[2])); return v == null ? null : rd(v); });
       return { tmax: rd(R.tmax), tmin: rd(R.tmin), at: nodePos(G, R.at).toArray().map(rd), atMin: nodePos(G, R.atMin).toArray().map(rd), faces: thermalFlows(R, r.fixFace, tfix.length).map(rd), heatIn: rd(R.qin), convection: rd(r.conv ? R.qconv : 0), probe, elements: R.ne, iterations: R.it };
@@ -10601,7 +10615,7 @@ function startRange(meta, parts) {
 const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
 const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
 const SIM_MAXB = 8;
-let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], pin: [], pinAx: false, react: true, prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6 };
+let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tpr: [], tr: false, trT: '', trU: 'min', trN: 60, trI: 20, trOff: '', trGoal: '', trPlay: false, tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], pin: [], pinAx: false, react: true, prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6 };
 const TH_LOADS = [['none', '없음'], ['dt', '고르게 온도 변화 ΔT'], ['field', '열 해석 결과 온도']];
 const simBody = () => findBody(sim.body);
 // 함께 해석하는 바디들 (첫째 = 기준 바디). 붙어 있는 바디는 맞닿은 면이 붙은 것(용접·접착)으로 계산
@@ -10626,7 +10640,7 @@ function openSim() {
   const sup = state.lcase && state.lcase.sup, supOk = sup && [sup.body, ...sup.with].every(x => cand.some(b => b.id === x)), first = supOk && !sim.body && !picked.length;
   const id = first ? sup.body : picked.length > 1 ? picked[0] : (selBody && cand.some(b => b.id === selBody)) ? selBody : cand[cand.length - 1].id;
   const withIds = first ? [...sup.with] : picked.length > 1 ? picked.slice(1, SIM_MAXB) : (sim.body === id ? sim.with : []);
-  if (sim.body !== id || JSON.stringify(withIds) !== JSON.stringify(sim.with)) { sim.fix = []; sim.rol = []; sim.pin = []; sim.load = []; sim.prs = []; sim.tfix = []; sim.hin = []; sim.result = null; }
+  if (sim.body !== id || JSON.stringify(withIds) !== JSON.stringify(sim.with)) { sim.fix = []; sim.rol = []; sim.pin = []; sim.load = []; sim.prs = []; sim.tfix = []; sim.hin = []; sim.tpr = []; sim.result = null; }
   sim.body = id; sim.with = withIds;
   if (supOk && !simHeld() && sup.body === id && JSON.stringify(sup.with) === JSON.stringify(withIds)) { sim.fix = sup.fix.map(lcFace); sim.rol = sup.rol.map(lcFace); sim.pin = sup.pin.map(lcFace); sim.pinAx = sup.pinAx; }
   sim.open = true; sim.pick = simFirstPick(); sim.err = '';
@@ -10653,7 +10667,7 @@ function simInvalidate() { sim.result = null; if (sim.disp) { for (const g of si
 function simSetBodies(id, withIds) {
   sim.body = id; sim.with = withIds.filter(x => x !== id).slice(0, SIM_MAXB - 1);
   const keep = new Set(simBodies().map(b => b.id)), ok = fc => keep.has(fcBody(fc) && fcBody(fc).id);
-  sim.fix = sim.fix.filter(ok); sim.rol = sim.rol.filter(ok); sim.pin = sim.pin.filter(ok); sim.prs = sim.prs.filter(ok); sim.load = sim.load.filter(ok); sim.tfix = sim.tfix.filter(ok); sim.hin = sim.hin.filter(ok); simInvalidate();
+  sim.fix = sim.fix.filter(ok); sim.rol = sim.rol.filter(ok); sim.pin = sim.pin.filter(ok); sim.prs = sim.prs.filter(ok); sim.load = sim.load.filter(ok); sim.tfix = sim.tfix.filter(ok); sim.hin = sim.hin.filter(ok); sim.tpr = sim.tpr.filter(ok); simInvalidate();
 }
 function simPick() {
   const list0 = simBodies(); if (!list0.length) return;
@@ -10667,6 +10681,11 @@ function simPick() {
     const i = sim.pin.findIndex(fc => { if (fcBody(fc) !== b) return false; const o = pinCyl(fc); return typeof o !== 'string' && o.set.has(hit.faceIndex); });
     if (i >= 0) sim.pin.splice(i, 1); else sim.pin.push(simFace(at, b.id));
     simInvalidate(); rebuildScene(); renderPanel(); return;
+  }
+  if (sim.pick === 'tpr') { // 온도 측정점: 바디 표면의 아무 점 (결과는 그대로 두고 그 점의 온도만 다시 읽음)
+    const near = geomScale(b.geom) * 0.02, i = sim.tpr.findIndex(q => fcBody(q) === b && Math.hypot(q[0] - p.x, q[1] - p.y, q[2] - p.z) < near);
+    if (i >= 0) sim.tpr.splice(i, 1); else if (sim.tpr.length >= TR_PROBES) { flash(`측정점은 ${TR_PROBES}개까지입니다`); return; } else { const q = [p.x, p.y, p.z].map(v => +v.toFixed(4)); q.bid = b.id; sim.tpr.push(q); }
+    trProbes(sim.result); rebuildScene(); renderPanel(); return;
   }
   // 같은 묶음의 다른 목록에 이미 든 면이면 그쪽에서 빼고 옮김
   const grp = [['fix', 'rol', 'load', 'prs'], ['tfix', 'hin']].find(g => g.includes(sim.pick)); if (!grp) return;
@@ -10738,6 +10757,11 @@ function simOverlays() {
     });
   }
   reactOverlays();
+  if (sim.kind === 'thermal' && sim.tr) sim.tpr.forEach((q, i) => { // 온도 측정점: 점 + 번호
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(q.slice(0, 3), 3));
+    const m = new THREE.Points(g, new THREE.PointsMaterial({ color: '#1a2329', size: 8, sizeAttenuation: false, depthTest: false, transparent: true })); m.renderOrder = 11; gBodies.add(m);
+    const l = labelSprite(String(i + 1), '#1a2329', size * 0.04); l.position.set(q[0], q[1], q[2] + size * 0.035); l.userData.tpr = i; gBodies.add(l);
+  });
   if (sim.result && sim.result.fixedN && sim.show) {
     const G = sim.result.G;
     for (const [ids, col] of [[sim.result.fixedN, SUP_COL.fix], [sim.result.rolN || [], SUP_COL.rol], [sim.result.pinN || [], SUP_COL.pin]]) {
@@ -11348,7 +11372,7 @@ function modalResultHTML(r) {
     <p class="hint" style="margin-top:8px">모양의 크기는 상대 값입니다(실제 진폭이 아님). 모터·팬처럼 바깥에서 오는 진동의 주파수가 고유 진동수 가까이(±20% 안)면 공진으로 크게 흔들릴 수 있으니 피하세요. 작은 정육면체 격자로 근사하므로 얇은 판·가는 부분은 주파수가 실제보다 조금 높게 나올 수 있습니다 — 격자를 <b>정밀</b>로 올리면 정확해집니다. 감쇠는 넣지 않습니다.</p></section>`;
 }
 // ---------------------------------------------------------------- 정상 상태 열 해석
-const TH_COL = { tfix: '#2a8fbd', hin: '#e2532b' };
+const TH_COL = { tfix: '#2a8fbd', hin: '#e2532b', tpr: '#1a2329' };
 const fmtDeg = v => String(+(+v).toFixed(Math.abs(v) >= 100 ? 1 : 2));
 const fmtW = v => { const a = Math.abs(v); return String(+(+v).toPrecision(a >= 1 ? 4 : 3)); };
 // 격자·조건 → 열 풀이 입력 (화면 해석과 cad.thermal이 같이 씀). tfix/hin = 면 목록(.v = °C / W), o = {conv, hc W/m²·K, tamb}
@@ -11369,15 +11393,18 @@ function thermalInput(list, tfix, hin, o, target) {
     ids.forEach((id, i) => { qNodes.push(id); qVals.push(+fc.v * w[i] / ws); });
   });
   const conv = !!o.conv && +o.hc > 0;
-  if (!fixed.length && !conv) throw new Error('온도를 정할 조건이 없습니다 — 고정 온도면을 고르거나 대류를 켜세요');
-  if (!conv) for (const grp of voxelGroups(G)) {
+  let ground = !!(fixed.length || conv); // 시간에 따른 해석은 온도 기준이 없어도(단열) 풀 수 있음
+  if (!ground && !o.time) throw new Error('온도를 정할 조건이 없습니다 — 고정 온도면을 고르거나 대류를 켜세요');
+  if (!conv && ground) for (const grp of voxelGroups(G)) {
     if (grp.cells.some(c => cellNodes(G, c).some(id => fixSet.has(id)))) continue;
+    if (o.time) { ground = false; break; }
     const names = [...grp.bodies].map(i => list[i].name).join(', ');
     throw new Error(`${names}이(가) 고정 온도면과 이어져 있지 않습니다 — 대류를 켜거나 그 바디에도 고정 온도면을 고르세요`);
   }
   const keys = list.map(simMatKey);
   const inp = { thermal: true, nx: G.nx, ny: G.ny, nz: G.nz, hx: G.hx, hy: G.hy, hz: G.hz, solid: G.solid, mat: G.mat, ks: keys.map(k => MECH[k].k * 1e-3),
     fixed: Int32Array.from(fixed), fixT: Float64Array.from(fixT), qNodes: Int32Array.from(qNodes), qVals: Float64Array.from(qVals), h: conv ? +o.hc * 1e-6 : 0, tamb: +o.tamb };
+  if (o.time) { inp.tr = { ...o.time, ground }; inp.rcs = list.map((b, i) => simRho(b) * 1e-6 * MECH[keys[i]].c); } // g/cm³ → kg/mm³, J/mm³·K
   return { inp, G, fixed, fixFace, keys, conv };
 }
 // 풀이 결과 → 면별 열 흐름 (W, + = 그 면으로 빠져나감)
@@ -11385,16 +11412,23 @@ function thermalFlows(R, fixFace, n) { const out = new Array(n).fill(0); fixFace
 async function runThermal() {
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
   sim.err = '';
-  if (!sim.tfix.length && !sim.conv) { sim.err = '고정 온도면을 하나 이상 고르거나 대류를 켜세요 — 온도의 기준이 없으면 계산할 수 없습니다'; renderPanel(); return; }
-  if (!sim.tfix.length && !sim.hin.length) { sim.err = '고정 온도면이나 열 입력면을 하나 이상 고르세요 — 열이 드나들지 않으면 모든 곳이 주위 온도입니다'; renderPanel(); return; }
+  let time = null; if (sim.tr) try { time = trOpts(); } catch (e) { sim.err = e.message; renderPanel(); return; }
+  if (!time && !sim.tfix.length && !sim.conv) { sim.err = '고정 온도면을 하나 이상 고르거나 대류를 켜세요 — 온도의 기준이 없으면 계산할 수 없습니다'; renderPanel(); return; }
+  if (time && !sim.tfix.length && !sim.hin.length && !(sim.conv && +sim.tamb !== time.T0)) { sim.err = '온도가 바뀔 까닭이 없습니다 — 고정 온도면이나 열 입력면을 고르거나, 대류를 켜고 시작 온도를 주위 온도와 다르게 하세요'; renderPanel(); return; }
+  if (!time && !sim.tfix.length && !sim.hin.length) { sim.err = '고정 온도면이나 열 입력면을 하나 이상 고르세요 — 열이 드나들지 않으면 모든 곳이 주위 온도입니다'; renderPanel(); return; }
   sim.running = true; sim.prog = '격자를 만드는 중…'; simInvalidate(); renderPanel(); rebuildScene();
   await new Promise(r => setTimeout(r, 30));
   const t0 = performance.now();
   try {
-    const { inp, G, fixed, fixFace, keys, conv } = thermalInput(list, sim.tfix, sim.hin, sim, DENS[sim.density][0]);
+    const { inp, G, fixed, fixFace, keys, conv } = thermalInput(list, sim.tfix, sim.hin, time ? { conv: sim.conv, hc: sim.hc, tamb: sim.tamb, time } : sim, DENS[sim.density][0]);
     sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개`; updSimProg();
-    const R = await solve(inp, (it, res) => { sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 잔차 ${(+res).toExponential(1)}`; updSimProg(); });
+    const R = await solve(inp, (it, res, N) => { sim.prog = N ? `계산 중… 요소 ${G.count.toLocaleString()}개 · 시간 간격 ${it} / ${N}` : `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 잔차 ${(+res).toExponential(1)}`; updSimProg(); });
     if (!sim.open || sim.kind !== 'thermal' || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
+    if (time) {
+      sim.result = trResult(list, G, R, keys, fixed, t0); sim.running = false; trShow(R.ts.length - 1); buildSimGeom(); trSettle();
+      flash(`열 해석 완료 — ${fmtDur(R.total)} 뒤 최고 ${fmtDeg(R.hi[R.hi.length - 1])} °C, 최저 ${fmtDeg(R.lo[R.lo.length - 1])} °C`);
+      rebuildScene(); renderPanel(); return;
+    }
     sim.result = thermalResult(list, G, R, keys, fixed, fixFace, conv, t0);
     sim.thermRes = { ids: list.map(x => x.id), geoms: list.map(x => x.geom), G, T: R.T, map: R.map, tmin: R.tmin, tmax: R.tmax };
     sim.running = false; buildSimGeom();
@@ -11426,9 +11460,10 @@ function buildThermalGeom() {
 }
 function focusTemp(which) {
   const r = sim.result; if (!r || !r.thermal) return;
+  const lo = r.tr ? r.R.lo[r.fi] : r.tmin, hi = r.tr ? r.R.hi[r.fi] : r.tmax;
   const p = which === 'min' ? r.pMin : r.pMax, size = r.size, dir = camera.position.clone().sub(controls.target).normalize();
   controls.target.copy(p); camera.position.copy(p).addScaledVector(dir, size * 0.9); camera.near = size / 200; camera.far = size * 100; camera.updateProjectionMatrix(); controls.update(); draw();
-  flash(which === 'min' ? `최저 온도 ${fmtDeg(r.tmin)} °C 위치` : `최고 온도 ${fmtDeg(r.tmax)} °C 위치`);
+  flash(which === 'min' ? `최저 온도 ${fmtDeg(lo)} °C 위치` : `최고 온도 ${fmtDeg(hi)} °C 위치`);
 }
 function thermalResultHTML(r) {
   const lg = 'linear-gradient(90deg,' + [0, 0.25, 0.5, 0.75, 1].map(t => { const c = heat(t); return `rgb(${c.map(v => Math.round(v * 255)).join(',')})`; }).join(',') + ')';
@@ -11451,11 +11486,139 @@ function thermalResultHTML(r) {
     <div class="row" style="margin-top:8px"><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
     <p class="hint" style="margin-top:8px">정상 상태(시간이 충분히 지나 온도가 더 변하지 않는 상태)의 열전도 해석입니다. 작은 정육면체 격자로 근사하므로 곡면의 넓이(대류)는 계단 모양 때문에 실제보다 조금 크게 잡힐 수 있습니다. 복사·접촉 열저항·온도에 따라 바뀌는 열전도율은 넣지 않습니다 — 맞닿은 바디는 완전히 붙은 것으로 계산합니다.</p></section>`;
 }
+// ---------------------------------------------------------------- 시간에 따른 열 (과도 열전도)
+const TR_PROBES = 3, TR_NMAX = 200, TR_UNIT = { s: 1, min: 60, h: 3600 };
+const fmtDur = s => { const f = (v, u) => `${+v.toPrecision(3)} ${u}`; return s < 120 ? f(s, 's') : s < 7200 ? f(s / 60, 'min') : s < 172800 ? f(s / 3600, 'h') : f(s / 86400, 'd'); };
+const trBlank = v => v == null || String(v).trim() === '';
+// 시간 조건 검사 → {total 초(0 = 알아서), N, T0, off 초(0 = 계속)}. q = {T, U, N, I, off} (없으면 화면 값)
+function trOpts(q = { T: sim.trT, U: sim.trU, N: sim.trN, I: sim.trI, off: sim.trOff }) {
+  const num = v => { try { return +exprValue(v); } catch (_) { return NaN; } }, k = TR_UNIT[q.U] || 1;
+  const total = trBlank(q.T) ? 0 : num(q.T) * k, off = trBlank(q.off) ? 0 : num(q.off) * k, N = num(q.N), T0 = num(q.I);
+  if (!trBlank(q.T) && !(total > 0 && total <= 1e10)) throw new Error('계산할 시간은 0보다 커야 합니다 (빈 칸 = 알아서)');
+  if (!(Number.isInteger(N) && N >= 10 && N <= TR_NMAX)) throw new Error(`시간 간격 수는 10 ~ ${TR_NMAX} 사이 정수여야 합니다`);
+  if (!(T0 > -273.15 && T0 < 1e5)) throw new Error('시작 온도는 −273.15 °C보다 높아야 합니다');
+  if (!trBlank(q.off) && !(off > 0 && off <= 1e10)) throw new Error('열 입력을 끄는 시각은 0보다 커야 합니다 (빈 칸 = 계속 켬)');
+  return { total, N, T0, off };
+}
+// i번째 시각의 온도를 격자 전체 배열로
+function trGrid(R, i) { const T = new Float32Array(R.map.length), o = i * R.nn; for (let g = 0; g < T.length; g++) { const m = R.map[g]; if (m >= 0) T[g] = R.frames[o + m]; } return T; }
+// 점의 시간별 온도 (cad.thermal의 정상 상태 probe와 같은 방식으로 읽음)
+const trCurve = (G, R, q) => { const out = []; for (let i = 0; i < R.ts.length; i++) { const v = sampleScalar(G, trGrid(R, i), R.map, V3(+q[0], +q[1], +q[2])); if (v == null) return null; out.push(v); } return out; };
+// 목표 온도에 처음 닿는 시각(초). 시작 온도에서 목표 쪽으로 가다가 넘는 때 — 0 = 처음부터, null = 시간 안에 닿지 않음
+function trReach(R, y, goal) {
+  if (goal === R.T0) return 0;
+  const up = goal > R.T0, hit = v => up ? v >= goal : v <= goal;
+  for (let i = 0; i < y.length; i++) if (hit(y[i])) return i ? R.ts[i - 1] + (R.ts[i] - R.ts[i - 1]) * (goal - y[i - 1]) / (y[i] - y[i - 1]) : 0;
+  return null;
+}
+function trProbes(r) { if (r && r.tr) r.pr = sim.tpr.map(q => trCurve(r.G, r.R, q)); }
+function trResult(list, G, R, keys, fixed, t0) {
+  const h0 = Math.max(G.hx, G.hy, G.hz) * 0.9, cap = Math.max(60000, 600000 / list.length);
+  const parts = list.map((x, k) => { const a = subdivide(x.geom.attributes.position.array, h0, cap); return { bid: x.id, name: x.name, geom: x.geom, surf: a, vT: new Float32Array(a.length / 3), mat: keys[k] }; });
+  const r = { thermal: true, tr: true, G, R, parts, size: simSize(), tmin: Math.min(...R.lo), tmax: Math.max(...R.hi), fixedN: fixed, time: performance.now() - t0, fi: 0 };
+  trProbes(r); return r;
+}
+// i번째 시각을 보여 줌: 표면 온도·최고/최저 자리, 이미 만든 색 형상은 제자리에서 고침
+function trShow(i) {
+  const r = sim.result; if (!r || !r.tr) return; r.fi = i = Math.max(0, Math.min(r.R.ts.length - 1, i | 0));
+  const T = r.T = trGrid(r.R, i), M = r.R.map; let hi = -Infinity, lo = Infinity, a = 0, b = 0;
+  for (let g = 0; g < T.length; g++) if (M[g] >= 0) { if (T[g] > hi) { hi = T[g]; a = g; } if (T[g] < lo) { lo = T[g]; b = g; } }
+  r.pMax = nodePos(r.G, a); r.pMin = nodePos(r.G, b);
+  const span = r.tmax - r.tmin, P = V3();
+  for (const pt of r.parts) {
+    const n = pt.vT.length, dg = sim.disp && sim.disp.get(pt.bid), col = dg && dg.attributes.color;
+    for (let k = 0; k < n; k++) {
+      const v = sampleScalar(r.G, T, M, P.set(pt.surf[3 * k], pt.surf[3 * k + 1], pt.surf[3 * k + 2])); pt.vT[k] = v == null ? lo : v;
+      if (col) { const c = heat(span > 1e-9 ? (pt.vT[k] - r.tmin) / span : 0.5); col.setXYZ(k, c[0], c[1], c[2]); }
+    }
+    if (col) col.needsUpdate = true;
+  }
+}
+// 고른 시각의 온도를 정적 해석의 "열 해석 결과 온도"로 넘김
+function trSettle() {
+  const r = sim.result; if (!r || !r.tr) return;
+  sim.thermRes = { ids: r.parts.map(x => x.bid), geoms: r.parts.map(x => x.geom), G: r.G, T: r.T, map: r.R.map, tmin: r.R.lo[r.fi], tmax: r.R.hi[r.fi], at: r.R.ts[r.fi] };
+}
+function trGo(i, settle) { trShow(i); draw(); trReadout(); if (settle) trSettle(); }
+function trPlay() {
+  if (sim.trPlay) { sim.trPlay = false; return; }
+  const r = sim.result; if (!r || !r.tr) return; const N = r.R.ts.length - 1, from = r.fi >= N ? 0 : r.fi, t0 = performance.now(); sim.trPlay = true;
+  const loop = now => {
+    if (sim.result !== r || !sim.open) { sim.trPlay = false; return; }
+    const i = Math.min(N, from + Math.floor(Math.max(0, now - t0) / 5000 * N)), end = !sim.trPlay || i >= N;
+    if (i !== r.fi || end) trGo(sim.trPlay ? i : r.fi, end);
+    if (end) { sim.trPlay = false; const b = $('#trPlay'); if (b) b.textContent = '▶ 재생'; } else requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+// 그래프·표의 줄: 가장 뜨거운 곳·평균·가장 차가운 곳 + 측정점 (색은 늘 같은 것)
+const trRows = r => [['가장 뜨거운 곳', r.R.hi, 2], ['평균', r.R.av, 3], ['가장 차가운 곳', r.R.lo, 1], ...(r.pr || []).map((y, i) => [`측정점 ${i + 1}`, y, 4 + i])].filter(q => q[1]);
+const TRG = { W: 270, H: 140, l: 34, r: 262, t: 8, b: 120 };
+function trGoalVal() { if (trBlank(sim.trGoal)) return null; let v; try { v = +exprValue(sim.trGoal); } catch (_) { v = NaN; } return isFinite(v) ? v : null; }
+function trChart(r) {
+  const { W, H, l, r: rt, t, b } = TRG, R = r.R, N = R.ts.length - 1, goal = trGoalVal(), lo = goal == null ? r.tmin : Math.min(r.tmin, goal), hi = goal == null ? r.tmax : Math.max(r.tmax, goal), sp = hi - lo || 1;
+  const X = i => l + (rt - l) * i / N, Y = v => b - (b - t) * (v - lo) / sp, f = v => v.toFixed(1), lab = v => Math.abs(v) >= 100 ? v.toFixed(0) : String(+v.toFixed(1));
+  const line = ([, y, c]) => `<polyline points="${Array.from(y, (v, i) => `${f(X(i))},${f(Y(v))}`).join(' ')}" stroke="var(--trc${c})"/>`;
+  return `<svg id="trSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="시간별 온도 그래프" style="width:100%;height:auto;display:block;margin-top:8px;touch-action:pan-y;cursor:crosshair">
+    <g stroke="var(--line)" stroke-width="1">${[0, 0.5, 1].map(q => `<path d="M${l} ${f(Y(lo + q * sp))}H${rt}"/>`).join('')}</g>
+    ${goal == null ? '' : `<path d="M${l} ${f(Y(goal))}H${rt}" stroke="var(--fg)" stroke-dasharray="4 3" stroke-width="1"/>`}
+    ${R.off && R.off < R.total ? `<path d="M${f(l + (rt - l) * R.off / R.total)} ${t}V${b}" stroke="var(--muted)" stroke-dasharray="2 3" stroke-width="1"/>` : ''}
+    <g fill="none" stroke-width="2" stroke-linejoin="round">${trRows(r).map(line).join('')}</g>
+    <g id="trCur"></g><path id="trHov" d="" stroke="var(--muted)" stroke-width="1"/>
+    <g fill="var(--muted)" font-size="9" translate="no">${[0, 0.5, 1].map(q => `<text x="${l - 4}" y="${f(Y(lo + q * sp) + 3)}" text-anchor="end">${lab(lo + q * sp)}</text>`).join('')}
+    ${[0, 0.5, 1].map(q => `<text x="${f(l + (rt - l) * q)}" y="${b + 13}" text-anchor="${q === 0 ? 'start' : q === 1 ? 'end' : 'middle'}">${q ? fmtDur(R.total * q) : '0'}</text>`).join('')}</g></svg>`;
+}
+// 고른 시각을 가리키는 세로줄·점과 표의 "지금" 칸
+function trReadout() {
+  const r = sim.result, cur = $('#trCur'); if (!r || !r.tr || !cur) return;
+  const { l, r: rt, t, b } = TRG, i = r.fi, x = l + (rt - l) * i / (r.R.ts.length - 1), goal = trGoalVal(), lo = goal == null ? r.tmin : Math.min(r.tmin, goal), hi = goal == null ? r.tmax : Math.max(r.tmax, goal), sp = hi - lo || 1;
+  cur.innerHTML = `<path d="M${x} ${t}V${b}" stroke="var(--fg)" stroke-width="1"/>` + trRows(r).map(([, y, c]) => `<circle cx="${x}" cy="${b - (b - t) * (y[i] - lo) / sp}" r="4" fill="var(--trc${c})" stroke="var(--panel)" stroke-width="2"/>`).join('');
+  trRows(r).forEach(([, y], k) => { const e = panel.querySelector(`[data-trv="${k}"]`); if (e) e.textContent = fmtDeg(y[i]); });
+  const s = $('#trI'), a = $('#trAt'), q = $('#trQ'); if (s) { s.value = i; s.setAttribute('aria-valuetext', fmtDur(r.R.ts[i])); } if (a) a.textContent = fmtDur(r.R.ts[i]); if (q) q.textContent = fmtHeat(r.R.en[i]);
+}
+const fmtHeat = J => { const a = Math.abs(J), v = a >= 1e6 ? [J / 1e6, 'MJ'] : a >= 1e3 ? [J / 1e3, 'kJ'] : [J, 'J']; return `${+v[0].toPrecision(4)} ${v[1]}`; };
+const trIdx = (e, r) => { const q = e.currentTarget.getBoundingClientRect(), x = (e.clientX - q.left) / q.width * TRG.W; return Math.max(0, Math.min(r.R.ts.length - 1, Math.round((x - TRG.l) / (TRG.r - TRG.l) * (r.R.ts.length - 1)))); };
+// 그래프: 가리키면 그 시각의 값, 누르면 그 시각으로
+function trWire() {
+  const sv = $('#trSvg'), r = sim.result; if (!sv || !r || !r.tr) return;
+  const tip = $('#trTip'), hov = $('#trHov');
+  sv.onpointermove = e => { const i = trIdx(e, r), x = TRG.l + (TRG.r - TRG.l) * i / (r.R.ts.length - 1); hov.setAttribute('d', `M${x} ${TRG.t}V${TRG.b}`); tip.innerHTML = `<span translate="no">${fmtDur(r.R.ts[i])}</span>: ` + trRows(r).map(([n, y]) => `<span>${n}</span> <span translate="no">${fmtDeg(y[i])}</span>`).join(' · '); };
+  sv.onpointerleave = () => { hov.setAttribute('d', ''); tip.textContent = TR_TIP; };
+  sv.onclick = e => { sim.trPlay = false; trGo(trIdx(e, r), true); };
+  trReadout();
+}
+const TR_TIP = '그래프를 가리키면 그 시각의 온도(°C)가 나오고, 누르면 그 시각의 색 지도를 봅니다.';
+function trCSV(r) {
+  const tn = x => window.DLi18n && DLi18n.tr ? DLi18n.tr(x) : x, rows = trRows(r), n = v => String(+(+v).toPrecision(7));
+  return '\ufeff' + [['time (s)', ...rows.map(q => `"${tn(q[0])} (°C)"`), 'stored heat (J)'].join(','), ...Array.from(r.R.ts, (t, i) => [n(t), ...rows.map(q => n(q[1][i])), n(r.R.en[i])].join(','))].join('\n') + '\n';
+}
+function trResultHTML(r) {
+  const R = r.R, N = R.ts.length - 1, goal = trGoalVal(), st = R.steady;
+  const lg = 'linear-gradient(90deg,' + [0, 0.25, 0.5, 0.75, 1].map(t => `rgb(${heat(t).map(v => Math.round(v * 255)).join(',')})`).join(',') + ')';
+  const reach = y => { const t = trReach(R, y, goal); return t == null ? '안 닿음' : t === 0 ? '처음부터' : `<span translate="no" style="white-space:nowrap">${t < R.ts[2] ? '≈ ' : ''}${fmtDur(t)}</span>`; };
+  return `<section><h2>결과</h2><dl class="info"><dt>계산한 시간</dt><dd style="font-weight:600" translate="no">${fmtDur(R.total)}</dd>
+    ${R.tau ? `<dt>시정수 τ</dt><dd translate="no">${fmtDur(R.tau)}</dd>` : ''}
+    ${st ? `<dt>오래 두면</dt><dd translate="no">${fmtDeg(st[1])} ~ ${fmtDeg(st[0])} °C</dd>` : ''}
+    <dt>바디에 쌓인 열</dt><dd id="trQ" translate="no"></dd>
+    <dt>요소 / 계산</dt><dd>${R.ne.toLocaleString()}개 · ${R.it}회 · ${(r.time / 1000).toFixed(1)} s</dd></dl>
+    <div style="height:12px;border-radius:3px;margin-top:10px;background:${lg}"></div>
+    <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px" translate="no"><span>${fmtDeg(r.tmin)} °C</span><span>${fmtDeg(r.tmax)} °C</span></div>
+    <div class="row" style="margin-top:10px;align-items:center;flex-wrap:nowrap"><button class="btn" id="trPlay" style="flex:none">${sim.trPlay ? '⏸ 멈춤' : '▶ 재생'}</button><input type="range" id="trI" min="0" max="${N}" step="1" value="${r.fi}" aria-label="보는 시각" style="flex:1 1 40px;min-width:0"><b id="trAt" translate="no" style="min-width:52px;text-align:right;white-space:nowrap"></b></div>
+    ${trChart(r)}<p class="hint" id="trTip" style="margin-top:2px;min-height:3em">${TR_TIP}</p>
+    <div class="cfgwrap" style="margin-top:6px"><table class="xtable"><thead><tr><th>어디</th><th>지금 °C</th>${goal == null ? '<th>끝 °C</th>' : `<th translate="no">→ ${fmtDeg(goal)} °C</th>`}</tr></thead><tbody>${trRows(r).map(([n, y, c], k) =>
+      `<tr><td><div style="display:flex;align-items:center;gap:5px"><span style="flex:none;width:10px;height:3px;border-radius:2px;background:var(--trc${c})"></span><span>${n}</span></div></td><td class="n" data-trv="${k}" translate="no"></td>${goal == null ? `<td class="n" translate="no">${fmtDeg(y[N])}</td>` : `<td class="n">${reach(y)}</td>`}</tr>`).join('')}</tbody></table></div>
+    <div class="fields" style="margin-top:8px"><label for="trGoal">목표 온도 (°C)</label><input id="trGoal" value="${esc(String(sim.trGoal))}" placeholder="없음"></div>
+    <p class="hint" style="margin-top:4px">목표 온도를 넣으면 곳마다 그 온도에 처음 닿는 시각이 표에 나옵니다. ≈ 표시는 처음 두 간격 안이라 어림한 값입니다 — 계산할 시간을 줄이면 정확해집니다.</p>
+    <div class="row" style="margin-top:8px"><button class="btn" data-thgo="max">최고 온도 위치로</button><button class="btn" data-thgo="min">최저 온도 위치로</button><button class="btn" id="trCsv">시간별 온도 CSV</button></div>
+    <div class="row" style="margin-top:8px"><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
+    <p class="hint" style="margin-top:8px">τ = 가장 느린 변화의 시정수: τ가 지나면 남은 온도 차이가 약 37%, τ × 3이면 5%, τ × 5면 1% 아래로 줄어듭니다. 정적 응력 해석의 "열 해석 결과 온도"는 지금 보는 시각의 온도를 씁니다. 재질 성질은 온도에 따라 바뀌지 않는 것으로 보고, 복사·녹음·접촉 열저항은 넣지 않습니다.</p></section>`;
+}
 function renderThermalPanel() {
   const b = simBody(), list = simBodies(), mk = simMatKey(b), cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id);
-  const kLine = k => `${MECH[k].n} · 열전도율 ${MECH[k].k} W/m·K`;
-  let h = `<section><h2>구조 해석 · 정상 상태 열</h2>
+  const kLine = k => `${MECH[k].n} · 열전도율 ${MECH[k].k} W/m·K` + (sim.tr ? ` · 비열 ${MECH[k].c} J/kg·K` : '');
+  let h = `<section><h2>구조 해석 · ${sim.tr ? '시간에 따른 열' : '정상 상태 열'}</h2>
     ${simKindSegs()}<div class="fields">
+    <label for="thTr">무엇을</label><select id="thTr">${opts([['0', '정상 상태 (다 데워진 뒤)'], ['1', '시간에 따라 (데워지고 식는 동안)']], sim.tr ? '1' : '0')}</select>
     <label for="smBody">바디</label><select id="smBody">${opts(cand.map(x => [x.id, x.name]), b.id)}</select>
     <label for="smMat">재질</label><select id="smMat">${opts(matOpts, mk)}</select></div>
     <p class="hint" style="margin-top:6px">${esc(kLine(mk))}</p>${simNoMech(b) ? `<p class="hint">밀도만 직접 넣은 재질이라 강철 값으로 계산합니다.</p>` : ''}</section>`;
@@ -11471,20 +11634,26 @@ function renderThermalPanel() {
     }
     h += `</div><p class="hint" style="margin-top:6px">체크한 바디를 한 격자로 함께 풉니다. 맞닿은 면은 열이 그대로 건너가는 것(완전 접촉)으로 보고, 바디마다 고른 재질의 열전도율을 씁니다. 최대 ${SIM_MAXB}개.</p></section>`;
   }
-  const pickBtn = (k, label, n) => `<div class="row" style="align-items:center"><button class="btn${sim.pick === k ? ' primary' : ''}" data-simpick="${k}" style="flex:1"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${TH_COL[k]};margin-right:6px"></span>${label}${sim.pick === k ? ' — 면 클릭' : ''}</button><span class="muted" style="min-width:34px;text-align:right">${n}개</span>${n ? `<button class="btn" data-simclear="${k}" title="모두 지우기">✕</button>` : ''}</div>`;
+  const pickBtn = (k, label, n) => `<div class="row" style="align-items:center"><button class="btn${sim.pick === k ? ' primary' : ''}" data-simpick="${k}" style="flex:1"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${TH_COL[k]};margin-right:6px"></span>${label}${sim.pick === k ? (k === 'tpr' ? ' — 점 클릭' : ' — 면 클릭') : ''}</button><span class="muted" style="min-width:34px;text-align:right">${n}개</span>${n ? `<button class="btn" data-simclear="${k}" title="모두 지우기">✕</button>` : ''}</div>`;
   const faceRows = (k, unit, lab) => sim[k].map((fc, i) => `<div style="display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center;margin-left:16px"><span class="hint" style="min-width:22px">#${i + 1}</span><input data-thv="${k}:${i}" value="${esc(String(fc.v))}" aria-label="${lab} ${i + 1} (${unit})"><span class="muted">${unit}</span><button class="btn" data-thdel="${k}:${i}" title="빼기">✕</button></div>`).join('');
   h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('tfix', '1. 고정 온도면 고르기', sim.tfix.length)}${faceRows('tfix', '°C', '고정 온도면')}
     ${pickBtn('hin', '2. 열 입력면 고르기', sim.hin.length)}${faceRows('hin', 'W', '열 입력면')}</div>
     <div class="row" style="margin-top:10px"><label class="hint"><input type="checkbox" id="thConv" ${sim.conv ? 'checked' : ''}> 대류 — 나머지 바깥 면이 공기·물로 식음</label></div>
     ${sim.conv ? `<div class="fields" style="margin-top:6px"><label for="thH">대류 계수 (W/m²·K)</label><input id="thH" value="${esc(String(sim.hc))}"><label for="thTa">주위 온도 (°C)</label><input id="thTa" value="${esc(String(sim.tamb))}"></div>` : ''}
     <div class="fields" style="margin-top:6px"><label for="smDen">격자</label><select id="smDen">${opts(Object.entries(DENS).map(([k, v]) => [k, v[1]]), sim.density)}</select></div>
+    ${sim.tr ? `<h2 style="margin-top:14px">시간</h2><div class="fields"><label for="thU">시간 단위</label><select id="thU" translate="no">${opts(Object.keys(TR_UNIT).map(u => [u, u]), sim.trU)}</select>
+      <label for="thT">계산할 시간</label><input id="thT" value="${esc(String(sim.trT))}" placeholder="알아서"><label for="thI">시작 온도 (°C)</label><input id="thI" value="${esc(String(sim.trI))}">
+      ${sim.hin.length ? `<label for="thOff">열 끄는 시각</label><input id="thOff" value="${esc(String(sim.trOff))}" placeholder="계속 켬">` : ''}<label for="thN">시간 간격 수</label><input id="thN" value="${esc(String(sim.trN))}"></div>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${pickBtn('tpr', '측정점 찍기', sim.tpr.length)}${sim.tpr.map((q, i) => `<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;margin-left:16px"><span class="hint">측정점 ${i + 1} <span translate="no">(${q.map(v => fmt(v)).join(', ')})</span></span><button class="btn" data-thdel="tpr:${i}" title="빼기">✕</button></div>`).join('')}</div>
+      <p class="hint" style="margin-top:6px">바디 전체가 시작 온도인 순간부터 고정 온도·열 입력·대류가 한꺼번에 걸린 것으로 봅니다. 시간을 비워 두면 거의 다 변할 때까지(시정수의 5배) 계산합니다. 측정점은 표면을 눌러 3개까지 — 그 자리의 시간별 온도를 그래프로 봅니다.</p>` : ''}
     <p class="hint" style="margin-top:6px">고정 온도면 = 온도가 정해진 면(방열판에 붙은 면·끓는 물에 닿은 면 등), 열 입력면 = 열이 들어오는 면(칩·히터·모터가 닿는 면 — 넣은 W를 면 전체에 고르게 나눔). 대류 계수 대략: 공기 자연 대류 5~25, 팬 바람 25~250, 물 500~10000. 같은 면을 다시 누르면 빠집니다.</p>
     ${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
     <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">해석 실행</button>`}<button class="btn" id="smClose">닫기</button></div></section>`;
   const r = sim.result;
-  if (r && r.thermal) h += thermalResultHTML(r);
+  if (r && r.tr) h += trResultHTML(r);
+  else if (r && r.thermal) h += thermalResultHTML(r);
   else if (!sim.running) h += `<section><p class="hint">순서: ① 고정 온도면이나 ② 열 입력면을 화면에서 클릭하고 값(°C·W)을 넣음 → 필요하면 대류 조건 → 해석 실행. 결과는 온도 색 지도(파랑 = 낮음, 빨강 = 높음)와 최고·최저 온도, 면별 열 흐름으로 보여 줍니다.</p></section>`;
-  panel.innerHTML = h;
+  panel.innerHTML = h; trWire();
 }
 // ---------------------------------------------------------------- 위상 최적화 (SIMP — 정적 해석과 같은 고정면·하중면·힘)
 const TOPO_DENS = { fast: [2500, '빠르게 · 요소 약 2500개'], normal: [6000, '보통 · 요소 약 6000개'], fine: [15000, '정밀 · 요소 약 15000개'] };
@@ -11841,7 +12010,7 @@ function thLoadHTML(list) {
   const al = [...new Set(list.map(simMatKey))].map(k => `${MECH[k].n} α ${fmtAlpha(MECH[k].a || 0)}`).join(' · ');
   if (sim.th === 'dt') return h + `<p class="hint" style="margin-top:6px">바디 전체가 ΔT만큼 고르게 데워지거나(+) 식은(−) 것으로 봅니다. ${esc(al)}. 하중면은 고르지 않아도 됩니다.</p>`;
   const t = thermFor(list);
-  return h + `<p class="hint" style="margin-top:6px">${t ? `열 해석 결과 ${fmtDeg(t.tmin)} ~ ${fmtDeg(t.tmax)} °C를 씁니다 — 곳마다 (온도 − 기준 온도)만큼 늘어납니다. 기준 온도 = 응력이 없던(조립한) 때의 온도.` : '열 해석 결과가 없습니다 — 같은 바디로 위의 "열" 해석을 먼저 실행하세요.'} ${esc(al)}. 하중면은 고르지 않아도 됩니다.</p>`;
+  return h + `<p class="hint" style="margin-top:6px">${t ? `열 해석 결과 ${fmtDeg(t.tmin)} ~ ${fmtDeg(t.tmax)} °C를 씁니다 — 곳마다 (온도 − 기준 온도)만큼 늘어납니다. 기준 온도 = 응력이 없던(조립한) 때의 온도.${t.at != null ? ` 시간에 따른 결과 가운데 지금 고른 시각(${fmtDur(t.at)})의 온도입니다.` : ''}` : '열 해석 결과가 없습니다 — 같은 바디로 위의 "열" 해석을 먼저 실행하세요.'} ${esc(al)}. 하중면은 고르지 않아도 됩니다.</p>`;
 }
 const matOpts = MATERIALS.filter(m => MECH[m[0]]).map(m => [m[0], m[1]]);
 function renderSimPanel() {
@@ -11930,6 +12099,9 @@ panel.addEventListener('click', ev => {
   if (!sim.open) return;
   const t = ev.target.closest('button'); if (!t) return;
   if (t.dataset.simpick) { sim.pick = sim.pick === t.dataset.simpick ? null : t.dataset.simpick; renderPanel(); }
+  else if (t.dataset.simclear === 'tpr') { sim.tpr = []; trProbes(sim.result); rebuildScene(); renderPanel(); }
+  else if (t.id === 'trPlay') { trPlay(); t.textContent = sim.trPlay ? '⏸ 멈춤' : '▶ 재생'; }
+  else if (t.id === 'trCsv') { if (sim.result && sim.result.tr) download('temperature-time.csv', trCSV(sim.result), 'text/csv'); }
   else if (t.dataset.simclear) { sim[t.dataset.simclear].length = 0; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smRun') { sim.pick = null; runSim(); }
   else if (t.dataset.lcuse || t.dataset.lcdel || ['lcAdd', 'lcRun', 'lcSave'].includes(t.id)) lcClick(t);
@@ -11939,7 +12111,7 @@ panel.addEventListener('click', ev => {
   else if (t.dataset.simmode) { sim.mode = t.dataset.simmode; buildSimGeom(); rebuildScene(); renderPanel(); }
   else if (t.dataset.hot) focusHot(+t.dataset.hot);
   else if (t.dataset.thgo) focusTemp(t.dataset.thgo);
-  else if (t.dataset.thdel) { const [k, i] = t.dataset.thdel.split(':'); if (sim[k]) { sim[k].splice(+i, 1); simInvalidate(); rebuildScene(); renderPanel(); } }
+  else if (t.dataset.thdel) { const [k, i] = t.dataset.thdel.split(':'); if (k === 'tpr') { sim.tpr.splice(+i, 1); trProbes(sim.result); rebuildScene(); renderPanel(); } else if (sim[k]) { sim[k].splice(+i, 1); simInvalidate(); rebuildScene(); renderPanel(); } }
   else if (t.dataset.simkind) { if (sim.running || sim.kind === t.dataset.simkind) return; sim.kind = t.dataset.simkind; stopModeAnim(); simInvalidate(); sim.err = ''; sim.pick = simFirstPick(); rebuildScene(); renderPanel(); }
   else if (t.dataset.simmi) { sim.modeIdx = +t.dataset.simmi; buildSimGeom(); rebuildScene(); renderPanel(); if (sim.play) startModeAnim(); }
   else if (t.id === 'tpBody') topoMakeBody();
@@ -11985,6 +12157,14 @@ panel.addEventListener('change', ev => {
     else flash(k === 'tfix' ? '온도는 −273.15 °C보다 높아야 합니다' : '열 입력은 0 이상이어야 합니다');
     renderPanel();
   }
+  else if (t.id === 'thTr') { sim.tr = t.value === '1'; if (!sim.tr && sim.pick === 'tpr') sim.pick = null; sim.err = ''; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'trI') trGo(+t.value, true);
+  else if (t.id === 'trGoal') { const old = sim.trGoal; sim.trGoal = t.value.trim(); if (!trBlank(sim.trGoal) && !(trGoalVal() > -273.15)) { sim.trGoal = old; flash('온도는 −273.15 °C보다 높아야 합니다'); } renderPanel(); }
+  else if (['thT', 'thU', 'thN', 'thI', 'thOff'].includes(t.id)) {
+    const k = { thT: 'trT', thU: 'trU', thN: 'trN', thI: 'trI', thOff: 'trOff' }[t.id], old = sim[k]; sim[k] = t.value.trim();
+    try { trOpts(); sim.err = ''; simInvalidate(); rebuildScene(); } catch (e) { sim[k] = old; flash(e.message); }
+    renderPanel();
+  }
   else if (t.id === 'thConv') { sim.conv = t.checked; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'thH' || t.id === 'thTa') {
     const v = exprValue(t.value), ok = t.id === 'thH' ? isFinite(v) && v > 0 && v <= 1e6 : isFinite(v) && v > -273.15 && v < 1e5;
@@ -12003,6 +12183,7 @@ panel.addEventListener('change', ev => {
   else if (t.id === 'smN') { const v = +t.value; if (v >= 1 && v <= MODE_MAX) { sim.nModes = v; simInvalidate(); rebuildScene(); } renderPanel(); }
 }, true);
 panel.addEventListener('input', ev => {
+  if (sim.open && ev.target.id === 'trI') { sim.trPlay = false; trGo(+ev.target.value); return; }
   if (sim.open && ev.target.id === 'tpThr' && sim.result && sim.result.topo) { sim.tThr = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `보일 밀도 기준 ${sim.tThr.toFixed(2)}`; clearTimeout(panel._tt); panel._tt = setTimeout(() => { buildSimGeom(); rebuildScene(); renderPanel(); }, 150); return; }
   if (sim.open && ev.target.id === 'smRisk' && sim.result) { sim.riskPct = +ev.target.value; clearTimeout(panel._rk); panel._rk = setTimeout(() => { buildSimGeom(); rebuildScene(); renderPanel(); }, 120); return; }
   if (sim.open && ev.target.id === 'smAmp' && sim.result && sim.result.modal) { sim.scale = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `${sim.result.buckle ? '휘는 크기' : '흔들림 크기'} ×${fmtSmall(sim.scale)}`; if (!sim.play) modeFrame(); return; }
