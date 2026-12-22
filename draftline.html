@@ -159,6 +159,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 .drawing{background:#fff;border:1px solid var(--line);border-radius:4px}
 .drawing svg{display:block;width:100%;height:auto}
 .hint.err{color:var(--c1)}.dwzoom{margin-top:4px}.dwdims{margin-top:4px}.dwdims .btn.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent)}.dwdlist{flex-wrap:wrap;gap:4px;margin-top:4px}.dwdlist .btn{height:26px;padding:0 8px;font-size:12px;font-variant-numeric:tabular-nums}
+.stkh{font-size:13px;margin:6px 0}#xsBody>.cfgwrap,#xsBody>.stkh,#stRes{flex:none}#stRes{display:block;overflow-x:auto}#stRes th{white-space:nowrap}.stkh+.hint{max-width:100%}.stkh input{width:7em}.stkt input{width:6em}.stkt input[data-st=n]{width:8em}.stkt input[data-st=q]{width:3.4em}.stkt input[data-st=tu],.stkt input[data-st=tl]{width:4.4em}.stkt td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}.stke{color:var(--c1)}.stok{color:var(--accent)}
 .xtable{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
 .xtable th,.xtable td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}
 .xtable th{color:var(--muted);font-weight:500;font-size:12px}
@@ -320,6 +321,7 @@ body.rb-pin .ribbon{position:static;order:99;flex:1 0 100%;padding:0;border:0;bo
     <div data-tab="분석·도면" class="group only3d" role="toolbar" aria-label="분석과 도면">
       <button class="tb" data-cmd3d="drawing" title="2D 도면 — 정면·평면·우측면·등각 투상도 자동 생성"><svg viewBox="0 0 20 20"><rect x="2.5" y="3.5" width="15" height="13"/><path d="M5 7h4v3H5zM11 7h4v3h-4zM5 12h4M12 16v-3h5.5"/></svg><span class="lbl">도면</span></button>
       <button class="tb" data-cmd3d="clash" title="간섭 검사 — 바디끼리 겹치는 부분 찾기"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="9" height="9"/><rect x="8" y="8" width="9" height="9"/><path d="M8 8h4v4H8z" fill="currentColor" stroke="none" opacity=".45"/></svg><span class="lbl">간섭</span></button>
+      <button class="tb" data-cmd3d="tolstack" title="공차 누적 분석 — 이어진 치수들의 공차를 최악·통계로 더해 조립 틈의 범위 계산"><svg viewBox="0 0 20 20"><path d="M3 4v12M17 4v12"/><path d="M3 7h6M9 5v4M9 13h8M9 11v4"/><path d="M12 7h5" stroke-dasharray="1.5 1.5"/></svg><span class="lbl">공차</span></button>
       <button class="tb" data-cmd3d="explode" aria-pressed="false" title="분해도 — 바디를 중심에서 벌려 보기 (X)"><svg viewBox="0 0 20 20"><rect x="7.5" y="7.5" width="5" height="5"/><path d="M5 5L2.5 2.5M15 5l2.5-2.5M5 15l-2.5 2.5M15 15l2.5 2.5"/></svg><span class="lbl">분해</span></button>
       <button class="tb" data-cmd3d="sim" aria-pressed="false" title="구조 해석 (FEA) — 고정면·하중면을 정하고 응력·변형·안전율 계산"><svg viewBox="0 0 20 20"><path d="M3 15h4l2-6 2 9 2-12 2 9h2"/><path d="M2 18h16"/></svg><span class="lbl">해석</span></button>
       <button class="tb" data-cmd3d="cnc" aria-pressed="false" title="CNC 공구 경로 — 스케치 윤곽이나 바디 윗면에서 포켓·윤곽 가공 경로를 만들고 G-code로 저장"><svg viewBox="0 0 20 20"><path d="M8 2h4v6l-2 2-2-2z"/><path d="M10 10v2"/><path d="M3 17h14M5 14h10" stroke-dasharray="2 1.5"/></svg><span class="lbl">CNC</span></button>

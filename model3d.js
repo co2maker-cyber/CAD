@@ -5,7 +5,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
-import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID, camSim } from './extras3d.js';
+import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID, camSim } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, thermalMain, topoMain, heat } from './sim3d.js';
@@ -218,6 +218,7 @@ function renameVar(a, b) {
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
   for (const w of state.wplanes || []) { for (const k of ['off', 'ang']) if (isExpr(w[k])) w[k] = sub(w[k]); w.pts = w.pts.map(x => isExpr(x) ? sub(x) : x); }
   for (const w of state.paths3 || []) { if (isExpr(w.br)) w.br = sub(w.br); w.pts = w.pts.map(q => q.map(x => isExpr(x) ? sub(x) : x)); }
+  stkRename(sub); // 공차 누적
   if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
@@ -533,6 +534,7 @@ function sanitizeState(d) {
   const dwdims = cleanDwDims(d.dwdims); if (dwdims.length) out.dwdims = dwdims;
   const dwgdt = cleanDwGdt(d.dwgdt); if (dwgdt.length) out.dwgdt = dwgdt;
   const dwsym = cleanDwSym(d.dwsym); if (dwsym.length) out.dwsym = dwsym;
+  const stacks = cleanStacks(d.stacks); if (stacks.length) out.stacks = stacks;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
 }
@@ -7198,6 +7200,164 @@ function openBOM() {
   const csv = () => '﻿번호,부품명,재질,수량,X,Y,Z,부피cm3,개당질량g,합계g\n' + rows.map(r => [r.no, `"${r.name.replace(/"/g, '""')}"`, r.mat, r.qty, fmt(r.size.x), fmt(r.size.y), fmt(r.size.z), fmt(r.V / 1000), fmt(r.mass1), fmt(r.mass1 * r.qty)].join(',')).join('\n');
   openSheet('부품표 (BOM)', h, [['CSV 복사·저장', () => { closeSheet(); D.openText('부품표 CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', csv(), 'draftline-bom.csv'); }]]);
 }
+
+// ---------------------------------------------------------------- 공차 누적 분석 (이어진 치수들의 최악·통계 합)
+// state.stacks = [{name, rows:[{n:이름, s:1|-1, v:기준값, q:개수, tol:{t:'pm',v}|{t:'dev',up,lo}|{t:'fit',fit}}], min, max, cp}] — 숫자 칸은 변수 수식 가능, min·max가 ''이면 목표 없음
+const STK_MAX = 20, STK_ROWS = 60;
+const STK_TOL = [['pm', '± 대칭'], ['dev', '위·아래 따로'], ['fit', '끼워맞춤 (ISO 286)']];
+let stk = { i: 0, imp: null, msg: '' }; // 창 상태: 보고 있는 누적, 가져올 도면 치수 목록, 안내
+const stkStr = v => typeof v === 'number' ? (isFinite(v) ? v : '') : typeof v === 'string' ? (v.trim() !== '' && isFinite(+v) ? +v : v.trim().slice(0, 200)) : '';
+function cleanStkTol(t) {
+  if (!t || typeof t !== 'object') return { t: 'pm', v: 0.1 };
+  if (t.t === 'dev') return { t: 'dev', up: stkStr(t.up), lo: stkStr(t.lo) };
+  if (t.t === 'fit') return { t: 'fit', fit: String(t.fit ?? '').trim().slice(0, 12) };
+  return { t: 'pm', v: stkStr(t.v) };
+}
+function cleanStacks(v) {
+  return (Array.isArray(v) ? v : []).filter(k => k && typeof k === 'object').slice(0, STK_MAX).map((k, i) => ({
+    name: String(k.name ?? '').trim().slice(0, 40) || 'TS' + (i + 1), min: stkStr(k.min), max: stkStr(k.max), cp: k.cp == null || k.cp === '' ? 1 : stkStr(k.cp),
+    rows: (Array.isArray(k.rows) ? k.rows : []).filter(r => r && typeof r === 'object').slice(0, STK_ROWS).map(r => ({ n: String(r.n ?? '').slice(0, 40), s: +r.s < 0 ? -1 : 1, v: stkStr(r.v), q: r.q == null || r.q === '' ? 1 : stkStr(r.q), tol: cleanStkTol(r.tol) })) }));
+}
+function stkRename(sub) { // 변수 이름 바꾸기
+  const s = v => isExpr(v) ? sub(v) : v;
+  for (const k of state.stacks || []) { for (const p of ['min', 'max', 'cp']) k[p] = s(k[p]); for (const r of k.rows) { r.v = s(r.v); r.q = s(r.q); for (const p of ['v', 'up', 'lo']) if (p in r.tol) r.tol[p] = s(r.tol[p]); } }
+}
+const stkNum = (v, what) => { if (v === '' || v == null) throw new Error(`${what} 칸이 비어 있습니다`); const x = exprValue(v); if (!isFinite(x)) throw new Error(`${what} 칸은 숫자여야 합니다`); return x; };
+// 한 줄 → {v, q, up, lo}: 치수 자체의 허용차 (방향 적용 전)
+function stkRow(r) {
+  const v = stkNum(r.v, '기준값'), q = stkNum(r.q, '개수'), t = r.tol; let up, lo;
+  if (!(Number.isInteger(q) && q >= 1 && q <= 1000)) throw new Error('개수는 1 ~ 1000 사이의 정수여야 합니다');
+  if (t.t === 'pm') { up = stkNum(t.v, '± 공차'); if (up < 0) throw new Error('± 공차는 0 이상이어야 합니다'); lo = -up; }
+  else if (t.t === 'dev') { up = stkNum(t.up, '위 허용차'); lo = stkNum(t.lo, '아래 허용차'); if (up < lo) throw new Error('위 치수 허용차가 아래 치수 허용차보다 작습니다'); }
+  else {
+    if (String(t.fit).includes('/')) throw new Error('끼워맞춤 짝은 구멍(H7)과 축(g6)을 두 줄로 나눠 넣으세요');
+    const z = isoZone(v, t.fit); if (typeof z === 'string') throw new Error(z); up = z.up; lo = z.lo;
+  }
+  return { v, q, up, lo };
+}
+// 정규 분포의 바깥 확률 Q(z) = P(Z > z)
+function normTail(z) {
+  if (z < 0) return 1 - normTail(-z);
+  const x = z / Math.SQRT2, t = 1 / (1 + 0.5 * x);
+  return 0.5 * t * Math.exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+}
+// 누적 계산. 통계(RSS): 치수마다 평균 = 허용 범위 가운데, 3σ·Cp = 허용 범위 반폭인 서로 독립인 정규 분포 → 합도 정규 분포, 범위는 평균 ± 3σ
+function stackCalc(k) {
+  const rows = [], errs = [];
+  k.rows.forEach((r, i) => { try { rows[i] = stkRow(r); } catch (err) { rows[i] = null; errs.push([i, err.message]); } });
+  const out = { rows, errs, err: '' };
+  if (!k.rows.length) { out.err = '치수를 한 줄 이상 넣으세요'; return out; }
+  let lo = null, hi = null, cp;
+  try {
+    cp = stkNum(k.cp, '공정 능력 Cp'); if (!(cp > 0 && cp <= 10)) throw new Error('공정 능력 Cp는 0보다 크고 10 이하여야 합니다');
+    if (k.min !== '') lo = stkNum(k.min, '목표 최소'); if (k.max !== '') hi = stkNum(k.max, '목표 최대');
+    if (lo != null && hi != null && lo > hi) throw new Error('목표 최소가 목표 최대보다 큽니다');
+  } catch (err) { out.err = err.message; return out; }
+  if (errs.length) { out.err = `${errs[0][0] + 1}번째 줄: ${errs[0][1]}`; return out; }
+  let nom = 0, mean = 0, W = 0, S = 0;
+  rows.forEach((r, i) => { const s = k.rows[i].s; r.h = (r.up - r.lo) / 2; nom += s * r.q * r.v; mean += s * r.q * (r.v + (r.up + r.lo) / 2); W += r.q * r.h; S += r.q * r.h * r.h; });
+  for (const r of rows) { r.wp = W > 0 ? r.q * r.h / W * 100 : 0; r.sp = S > 0 ? r.q * r.h * r.h / S * 100 : 0; }
+  const R = Math.sqrt(S) / cp, sg = R / 3, eps = 1e-9, ok = (a, b) => lo == null && hi == null ? null : (lo == null || a >= lo - eps) && (hi == null || b <= hi + eps);
+  Object.assign(out, { nom, mean, lo, hi, cp, sigma: sg, worst: { min: mean - W, max: mean + W, t: W }, rss: { min: mean - R, max: mean + R, t: R }, reject: null });
+  out.worst.ok = ok(out.worst.min, out.worst.max); out.rss.ok = ok(out.rss.min, out.rss.max);
+  if (out.worst.ok !== null) out.reject = sg > 0 ? Math.min(1, (lo == null ? 0 : normTail((mean - lo) / sg)) + (hi == null ? 0 : normTail((hi - mean) / sg))) : out.worst.ok ? 0 : 1;
+  return out;
+}
+const stkF = v => { const r = +v.toFixed(4); return String(r === 0 ? 0 : r); };
+const stkPct = p => { const v = p * 100; return v === 0 ? '0%' : v < 0.0001 ? '< 0.0001%' : `${+v.toPrecision(3)}%`; };
+const stkNewName = () => { let i = 1; while ((state.stacks || []).some(k => k.name === 'TS' + i)) i++; return 'TS' + i; };
+function stkRowName(k) { for (let i = 0; ; i++) { const n = String.fromCharCode(65 + i % 26) + (i >= 26 ? Math.floor(i / 26) + 1 : ''); if (!k.rows.some(r => r.n === n)) return n; } }
+function stkSet(fn) { checkpoint(); state.stacks ||= []; fn(state.stacks); if (!state.stacks.length) delete state.stacks; persist(); }
+function stackHTML() {
+  const L = state.stacks || []; stk.i = Math.max(0, Math.min(stk.i, L.length - 1)); const k = L[stk.i], ex = ' autocomplete="off" spellcheck="false"';
+  let h = `<div class="row stkh">${L.length ? `<label>누적 <select id="stSel" translate="no">${L.map((q, i) => `<option value="${i}" ${i === stk.i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}<button class="btn" id="stNew">누적 추가</button>${k ? `<label>누적 이름 <input data-st="name" value="${esc(k.name)}"${ex}></label><button class="btn" id="stDel">이 누적 지우기</button>` : ''}</div>`;
+  if (!k) return h + `<p class="hint">이어진 치수들을 한 줄씩 넣으면 조립했을 때의 틈(또는 전체 길이)이 얼마나 흔들리는지 계산합니다. [누적 추가]를 누르세요.</p>${stk.msg ? `<p class="hint err">${esc(stk.msg)}</p>` : ''}`;
+  const c = stackCalc(k), er = new Map(c.errs);
+  h += `<div class="cfgwrap"><table class="cfgt stkt"><thead><tr><th>번호</th><th>치수 이름</th><th>더하기·빼기</th><th>기준값 (mm)</th><th>개수</th><th>공차 종류</th><th>공차 값 (mm)</th><th>치수 허용차</th><th>최악 기여</th><th>통계 기여</th><th></th></tr></thead><tbody>`;
+  k.rows.forEach((r, i) => {
+    const q = c.rows[i], t = r.tol, inp = (f, v, l) => `<input data-st="${f}" data-r="${i}" value="${esc(v)}" aria-label="${l}"${ex}>`;
+    h += `<tr><td class="n">${i + 1}</td><td>${inp('n', r.n, '치수 이름')}</td><td><select data-st="s" data-r="${i}" aria-label="더하기·빼기"><option value="1" ${r.s > 0 ? 'selected' : ''}>+</option><option value="-1" ${r.s < 0 ? 'selected' : ''}>−</option></select></td><td>${inp('v', r.v, '기준값')}</td><td>${inp('q', r.q, '개수')}</td><td><select data-st="tt" data-r="${i}" aria-label="공차 종류">${opts(STK_TOL, t.t)}</select></td><td>`
+      + (t.t === 'pm' ? `± ${inp('tv', t.v, '± 공차')}` : t.t === 'dev' ? `${inp('tu', t.up, '위 허용차')} / ${inp('tl', t.lo, '아래 허용차')}` : inp('tf', t.fit, '끼워맞춤 기호'))
+      + `</td><td class="n" translate="no">${q ? (Math.abs(q.up + q.lo) < 1e-9 ? '±' + stkF(q.up) : `${fmtDev(q.up)} / ${fmtDev(q.lo)}`) : '–'}</td><td class="n">${q && q.wp != null ? fmt(+q.wp.toFixed(1)) + '%' : '–'}</td><td class="n">${q && q.sp != null ? fmt(+q.sp.toFixed(1)) + '%' : '–'}</td><td><button class="btn" data-strm="${i}" aria-label="이 줄 지우기" title="이 줄 지우기">✕</button></td></tr>`;
+    if (er.has(i)) h += `<tr><td></td><td colspan="10" class="stke">${esc(er.get(i))}</td></tr>`;
+  });
+  h += `</tbody></table></div><div class="row stkh"><button class="btn" id="stAdd">줄 추가</button><button class="btn" id="stImp">도면 치수에서 가져오기</button></div>`;
+  if (stk.imp && stk.imp.length) h += `<div class="row stkh"><span class="hint">누르면 그 치수의 지금 값과 공차가 줄로 들어갑니다:</span>${stk.imp.map((d, i) => `<button class="btn" data-stim="${i}" translate="no">${d.n}. ${esc(d.label)}</button>`).join('')}</div>`;
+  if (stk.msg) h += `<p class="hint err">${esc(stk.msg)}</p>`;
+  h += `<div class="row stkh"><label>목표 최소 <input data-st="min" value="${esc(k.min)}"${ex}></label><label>목표 최대 <input data-st="max" value="${esc(k.max)}"${ex}></label><label>공정 능력 Cp <input data-st="cp" value="${esc(k.cp)}"${ex}></label></div>`;
+  if (c.err) return h + `<p class="hint err" id="stErr">${esc(c.err)}</p>` + STK_HINT;
+  const vd = o => o === null ? '–' : o ? '<b class="stok">합격</b>' : '<b class="stke">불합격</b>', line = (t, r) => `<tr><td>${t}</td><td class="n">${stkF(r.min)}</td><td class="n">${stkF(r.max)}</td><td class="n">±${stkF(r.t)}</td><td>${vd(r.ok)}</td></tr>`;
+  h += `<table class="xtable" id="stRes"><thead><tr><th>계산 방법</th><th>누적 최소</th><th>누적 최대</th><th>누적 폭</th><th>목표 판정</th></tr></thead><tbody>${line('최악 (모두 한쪽 끝)', c.worst)}${line('통계 (RSS, ±3σ)', c.rss)}</tbody></table>`;
+  const big = c.rows.reduce((b, r, i) => r.sp > (b < 0 ? 0 : c.rows[b].sp) ? i : b, -1);
+  h += `<p class="hint" id="stInfo"><span>누적 기준값 ${stkF(c.nom)} mm</span> · <span>평균 ${stkF(c.mean)} mm</span> · <span>표준 편차 ${stkF(c.sigma)} mm</span>${c.reject === null ? '' : ` · <span>목표를 벗어날 확률 ${stkPct(c.reject)}</span>`}</p>`;
+  if (big >= 0 && k.rows.length > 1) h += `<p class="hint"><span>가장 크게 흔드는 치수:</span> <b translate="no">${big + 1}. ${esc(k.rows[big].n)}</b> <span>(통계 기여 ${fmt(+c.rows[big].sp.toFixed(1))}%) — 공차를 줄이려면 여기부터</span></p>`;
+  if (c.reject !== null && !c.worst.ok && c.rss.ok) h += `<p class="hint">최악으로는 목표를 벗어나지만 통계로는 안에 듭니다 — 많이 만들 때는 대개 괜찮고, 하나하나가 꼭 맞아야 하면 공차를 줄이세요.</p>`;
+  return h + STK_HINT;
+}
+const STK_HINT = `<p class="hint">틈을 한 바퀴 도는 치수를 차례로 넣습니다: 틈을 넓히는 치수(예: 상자 안쪽 폭)는 +, 좁히는 치수(예: 안에 넣는 부품 두께)는 −. 같은 부품이 여러 개면 개수를 쓰세요. 숫자 칸에는 변수 수식도 됩니다.</p><p class="hint">최악은 모든 치수가 한꺼번에 나쁜 쪽 끝일 때의 범위, 통계는 치수마다 따로 정규 분포로 흩어진다고 볼 때의 ±3σ 범위입니다. Cp 1은 공차 폭이 ±3σ와 같은 공정이고, 정밀한 공정일수록 큽니다 (흔히 1.33).</p>`;
+function stackCSV(k) {
+  const c = stackCalc(k), q = s => `"${String(s).replace(/"/g, '""')}"`;
+  let s = '\ufeff번호,치수 이름,더하기·빼기,기준값,개수,위 허용차,아래 허용차,최악 기여 %,통계 기여 %\n' + k.rows.map((r, i) => { const w = c.rows[i]; return [i + 1, q(r.n), r.s > 0 ? '+' : '-', ...(w ? [stkF(w.v), w.q, stkF(w.up), stkF(w.lo), w.wp != null ? w.wp.toFixed(1) : '', w.sp != null ? w.sp.toFixed(1) : ''] : ['', '', '', '', '', ''])].join(','); }).join('\n');
+  if (!c.err) s += `\n\n계산 방법,누적 최소,누적 최대,누적 폭\n최악 (모두 한쪽 끝),${stkF(c.worst.min)},${stkF(c.worst.max)},${stkF(c.worst.t)}\n"통계 (RSS, ±3σ)",${stkF(c.rss.min)},${stkF(c.rss.max)},${stkF(c.rss.t)}`;
+  return s;
+}
+// 공차를 붙인 도면 치수 목록 [{n, label, value, tol}]
+function stkDrawDims() {
+  const ds = state.dwdims || [], list = drawBodies(); if (!list.length || !ds.some(d => d.tol)) return [];
+  const d = drawingOf(list, { hidden: false, iso: false, detail: false, section: ds.some(q => q.view === 'section'), sy: lastDrawing && lastDrawing.opt.sy, gdt: [], syms: [] });
+  return d.dims.filter(u => ds[u.n - 1] && ds[u.n - 1].tol && !u.err && u.tol).map(u => ({ n: u.n, label: u.label, value: u.value, tol: ds[u.n - 1].tol }));
+}
+function stkImportRows(d) {
+  const row = (n, s, tol) => ({ n: n.slice(0, 40), s, v: +(+d.value).toFixed(6), q: 1, tol: cleanStkTol(tol) });
+  if (d.tol.t === 'fit' && String(d.tol.fit).includes('/')) { const [a, b] = d.tol.fit.split('/').map(x => x.trim()); return [row(`${stkF(d.value)} ${a}`, 1, { t: 'fit', fit: a }), row(`${stkF(d.value)} ${b}`, -1, { t: 'fit', fit: b })]; }
+  return [row(d.label, 1, d.tol)];
+}
+function openStack() {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) ? (act.id ? '#' + act.id : act.dataset.st ? `[data-st="${act.dataset.st}"]${act.dataset.r != null ? `[data-r="${act.dataset.r}"]` : ''}` : '') : '';
+  const top = xsheet.hidden ? 0 : body.scrollTop, k0 = (state.stacks || [])[stk.i];
+  openSheet('공차 누적 분석', stackHTML(), k0 ? [['CSV 복사·저장', () => { const k = (state.stacks || [])[stk.i]; if (!k) return; const s = stackCSV(k); closeSheet(); D.openText('공차 누적 CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', s, 'draftline-tolerance.csv'); }]] : []);
+  body.scrollTop = top; if (key) { const el = body.querySelector(key); if (el) { el.focus(); if (el.select) el.select(); } }
+  const cur = () => state.stacks[stk.i], again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('.stkh')) openStack(); }, 0); // 다음 칸으로 옮겨 간 뒤 다시 그림
+  const on = (id, fn) => { const el = $(id); if (el) el.onclick = () => { stk.msg = ''; fn(); openStack(); }; };
+  on('#stNew', () => { if ((state.stacks || []).length >= STK_MAX) { stk.msg = `누적은 ${STK_MAX}개까지입니다`; return; } stkSet(L => { L.push({ name: stkNewName(), min: '', max: '', cp: 1, rows: [{ n: 'A', s: 1, v: 50, q: 1, tol: { t: 'pm', v: 0.1 } }, { n: 'B', s: -1, v: 49.5, q: 1, tol: { t: 'pm', v: 0.1 } }] }); stk.i = L.length - 1; }); });
+  on('#stDel', () => stkSet(L => L.splice(stk.i, 1)));
+  on('#stAdd', () => { if (cur().rows.length >= STK_ROWS) { stk.msg = `줄은 ${STK_ROWS}개까지입니다`; return; } stkSet(() => cur().rows.push({ n: stkRowName(cur()), s: -1, v: 10, q: 1, tol: { t: 'pm', v: 0.1 } })); });
+  on('#stImp', () => { try { stk.imp = stkDrawDims(); } catch (err) { stk.imp = []; stk.msg = String(err && err.message || err); } if (!stk.imp.length && !stk.msg) stk.msg = '공차를 붙인 도면 치수가 없습니다 — [도면] 창에서 치수를 더하고 공차를 고르세요'; });
+  for (const b of body.querySelectorAll('[data-strm]')) b.onclick = () => { stk.msg = ''; stkSet(() => cur().rows.splice(+b.dataset.strm, 1)); openStack(); };
+  for (const b of body.querySelectorAll('[data-stim]')) b.onclick = () => { stk.msg = ''; const R = stkImportRows(stk.imp[+b.dataset.stim]); if (cur().rows.length + R.length > STK_ROWS) stk.msg = `줄은 ${STK_ROWS}개까지입니다`; else stkSet(() => cur().rows.push(...R)); openStack(); };
+  const sel = $('#stSel'); if (sel) sel.onchange = () => { stk.i = +sel.value; stk.msg = ''; again(); };
+  for (const el of body.querySelectorAll('[data-st]')) {
+    el.onchange = () => {
+      const f = el.dataset.st, v = stkStr(el.value), k = cur(), r = k.rows[+el.dataset.r]; stk.msg = '';
+      if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) stk.msg = '누적 이름이 비어 있습니다'; else if (state.stacks.some(q => q !== k && q.name === n)) stk.msg = '같은 이름의 누적이 이미 있습니다'; else stkSet(() => { k.name = n; }); }
+      else stkSet(() => {
+        if (f === 'min' || f === 'max') k[f] = v; else if (f === 'cp') k.cp = v === '' ? 1 : v;
+        else if (f === 'n') r.n = el.value.trim().slice(0, 40); else if (f === 's') r.s = +el.value; else if (f === 'v') r.v = v; else if (f === 'q') r.q = v === '' ? 1 : v;
+        else if (f === 'tt') { const c = r.tol.v ?? r.tol.up ?? 0.1; r.tol = el.value === 'pm' ? { t: 'pm', v: c } : el.value === 'dev' ? { t: 'dev', up: c, lo: 0 } : { t: 'fit', fit: r.s > 0 ? 'H7' : 'h6' }; }
+        else if (f === 'tv') r.tol.v = v; else if (f === 'tu') r.tol.up = v; else if (f === 'tl') r.tol.lo = v; else if (f === 'tf') r.tol.fit = el.value.trim().slice(0, 12);
+      });
+      again();
+    };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); el.blur(); } };
+  }
+}
+// 스크립트: {name, rows:[{name, dir, v, qty, tol}], min, max, cp, save} → 계산 결과
+function stackScript(o) {
+  const bad = m => { throw new Error('cad.tolStack: ' + m); };
+  if (!o || typeof o !== 'object' || !Array.isArray(o.rows) || !o.rows.length) bad("rows에 치수를 한 줄 이상 넣으세요 — 예: {rows:[{name:'A', v:50, tol:0.1}, {name:'B', dir:-1, v:49.5, tol:{t:'fit', fit:'h6'}}]}");
+  if (o.rows.length > STK_ROWS) bad(`줄은 ${STK_ROWS}개까지입니다`);
+  const rows = o.rows.map((r, i) => {
+    if (!r || typeof r !== 'object') bad(`${i + 1}번째 줄: {name, dir, v, qty, tol} 형식이어야 합니다`);
+    if (r.dir != null && ![1, -1, '+', '-'].includes(r.dir)) bad(`${i + 1}번째 줄: dir은 1 또는 -1이어야 합니다`);
+    const t = typeof r.tol === 'number' || typeof r.tol === 'string' ? { t: 'pm', v: r.tol } : r.tol; if (!t || !STK_TOL.some(x => x[0] === t.t)) bad(`${i + 1}번째 줄: tol은 ± 값 또는 {t:'pm', v} | {t:'dev', up, lo} | {t:'fit', fit:'H7'}이어야 합니다`);
+    return { n: r.name ?? '', s: r.dir === -1 || r.dir === '-' ? -1 : 1, v: r.v, q: r.qty, tol: t };
+  });
+  const k = cleanStacks([{ name: o.name || stkNewName(), rows, min: o.min, max: o.max, cp: o.cp }])[0], c = stackCalc(k); if (c.err) bad(c.err);
+  if (o.save) { const L = state.stacks ||= [], i = L.findIndex(q => q.name === k.name); if (i >= 0) L[i] = k; else { if (L.length >= STK_MAX) bad(`누적은 ${STK_MAX}개까지입니다`); L.push(k); } }
+  const rd = v => +v.toFixed(6), R = r => ({ min: rd(r.min), max: rd(r.max), tol: rd(r.t), ok: r.ok });
+  return { name: k.name, nominal: rd(c.nom), mean: rd(c.mean), sigma: rd(c.sigma), worst: R(c.worst), rss: R(c.rss), reject: c.reject, rows: k.rows.map((r, i) => ({ name: r.n, up: rd(c.rows[i].up), lo: rd(c.rows[i].lo), worstPct: rd(c.rows[i].wp), rssPct: rd(c.rows[i].sp) })) };
+}
 let lastDrawing = null;
 // 도면 위 치수 추가 중: null 또는 {a, b} (고른 점 {view, x, y, px, py})
 let dwPick = null;
@@ -7658,6 +7818,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   gdt: [{k:'fcf', view, p:[x,y], at:[x,y], sym:'flat'|'par'|'perp'|'pos'|…, tol, dia, mc:'M'|'L', d:['A','B']} | {k:'dat', view, p, at, L:'A'}] = 기하 공차 틀·데이텀 (생략 = 도면 창에서 더한 것)   cad.drawingGdt(목록 | null)
   syms: [{k:'sr', view, p:[x,y], at:[x,y], ra:3.2, par:'Ra'|'Rz', proc:'any'|'mrr'|'nmr'} | {k:'weld', view, p, at, type:'fillet'|'square'|'v'|'bevel', side:'arrow'|'other'|'both', size, len, around, field}] = 표면 거칠기·용접 기호 (생략 = 도면 창에서 더한 것)   cad.drawingSymbols(목록 | null)
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
+cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
 sketch.fromDrawing('all'|'front'|'top'|'right'|'section', {hidden, section, sy}) → {ids, lines, hatches, dx, dy}  투상을 1:1 스케치 도형으로 (3각법 배치, 기존 스케치 오른쪽)
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
@@ -8265,6 +8426,11 @@ function scriptAPI(logf) {
       if (d.gdtErr) throw new Error('cad.drawing: ' + d.gdtErr);
       if (d.symErr) throw new Error('cad.drawing: ' + d.symErr);
       return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), syms: d.syms.map(q => ({ n: q.n, k: q.k, view: q.view, label: q.label, paper: q.tip })), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
+    },
+    tolStack(o) { const r = stackScript(o); if (o.save) stale = true; return r; }, // 공차 누적: 이어진 치수의 최악·통계 합
+    tolStacks(list) { // 저장한 누적 목록 (null = 모두 지우기)
+      if (list === null) { delete state.stacks; stale = true; } else if (list !== undefined) throw new Error('cad.tolStacks: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.tolStack({…, save:true})');
+      return clone(state.stacks || []);
     },
     fit(size, code) {
       const v = exprValue(size); if (!isFinite(v)) throw new Error('cad.fit: 치수는 숫자여야 합니다');
@@ -10657,6 +10823,7 @@ function command(c) {
     case 'png': return exportPNG();
     case 'drawing': return openDrawing();
     case 'clash': return runClash();
+    case 'tolstack': return openStack();
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
     case 'bom': return openBOM();
     case 'script': return openScript();
