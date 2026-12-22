@@ -226,7 +226,7 @@ function renameVar(a, b) {
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
   for (const w of state.wplanes || []) { for (const k of ['off', 'ang']) if (isExpr(w[k])) w[k] = sub(w[k]); w.pts = w.pts.map(x => isExpr(x) ? sub(x) : x); }
   for (const w of state.paths3 || []) { if (isExpr(w.br)) w.br = sub(w.br); w.pts = w.pts.map(q => q.map(x => isExpr(x) ? sub(x) : x)); }
-  stkRename(sub); nestRename(sub); // 공차 누적 · 판재 네스팅
+  stkRename(sub); nestRename(sub); boltRename(sub); // 공차 누적 · 판재 네스팅 · 볼트 체결
   if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
@@ -546,6 +546,7 @@ function sanitizeState(d) {
   const dwgdt = cleanDwGdt(d.dwgdt); if (dwgdt.length) out.dwgdt = dwgdt;
   const dwsym = cleanDwSym(d.dwsym); if (dwsym.length) out.dwsym = dwsym;
   const stacks = cleanStacks(d.stacks); if (stacks.length) out.stacks = stacks;
+  const bolts = cleanBolts(d.bolts); if (bolts.length) out.bolts = bolts;
   const nest = cleanNest(d.nest); if (nest) out.nest = nest;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
@@ -7807,6 +7808,142 @@ function stackScript(o) {
   const rd = v => +v.toFixed(6), R = r => ({ min: rd(r.min), max: rd(r.max), tol: rd(r.t), ok: r.ok });
   return { name: k.name, nominal: rd(c.nom), mean: rd(c.mean), sigma: rd(c.sigma), worst: R(c.worst), rss: R(c.rss), reject: c.reject, rows: k.rows.map((r, i) => ({ name: r.n, up: rd(c.rows[i].up), lo: rd(c.rows[i].lo), worstPct: rd(c.rows[i].wp), rssPct: rd(c.rows[i].sp) })) };
 }
+// ---------------------------------------------------------------- 볼트 체결 계산 (VDI 2230의 단일 볼트 식을 줄인 것)
+// state.bolts = [{name, size, grade, head, joint, n, tq, mu, al, muj, grip, hole, mat, E, pg, fz, Fa, Fs, Mb, Mt, D, rep, sf}] — 숫자 칸은 변수 수식 가능
+// tq ''이면 항복의 90%까지 조이는 토크, hole ''이면 보통 구멍. 힘은 이음 전체 값(N), 모멘트 N·m, 축 힘 +는 벌리는 쪽
+const BJ_MAX = 30;
+// 강도 등급: [인장 강도, 항복] MPa (ISO 898-1 최솟값, 8.8은 M16 넘으면 조금 높음 · 스테인리스 ISO 3506-1), 전단 비율
+const BJ_GRADES = { '4.6': [400, 240], '5.6': [500, 300], '5.8': [520, 420], '8.8': [800, 640, 830, 660], '10.9': [1040, 940], '12.9': [1220, 1100], 'A2-70': [700, 450], 'A4-80': [800, 600] };
+// [육각 머리 자리면 지름 dw, 소켓 머리 자리면 지름, 보통 구멍 지름] (ISO 4017 · ISO 4762 · ISO 273)
+const BJ_DW = { M3: [4.57, 5.07, 3.4], M4: [5.88, 6.53, 4.5], M5: [6.88, 8.03, 5.5], M6: [8.88, 9.38, 6.6], M8: [11.63, 12.33, 9], M10: [14.63, 15.33, 11], M12: [16.63, 17.23, 13.5], M16: [22.49, 23.17, 17.5], M20: [28.19, 28.87, 22] };
+const BJ_MATS = { steel: ['구조용 강', 205000, 490], steelq: ['열처리 강 (C45)', 205000, 700], iron: ['주철', 110000, 800], alu: ['알루미늄 합금', 70000, 260], custom: ['값 직접 입력', 205000, 490] };
+const BJ_HEADS = [['hex', '육각 머리'], ['socket', '소켓 머리']], BJ_JOINTS = [['nut', '관통 볼트와 너트'], ['tap', '탭 구멍에 조임']];
+const BJ_DEF = { size: 'M10', grade: '8.8', head: 'hex', joint: 'nut', wash: true, n: 4, tq: '', mu: 0.12, al: 1.6, muj: 0.12, grip: 20, hole: '', mat: 'steel', E: 205000, pg: 490, fz: 8, Fa: 0, Fs: 0, Mb: 0, Mt: 0, D: '', rep: false, sf: 1.2 };
+const BJ_NUM = ['n', 'tq', 'mu', 'al', 'muj', 'grip', 'hole', 'E', 'pg', 'fz', 'Fa', 'Fs', 'Mb', 'Mt', 'D', 'sf'], BJ_BLANK = new Set(['tq', 'hole', 'D']);
+let bjt = { i: 0, imp: null, msg: '' };
+const bjHas = (L, v) => L.some(x => x[0] === v);
+function cleanBolts(v) {
+  return (Array.isArray(v) ? v : []).filter(k => k && typeof k === 'object').slice(0, BJ_MAX).map((k, i) => {
+    const o = { ...BJ_DEF, name: String(k.name ?? '').trim().slice(0, 40) || 'BJ' + (i + 1) };
+    if (BJ_DW[k.size]) o.size = k.size; if (Object.hasOwn(BJ_GRADES, String(k.grade))) o.grade = String(k.grade);
+    if (bjHas(BJ_HEADS, k.head)) o.head = k.head; if (bjHas(BJ_JOINTS, k.joint)) o.joint = k.joint;
+    if (Object.hasOwn(BJ_MATS, String(k.mat))) { o.mat = k.mat; if (k.mat !== 'custom') [, o.E, o.pg] = BJ_MATS[k.mat]; }
+    for (const p of BJ_NUM) { if ((p === 'E' || p === 'pg') && o.mat !== 'custom') continue; const x = stkStr(k[p]); if (x !== '' || (BJ_BLANK.has(p) && p in k)) o[p] = x; }
+    o.rep = !!k.rep; o.wash = k.wash !== false; return o;
+  });
+}
+function boltRename(sub) { for (const k of state.bolts || []) for (const p of BJ_NUM) if (isExpr(k[p])) k[p] = sub(k[p]); }
+// 나사 치수: 유효 지름 d2, 골 지름 d3, 응력 지름 d0과 넓이
+function boltThread(size) {
+  const d = +size.slice(1), P = STD_SIZES[size][0], d2 = d - 0.649519 * P, d3 = d - 1.226869 * P, d0 = (d2 + d3) / 2;
+  return { d, P, d2, d3, d0, As: Math.PI / 4 * d0 * d0, A3: Math.PI / 4 * d3 * d3, AN: Math.PI / 4 * d * d };
+}
+function boltCalc(k) {
+  const g = (p, what, lo, hi, open) => { const x = stkNum(k[p], what); if (open ? !(x > lo && x <= hi) : !(x >= lo && x <= hi)) throw new Error(open ? `${what} 칸은 ${lo}보다 크고 ${hi} 이하여야 합니다` : `${what} 칸은 ${lo} ~ ${hi} 사이여야 합니다`); return x; };
+  const t = boltThread(k.size), [hexW, socW, dhm] = BJ_DW[k.size], G = BJ_GRADES[k.grade], big = t.d > 16 && G.length > 2, Rm = big ? G[2] : G[0], Rp = big ? G[3] : G[1];
+  const n = g('n', '볼트 수', 1, 1000); if (!Number.isInteger(n)) throw new Error('볼트 수는 정수여야 합니다');
+  const mu = g('mu', '나사 마찰 계수', 0, 1, true), al = g('al', '조임 계수', 1, 10), muj = g('muj', '이음면 마찰 계수', 0, 2), grip = g('grip', '물린 두께', 0, 10000, true);
+  const E = g('E', '물린 부품 탄성 계수', 0, 1e7, true), pg = g('pg', '허용 면압', 0, 1e5, true), fz = g('fz', '내려앉음', 0, 1000), want = g('sf', '목표 안전율', 0, 100, true);
+  const Fa = g('Fa', '축 힘', -1e9, 1e9), Fs = Math.abs(g('Fs', '전단 힘', -1e9, 1e9)), Mb = Math.abs(g('Mb', '굽힘 모멘트', -1e9, 1e9)), Mt = Math.abs(g('Mt', '비틀림 모멘트', -1e9, 1e9));
+  const dw = k.head === 'socket' ? socW : hexW, dh = k.hole === '' ? dhm : g('hole', '구멍 지름', 0, 1000, true);
+  if (dh < t.d) throw new Error('구멍 지름이 볼트 지름보다 작습니다'); const da = k.wash ? Math.min(STD_SIZES[k.size][5], dw + 1.6 * STD_SIZES[k.size][6]) : dw; if (dh >= da) throw new Error('구멍이 볼트 머리 자리면보다 큽니다 — 와셔를 쓰거나 구멍을 줄이세요');
+  let D = 0;
+  if (Mb || Mt) { if (k.D === '') throw new Error('모멘트가 있으면 볼트 원 지름을 넣으세요'); D = g('D', '볼트 원 지름', 0, 1e6, true); if (Mb && n < 3) throw new Error('굽힘 모멘트를 받으려면 볼트가 3개 이상이어야 합니다'); if (Mt && n < 2) throw new Error('비틀림 모멘트를 받으려면 볼트가 2개 이상이어야 합니다'); }
+  // 가장 많이 받는 볼트 하나의 힘
+  const FA = Fa / n + (Mb ? 4000 * Mb / (n * D) : 0), FQ = Fs / n + (Mt ? 2000 * Mt / (n * D) : 0);
+  // 조임: 토크 = F·(나사 + 머리), 나사 몫만 볼트를 비틂
+  const kG = t.P / (2 * Math.PI) + t.d2 * mu / Math.sqrt(3), kM = kG + (dw + dh) / 4 * mu, red = F => Math.hypot(F / t.As, Math.sqrt(3) * F * kG / (Math.PI / 12 * t.d0 ** 3)); // 조일 때 비틀림은 단면이 모두 항복한 것으로 (VDI 토크표와 같은 방식)
+  const F90 = 0.9 * Rp / red(1), T90 = F90 * kM / 1000, T = k.tq === '' ? T90 : g('tq', '조임 토크', 0, 1e6, true), Fmax = T * 1000 / kM, Fmin = Fmax / al;
+  // 무르기: 볼트(머리·물린 구간·나사 물림)와 물린 부품(30° 원뿔)
+  const Es = k.grade[0] === 'A' ? 193000 : 205000, ds = (0.5 * t.d / t.AN + (grip + 0.5 * t.d) / t.A3 + (k.joint === 'tap' ? 0.33 : 0.4) * t.d / t.AN) / Es;
+  const w = k.joint === 'tap' ? 2 : 1, tn = Math.tan(Math.PI / 6), x = w * grip * tn, dp = 2 / (w * dh * tn) * Math.log((da + dh) * (da + x - dh) / ((da - dh) * (da + x + dh))) / (E * Math.PI);
+  const phi = dp / (ds + dp), Fz = fz / 1000 / (ds + dp), Fv = Fmin - Fz, add = Math.max(0, phi * FA), FK = Fv - (1 - phi) * FA;
+  const sM = red(Fmax), sB = Math.hypot((Fmax + add) / t.As, Math.sqrt(3) * 0.5 * Fmax * kG / (Math.PI / 16 * t.d0 ** 3)), p = (Fmax + add) / (Math.PI / 4 * (da * da - dh * dh));
+  const rows = [], row = (id, val, lim, s, need) => rows.push({ id, val, lim, s, need, ok: s >= need - 1e-9 });
+  row('tight', sM, Rp, Rp / sM, 1); row('work', sB, Rp, Rp / sB, 1); row('press', p, pg, pg / p, 1);
+  if (FA > 0) row('gap', (1 - phi) * FA, Math.max(0, Fv), Math.max(0, Fv) / ((1 - phi) * FA), want);
+  if (FQ > 0) row('slip', FQ, Math.max(0, FK) * muj, Math.max(0, FK) * muj / FQ, want);
+  if (k.rep && FA > 0) { const sa = phi * FA / (2 * t.As), sl = 0.85 * (150 / t.d + 45); row('fat', sa, sl, sl / sa, want); }
+  const tauB = (k.grade === '10.9' || k.grade === '12.9' ? 0.5 : 0.6) * Rm;
+  return { t, Rm, Rp, dw, dh, n, FA, FQ, T, T90, F90, Fmax, Fmin, Fz, Fv, FK, phi, ds, dp, rows, ok: rows.every(r => r.ok), shear: FQ > 0 ? tauB * t.As / FQ : null };
+}
+// 같은 조건에서 (토크·구멍은 규격에 맞춰 자동) 모든 검사를 통과하는 가장 작은 규격
+function boltSmallest(k) { for (const size of Object.keys(BJ_DW)) { try { if (boltCalc({ ...k, size, tq: '', hole: '' }).ok) return size; } catch (_) { return null; } } return null; }
+const BJ_ROWS = { tight: ['조일 때 볼트 응력', 'MPa'], work: ['하중까지 받은 볼트 응력', 'MPa'], press: ['물린 부품의 면압', 'MPa'], gap: ['이음면 벌어짐', 'N'], slip: ['이음면 미끄러짐', 'N'], fat: ['되풀이 하중 응력 진폭', 'MPa'] };
+const bjF = v => String(+(+v).toPrecision(4)), bjS = s => s > 999 ? '> 999' : s.toFixed(2);
+const bjNewName = () => { let i = 1; while ((state.bolts || []).some(k => k.name === 'BJ' + i)) i++; return 'BJ' + i; };
+function bjSet(fn) { checkpoint(); state.bolts ||= []; fn(state.bolts); if (!state.bolts.length) delete state.bolts; persist(); }
+// 정적 해석 결과의 고정면 반력 → 이음이 받는 힘: 면을 떼어 내는 쪽 축 힘 +, 면을 따라 미는 전단, 면 가운데 둘레 굽힘·비틀림
+function boltReactions() {
+  const A = sim.result && sim.result.react; if (!A) return [];
+  const mt = Math.max(A.top * sim.result.size, 1e-300), z = (v, top) => Math.abs(v) < top * 1e-4 ? 0 : +v.toPrecision(5);
+  return A.rows.filter(q => q.kind === 'fix' && q.n).map(q => { const N = q.F.dot(q.n), m = q.M.dot(q.n); return { name: q.name, Fa: z(N, A.top), Fs: z(q.F.clone().addScaledVector(q.n, -N).length(), A.top), Mb: z(q.M.clone().addScaledVector(q.n, -m).length(), mt) / 1000, Mt: Math.abs(z(m, mt)) / 1000 }; });
+}
+const BJ_HINT = `<p class="hint">힘은 이음 전체가 받는 값입니다. 축 힘은 이음을 벌리는 쪽이 +, 누르는 쪽이 −입니다. 모멘트가 있으면 볼트가 볼트 원 둘레에 고르게 놓였다고 보고, 가장 많이 받는 볼트 하나로 검사합니다.</p><p class="hint">조임 토크를 비우면 볼트 항복의 90%까지 조이는 값을 씁니다. 조임 계수는 조인 힘이 흩어지는 정도(최대 ÷ 최소)로, 토크 렌치는 대개 1.6, 전동·충격 공구는 2.5 이상입니다.</p><p class="hint">VDI 2230의 단일 볼트 식을 줄인 어림 계산입니다. 하중은 볼트 머리 밑에 걸리고 물린 구간은 모두 나사산이라고 보며, 이음의 휨·온도·나사산 뭉개짐은 보지 않습니다. 허용 면압과 마찰 계수는 참고값이니, 중요한 이음은 표준과 제조사 자료로 확인하세요.</p>`;
+function boltHTML() {
+  const L = state.bolts || []; bjt.i = Math.max(0, Math.min(bjt.i, L.length - 1)); const k = L[bjt.i], ex = ' autocomplete="off" spellcheck="false"';
+  let h = `<div class="row stkh">${L.length ? `<label>이음 <select id="bjSel" translate="no">${L.map((q, i) => `<option value="${i}" ${i === bjt.i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}<button class="btn" id="bjNew">볼트 이음 추가</button>${k ? `<label>볼트 이음 이름 <input data-bj="name" value="${esc(k.name)}"${ex}></label><button class="btn" id="bjDel">이 이음 지우기</button>` : ''}</div>`;
+  const msg = bjt.msg ? `<p class="hint err" id="bjMsg">${esc(bjt.msg)}</p>` : '';
+  if (!k) return h + `<p class="hint">볼트 규격·강도 등급과 이음이 받는 힘을 넣으면 조임 토크와 체결력, 볼트가 늘어나거나 이음이 벌어지고 미끄러질 때까지의 안전율을 계산합니다. [볼트 이음 추가]를 누르세요.</p>` + msg;
+  let c = null, err = ''; try { c = boltCalc(k); } catch (e) { err = String(e && e.message || e); }
+  const dh = BJ_DW[k.size][2], num = (f, l, ph = '') => `<label><span>${l}</span><input data-bj="${f}" value="${esc(k[f])}" placeholder="${ph}"${ex}></label>`, sel = (f, l, O) => `<label><span>${l}</span><select data-bj="${f}">${opts(O, k[f])}</select></label>`;
+  h += `<h4 class="bjh">볼트와 조임</h4><div class="bjf">${sel('size', '볼트 규격', Object.keys(BJ_DW).map(s => [s, s]))}${sel('grade', '강도 등급', Object.keys(BJ_GRADES).map(s => [s, s]))}${sel('head', '머리 모양', BJ_HEADS)}${sel('joint', '이음 방식', BJ_JOINTS)}${num('n', '볼트 수')}${num('tq', '조임 토크 (N·m)', c ? bjF(c.T90) : '')}${num('mu', '나사 마찰 계수')}${num('al', '조임 계수')}<label class="bjc"><input type="checkbox" data-bj="wash" ${k.wash ? 'checked' : ''}> <span>머리·너트 밑에 평와셔</span></label></div>`;
+  h += `<h4 class="bjh">물린 부품</h4><div class="bjf">${num('grip', '물린 두께 (mm)')}${num('hole', '구멍 지름 (mm)', dh)}${sel('mat', '물린 부품 재질', Object.entries(BJ_MATS).map(([a, b]) => [a, b[0]]))}${k.mat === 'custom' ? num('E', '탄성 계수 (MPa)') + num('pg', '허용 면압 (MPa)') : ''}${num('muj', '이음면 마찰 계수')}${num('fz', '내려앉음 (µm)')}</div>`;
+  h += `<h4 class="bjh">이음이 받는 하중</h4><div class="bjf">${num('Fa', '축 힘 (N)')}${num('Fs', '전단 힘 (N)')}${num('Mb', '굽힘 모멘트 (N·m)')}${num('Mt', '비틀림 모멘트 (N·m)')}${num('D', '볼트 원 지름 (mm)')}${num('sf', '목표 안전율')}<label class="bjc"><input type="checkbox" data-bj="rep" ${k.rep ? 'checked' : ''}> <span>축 힘이 되풀이됨 (없음 ↔ 최대)</span></label></div>`;
+  h += `<div class="row stkh"><button class="btn" id="bjImp">받침 반력에서 가져오기</button></div>`;
+  if (bjt.imp && bjt.imp.length) h += `<div class="row stkh"><span class="hint">누르면 그 고정면의 반력이 하중 칸에 들어갑니다:</span>${bjt.imp.map((q, i) => `<button class="btn" data-bjim="${i}" translate="no">${q.name} · ${bjF(q.Fa)} N · ${bjF(q.Fs)} N</button>`).join('')}</div>`;
+  h += msg;
+  if (err) return h + `<p class="hint err" id="bjErr">${esc(err)}</p>` + BJ_HINT;
+  h += `<div class="cfgwrap"><table class="xtable" id="bjRes"><thead><tr><th>볼트 검사</th><th style="text-align:right">계산값</th><th style="text-align:right">한계값</th><th style="text-align:right">안전율</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${BJ_ROWS[r.id][0]}</td><td class="n">${bjF(r.val)} ${BJ_ROWS[r.id][1]}</td><td class="n">${bjF(r.lim)} ${BJ_ROWS[r.id][1]}</td><td class="n">${bjS(r.s)}</td><td>${r.ok ? '<b class="stok">합격</b>' : '<b class="stke">불합격</b>'}</td></tr>`).join('')}</tbody></table></div>`;
+  const it = (l, v) => `<span>${l}</span> <b translate="no">${v}</b>`;
+  h += `<p class="hint" id="bjInfo">${[it('조임 토크', `${bjF(c.T)} N·m`), it('체결력', `${bjF(c.Fmin)} ~ ${bjF(c.Fmax)} N`), it('내려앉아 줄어드는 힘', `${bjF(c.Fz)} N`), it('볼트가 나눠 받는 비율', `${bjF(c.phi * 100)}%`), it('남는 누르는 힘', `${bjF(Math.max(0, c.FK))} N`)].join(' · ')}</p>`;
+  h += `<p class="hint">${[it('볼트 하나의 축 힘', `${bjF(c.FA)} N`), it('볼트 하나의 전단 힘', `${bjF(c.FQ)} N`), ...(c.shear != null ? [it('미끄러져 볼트가 직접 버틸 때 전단 안전율', bjS(c.shear))] : [])].join(' · ')}</p>`;
+  const s = boltSmallest(k);
+  h += s ? `<p class="hint" id="bjBest">${it('이 조건을 모두 통과하는 가장 작은 규격', s)}${s !== k.size ? ` <button class="btn" id="bjUse">이 규격으로</button>` : ''}</p>` : `<p class="hint" id="bjBest">M20까지 모두 통과하는 규격이 없습니다 — 볼트 수나 강도 등급을 올리거나 이음면 마찰을 키우세요.</p>`;
+  return h + BJ_HINT;
+}
+function boltCSV(k) {
+  const c = boltCalc(k), q = s => `"${String(s).replace(/"/g, '""')}"`;
+  return '\ufeff볼트 검사,계산값,한계값,단위,안전율,목표 판정\n' + c.rows.map(r => [BJ_ROWS[r.id][0], bjF(r.val), bjF(r.lim), BJ_ROWS[r.id][1], bjF(r.s), r.ok ? '합격' : '불합격'].join(',')).join('\n')
+    + '\n\n' + [['볼트 이음 이름', q(k.name)], ['볼트 규격', k.size], ['강도 등급', k.grade], ['볼트 수', c.n], ['조임 토크 (N·m)', bjF(c.T)], ['최소 체결력 (N)', bjF(c.Fmin)], ['최대 체결력 (N)', bjF(c.Fmax)], ['볼트 하나의 축 힘 (N)', bjF(c.FA)], ['볼트 하나의 전단 힘 (N)', bjF(c.FQ)]].map(r => r.join(',')).join('\n');
+}
+function openBolt(imp) {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  const add = L => { L.push(cleanBolts([{ name: bjNewName() }])[0]); bjt.i = L.length - 1; };
+  if (imp) { bjt.msg = ''; bjt.imp = boltReactions(); if (!(state.bolts || []).length) bjSet(add); }
+  const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) ? (act.id ? '#' + act.id : act.dataset.bj ? `[data-bj="${act.dataset.bj}"]` : '') : '', top = xsheet.hidden ? 0 : body.scrollTop, cur = () => state.bolts[bjt.i];
+  openSheet('볼트 체결 계산', boltHTML(), (state.bolts || []).length ? [['CSV 복사·저장', () => { let s; try { s = boltCSV(cur()); } catch (e) { bjt.msg = String(e && e.message || e); openBolt(); return; } closeSheet(); D.openText('볼트 체결 CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', s, 'draftline-bolt.csv'); }]] : []);
+  body.scrollTop = top; if (key) { const el = body.querySelector(key); if (el) { el.focus(); if (el.select) el.select(); } }
+  const again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('#bjNew')) openBolt(); }, 0), on = (id, fn) => { const el = $(id); if (el) el.onclick = () => { bjt.msg = ''; fn(); openBolt(); }; };
+  on('#bjNew', () => { if ((state.bolts || []).length >= BJ_MAX) { bjt.msg = `볼트 이음은 ${BJ_MAX}개까지입니다`; return; } bjSet(add); });
+  on('#bjDel', () => bjSet(L => L.splice(bjt.i, 1)));
+  on('#bjUse', () => { const s = boltSmallest(cur()); if (s) bjSet(() => Object.assign(cur(), { size: s, tq: '', hole: '' })); });
+  on('#bjImp', () => { bjt.imp = boltReactions(); if (!bjt.imp.length) bjt.msg = '고정면 반력이 없습니다 — [해석] 창에서 정적 응력을 먼저 계산하세요'; });
+  for (const b of body.querySelectorAll('[data-bjim]')) b.onclick = () => { const { name, ...v } = bjt.imp[+b.dataset.bjim]; bjt.msg = ''; bjSet(() => Object.assign(cur(), v)); openBolt(); };
+  const sel = $('#bjSel'); if (sel) sel.onchange = () => { bjt.i = +sel.value; bjt.msg = ''; again(); };
+  for (const el of body.querySelectorAll('[data-bj]')) {
+    el.onchange = () => {
+      const f = el.dataset.bj, k = cur(); bjt.msg = '';
+      if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) bjt.msg = '볼트 이음 이름이 비어 있습니다'; else if (state.bolts.some(q => q !== k && q.name === n)) bjt.msg = '같은 이름의 볼트 이음이 이미 있습니다'; else bjSet(() => { k.name = n; }); }
+      else bjSet(() => { if (f === 'rep' || f === 'wash') k[f] = el.checked; else if (f === 'mat') { k.mat = el.value; if (k.mat !== 'custom') [, k.E, k.pg] = BJ_MATS[k.mat]; } else if (BJ_NUM.includes(f)) { const v = stkStr(el.value); k[f] = v === '' && !BJ_BLANK.has(f) ? BJ_DEF[f] : v; } else k[f] = el.value; });
+      again();
+    };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT' && el.type !== 'checkbox') { e.preventDefault(); el.blur(); } };
+  }
+}
+const BJ_KEYS = { size: 'size', grade: 'grade', head: 'head', joint: 'joint', washer: 'wash', n: 'n', torque: 'tq', mu: 'mu', alpha: 'al', muJoint: 'muj', grip: 'grip', hole: 'hole', mat: 'mat', E: 'E', pG: 'pg', embed: 'fz', axial: 'Fa', shear: 'Fs', bend: 'Mb', twist: 'Mt', circle: 'D', repeat: 'rep', target: 'sf' };
+function boltScript(o) {
+  const bad = m => { throw new Error('cad.boltJoint: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad("인자는 {size:'M10', grade:'8.8', n, axial, shear, …} 형식이어야 합니다");
+  const q = { name: o.name || bjNewName() };
+  for (const a of Object.keys(o)) if (a !== 'name' && a !== 'save') { if (!Object.hasOwn(BJ_KEYS, a)) bad(`모르는 항목: ${a}`); if (o[a] != null) q[BJ_KEYS[a]] = o[a]; }
+  const one = (p, L) => { if (p in q && !L.includes(String(q[p]))) bad(`${p} — ${L.join(', ')}`); };
+  one('size', Object.keys(BJ_DW)); one('grade', Object.keys(BJ_GRADES)); one('head', BJ_HEADS.map(x => x[0])); one('joint', BJ_JOINTS.map(x => x[0]));
+  if (!('mat' in q) && ('E' in q || 'pg' in q)) q.mat = 'custom'; one('mat', Object.keys(BJ_MATS));
+  const k = cleanBolts([q])[0]; let c; try { c = boltCalc(k); } catch (e) { bad(e.message); }
+  if (o.save) { const L = state.bolts || [], i = L.findIndex(x => x.name === k.name); if (i < 0 && L.length >= BJ_MAX) bad(`볼트 이음은 ${BJ_MAX}개까지입니다`); state.bolts = L; if (i >= 0) L[i] = k; else L.push(k); }
+  const rd = v => +v.toPrecision(8);
+  return { name: k.name, size: k.size, grade: k.grade, torque: rd(c.T), preloadMax: rd(c.Fmax), preloadMin: rd(c.Fmin), embedLoss: rd(c.Fz), loadFactor: rd(c.phi), axialPerBolt: rd(c.FA), shearPerBolt: rd(c.FQ), clampLeft: rd(c.FK), ok: c.ok, checks: Object.fromEntries(c.rows.map(r => [r.id, { value: rd(r.val), limit: rd(r.lim), safety: rd(r.s), ok: r.ok }])), boltShearSafety: c.shear == null ? null : rd(c.shear), smallest: boltSmallest(k) };
+}
 // ---------------------------------------------------------------- 판재 네스팅 (판 부품·판금 전개도를 판재에 배치)
 // state.nest = {W, H, gap, margin, rot, inHoles, label, qty:{바디 id: 개수}} — 숫자 칸은 변수 수식 가능. 배치 결과(nst.res)는 저장하지 않음
 const NEST_ROT_L = [['none', '돌리지 않음'], ['half', '180°만 (결 방향 유지)'], ['quarter', '90°씩'], ['eighth', '45°씩']];
@@ -8476,6 +8613,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   syms: [{k:'sr', view, p:[x,y], at:[x,y], ra:3.2, par:'Ra'|'Rz', proc:'any'|'mrr'|'nmr'} | {k:'weld', view, p, at, type:'fillet'|'square'|'v'|'bevel', side:'arrow'|'other'|'both', size, len, around, field}] = 표면 거칠기·용접 기호 (생략 = 도면 창에서 더한 것)   cad.drawingSymbols(목록 | null)
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
 cad.nest({W, H, gap, margin, rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
+cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', washer, n, torque, mu, alpha, muJoint, grip, hole, mat, embed, axial, shear, bend, twist, circle, repeat, target, save}) → {torque, preloadMax, preloadMin, checks, ok, smallest}  볼트 체결 (torque N·m 생략 = 항복의 90%, axial·shear N, bend·twist N·m은 이음 전체 값)   cad.boltJoints() → 저장한 볼트 이음
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
 sketch.fromDrawing('all'|'front'|'top'|'right'|'section', {hidden, section, sy}) → {ids, lines, hatches, dx, dy}  투상을 1:1 스케치 도형으로 (3각법 배치, 기존 스케치 오른쪽)
@@ -9111,6 +9249,11 @@ function scriptAPI(logf) {
     },
     nest(o) { sync(); const r = nestScript(o); if (o && o.sketch) stale = true; return r; }, // 판재 네스팅
     tolStack(o) { const r = stackScript(o); if (o.save) stale = true; return r; }, // 공차 누적: 이어진 치수의 최악·통계 합
+    boltJoint(o) { const r = boltScript(o); if (o.save) stale = true; return r; }, // 볼트 체결: 토크·체결력·안전율
+    boltJoints(list) { // 저장한 볼트 이음 목록 (null = 모두 지우기)
+      if (list === null) { delete state.bolts; stale = true; } else if (list !== undefined) throw new Error('cad.boltJoints: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.boltJoint({…, save:true})');
+      return clone(state.bolts || []);
+    },
     tolStacks(list) { // 저장한 누적 목록 (null = 모두 지우기)
       if (list === null) { delete state.stacks; stale = true; } else if (list !== undefined) throw new Error('cad.tolStacks: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.tolStack({…, save:true})');
       return clone(state.stacks || []);
@@ -10185,7 +10328,7 @@ function staticInput(list, fix, load, o, target) {
   if (pin.rows.length) inp.pin = pin.rows;
   // 받침 목록 (반력 표): 종류·절점·막는 축·모멘트 기준점(면 넓이 가운데, 핀은 축 가운데)
   const faceC = fc => { const pos = facePatch(fcBody(fc).geom, fc, geomScale(fcBody(fc).geom)), c = V3(); let w = 0; for (let i = 0; i < pos.length; i += 9) { const t = new THREE.Triangle(V3(...pos.slice(i, i + 3)), V3(...pos.slice(i + 3, i + 6)), V3(...pos.slice(i + 6, i + 9))), a = t.getArea(); c.addScaledVector(t.getMidpoint(V3()), a); w += a; } return w ? c.multiplyScalar(1 / w) : faceOf(fc).p.clone(); };
-  const sup = [...fix.map((fc, i) => ({ kind: 'fix', i, ids: fixIds[i], c: faceC(fc) })), ...(o.rol || []).map((fc, i) => ({ kind: 'rol', i, ids: nodesOf(fc), ax: rolAxis(faceOf(fc).n), c: faceC(fc) })),
+  const sup = [...fix.map((fc, i) => ({ kind: 'fix', i, ids: fixIds[i], c: faceC(fc), n: faceOf(fc).n })), ...(o.rol || []).map((fc, i) => ({ kind: 'rol', i, ids: nodesOf(fc), ax: rolAxis(faceOf(fc).n), c: faceC(fc) })),
     ...(o.pin || []).map((fc, i) => { const c = pinCyl(fc); return { kind: 'pin', i, ids: pin.ids[i], c: c.o.clone().addScaledVector(c.d, (c.z0 + c.z1) / 2) }; })];
   // 압력: 면 넓이 × 압력을 면에 수직으로 (고정 절점 몫은 받침이 바로 받음)
   const ext = { F: load.length ? +o.force : 0, prs: [], sw: null }, pN = [], pV = [];
@@ -10223,7 +10366,7 @@ function staticInput(list, fix, load, o, target) {
 // 두 받침이 함께 가진 절점: 고정면이 먼저, 롤러는 제 축 성분만, 나머지는 핀 — 같은 종류끼리는 똑같이 나눔
 function reactions(r, R) {
   const own = { fix: new Map(), rol: new Map(), pin: new Map() }, add = (m, k, q) => { if (!m.has(k)) m.set(k, []); m.get(k).push(q); };
-  const rows = r.sup.map((s, k) => ({ kind: s.kind, i: s.i, name: 'R' + (k + 1), F: V3(), M: V3(), c: s.c }));
+  const rows = r.sup.map((s, k) => ({ kind: s.kind, i: s.i, name: 'R' + (k + 1), F: V3(), M: V3(), c: s.c, n: s.n }));
   r.sup.forEach((s, k) => { for (const id of s.ids) add(own[s.kind], s.kind === 'rol' ? 3 * id + s.ax : id, rows[k]); });
   const sum = V3(), give = (list, f, p) => { const g = f.clone().multiplyScalar(1 / list.length); for (const q of list) { q.F.add(g); q.M.add(V3().subVectors(p, q.c).cross(g)); } };
   R.rN.forEach((id, i) => {
@@ -10941,7 +11084,7 @@ function reactHTML(r) {
   return `<section><h2>받침 반력</h2><div class="cfgwrap"><table class="xtable" id="reactT">${head('힘 (N)')}<tbody>${A.rows.map(q => row(nm(q), q.F, A.top)).join('')}${row('반력 합계', A.sum, A.top, ' style="font-weight:600"')}${row('건 하중 합계', A.load, A.top)}</tbody></table></div>
     ${A.err < 0.01 ? `<p class="hint" style="margin-top:6px">반력 합계와 건 하중이 서로 맞습니다.</p>` : `<p class="dlg-err">반력 합계와 건 하중이 ${fmt(100 * A.err)}% 어긋납니다 — 계산이 덜 수렴했습니다. 격자나 받침을 바꿔 보세요.</p>`}
     ${mom.length ? `<div class="cfgwrap" style="margin-top:10px"><table class="xtable" id="reactM">${head('모멘트 (N·mm)')}<tbody>${mom.map(q => row(nm(q), q.M, mt)).join('')}</tbody></table></div>` : ''}
-    <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smReact" ${sim.react ? 'checked' : ''}> 반력 화살표 보기</label></div>
+    <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smReact" ${sim.react ? 'checked' : ''}> 반력 화살표 보기</label>${mom.length ? '<button class="btn" id="reactBolt">볼트 체결 계산으로</button>' : ''}</div>
     <p class="hint" style="margin-top:6px">반력은 받침이 바디를 미는 힘입니다(볼트·핀·베어링이 견뎌야 할 힘). 모멘트는 고정면 가운데 둘레입니다. 열팽창만 걸면 건 하중은 0이고 반력끼리 비깁니다.</p></section>`;
 }
 const prsRows = () => sim.prs.map((fc, i) => `<div style="display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center;margin-left:16px"><span class="hint" style="min-width:22px">#${i + 1}</span><input data-prv="${i}" value="${esc(String(fc.v))}" aria-label="압력면 ${i + 1} (MPa)"><span class="muted">MPa</span><button class="btn" data-thdel="prs:${i}" title="빼기">✕</button></div>`).join('');
@@ -11053,6 +11196,7 @@ panel.addEventListener('click', ev => {
   if (t.dataset.simpick) { sim.pick = sim.pick === t.dataset.simpick ? null : t.dataset.simpick; renderPanel(); }
   else if (t.dataset.simclear) { sim[t.dataset.simclear].length = 0; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smRun') { sim.pick = null; runSim(); }
+  else if (t.id === 'reactBolt') openBolt(true);
   else if (t.id === 'smCancel') { cancelSolve(); sim.running = false; sim.prog = ''; renderPanel(); }
   else if (t.id === 'smClose') closeSim();
   else if (t.dataset.simmode) { sim.mode = t.dataset.simmode; buildSimGeom(); rebuildScene(); renderPanel(); }
@@ -11642,6 +11786,7 @@ function command(c) {
     case 'drawing': return openDrawing();
     case 'clash': return runClash();
     case 'tolstack': return openStack();
+    case 'boltcalc': return openBolt();
     case 'nest': return openNest();
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
     case 'bom': return openBOM();
