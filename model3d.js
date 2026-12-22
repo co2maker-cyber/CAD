@@ -8,7 +8,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID, camSim, nestPack, NEST_ROTS, NEST_MAX } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
-import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, thermalMain, topoMain, heat } from './sim3d.js';
+import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, thermalMain, topoMain, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -3631,7 +3631,7 @@ function wrapCyl(g, at, opt = {}) {
   if (inner && !opt.inner) return '구멍 안쪽 면에는 감을 수 없습니다 — 바깥 원통 면을 고르세요';
   let z0 = Infinity, z1 = -Infinity; // 원통 옆면이 차지한 축 방향 범위 (o 기준)
   for (const k of set) { if (Math.abs(nor[k].dot(d)) > 0.05) continue; for (let j = 0; j < 3; j++) { const i = k * 9 + j * 3, t = (a[i] - o.x) * d.x + (a[i + 1] - o.y) * d.y + (a[i + 2] - o.z) * d.z; if (t < z0) z0 = t; if (t > z1) z1 = t; } }
-  return { o, d, r, x0, y0: V3().crossVectors(d, x0), h, inner, z0, z1 };
+  return { o, d, r, x0, y0: V3().crossVectors(d, x0), h, inner, z0, z1, set };
 }
 // 감을 2D 윤곽 → [{outer:[[u,v]…], holes:[[[u,v]…]]}], 가운데(바운딩 상자) = (0,0)
 function wrapShapes(f) {
@@ -8455,8 +8455,8 @@ cad.print(id, {dir:'z'|'-z'|'x'|'-x'|'y'|'-y', angle, layer, grid, infill, speed
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
 cad.buckle(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 누르는 하중면, force: N, dir, dT: 열팽창 °C, n: 좌굴 모양 수 1~6, density (기본 fast), with}) → {factors:[하중 배수], critical:[임계 하중 N], criticalDT, maxStress, yieldSafety, yieldFirst, elements}  선형 좌굴 (계산하는 동안 화면이 멈춤)
-cad.stress·cad.buckle·cad.fatigue 공통: roller:[[x,y,z,nx,ny,nz]...] 롤러면 (면에 수직인 방향만 막음, cad.modes도), pressure:[[x,y,z,nx,ny,nz,MPa]...] 압력면 (음수 = 당김), gravity: true | '-z' | {dir, g} 자중 → weight N, pressure N
-cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
+cad.stress·cad.buckle·cad.fatigue 공통: roller:[[x,y,z,nx,ny,nz]...] 롤러면 (면에 수직인 방향만 막음, cad.modes도), pin:[[x,y,z(,nx,ny,nz)]...] 핀 지지 (구멍 안쪽·축 옆면 — 반지름 방향만 막음, cad.modes도), pinAxial: true 핀 축 방향도 막기, pressure:[[x,y,z,nx,ny,nz,MPa]...] 압력면 (음수 = 당김), gravity: true | '-z' | {dir, g} 자중 → weight N, pressure N
+cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], reactions:[{kind, index, force:[X,Y,Z] N, moment N·mm, at}], reactionSum, loadSum, thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
 cad.fatigue(id, {cad.stress와 같은 조건, R: 하중비 최소/최대 (기본 -1 = 양진, 0 = 편진), target: 목표 반복 수 (기본 1e6), surface: 'polish'|'mach'|'hot'|'forge' 또는 계수 0.1~1, mean:'goodman'|'gerber'|'none'}) → {life: 반복 수 또는 'infinite', safety, amp, meanStress, eq, maxStress, yieldSafety, bodies, probe}  피로 수명 추정
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
 cad.topo(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면, force: N, dir:'press'|'pull'|'-z'…, volume: 남길 부피 % (기본 40), iterations (기본 40), density:'fast'|'normal'|'fine', threshold: 보일 밀도 기준 0.5, smooth, with, body:true → 새 바디}) → {volume, ratio: 꽉 찬 바디 대비 컴플라이언스, compliance, compliance0, disp, disp0, history, kept, keptVolume, body}  위상 최적화 (SIMP, 계산하는 동안 화면이 멈춤)
@@ -8948,8 +8948,8 @@ function scriptAPI(logf) {
       const list = [one(id)]; for (const i of [].concat(o.with || [])) { const x = one(i); if (!list.includes(x)) list.push(x); }
       if (list.length > SIM_MAXB) throw new Error(`cad.modes: 바디는 ${SIM_MAXB}개까지입니다`);
       const raw = o.fix == null ? [] : (Array.isArray(o.fix) && !Array.isArray(o.fix[0]) ? [o.fix] : o.fix);
-      const { rol } = simOptions('cad.modes', { roller: o.roller }, list);
-      if (!raw.length && !rol.length) throw new Error('cad.modes: fix(고정면)나 roller(롤러면)를 하나 이상 주세요');
+      const { rol, pin, pinAx } = simOptions('cad.modes', { roller: o.roller, pin: o.pin, pinAxial: o.pinAxial }, list);
+      if (!raw.length && !rol.length && !pin.length) throw new Error('cad.modes: fix(고정면)·roller(롤러면)·pin(핀 지지) 가운데 하나 이상 주세요');
       const fix = raw.map((q, k) => {
         const a = [].concat(q).map(Number); if (a.length < 6 || a.slice(0, 6).some(v => !isFinite(v)) || !Math.hypot(a[3], a[4], a[5])) throw new Error(`cad.modes: 고정면 ${k + 1}은(는) [x,y,z,nx,ny,nz] 형식이어야 합니다`);
         const b = list.find(x => facePatch(x.geom, a.slice(0, 6), geomScale(x.geom)).length); if (!b) throw new Error(`cad.modes: 고정면 ${k + 1}이(가) 바디의 평평한 면 위에 있지 않습니다`);
@@ -8957,7 +8957,7 @@ function scriptAPI(logf) {
       });
       const den = o.density == null ? 'fast' : String(o.density); if (!DENS[den]) throw new Error("cad.modes: density는 'fast'·'normal'·'fine' 가운데 하나입니다");
       const n = o.n == null ? 4 : +o.n; if (!(Number.isInteger(n) && n >= 1 && n <= MODE_MAX)) throw new Error(`cad.modes: n은 1 ~ ${MODE_MAX} 정수여야 합니다`);
-      const { inp } = modalInput(list, fix, DENS[den][0], n, rol), R = modalMain(inp, () => {}), rd = v => +v.toPrecision(6);
+      const { inp } = modalInput(list, fix, DENS[den][0], n, rol, pin, pinAx), R = modalMain(inp, () => {}), rd = v => +v.toPrecision(6);
       return { freqs: R.freqs.map(rd), eff: R.eff.map(e => e.map(v => +(100 * v).toFixed(2))), mass: rd(R.mass * 1e6), elements: R.ne, converged: R.conv };
     },
     buckle(id, o) {
@@ -8971,7 +8971,7 @@ function scriptAPI(logf) {
         return simFace(a.slice(0, 6), b.id);
       });
       const fix = faces(o.fix, '고정면'), load = faces(o.load, '하중면'), ex = simOptions('cad.buckle', o, list);
-      if (!fix.length && !ex.rol.length) throw new Error('cad.buckle: fix(고정면)나 roller(롤러면)를 하나 이상 주세요');
+      if (!fix.length && !ex.rol.length && !ex.pin.length) throw new Error('cad.buckle: fix(고정면)·roller(롤러면)·pin(핀 지지) 가운데 하나 이상 주세요');
       const force = o.force == null ? 1000 : +exprValue(o.force); if (load.length && !(force > 0)) throw new Error('cad.buckle: force는 0보다 커야 합니다');
       const dir = o.dir == null ? 'press' : String(o.dir); if (!DIRS.some(d => d[0] === dir)) throw new Error(`cad.buckle: dir은 ${DIRS.map(d => "'" + d[0] + "'").join('·')} 가운데 하나입니다`);
       const den = o.density == null ? 'fast' : String(o.density); if (!DENS[den]) throw new Error("cad.buckle: density는 'fast'·'normal'·'fine' 가운데 하나입니다");
@@ -8979,7 +8979,7 @@ function scriptAPI(logf) {
       let th = 'none', dT = 0; if (o.dT != null) { dT = +exprValue(o.dT); if (!(isFinite(dT) && dT !== 0)) throw new Error('cad.buckle: dT는 0이 아닌 수여야 합니다'); th = 'dt'; }
       if (!load.length && !ex.prs.length && !ex.sw && th === 'none') throw new Error('cad.buckle: 하중이 없습니다 — load·pressure·gravity·dT 가운데 하나는 주세요');
       let r; try { r = buckleInput(list, fix, load, { force, dir, th, dT, tRef: 20, ...ex }, DENS[den][0], n); } catch (e) { throw new Error('cad.buckle: ' + e.message); }
-      let R; try { R = buckleMain(r.inp, () => {}); } catch (e) { throw new Error('cad.buckle: ' + e.message); }
+      let R; try { R = buckleMain(r.inp, () => {}); checkSpin(r, R.st); } catch (e) { throw new Error('cad.buckle: ' + e.message); }
       const rd = v => +(+v).toPrecision(6), F = load.length ? force : 0;
       return { ...extOut(r.ext), factors: R.factors.map(rd), critical: F ? R.factors.map(v => rd(v * F)) : null, criticalDT: th === 'dt' ? R.factors.map(v => rd(v * dT)) : null, maxStress: rd(R.st.maxVm), yieldSafety: rd(1 / Math.max(1e-12, R.st.maxR)),
         yieldFirst: R.factors[0] > 1 / Math.max(1e-12, R.st.maxR), elements: R.ne, converged: R.conv };
@@ -8995,7 +8995,7 @@ function scriptAPI(logf) {
         return simFace(a.slice(0, 6), b.id);
       });
       const fix = faces(o.fix, '고정면'), load = faces(o.load, '하중면'), ex = simOptions('cad.stress', o, list);
-      if (!fix.length && !ex.rol.length) throw new Error('cad.stress: fix(고정면)나 roller(롤러면)를 하나 이상 주세요');
+      if (!fix.length && !ex.rol.length && !ex.pin.length) throw new Error('cad.stress: fix(고정면)·roller(롤러면)·pin(핀 지지) 가운데 하나 이상 주세요');
       const force = o.force == null ? 1000 : +exprValue(o.force); if (load.length && !(force > 0)) throw new Error('cad.stress: force는 0보다 커야 합니다');
       const dir = o.dir == null ? 'press' : String(o.dir); if (!DIRS.some(d => d[0] === dir)) throw new Error(`cad.stress: dir은 ${DIRS.map(d => "'" + d[0] + "'").join('·')} 가운데 하나입니다`);
       const den = o.density == null ? 'fast' : String(o.density); if (!DENS[den]) throw new Error("cad.stress: density는 'fast'·'normal'·'fine' 가운데 하나입니다");
@@ -9019,7 +9019,9 @@ function scriptAPI(logf) {
       let r; try { r = staticInput(list, fix, load, { force, dir, th, dT, tRef: ref, field, ...ex }, DENS[den][0]); } catch (e) { throw new Error('cad.stress: ' + e.message); }
       const R = solverMain(r.inp, () => {}), rd = v => +(+v).toPrecision(6), G = r.G;
       const probe = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => { const v = sampleField(G, R, V3(+q[0], +q[1], +q[2]), 0); return v == null ? null : { stress: rd(v.vm), disp: v.u.toArray().map(rd) }; });
-      return { ...extOut(r.ext), maxStress: rd(R.maxVm), maxDisp: rd(R.maxU), safety: rd(1 / Math.max(1e-12, R.maxR)), bodies: list.map((x, k) => ({ id: x.id, maxStress: rd(R.maxK[k]), alpha: MECH[r.keys[k]].a })),
+      try { checkSpin(r, R); } catch (e) { throw new Error('cad.stress: ' + e.message); }
+      const A = reactions(r, R), v3 = (v, top) => v.toArray().map(x => Math.abs(x) < top * 1e-9 ? 0 : rd(x));
+      return { ...extOut(r.ext), reactions: A.rows.map(q => ({ kind: { fix: 'fix', rol: 'roller', pin: 'pin' }[q.kind], index: q.i, force: v3(q.F, A.top), moment: v3(q.M, A.top * simSizeOf(list)), at: v3(q.c, 1) })), reactionSum: v3(A.sum, A.top), loadSum: v3(A.load, A.top), maxStress: rd(R.maxVm), maxDisp: rd(R.maxU), safety: rd(1 / Math.max(1e-12, R.maxR)), bodies: list.map((x, k) => ({ id: x.id, maxStress: rd(R.maxK[k]), alpha: MECH[r.keys[k]].a })),
         thermal: r.th ? { kind: r.th.kind, min: rd(r.th.lo), max: rd(r.th.hi), ref: r.th.kind === 'field' ? r.th.ref : undefined } : null, probe, elements: R.ne, iterations: R.it };
     },
     fatigue(id, o) {
@@ -9870,7 +9872,7 @@ function startRange(meta, parts) {
 const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
 const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
 const SIM_MAXB = 8;
-let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6 };
+let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], pin: [], pinAx: false, react: true, prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6 };
 const TH_LOADS = [['none', '없음'], ['dt', '고르게 온도 변화 ΔT'], ['field', '열 해석 결과 온도']];
 const simBody = () => findBody(sim.body);
 // 함께 해석하는 바디들 (첫째 = 기준 바디). 붙어 있는 바디는 맞닿은 면이 붙은 것(용접·접착)으로 계산
@@ -9893,7 +9895,7 @@ function openSim() {
   const picked = [...selSet].filter(id => cand.some(b => b.id === id));
   const id = picked.length > 1 ? picked[0] : (selBody && cand.some(b => b.id === selBody)) ? selBody : cand[cand.length - 1].id;
   const withIds = picked.length > 1 ? picked.slice(1, SIM_MAXB) : (sim.body === id ? sim.with : []);
-  if (sim.body !== id || JSON.stringify(withIds) !== JSON.stringify(sim.with)) { sim.fix = []; sim.rol = []; sim.load = []; sim.prs = []; sim.tfix = []; sim.hin = []; sim.result = null; }
+  if (sim.body !== id || JSON.stringify(withIds) !== JSON.stringify(sim.with)) { sim.fix = []; sim.rol = []; sim.pin = []; sim.load = []; sim.prs = []; sim.tfix = []; sim.hin = []; sim.result = null; }
   sim.body = id; sim.with = withIds; sim.open = true; sim.pick = simFirstPick(); sim.err = '';
   if (view.explode > 0) view.explode = 0;
   selectOnly(null); syncSimButton(); rebuildScene(); renderPanel();
@@ -9901,10 +9903,12 @@ function openSim() {
 // 해석 종류마다 처음 고를 면: 정적 = 고정 → 하중, 고유 진동수 = 고정, 열 = 고정 온도 → 열 입력(대류가 꺼져 있으면 고정 온도 먼저)
 function simFirstPick() {
   if (sim.kind === 'thermal') return sim.tfix.length || sim.hin.length ? null : 'tfix';
-  if (sim.kind === 'modal') return sim.fix.length || sim.rol.length ? null : 'fix';
+  if (sim.kind === 'modal') return simHeld() ? null : 'fix';
   if (sim.kind === 'topo') return sim.fix.length ? (sim.load.length ? null : 'load') : 'fix';
-  return sim.fix.length || sim.rol.length ? (simLoaded() ? null : 'load') : 'fix';
+  return simHeld() ? (simLoaded() ? null : 'load') : 'fix';
 }
+// 붙잡는 조건이 하나라도 있는지 (고정면·롤러면·핀)
+const simHeld = () => !!(sim.fix.length || sim.rol.length || sim.pin.length);
 // 정적·좌굴: 하중이 하나라도 있는지 (힘·압력·자중·열팽창)
 const simLoaded = () => !!(sim.load.length || sim.prs.length || sim.sw || sim.th !== 'none');
 const simKindOf = r => r.topo ? 'topo' : r.thermal ? 'thermal' : r.buckle ? 'buckle' : r.modal ? 'modal' : 'static';
@@ -9916,7 +9920,7 @@ function simInvalidate() { sim.result = null; if (sim.disp) { for (const g of si
 function simSetBodies(id, withIds) {
   sim.body = id; sim.with = withIds.filter(x => x !== id).slice(0, SIM_MAXB - 1);
   const keep = new Set(simBodies().map(b => b.id)), ok = fc => keep.has(fcBody(fc) && fcBody(fc).id);
-  sim.fix = sim.fix.filter(ok); sim.rol = sim.rol.filter(ok); sim.prs = sim.prs.filter(ok); sim.load = sim.load.filter(ok); sim.tfix = sim.tfix.filter(ok); sim.hin = sim.hin.filter(ok); simInvalidate();
+  sim.fix = sim.fix.filter(ok); sim.rol = sim.rol.filter(ok); sim.pin = sim.pin.filter(ok); sim.prs = sim.prs.filter(ok); sim.load = sim.load.filter(ok); sim.tfix = sim.tfix.filter(ok); sim.hin = sim.hin.filter(ok); simInvalidate();
 }
 function simPick() {
   const list0 = simBodies(); if (!list0.length) return;
@@ -9925,6 +9929,12 @@ function simPick() {
   const b = findBody(hit.object.userData.bid); if (!b) return;
   const n = hit.face.normal.clone().normalize(), p = hit.point.clone().sub(hit.object.position), sc = geomScale(b.geom), tp = Math.max(0.01, sc * 1e-4);
   const same = fc => { if (fcBody(fc) !== b) return false; const o = faceOf(fc); return o.n.dot(n) > 0.9999 && Math.abs(o.n.dot(V3().subVectors(p, o.p))) < tp; };
+  if (sim.pick === 'pin') { // 핀: 원통 면(구멍 안쪽·축 옆면) 하나를 통째로
+    const at = [p.x, p.y, p.z, n.x, n.y, n.z], cy = wrapCyl(b.geom, at, { inner: true }); if (typeof cy === 'string') { flash(cy); return; }
+    const i = sim.pin.findIndex(fc => { if (fcBody(fc) !== b) return false; const o = pinCyl(fc); return typeof o !== 'string' && o.set.has(hit.faceIndex); });
+    if (i >= 0) sim.pin.splice(i, 1); else sim.pin.push(simFace(at, b.id));
+    simInvalidate(); rebuildScene(); renderPanel(); return;
+  }
   // 같은 묶음의 다른 목록에 이미 든 면이면 그쪽에서 빼고 옮김
   const grp = [['fix', 'rol', 'load', 'prs'], ['tfix', 'hin']].find(g => g.includes(sim.pick)); if (!grp) return;
   const list = sim[sim.pick], others = grp.filter(k => k !== sim.pick).map(k => sim[k]);
@@ -9941,10 +9951,17 @@ function simPick() {
   }
   simInvalidate(); rebuildScene(); renderPanel();
 }
+// 핀 지지 자리 → 원통(축·반지름·범위·삼각형) 또는 오류 문구. 바디 형상이 같으면 한 번만 찾음
+function pinCyl(fc) {
+  const g = fcBody(fc).geom; if (fc.cyl && fc.cylG === g) return fc.cyl;
+  const c = wrapCyl(g, fc, { inner: true });
+  if (typeof c !== 'string') { const a = g.attributes.position.array, P = []; for (const k of c.set) for (let i = 0; i < 9; i++) P.push(a[k * 9 + i]); c.tris = P; }
+  fc.cyl = c; fc.cylG = g; return c;
+}
 // 롤러가 막는 축 (면 법선이 X·Y·Z축과 나란할 때만 0·1·2, 아니면 −1)
 const rolAxis = n => [n.x, n.y, n.z].findIndex(v => Math.abs(v) > 0.9999);
 const ROL_MSG = '롤러면은 X·Y·Z축에 수직인 평평한 면만 고를 수 있습니다';
-const SUP_COL = { fix: '#3d72c8', rol: '#1a9a8a', load: '#e07b24', prs: '#9a4fc0', sw: '#5b6b7a' };
+const SUP_COL = { fix: '#3d72c8', rol: '#1a9a8a', pin: '#c2366f', load: '#e07b24', prs: '#9a4fc0', sw: '#5b6b7a' };
 const GRAV = 9.80665; // m/s²
 const SW_DIRS = DIRS.slice(2);
 function loadDir(fc, dir = sim.dir) {
@@ -9952,14 +9969,15 @@ function loadDir(fc, dir = sim.dir) {
   switch (dir) { case 'press': return n.clone().negate(); case 'pull': return n.clone(); case '-z': return V3(0, 0, -1); case '+z': return V3(0, 0, 1); case '-x': return V3(-1, 0, 0); case '+x': return V3(1, 0, 0); case '-y': return V3(0, -1, 0); case '+y': return V3(0, 1, 0); }
   return V3(0, 0, -1);
 }
-function simSize() { const bb = new THREE.Box3(); for (const b of simBodies()) { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); } return bb.isEmpty() ? 1 : bb.getSize(V3()).length(); }
+const simSize = () => simSizeOf(simBodies());
+function simSizeOf(list) { const bb = new THREE.Box3(); for (const b of list) { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); } return bb.isEmpty() ? 1 : bb.getSize(V3()).length(); }
 function simOverlays() {
   const list0 = simBodies(); if (!list0.length) return;
   const size = sim.result ? sim.result.size : simSize();
   const showFaces = !(sim.result && sim.show);
-  for (const [list, col] of (sim.kind === 'thermal' ? [[sim.tfix, TH_COL.tfix], [sim.hin, TH_COL.hin]] : sim.kind === 'modal' ? [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol]] : sim.kind === 'topo' ? [[sim.fix, SUP_COL.fix], [sim.load, SUP_COL.load]] : [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol], [sim.load, SUP_COL.load], [sim.prs, SUP_COL.prs]])) for (const fc of list) {
+  for (const [list, col] of (sim.kind === 'thermal' ? [[sim.tfix, TH_COL.tfix], [sim.hin, TH_COL.hin]] : sim.kind === 'modal' ? [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol], [sim.pin, SUP_COL.pin]] : sim.kind === 'topo' ? [[sim.fix, SUP_COL.fix], [sim.load, SUP_COL.load]] : [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol], [sim.pin, SUP_COL.pin], [sim.load, SUP_COL.load], [sim.prs, SUP_COL.prs]])) for (const fc of list) {
     const b = fcBody(fc); if (!b) continue;
-    const pos = facePatch(b.geom, fc, geomScale(b.geom)); if (!pos.length) continue;
+    const cy = list === sim.pin ? pinCyl(fc) : null, pos = cy ? cy.tris || [] : facePatch(b.geom, fc, geomScale(b.geom)); if (!pos.length) continue;
     if (showFaces) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.55, depthTest: false, side: THREE.DoubleSide })); m.renderOrder = 6; gBodies.add(m); }
     if (list === sim.load || list === sim.prs) {
@@ -9986,14 +10004,26 @@ function simOverlays() {
       sp.position.copy(p); const k = r.size * 0.045; sp.scale.set(k, k, k); sp.renderOrder = 12; gBodies.add(sp);
     });
   }
+  reactOverlays();
   if (sim.result && sim.result.fixedN && sim.show) {
     const G = sim.result.G;
-    for (const [ids, col] of [[sim.result.fixedN, SUP_COL.fix], [sim.result.rolN || [], SUP_COL.rol]]) {
+    for (const [ids, col] of [[sim.result.fixedN, SUP_COL.fix], [sim.result.rolN || [], SUP_COL.rol], [sim.result.pinN || [], SUP_COL.pin]]) {
       if (!ids.length) continue;
       const pts = []; for (const id of ids) { const q = nodePos(G, id); pts.push(q.x, q.y, q.z); }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       const m = new THREE.Points(g, new THREE.PointsMaterial({ color: col, size: 3, sizeAttenuation: false, transparent: true, opacity: 0.6 })); m.renderOrder = 8; gBodies.add(m);
     }
+  }
+}
+// 반력 화살표: 받침마다 바디를 미는 방향, 길이는 크기에 비례 + 이름표 R1·R2…
+function reactOverlays() {
+  const r = sim.result; if (!r || !r.react || !sim.show || !sim.react) return;
+  const top = Math.max(...r.react.rows.map(q => q.F.length()), 1e-300);
+  for (const q of r.react.rows) {
+    const m = q.F.length(), col = SUP_COL[q.kind], tip = q.c.clone();
+    if (m > top * 1e-3) { const d = q.F.clone().multiplyScalar(1 / m), L = r.size * (0.07 + 0.13 * m / top); tip.addScaledVector(d, -L);
+      const ar = new THREE.ArrowHelper(d, tip, L, col, L * 0.3, L * 0.18); ar.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 10; } }); ar.userData.react = q.name; gBodies.add(ar); }
+    const s = labelSprite(q.name, col, r.size * 0.032); s.position.copy(tip); gBodies.add(s);
   }
 }
 // ---- 피로 수명 (정적 결과의 후처리 — 다시 풀지 않음)
@@ -10050,7 +10080,19 @@ function rollerDofs(rol, nodesOf) {
   }
   return [...out];
 }
-// 스크립트: roller·pressure·gravity 값 읽기 → {rol, prs, sw}
+// 핀 지지 절점: 원통 면의 절점마다 반지름 방향(ax면 축 방향도)만 0 → {rows: [절점, nx, ny, nz…], ids: 핀마다 절점 목록}
+// 절점의 실제 자리에서 잰 반지름 방향이라 핀 둘레로 도는 움직임은 정확히 자유로움
+function pinRows(pin, ax, G, used) {
+  const rows = [], ids = [], ax0 = new Map(); // ax0 = 절점 → [축 방향, 반지름 방향, 반지름]
+  for (const fc of pin) {
+    const c = pinCyl(fc); if (typeof c === 'string') throw new Error(c);
+    const N = nodesOnCylinder(G, used, c); if (N.length < 4) throw new Error('핀 지지 면에 격자 절점이 모자랍니다 — 격자를 더 촘촘하게 하거나, 구멍을 다른 바디가 채우고 있지 않은지 보세요');
+    for (const q of N) { ax0.set(q.id, [c.d, q.n, c.r]); rows.push(q.id, ...q.n); if (ax) rows.push(q.id, c.d.x, c.d.y, c.d.z); }
+    ids.push(N.map(q => q.id));
+  }
+  return { rows, ids, ax0 };
+}
+// 스크립트: roller·pin·pressure·gravity 값 읽기 → {rol, pin, pinAx, prs, sw}
 function simOptions(fn, o, list) {
   const rows = (v, nm, k) => (v == null ? [] : (Array.isArray(v) && !Array.isArray(v[0]) ? [v] : v)).map((q, i) => {
     const a = [].concat(q).map(Number); if (a.length < k || a.slice(0, k).some(x => !isFinite(x)) || !Math.hypot(a[3], a[4], a[5])) throw new Error(`${fn}: ${nm} ${i + 1}은(는) ${k === 7 ? '[x,y,z,nx,ny,nz,MPa]' : '[x,y,z,nx,ny,nz]'} 형식이어야 합니다`);
@@ -10059,24 +10101,59 @@ function simOptions(fn, o, list) {
   });
   const rol = rows(o.roller, '롤러면', 6), prs = rows(o.pressure, '압력면', 7); let sw = null;
   if (rol.some(fc => rolAxis(faceOf(fc).n) < 0)) throw new Error(`${fn}: ${ROL_MSG}`);
+  const pin = (o.pin == null ? [] : (Array.isArray(o.pin) && !Array.isArray(o.pin[0]) ? [o.pin] : o.pin)).map((q, i) => {
+    const a = [].concat(q).map(Number); if ((a.length !== 3 && a.length < 6) || a.slice(0, 6).some(x => !isFinite(x))) throw new Error(`${fn}: 핀 지지 ${i + 1}은(는) [x,y,z] 또는 [x,y,z,nx,ny,nz] 형식이어야 합니다`);
+    while (a.length < 6) a.push(0);
+    for (const x of list) { const fc = simFace(a.slice(0, 6), x.id); if (typeof pinCyl(fc) !== 'string') return fc; }
+    throw new Error(`${fn}: 핀 지지 ${i + 1}이(가) 바디의 원통 면(구멍 안쪽·축 옆면) 위에 있지 않습니다`);
+  });
   if (o.gravity) {
     const g = o.gravity === true ? {} : typeof o.gravity === 'object' ? o.gravity : { dir: o.gravity }, dir = g.dir == null ? '-z' : String(g.dir), k = g.g == null ? 1 : +exprValue(g.g);
     if (!SW_DIRS.some(d => d[0] === dir)) throw new Error(`${fn}: gravity 방향은 ${SW_DIRS.map(d => "'" + d[0] + "'").join('·')} 가운데 하나입니다`);
     if (!(k > 0 && k <= 1e4)) throw new Error(`${fn}: 가속도는 0보다 커야 합니다 (보통 1 g)`);
     sw = { dir, g: k };
   }
-  return { rol, prs, sw };
+  return { rol, pin, pinAx: !!o.pinAxial, prs, sw };
 }
 const extOut = e => { const rd = v => +(+v).toPrecision(6), o = {}; if (e.prs.length) o.pressure = e.prs.map(q => rd(q.F)); if (e.sw) o.weight = rd(e.sw.W); return o; };
 // 덩어리마다 붙잡혀 있는지: 고정 절점이 있거나, 롤러가 X·Y·Z 세 방향을 모두 막아야 함 (면 세 개면 회전도 막힘)
-function checkHeld(G, list, fixSet, rol, all) {
-  if (!all && !rol.length) return;
+// 핀이 있는 덩어리는 롤러·핀이 막는 방향으로 강체 움직임 6가지(밀기 3 + 돌기 3)가 모두 막히는지 정확히 검사
+function rigidFree(rows, G) { // rows = [절점, nx, ny, nz…] → null(다 막힘) | 'slide' | 'turn'
+  const c = V3(), P = []; for (let i = 0; i < rows.length; i += 4) { const p = nodePos(G, rows[i]); P.push(p); c.add(p); } c.multiplyScalar(1 / P.length);
+  const L = Math.sqrt(P.reduce((s, p) => s + p.distanceToSquared(c), 0) / P.length) || 1, M = Array.from({ length: 6 }, () => new Float64Array(6));
+  P.forEach((p, i) => { const n = V3(rows[4 * i + 1], rows[4 * i + 2], rows[4 * i + 3]), t = p.clone().sub(c).multiplyScalar(1 / L).cross(n), v = [n.x, n.y, n.z, t.x, t.y, t.z]; for (let a = 0; a < 6; a++) for (let b = 0; b < 6; b++) M[a][b] += v[a] * v[b] / P.length; });
+  const slide = eigSym3(M.slice(0, 3).map(r => Array.from(r.slice(0, 3)))).vals[0] < 1e-6; if (slide) return 'slide';
+  for (let k = 0; k < 6; k++) { let q = k; for (let i = k + 1; i < 6; i++) if (M[i][i] > M[q][q]) q = i; // 대각 피벗 촐레스키로 계수 세기
+    if (M[q][q] < 1e-6) return 'turn'; if (q !== k) { [M[k], M[q]] = [M[q], M[k]]; for (const r of M) [r[k], r[q]] = [r[q], r[k]]; }
+    for (let i = k + 1; i < 6; i++) { const f = M[i][k] / M[k][k]; for (let j = 0; j < 6; j++) M[i][j] -= f * M[k][j]; } }
+  return null;
+}
+// spin = {ax0, out:[]}를 주면(정적·좌굴), 한 축의 핀·베어링만 있어 그 축 둘레로만 도는 덩어리는 절점 하나의 접선 방향을 막아 풀고 out에 적음 → 푼 뒤 checkSpin이 그 절점에 토크가 걸렸는지 봄
+const TURN_MSG = '핀 축 둘레로 돌아 버립니다 — 축이 다른 핀이나 롤러면·고정면을 하나 더 고르세요';
+function checkSpin(r, R) {
+  if (!r.spin || !r.spin.length) return;
+  const at = new Map(); R.rN.forEach((id, i) => at.set(id, i)); let top = 1e-300; for (let i = 0; i < R.rN.length; i++) top += Math.hypot(R.rV[3 * i], R.rV[3 * i + 1], R.rV[3 * i + 2]);
+  const G = r.G, size = Math.hypot(G.nx * G.hx, G.ny * G.hy, G.nz * G.hz);
+  for (const s of r.spin) { const i = 3 * at.get(s.id), f = Math.abs(R.rV[i] * s.t.x + R.rV[i + 1] * s.t.y + R.rV[i + 2] * s.t.z); if (f * s.r > 0.01 * top * size) throw new Error(`${TURN_MSG} (${s.names})`); }
+}
+function checkHeld(G, list, fixSet, rol, all, pin = [], spin = null) {
+  if (!all && !rol.length && !pin.length) return;
+  const pm = new Map(); for (let i = 0; i < pin.length; i += 4) { if (!pm.has(pin[i])) pm.set(pin[i], []); pm.get(pin[i]).push(pin[i], pin[i + 1], pin[i + 2], pin[i + 3]); }
   const rm = new Map(); for (const q of rol) { const id = Math.floor(q / 3); rm.set(id, (rm.get(id) || 0) | (1 << (q % 3))); }
   for (const grp of voxelGroups(G)) {
-    let ax = 0, ok = false;
-    for (const c of grp.cells) { for (const id of cellNodes(G, c)) { if (fixSet.has(id)) { ok = true; break; } ax |= rm.get(id) || 0; } if (ok || ax === 7) break; }
-    if (ok || ax === 7) continue;
-    const names = [...grp.bodies].map(i => list[i].name).join(', ');
+    let ax = 0, ok = false; const pr = [], seen = new Set();
+    for (const c of grp.cells) { for (const id of cellNodes(G, c)) { if (fixSet.has(id)) { ok = true; break; } ax |= rm.get(id) || 0; if (pm.size && !seen.has(id)) { seen.add(id); pr.push(...(pm.get(id) || [])); for (let a = 0; a < 3; a++) if ((rm.get(id) || 0) >> a & 1) pr.push(id, a === 0 ? 1 : 0, a === 1 ? 1 : 0, a === 2 ? 1 : 0); } } if (ok || (!pm.size && ax === 7)) break; }
+    if (ok) continue;
+    const names = [...grp.bodies].map(i => list[i].name).join(', '), hasPin = pr.length && [...seen].some(id => pm.has(id));
+    if (hasPin) {
+      const fr = rigidFree(pr, G); if (!fr) continue;
+      if (fr === 'turn' && spin) {
+        const id = [...seen].find(q => spin.ax0.has(q)), [d, n, rr] = spin.ax0.get(id), tn = V3().crossVectors(d, V3(...n)).normalize();
+        if (!rigidFree([...pr, id, tn.x, tn.y, tn.z], G)) { spin.out.push({ id, t: tn, r: rr, names }); continue; }
+      }
+      throw new Error((fr === 'slide' ? '핀을 따라 축 방향으로 미끄러집니다 — "핀 축 방향도 막기"를 켜거나, 그 방향을 막는 롤러면·고정면을 더하세요' : TURN_MSG) + ` (${names})`);
+    }
+    if (ax === 7) continue;
     if (ax) throw new Error(`롤러면만으로는 막히지 않는 방향이 있어 미끄러집니다 — 고정면을 고르거나 그 방향을 막는 롤러면을 더하세요 (${names}: ${['X', 'Y', 'Z'].filter((_, i) => !(ax >> i & 1)).join('·')})`);
     throw new Error(list.length > 1 ? `${names}이(가) 고정면과 이어져 있지 않습니다 — 다른 바디와 맞닿게 옮기거나, 그 바디에도 고정면을 고르세요` : '바디에 고정면과 이어지지 않은(떠 있는) 부분이 있습니다 — 그 부분에도 고정면을 고르거나 격자를 더 촘촘하게 해 보세요');
   }
@@ -10089,21 +10166,27 @@ function staticInput(list, fix, load, o, target) {
   list.forEach((x, i) => { if (!G.counts[i]) throw new Error(`${x.name}이(가) 너무 얇거나 다른 바디와 완전히 겹쳐 격자에 잡히지 않습니다 — 격자를 더 촘촘하게 해 보세요`); });
   const used = usedNodes(G);
   const nodesOf = fc => { const x = fcBody(fc); return nodesOnPatch(G, used, facePatch(x.geom, fc, geomScale(x.geom)), faceOf(fc)); };
-  const fixed = [...new Set(fix.flatMap(nodesOf))];
+  const fixIds = fix.map(nodesOf), fixed = [...new Set(fixIds.flat())];
   const perFace = load.map(fc => ({ ids: nodesOf(fc), d: loadDir(fc, o.dir) }));
   const fixSet = new Set(fixed), loadNodes = [], dirs = [];
   for (const f of perFace) for (const id of f.ids) if (!fixSet.has(id) && !loadNodes.includes(id)) { loadNodes.push(id); dirs.push(f.d); }
-  const rol = rollerDofs(o.rol || [], nodesOf), prs = o.prs || [];
-  if (!fixed.length && (fix.length || !rol.length)) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+  const rol = rollerDofs(o.rol || [], nodesOf), prs = o.prs || [], pin = pinRows(o.pin || [], o.pinAx, G, used);
+  if (!fixed.length && (fix.length || !(rol.length || pin.rows.length))) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
   if (load.length && !loadNodes.length) throw new Error('하중면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
   // 덩어리마다 붙잡혀 있어야 풀림 (떨어져 떠 있는 바디는 그냥 날아감)
-  checkHeld(G, list, fixSet, rol, list.length > 1);
+  const spin = []; checkHeld(G, list, fixSet, rol, list.length > 1, pin.rows, { ax0: pin.ax0, out: spin });
+  for (const s of spin) pin.rows.push(s.id, s.t.x, s.t.y, s.t.z);
   // 힘은 절점이 맡는 면적에 비례해 나눔 (모서리·꼭짓점 절점에 힘이 몰리지 않게)
   const wts = loadNodes.map(id => Math.max(1, nodeWeight(G, id))), wsum = wts.reduce((a, b) => a + b, 0), loadVec = new Float64Array(loadNodes.length * 3);
   dirs.forEach((d, i) => { const Fn = +o.force * wts[i] / wsum; loadVec[3 * i] = d.x * Fn; loadVec[3 * i + 1] = d.y * Fn; loadVec[3 * i + 2] = d.z * Fn; });
   const inp = { nx: G.nx, ny: G.ny, nz: G.nz, hx: G.hx, hy: G.hy, hz: G.hz, solid: G.solid, mat: G.mat, Es: Ms.map(M => M.E), nus: Ms.map(M => M.nu), sys: Ms.map(M => M.sy),
     fixed: Int32Array.from(fixed), loadNodes: Int32Array.from(loadNodes), loadVec };
   if (rol.length) inp.rol = Int32Array.from(rol);
+  if (pin.rows.length) inp.pin = pin.rows;
+  // 받침 목록 (반력 표): 종류·절점·막는 축·모멘트 기준점(면 넓이 가운데, 핀은 축 가운데)
+  const faceC = fc => { const pos = facePatch(fcBody(fc).geom, fc, geomScale(fcBody(fc).geom)), c = V3(); let w = 0; for (let i = 0; i < pos.length; i += 9) { const t = new THREE.Triangle(V3(...pos.slice(i, i + 3)), V3(...pos.slice(i + 3, i + 6)), V3(...pos.slice(i + 6, i + 9))), a = t.getArea(); c.addScaledVector(t.getMidpoint(V3()), a); w += a; } return w ? c.multiplyScalar(1 / w) : faceOf(fc).p.clone(); };
+  const sup = [...fix.map((fc, i) => ({ kind: 'fix', i, ids: fixIds[i], c: faceC(fc) })), ...(o.rol || []).map((fc, i) => ({ kind: 'rol', i, ids: nodesOf(fc), ax: rolAxis(faceOf(fc).n), c: faceC(fc) })),
+    ...(o.pin || []).map((fc, i) => { const c = pinCyl(fc); return { kind: 'pin', i, ids: pin.ids[i], c: c.o.clone().addScaledVector(c.d, (c.z0 + c.z1) / 2) }; })];
   // 압력: 면 넓이 × 압력을 면에 수직으로 (고정 절점 몫은 받침이 바로 받음)
   const ext = { F: load.length ? +o.force : 0, prs: [], sw: null }, pN = [], pV = [];
   for (const fc of prs) {
@@ -10134,7 +10217,23 @@ function staticInput(list, fix, load, o, target) {
       inp.dTn = dTn; th = { kind: 'field', ref, lo, hi, miss };
     }
   }
-  return { inp, G, fixed, loadNodes: hotN, keys, Ms, th, ext, rolN };
+  return { inp, G, fixed, loadNodes: hotN, keys, Ms, th, ext, rolN, pinN: [...new Set(pin.ids.flat())], sup, spin };
+}
+// 절점 반력(R.rN·R.rV)을 받침마다 모음 → {rows:[{kind, i, name, F, M(기준점 둘레 N·mm), c}], sum, load(건 하중의 합), err(어긋난 비율)}
+// 두 받침이 함께 가진 절점: 고정면이 먼저, 롤러는 제 축 성분만, 나머지는 핀 — 같은 종류끼리는 똑같이 나눔
+function reactions(r, R) {
+  const own = { fix: new Map(), rol: new Map(), pin: new Map() }, add = (m, k, q) => { if (!m.has(k)) m.set(k, []); m.get(k).push(q); };
+  const rows = r.sup.map((s, k) => ({ kind: s.kind, i: s.i, name: 'R' + (k + 1), F: V3(), M: V3(), c: s.c }));
+  r.sup.forEach((s, k) => { for (const id of s.ids) add(own[s.kind], s.kind === 'rol' ? 3 * id + s.ax : id, rows[k]); });
+  const sum = V3(), give = (list, f, p) => { const g = f.clone().multiplyScalar(1 / list.length); for (const q of list) { q.F.add(g); q.M.add(V3().subVectors(p, q.c).cross(g)); } };
+  R.rN.forEach((id, i) => {
+    const f = V3(R.rV[3 * i], R.rV[3 * i + 1], R.rV[3 * i + 2]), p = nodePos(r.G, id);
+    if (own.fix.has(id)) { sum.add(f); give(own.fix.get(id), f, p); return; }
+    for (let a = 0; a < 3; a++) { const l = own.rol.get(3 * id + a); if (!l) continue; const e = V3().setComponent(a, f.getComponent(a)); sum.add(e); give(l, e, p); f.setComponent(a, 0); }
+    const l = own.pin.get(id); if (l) { sum.add(f); give(l, f, p); }
+  });
+  const load = V3(...R.loadSum), top = Math.max(load.length(), ...rows.map(q => q.F.length()), 1e-300);
+  return { rows, sum, load, err: sum.clone().add(load).length() / top, top };
 }
 // 지금 바디 구성과 같은 바디·형상으로 구한 열 해석 결과 (없으면 null)
 function thermFor(list) {
@@ -10142,7 +10241,7 @@ function thermFor(list) {
   return list.every((x, i) => x.id === t.ids[i] && x.geom === t.geoms[i]) ? t : null;
 }
 // 화면에서 고른 롤러·압력·자중
-const simExtra = () => ({ rol: sim.rol, prs: sim.prs, sw: sim.sw ? { dir: sim.swDir, g: +sim.swG } : null });
+const simExtra = () => ({ rol: sim.rol, pin: sim.pin, pinAx: sim.pinAx, prs: sim.prs, sw: sim.sw ? { dir: sim.swDir, g: +sim.swG } : null });
 async function runSim() {
   if (sim.kind === 'modal') return runModal();
   if (sim.kind === 'buckle') return runBuckle();
@@ -10150,7 +10249,7 @@ async function runSim() {
   if (sim.kind === 'topo') return runTopo();
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
   sim.err = '';
-  if (!sim.fix.length && !sim.rol.length) { sim.err = '고정면이나 롤러면을 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
+  if (!simHeld()) { sim.err = '고정면·롤러면·핀 지지를 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
   if (!simLoaded()) { sim.err = '하중이 없습니다 — 하중면이나 압력면을 고르거나, 자중 또는 열팽창을 켜세요'; renderPanel(); return; }
   if (sim.load.length && !(+sim.force > 0)) { sim.err = '힘은 0보다 커야 합니다'; renderPanel(); return; }
   if (sim.th === 'dt' && !(isFinite(+sim.dT) && +sim.dT !== 0)) { sim.err = '온도 변화 ΔT는 0이 아닌 수여야 합니다'; renderPanel(); return; }
@@ -10161,11 +10260,12 @@ async function runSim() {
   await new Promise(r => setTimeout(r, 30));
   const t0 = performance.now();
   try {
-    const { inp, G, fixed, loadNodes, th, ext, rolN } = staticInput(list, sim.fix, sim.load, { force: +sim.force, dir: sim.dir, th: sim.th, dT: sim.dT, tRef: sim.tRef, field, ...simExtra() }, DENS[sim.density][0]);
+    const si = staticInput(list, sim.fix, sim.load, { force: +sim.force, dir: sim.dir, th: sim.th, dT: sim.dT, tRef: sim.tRef, field, ...simExtra() }, DENS[sim.density][0]), { inp, G, fixed, loadNodes, th, ext, rolN, pinN } = si;
     sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개`; updSimProg();
     const R = await solve(inp,
       (it, res) => { sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 잔차 ${res.toExponential(1)}`; updSimProg(); });
     if (!sim.open || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
+    checkSpin(si, R);
     // 바디마다 표면 꼭짓점별 응력(그 바디 재질 쪽 값)·변위 — 한 번만 계산해 두고 배율만 바꿔 다시 그림
     const h0 = Math.max(G.hx, G.hy, G.hz) * 0.9, cap = Math.max(60000, 600000 / list.length);
     const parts = list.map((x, k) => {
@@ -10175,9 +10275,9 @@ async function runSim() {
       return { bid: x.id, name: x.name, geom: x.geom, surf: a, vVm, vR, vU, maxS, mat: keys[k], M: Ms[k], maxVm: mx, sf: Ms[k].sy / Math.max(1e-12, mx), cells: G.counts[k], rho: ext.sw ? simRho(x) : null };
     });
     const size = simSize(), auto = R.maxU > 0 ? niceScale(size * 0.06 / R.maxU) : 1, maxS = Math.max(...parts.map(p => p.maxS));
-    const hot = findHotspots(G, R, fixed, loadNodes, Ms.map(M => M.sy), list);
+    const hot = findHotspots(G, R, pinN.length ? [...fixed, ...pinN] : fixed, loadNodes, Ms.map(M => M.sy), list);
     const worst = parts.reduce((a, p) => p.sf < a.sf ? p : a, parts[0]);
-    sim.result = { G, R, parts, size, maxS, mat: keys[0], M: Ms[0], worst, sf: 1 / Math.max(1e-12, R.maxR), F: ext.F, time: performance.now() - t0, fixedN: fixed, rolN, nLoad: loadNodes.length, auto, hot, th, ext };
+    sim.result = { G, R, parts, size, maxS, mat: keys[0], M: Ms[0], worst, sf: 1 / Math.max(1e-12, R.maxR), F: ext.F, time: performance.now() - t0, fixedN: fixed, rolN, pinN, react: reactions(si, R), nLoad: loadNodes.length, auto, hot, th, ext };
     sim.scale = auto; sim.running = false; buildSimGeom();
     const bad = hot.filter(h => h.sf < 2).length;
     flash(`해석 완료${th ? ' (열팽창 포함)' : ''} — 최대 응력 ${fmt(R.maxVm)} MPa, 최대 변위 ${fmtSmall(R.maxU)} mm${parts.length > 1 ? ` · 가장 약한 바디의 안전율 ${worst.sf >= 100 ? '100+' : fmt(worst.sf)}` : ''}${bad ? ` · 무리가 가는 부분 ${bad}곳` : ''}`);
@@ -10190,30 +10290,31 @@ const simRho = b => matOfP(state.props[b.id])[2]; // g/cm³ (직접 입력 밀�
 const fmtHz = v => String(+(+v).toPrecision(5));
 const fmtKg = t => { const g = t * 1e6; return g >= 1000 ? `${+(g / 1000).toPrecision(4)} kg` : `${+g.toPrecision(4)} g`; };
 // 격자·고정 절점·재질 → 풀이 입력 (화면 해석과 cad.modes가 같이 씀). list = 바디들, fix = 고정면 목록
-function modalInput(list, fix, target, n, rolF = []) {
+function modalInput(list, fix, target, n, rolF = [], pinF = [], pinAx = false) {
   const G = voxelizeMulti(list.map(x => x.geom), target);
   if (G.count < 8) throw new Error('바디가 너무 작거나 얇아 격자를 만들 수 없습니다');
   list.forEach((x, i) => { if (!G.counts[i]) throw new Error(`${x.name}이(가) 너무 얇거나 다른 바디와 완전히 겹쳐 격자에 잡히지 않습니다 — 격자를 더 촘촘하게 해 보세요`); });
   const used = usedNodes(G);
   const nodesOf = fc => { const x = fcBody(fc); return nodesOnPatch(G, used, facePatch(x.geom, fc, geomScale(x.geom)), faceOf(fc)); };
-  const fixed = [...new Set(fix.flatMap(nodesOf))], rol = rollerDofs(rolF, nodesOf);
-  if (!fixed.length && (fix.length || !rol.length)) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
-  checkHeld(G, list, new Set(fixed), rol, true);
+  const fixed = [...new Set(fix.flatMap(nodesOf))], rol = rollerDofs(rolF, nodesOf), pin = pinRows(pinF, pinAx, G, used);
+  if (!fixed.length && (fix.length || !(rol.length || pin.rows.length))) throw new Error('고정면 위에 격자 절점이 없습니다 — 격자를 더 촘촘하게 해 보세요');
+  checkHeld(G, list, new Set(fixed), rol, true, pin.rows);
   const keys = list.map(simMatKey), Ms = keys.map(k => MECH[k]);
   const inp = { modal: true, nx: G.nx, ny: G.ny, nz: G.nz, hx: G.hx, hy: G.hy, hz: G.hz, solid: G.solid, mat: G.mat, Es: Ms.map(M => M.E), nus: Ms.map(M => M.nu),
     rhos: list.map(x => simRho(x) * 1e-9), fixed: Int32Array.from(fixed), nModes: Math.max(1, Math.min(MODE_MAX, n | 0 || 4)) };
   if (rol.length) inp.rol = Int32Array.from(rol);
-  return { inp, G, fixed, keys, rolN: [...new Set(rol.map(q => Math.floor(q / 3)))] };
+  if (pin.rows.length) inp.pin = pin.rows;
+  return { inp, G, fixed, keys, rolN: [...new Set(rol.map(q => Math.floor(q / 3)))], pinN: [...new Set(pin.ids.flat())] };
 }
 async function runModal() {
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
   sim.err = '';
-  if (!sim.fix.length && !sim.rol.length) { sim.err = '고정할 면을 하나 이상 고르세요 — 고유 진동수는 붙잡힌 상태에서 계산합니다'; renderPanel(); return; }
+  if (!simHeld()) { sim.err = '고정할 면을 하나 이상 고르세요 — 고유 진동수는 붙잡힌 상태에서 계산합니다'; renderPanel(); return; }
   sim.running = true; sim.prog = '격자를 만드는 중…'; simInvalidate(); renderPanel(); rebuildScene();
   await new Promise(r => setTimeout(r, 30));
   const t0 = performance.now();
   try {
-    const { inp, G, fixed, keys, rolN } = modalInput(list, sim.fix, DENS[sim.density][0], sim.nModes, sim.rol);
+    const { inp, G, fixed, keys, rolN, pinN } = modalInput(list, sim.fix, DENS[sim.density][0], sim.nModes, sim.rol, sim.pin, sim.pinAx);
     sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개`; updSimProg();
     const R = await solve(inp, (it, res, f) => { sim.prog = `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 가장 낮은 주파수 ${fmtHz(f && f[0] || 0)} Hz`; updSimProg(); });
     if (!sim.open || sim.kind !== 'modal' || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
@@ -10224,7 +10325,7 @@ async function runModal() {
       return { bid: x.id, name: x.name, geom: x.geom, surf: a, modes, mat: keys[k], rho: simRho(x) };
     });
     const size = simSize(), auto = niceScale(size * 0.08);
-    sim.result = { modal: true, G, R, parts, size, freqs: R.freqs, eff: R.eff, mass: R.mass, time: performance.now() - t0, fixedN: fixed, rolN, auto };
+    sim.result = { modal: true, G, R, parts, size, freqs: R.freqs, eff: R.eff, mass: R.mass, time: performance.now() - t0, fixedN: fixed, rolN, pinN, auto };
     sim.modeIdx = 0; sim.scale = auto; sim.running = false; buildSimGeom(); startModeAnim();
     flash(`고유 진동수 해석 완료 — 1차 ${fmtHz(R.freqs[0])} Hz`);
   } catch (err) { sim.running = false; sim.err = '해석하지 못했습니다: ' + (err && err.message || err); }
@@ -10237,14 +10338,14 @@ const fmtLf = v => String(+(+v).toPrecision(4));
 function buckleInput(list, fix, load, o, target, n) {
   const r = staticInput(list, fix, load, o, target);
   // 정적 해석은 바디 하나면 떠 있는 조각을 검사하지 않지만, 좌굴은 그런 조각이 있으면 풀 수 없으므로 늘 검사
-  checkHeld(r.G, list, new Set(r.fixed), r.inp.rol || [], true);
+  checkHeld(r.G, list, new Set(r.fixed), r.inp.rol || [], true, r.inp.pin || []);
   r.inp.buckle = true; r.inp.nModes = Math.max(1, Math.min(BK_MAX, n | 0 || 4));
   return r;
 }
 async function runBuckle() {
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
   sim.err = '';
-  if (!sim.fix.length && !sim.rol.length) { sim.err = '고정면이나 롤러면을 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
+  if (!simHeld()) { sim.err = '고정면·롤러면·핀 지지를 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
   if (!simLoaded()) { sim.err = '하중이 없습니다 — 하중면이나 압력면을 고르거나, 자중 또는 열팽창을 켜세요'; renderPanel(); return; }
   if (sim.load.length && !(+sim.force > 0)) { sim.err = '힘은 0보다 커야 합니다'; renderPanel(); return; }
   if (sim.th === 'dt' && !(isFinite(+sim.dT) && +sim.dT !== 0)) { sim.err = '온도 변화 ΔT는 0이 아닌 수여야 합니다'; renderPanel(); return; }
@@ -10254,17 +10355,18 @@ async function runBuckle() {
   await new Promise(r => setTimeout(r, 30));
   const t0 = performance.now();
   try {
-    const { inp, G, fixed, keys, Ms, th, ext, rolN } = buckleInput(list, sim.fix, sim.load, { force: +sim.force, dir: sim.dir, th: sim.th, dT: sim.dT, tRef: sim.tRef, field, ...simExtra() }, DENS[sim.density][0], sim.nBk);
+    const si = buckleInput(list, sim.fix, sim.load, { force: +sim.force, dir: sim.dir, th: sim.th, dT: sim.dT, tRef: sim.tRef, field, ...simExtra() }, DENS[sim.density][0], sim.nBk), { inp, G, fixed, keys, Ms, th, ext, rolN, pinN } = si;
     sim.prog = `응력 계산 중… 요소 ${G.count}개`; updSimProg();
     const R = await solve(inp, (it, res, f) => { sim.prog = it && f && isFinite(f[0]) ? `좌굴 계산 중… 요소 ${G.count}개 · 반복 ${it} · 가장 작은 하중 배수 ${fmtLf(f[0])}` : it ? `좌굴 계산 중… 요소 ${G.count}개 · 반복 ${it}` : `응력 계산 중… 요소 ${G.count}개`; updSimProg(); });
     if (!sim.open || sim.kind !== 'buckle' || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
-    sim.result = buckleResult(list, G, R, keys, Ms, fixed, rolN, ext, th, t0);
+    checkSpin(si, R.st);
+    sim.result = buckleResult(list, G, R, keys, Ms, fixed, rolN, ext, th, t0, pinN);
     sim.modeIdx = 0; sim.scale = sim.result.auto; sim.running = false; buildSimGeom(); startModeAnim();
     flash(`좌굴 해석 완료 — 하중 배수 ${fmtLf(R.factors[0])}${sim.result.F ? ` (임계 하중 ${buckleCrit(sim.result, R.factors[0])})` : ''}`);
   } catch (err) { sim.running = false; sim.err = '해석하지 못했습니다: ' + (err && err.message || err); }
   rebuildScene(); renderPanel();
 }
-function buckleResult(list, G, R, keys, Ms, fixed, rolN, ext, th, t0) {
+function buckleResult(list, G, R, keys, Ms, fixed, rolN, ext, th, t0, pinN) {
   const h0 = Math.max(G.hx, G.hy, G.hz) * 0.9, cap = Math.max(60000, 600000 / list.length);
   const parts = list.map((x, k) => {
     const a = subdivide(x.geom.attributes.position.array, h0, cap), nv = a.length / 3;
@@ -10272,7 +10374,7 @@ function buckleResult(list, G, R, keys, Ms, fixed, rolN, ext, th, t0) {
     return { bid: x.id, name: x.name, geom: x.geom, surf: a, modes, mat: keys[k], rho: ext.sw ? simRho(x) : null };
   });
   const size = simSize(), lf = R.factors[0], ysf = 1 / Math.max(1e-12, R.st.maxR);
-  return { modal: true, buckle: true, G, R, parts, size, freqs: R.factors, factors: R.factors, F: ext.F, ext, th, time: performance.now() - t0, fixedN: fixed, rolN, auto: niceScale(size * 0.08),
+  return { modal: true, buckle: true, G, R, parts, size, freqs: R.factors, factors: R.factors, F: ext.F, ext, th, time: performance.now() - t0, fixedN: fixed, rolN, pinN, auto: niceScale(size * 0.08),
     maxVm: R.st.maxVm, ysf, yieldFirst: lf > ysf };
 }
 // 임계 하중 글: 힘만 → N, 압력 하나만 → MPa, 고른 ΔT만 → °C, 여러 하중을 함께 걸면 모두 같은 배수라 × λ
@@ -10826,6 +10928,22 @@ function updSimProg() { const el = document.getElementById('simProg'); if (el) e
 const mechLine = M => `${M.n} · E ${M.E.toLocaleString()} MPa · ν ${M.nu} · 항복강도 ${M.sy} MPa`;
 const fmtAlpha = a => `${+(a * 1e6).toPrecision(3)} ×10⁻⁶/K`;
 // 압력면마다 값 칸 (MPa, 음수 = 당김)
+// 핀 지지: 축 방향도 막을지 (핀을 고른 뒤에만)
+const pinAxRow = () => sim.pin.length ? `<label class="hint" style="margin-left:16px"><input type="checkbox" id="smPinAx" ${sim.pinAx ? 'checked' : ''}> 핀 축 방향도 막기</label>` : '';
+const PIN_HINT = `<p class="hint" style="margin-top:6px">핀 지지는 구멍 안쪽 면이나 축 옆면을 클릭합니다. 반지름 방향만 막고 핀 둘레로 돌거나 축을 따라 움직이는 것은 놓아둡니다(힌지 핀·베어링 자리). 핀이 구멍 벽 전체에 붙어 밀고 당기는 것으로 보므로, 실제로 한쪽만 닿는 구멍 가장자리의 응력은 참고값입니다.</p>`;
+// 받침 반력 표: 받침마다 바디를 미는 힘 X·Y·Z와 크기, 합계 = 건 하중의 반대, 고정면은 모멘트도
+const SUP_NAME = { fix: '고정면', rol: '롤러면', pin: '핀 지지' };
+function reactHTML(r) {
+  const A = r.react; if (!A) return '';
+  const z = (v, top) => Math.abs(v) < top * 1e-5 ? '0' : fmtSmall(v), row = (nm, v, top, st = '') => `<tr${st}><td style="white-space:nowrap;padding-left:0">${nm}</td>${[v.x, v.y, v.z].map(x => `<td class="n" style="padding-inline:4px">${z(x, top)}</td>`).join('')}<td class="n" style="padding-inline:4px 0">${z(v.length(), top)}</td></tr>`;
+  const nm = q => `<b translate="no" style="color:${SUP_COL[q.kind]}">${q.name}</b> <span>${SUP_NAME[q.kind]}</span>`, head = u => `<thead><tr><th style="white-space:nowrap;padding-left:0">${u}</th>${['X', 'Y', 'Z', '크기'].map(x => `<th style="text-align:right;padding-inline:4px 0">${x}</th>`).join('')}</tr></thead>`;
+  const mom = A.rows.filter(q => q.kind === 'fix'), mt = Math.max(...mom.map(q => q.M.length()), A.top * r.size * 1e-6);
+  return `<section><h2>받침 반력</h2><div class="cfgwrap"><table class="xtable" id="reactT">${head('힘 (N)')}<tbody>${A.rows.map(q => row(nm(q), q.F, A.top)).join('')}${row('반력 합계', A.sum, A.top, ' style="font-weight:600"')}${row('건 하중 합계', A.load, A.top)}</tbody></table></div>
+    ${A.err < 0.01 ? `<p class="hint" style="margin-top:6px">반력 합계와 건 하중이 서로 맞습니다.</p>` : `<p class="dlg-err">반력 합계와 건 하중이 ${fmt(100 * A.err)}% 어긋납니다 — 계산이 덜 수렴했습니다. 격자나 받침을 바꿔 보세요.</p>`}
+    ${mom.length ? `<div class="cfgwrap" style="margin-top:10px"><table class="xtable" id="reactM">${head('모멘트 (N·mm)')}<tbody>${mom.map(q => row(nm(q), q.M, mt)).join('')}</tbody></table></div>` : ''}
+    <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smReact" ${sim.react ? 'checked' : ''}> 반력 화살표 보기</label></div>
+    <p class="hint" style="margin-top:6px">반력은 받침이 바디를 미는 힘입니다(볼트·핀·베어링이 견뎌야 할 힘). 모멘트는 고정면 가운데 둘레입니다. 열팽창만 걸면 건 하중은 0이고 반력끼리 비깁니다.</p></section>`;
+}
 const prsRows = () => sim.prs.map((fc, i) => `<div style="display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center;margin-left:16px"><span class="hint" style="min-width:22px">#${i + 1}</span><input data-prv="${i}" value="${esc(String(fc.v))}" aria-label="압력면 ${i + 1} (MPa)"><span class="muted">MPa</span><button class="btn" data-thdel="prs:${i}" title="빼기">✕</button></div>`).join('');
 // 자중 칸
 function swHTML(list) {
@@ -10876,13 +10994,14 @@ function renderSimPanel() {
   const pickBtn = (k, label, col, n) => `<div class="row" style="align-items:center"><button class="btn${sim.pick === k ? ' primary' : ''}" data-simpick="${k}" style="flex:1"><span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${col};margin-right:6px"></span>${label}${sim.pick === k ? ' — 면 클릭' : ''}</button><span class="muted" style="min-width:34px;text-align:right">${n}개</span>${n ? `<button class="btn" data-simclear="${k}" title="모두 지우기">✕</button>` : ''}</div>`;
   const runRow = `${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
     <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">해석 실행</button>`}<button class="btn" id="smClose">닫기</button></div>`;
-  if (modal) h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', '#3d72c8', sim.fix.length)}${pickBtn('rol', '롤러면 고르기', SUP_COL.rol, sim.rol.length)}</div>
+  if (modal) h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', '#3d72c8', sim.fix.length)}${pickBtn('rol', '롤러면 고르기', SUP_COL.rol, sim.rol.length)}${pickBtn('pin', '핀 지지 고르기', SUP_COL.pin, sim.pin.length)}${pinAxRow()}</div>
     <div class="fields" style="margin-top:10px"><label for="smN">구할 모드 수</label><select id="smN">${opts(Array.from({ length: MODE_MAX }, (_, i) => [String(i + 1), String(i + 1)]), String(sim.nModes))}</select>
     <label for="smDen">격자</label><select id="smDen">${opts(Object.entries(DENS).map(([k, v]) => [k, v[1]]), sim.density)}</select></div>
     <p class="hint" style="margin-top:6px">고정면은 움직이지 않게 붙잡는 면(볼트 자리·바닥 등)입니다. 힘은 필요 없습니다 — 바디가 스스로 흔들리는 주파수(고유 진동수)와 그때의 모양을 낮은 것부터 구합니다. 같은 면을 다시 누르면 빠집니다.</p>
     <p class="hint" style="margin-top:6px">롤러면은 면에 수직인 방향만 막고 면을 따라서는 미끄러지는 받침입니다(레일·매끈한 바닥·대칭면). 부품을 반으로 잘라 자른 면을 롤러로 두면 대칭 절반만 풀 수 있습니다.</p>
+    ${PIN_HINT}
     ${runRow}</section>`;
-  else h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', SUP_COL.fix, sim.fix.length)}${pickBtn('rol', '롤러면 고르기', SUP_COL.rol, sim.rol.length)}${pickBtn('load', '2. 하중면 고르기', SUP_COL.load, sim.load.length)}${pickBtn('prs', '압력면 고르기', SUP_COL.prs, sim.prs.length)}${prsRows()}</div>
+  else h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', SUP_COL.fix, sim.fix.length)}${pickBtn('rol', '롤러면 고르기', SUP_COL.rol, sim.rol.length)}${pickBtn('pin', '핀 지지 고르기', SUP_COL.pin, sim.pin.length)}${pinAxRow()}${pickBtn('load', '2. 하중면 고르기', SUP_COL.load, sim.load.length)}${pickBtn('prs', '압력면 고르기', SUP_COL.prs, sim.prs.length)}${prsRows()}</div>
     <div class="fields" style="margin-top:10px"><label for="smF">힘 (N)</label><input id="smF" inputmode="decimal" value="${esc(sim.force)}">
     <label for="smDir">방향</label><select id="smDir">${opts(DIRS, sim.dir)}</select>
     ${buck ? `<label for="smNb">구할 좌굴 모양 수</label><select id="smNb">${opts(Array.from({ length: BK_MAX }, (_, i) => [String(i + 1), String(i + 1)]), String(sim.nBk))}</select>` : ''}
@@ -10892,6 +11011,7 @@ function renderSimPanel() {
     ${buck ? `<p class="hint" style="margin-top:6px">좌굴은 누르는(압축) 하중에서 기둥·얇은 판이 옆으로 꺾이는 현상입니다. 정적 해석과 같은 고정면·하중면·힘으로 응력을 구한 뒤, 하중을 몇 배로 키우면 꺾이는지(하중 배수)와 그 모양을 낮은 것부터 구합니다.</p>` : ''}
     <p class="hint" style="margin-top:6px">고정면은 움직이지 않게 붙잡는 면(볼트 자리·바닥 등), 하중면은 힘이 걸리는 면입니다. 힘은 고른 하중면 전체에 고르게 나눠 걸립니다. 같은 면을 다시 누르면 빠집니다. 1 kgf ≈ 9.8 N.</p>
     <p class="hint" style="margin-top:6px">롤러면은 면에 수직인 방향만 막고 면을 따라서는 미끄러지는 받침입니다(레일·매끈한 바닥·대칭면). 부품을 반으로 잘라 자른 면을 롤러로 두면 대칭 절반만 풀 수 있습니다. 압력면은 면 전체를 고르게 누르는 압력(유체·공기·쌓인 짐)이고 음수면 당깁니다. 1 bar = 0.1 MPa.</p>
+    ${PIN_HINT}
     ${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
     <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">해석 실행</button>`}<button class="btn" id="smClose">닫기</button></div></section>`;
   const r = sim.result;
@@ -10917,7 +11037,7 @@ function renderSimPanel() {
       <div class="legend"><i style="background:#bcc4cc"></i><span>피로 한도 아래이거나 어림하지 않는 재질</span></div>`
       : `<div style="height:12px;border-radius:3px;margin-top:10px;background:${lg}"></div>
       <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px"><span>0</span><span>${sim.mode === 'disp' ? fmtSmall(r.legendMax) + ' mm' : fmt(r.legendMax) + ' MPa'}</span></div>`}
-    </section>${fatHTML(r)}<section><h2>무리가 가는 부분</h2>${hotList(r)}
+    </section>${reactHTML(r)}${fatHTML(r)}<section><h2>무리가 가는 부분</h2>${hotList(r)}
       <label class="hint" for="smScale" style="display:block;margin-top:10px">변형 배율 ×${fmtSmall(sim.scale)} ${sim.scale === r.auto ? '(자동)' : ''}</label>
       <input type="range" id="smScale" min="0" max="${r.auto * 3}" step="${r.auto / 20}" value="${sim.scale}" style="width:100%">
       <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
@@ -10971,6 +11091,8 @@ panel.addEventListener('change', ev => {
     if (fc && isFinite(v) && v !== 0 && Math.abs(v) <= 1e5) { fc.v = v; sim.prDef = v; simInvalidate(); rebuildScene(); } else flash('압력은 0이 아닌 수여야 합니다');
     renderPanel();
   }
+  else if (t.id === 'smPinAx') { sim.pinAx = t.checked; sim.err = ''; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'smReact') { sim.react = t.checked; rebuildScene(); }
   else if (t.id === 'smSw') { sim.sw = t.checked; sim.err = ''; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smSwD') { sim.swDir = t.value; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smSwG') { let v; try { v = +exprValue(t.value); } catch (_) { v = NaN; } if (v > 0 && v <= 1e4) { sim.swG = v; simInvalidate(); rebuildScene(); } else flash('가속도는 0보다 커야 합니다 (보통 1 g)'); renderPanel(); }

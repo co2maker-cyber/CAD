@@ -169,6 +169,47 @@ export function nodesOnPatch(G, used, tris, plane) {
   return out;
 }
 
+// 원통 면(구멍 안쪽·축 옆면) 위의 격자 절점: 면 바로 앞의 빈 칸에 닿은 절점 가운데 고른 원통 조각 가까이에 있는 것
+// cyl = {o, d, r, inner, z0, z1, tris:[x,y,z…]} → [{id, n:[nx,ny,nz](축에서 절점 쪽 단위 벡터)}]
+export function nodesOnCylinder(G, used, cyl) {
+  const h = Math.max(G.hx, G.hy, G.hz), nx1 = G.nx + 1, ny1 = G.ny + 1, out = [], tri = new THREE.Triangle(), cp = V3(), w = V3(), c = V3(), T = [], a = cyl.tris;
+  for (let i = 0; i < a.length; i += 9) T.push([V3(a[i], a[i + 1], a[i + 2]), V3(a[i + 3], a[i + 4], a[i + 5]), V3(a[i + 6], a[i + 7], a[i + 8])]);
+  const rho = p => { w.subVectors(p, cyl.o); return w.addScaledVector(cyl.d, -w.dot(cyl.d)).length(); };
+  for (let id = 0; id < used.length; id++) {
+    if (!used[id]) continue; const p = nodePos(G, id), z = c.subVectors(p, cyl.o).dot(cyl.d); if (z < cyl.z0 - 0.6 * h || z > cyl.z1 + 0.6 * h) continue;
+    const q = rho(p); if (Math.abs(q - cyl.r) > 0.95 * h || q < 1e-9) continue;
+    const n = w.clone().multiplyScalar(1 / q), i = id % nx1, j = Math.floor(id / nx1) % ny1, k = Math.floor(id / (nx1 * ny1)); let edge = false;
+    for (let s = 0; s < 8 && !edge; s++) {
+      const ci = i - (s & 1), cj = j - ((s >> 1) & 1), ck = k - ((s >> 2) & 1); if (ci >= 0 && cj >= 0 && ck >= 0 && ci < G.nx && cj < G.ny && ck < G.nz && G.solid[ci + G.nx * (cj + G.ny * ck)]) continue;
+      c.set(G.origin.x + (ci + 0.5) * G.hx, G.origin.y + (cj + 0.5) * G.hy, G.origin.z + (ck + 0.5) * G.hz);
+      const zc = c.clone().sub(cyl.o).dot(cyl.d), rc = rho(c); if (zc > cyl.z0 && zc < cyl.z1 && (cyl.inner ? rc < cyl.r : rc > cyl.r)) edge = true;
+    }
+    if (!edge) continue;
+    for (const t of T) { tri.set(t[0], t[1], t[2]); tri.closestPointToPoint(p, cp); if (cp.distanceToSquared(p) < h * h) { out.push({ id, n: [n.x, n.y, n.z] }); break; } }
+  }
+  return out;
+}
+
+// 축에 나란하지 않은 방향만 막는 절점(핀): pin = [격자 절점, nx, ny, nz, …] (단위 벡터, 같은 절점이 여러 번 나와도 됨)
+// 절점마다 막는 방향들을 정규 직교로 만들어 투영 행렬 P = I − Σbbᵀ. 변위·잔차를 늘 P로 투영하면 그 방향 변위가 정확히 0 (벌점 강성 없이)
+// 이미 막힌 축(고정·롤러)은 먼저 뺌. 반환 {idx: 압축 절점, P: 9개씩, C: 축이 아닌 막는 방향의 Σbbᵀ}
+function pinProj(pin, map, free) {
+  const by = new Map();
+  for (let i = 0; i < pin.length; i += 4) { const m = map[pin[i]]; if (m < 0) continue; if (!by.has(m)) by.set(m, []); by.get(m).push([pin[i + 1], pin[i + 2], pin[i + 3]]); }
+  const idx = [], P = [], C = [];
+  for (const [m, dirs] of by) {
+    const B = [], own = []; for (let a = 0; a < 3; a++) if (!free[3 * m + a]) B.push([0, 1, 2].map(b => b === a ? 1 : 0));
+    for (const n of dirs) {
+      if (B.length === 3) break; const v = n.slice(); for (const b of B) { const s = v[0] * b[0] + v[1] * b[1] + v[2] * b[2]; for (let a = 0; a < 3; a++) v[a] -= s * b[a]; }
+      const l = Math.hypot(v[0], v[1], v[2]); if (l < 1e-6) continue; const b = v.map(x => x / l); B.push(b); own.push(b);
+    }
+    if (!own.length) continue;
+    if (B.length === 3) { free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; continue; }
+    idx.push(m); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { P.push((r === c ? 1 : 0) - B.reduce((s, b) => s + b[r] * b[c], 0)); C.push(own.reduce((s, b) => s + b[r] * b[c], 0)); }
+  }
+  return { idx: Int32Array.from(idx), P: Float64Array.from(P), C: Float64Array.from(C) };
+}
+
 // ---------------------------------------------------------------- 풀이 (워커에서 실행 — 메인 스레드 대체용으로도 씀)
 function solverMain(inp, progress) {
   const { nx, ny, nz, hx, hy, hz, solid, fixed, loadNodes, loadVec } = inp;
@@ -216,10 +257,15 @@ function solverMain(inp, progress) {
   const free = new Uint8Array(ndof).fill(1);
   for (const g of fixed) { const m = map[g]; if (m >= 0) free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; }
   for (const q of inp.rol || []) { const m = map[Math.floor(q / 3)]; if (m >= 0) free[3 * m + q % 3] = 0; } // 롤러: 한 축만 막음
+  // 핀(원통 면): 절점마다 막는 방향을 투영으로 지움
+  const pin = inp.pin && inp.pin.length ? pinProj(inp.pin, map, free) : null;
+  const proj = v => { if (!pin) return; for (let q = 0; q < pin.idx.length; q++) { const m = 3 * pin.idx[q], o = q * 9, P = pin.P, a = v[m], b = v[m + 1], c = v[m + 2]; for (let r = 0; r < 3; r++) v[m + r] = P[o + 3 * r] * a + P[o + 3 * r + 1] * b + P[o + 3 * r + 2] * c; } };
   const f = new Float64Array(ndof);
   loadNodes.forEach((g, i) => { const m = map[g]; if (m >= 0) for (let d = 0; d < 3; d++) f[3 * m + d] += loadVec[3 * i + d]; });
   // 자중(관성력): bf = 재질 번호마다 칸 하나의 힘 벡터 N → 꼭짓점 8개에 1/8씩
   if (inp.bf) for (let e = 0; e < ne; e++) for (let c = 0; c < 8; c++) for (let d = 0; d < 3; d++) f[3 * EL[e * 8 + c] + d] += inp.bf[3 * EM[e] + d] / 8;
+  // 건 하중의 합 (열 하중은 스스로 평형이라 빼고 셈)
+  const loadSum = [0, 0, 0]; for (let i = 0; i < ndof; i++) loadSum[i % 3] += f[i];
   // 열 하중 f_e = ∫ Bᵀ D ε_th dV (가우스 점의 ΔT = 절점 ΔT 보간). D·[1,1,1,0,0,0] = (3λ+2μ)·[1,1,1,0,0,0] = E/(1−2ν)
   let fth = 0;
   if (thermo) {
@@ -237,11 +283,13 @@ function solverMain(inp, progress) {
     }
     for (let i = 0; i < ndof; i++) if (free[i]) fth += f[i] * f[i];
   }
+  const fAll = f.slice(); // 반력 = K u − f (막기 전의 전체 하중)
   for (let i = 0; i < ndof; i++) if (!free[i]) f[i] = 0;
+  proj(f);
   const diag = new Float64Array(ndof);
   for (let e = 0; e < ne; e++) { const Ke = Kes[EM[e]]; for (let c = 0; c < 8; c++) { const m = EL[e * 8 + c]; for (let d = 0; d < 3; d++) diag[3 * m + d] += Ke[(3 * c + d) * 25]; } }
   const ue = new Float64Array(24), ye = new Float64Array(24);
-  const Kmul = (x, y) => {
+  const Kraw = (x, y) => {
     y.fill(0);
     for (let e = 0; e < ne; e++) {
       const o = e * 8, Ke = Kes[EM[e]];
@@ -249,12 +297,12 @@ function solverMain(inp, progress) {
       for (let r = 0; r < 24; r++) { let s = 0; const rr = r * 24; for (let c = 0; c < 24; c++) s += Ke[rr + c] * ue[c]; ye[r] = s; }
       for (let c = 0; c < 8; c++) { const m = 3 * EL[o + c]; y[m] += ye[3 * c]; y[m + 1] += ye[3 * c + 1]; y[m + 2] += ye[3 * c + 2]; }
     }
-    for (let i = 0; i < ndof; i++) if (!free[i]) y[i] = 0;
   };
+  const Kmul = (x, y) => { Kraw(x, y); for (let i = 0; i < ndof; i++) if (!free[i]) y[i] = 0; proj(y); };
   // 자코비 전처리 공액경사법
   const u = new Float64Array(ndof), r = f.slice(), z = new Float64Array(ndof), p = new Float64Array(ndof), Ap = new Float64Array(ndof);
   for (let i = 0; i < ndof; i++) z[i] = free[i] && diag[i] ? r[i] / diag[i] : 0;
-  p.set(z);
+  proj(z); p.set(z);
   let rz = 0; for (let i = 0; i < ndof; i++) rz += r[i] * z[i];
   const fn = Math.sqrt(f.reduce((s, v) => s + v * v, 0)) || 1, maxIt = Math.min(20000, 4 * Math.cbrt(ndof) * 40 + 500);
   let it = 0, res = 1;
@@ -267,11 +315,16 @@ function solverMain(inp, progress) {
     res = Math.sqrt(rr) / fn;
     if (res < 1e-7) break;
     for (let i = 0; i < ndof; i++) z[i] = free[i] && diag[i] ? r[i] / diag[i] : 0;
+    proj(z);
     let rz2 = 0; for (let i = 0; i < ndof; i++) rz2 += r[i] * z[i];
     const be = rz2 / rz; rz = rz2;
     for (let i = 0; i < ndof; i++) p[i] = z[i] + be * p[i];
     if (it % 25 === 0) progress(it, res);
   }
+  // 받침 반력: 막힌 절점마다 받침이 바디를 미는 힘 K u − f (격자 절점 번호 + X·Y·Z N)
+  const held = new Set(); for (const g of fixed) held.add(g); for (const q of inp.rol || []) held.add(Math.floor(q / 3)); for (let i = 0; i < (inp.pin || []).length; i += 4) held.add(inp.pin[i]);
+  const rN = Int32Array.from([...held].filter(g => map[g] >= 0)), rV = new Float64Array(rN.length * 3);
+  Kraw(u, Ap); rN.forEach((g, i) => { const m = 3 * map[g]; for (let d = 0; d < 3; d++) rV[3 * i + d] = Ap[m + d] - fAll[m + d]; });
   // 응력: 요소 꼭짓점 8곳에서 계산 → 절점마다 이웃 요소 값을 평균 (표면 섬유 응력을 잡기 위해 중심값 대신 꼭짓점값)
   const Bc = []; for (let c = 0; c < 8; c++) Bc.push(Bat(sg[c & 1], sg[(c >> 1) & 1], sg[(c >> 2) & 1]));
   const vonMises = (B, ue, D, eth = 0) => {
@@ -300,14 +353,14 @@ function solverMain(inp, progress) {
   // 격자 절점별 변위 (전체 격자 크기 배열)
   const U = new Float32Array(map.length * 3);
   for (let g = 0; g < map.length; g++) { const m = map[g]; if (m >= 0) { U[3 * g] = u[3 * m]; U[3 * g + 1] = u[3 * m + 1]; U[3 * g + 2] = u[3 * m + 2]; } }
-  // 최대 응력: 절점 평균값 중 최대 (고정면 바로 위 절점의 구속 특이 응력은 제외). 재질별 최대·항복 대비 비율도
-  const fx = new Uint8Array(map.length); for (const g of fixed) fx[g] = 1;
+  // 최대 응력: 절점 평균값 중 최대 (고정면·핀 바로 위 절점의 구속 특이 응력은 제외). 재질별 최대·항복 대비 비율도
+  const fx = new Uint8Array(map.length); for (const g of fixed) fx[g] = 1; for (let i = 0; i < (inp.pin || []).length; i += 4) fx[inp.pin[i]] = 1;
   let maxVm = 0; for (let g = 0; g < NV.length; g++) if (cnt[g] && !fx[g] && NV[g] > maxVm) maxVm = NV[g];
   const maxK = new Float64Array(nm); let maxR = 0;
   for (let g = 0; g < map.length; g++) { const m = map[g]; if (m < 0 || fx[g]) continue;
     for (let q = 0; q < nm; q++) { const o = m * nm + q; if (!cntk[o]) continue; const v = NVk[o]; if (v > maxK[q]) maxK[q] = v; const r = v / sys[q]; if (r > maxR) maxR = r; } }
   let maxU = 0; for (let m = 0; m < nn; m++) { const d = Math.hypot(u[3 * m], u[3 * m + 1], u[3 * m + 2]); if (d > maxU) maxU = d; }
-  return { U, NV, cnt, vm, maxVm, maxU, it, res, ne, nn, nm, map, NVk, cntk, maxK: Array.from(maxK), maxR, sys: Array.from(sys), thermo, fth: Math.sqrt(fth) };
+  return { U, NV, cnt, vm, maxVm, maxU, it, res, ne, nn, nm, map, NVk, cntk, maxK: Array.from(maxK), maxR, sys: Array.from(sys), thermo, fth: Math.sqrt(fth), rN, rV, loadSum };
 }
 
 // ---------------------------------------------------------------- 고유 진동수 (모드) 해석
@@ -390,12 +443,24 @@ function modalMain(inp, progress) {
   const free = new Uint8Array(ndof).fill(1);
   for (const g of fixed) { const m = map[g]; if (m >= 0) free[3 * m] = free[3 * m + 1] = free[3 * m + 2] = 0; }
   for (const q of inp.rol || []) { const m = map[Math.floor(q / 3)]; if (m >= 0) free[3 * m + q % 3] = 0; } // 롤러: 한 축만 막음
+  const pin = inp.pin && inp.pin.length ? pinProj(inp.pin, map, free) : null; // 핀(원통 면): 절점마다 반지름 방향만 막음
   let nFree = 0; for (let i = 0; i < ndof; i++) nFree += free[i];
   if (nFree < P) throw new Error('고정되지 않은 절점이 너무 적습니다');
   // 고정 자유도의 행·열을 지움 (벡터의 고정 자유도는 늘 0)
   for (let n = 0; n < nn; n++) for (let s = 0; s < 27; s++) {
     const m = NB[n * 27 + s]; if (m < 0) continue; const o = (n * 27 + s) * 9;
     for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) if (!free[3 * n + r] || !free[3 * m + q]) KB[o + r * 3 + q] = 0;
+  }
+  // 핀 절점: 블록을 P K P로 투영하고, 막힌 방향에는 서로 얽히지 않는 대각 강성만 남김 → 양의 정부호가 유지되고 멀티그리드도 그대로 씀
+  const projB = X => { if (!pin) return; const P9 = pin.P; for (let q = 0; q < pin.idx.length; q++) for (let j = 0; j < P; j++) { const m = 3 * pin.idx[q], o = q * 9, a = X[m * P + j], b = X[(m + 1) * P + j], c = X[(m + 2) * P + j]; for (let r = 0; r < 3; r++) X[(m + r) * P + j] = P9[o + 3 * r] * a + P9[o + 3 * r + 1] * b + P9[o + 3 * r + 2] * c; } };
+  if (pin) {
+    const at = new Int32Array(nn).fill(-1); pin.idx.forEach((m, q) => at[m] = q); const T = new Float64Array(9), P9 = pin.P;
+    for (let n = 0; n < nn; n++) for (let s = 0; s < 27; s++) {
+      const m = NB[n * 27 + s]; if (m < 0 || (at[n] < 0 && at[m] < 0)) continue; const o = (n * 27 + s) * 9, k0 = n === m ? (KB[o] + KB[o + 4] + KB[o + 8]) / 3 : 0;
+      if (at[n] >= 0) { const a = at[n] * 9; for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) T[r * 3 + q] = P9[a + 3 * r] * KB[o + q] + P9[a + 3 * r + 1] * KB[o + 3 + q] + P9[a + 3 * r + 2] * KB[o + 6 + q]; for (let e = 0; e < 9; e++) KB[o + e] = T[e]; }
+      if (at[m] >= 0) { const a = at[m] * 9; for (let r = 0; r < 3; r++) for (let q = 0; q < 3; q++) T[r * 3 + q] = KB[o + 3 * r] * P9[a + q] + KB[o + 3 * r + 1] * P9[a + 3 + q] + KB[o + 3 * r + 2] * P9[a + 6 + q]; for (let e = 0; e < 9; e++) KB[o + e] = T[e]; }
+      if (n === m) for (let e = 0; e < 9; e++) KB[o + e] += k0 * pin.C[at[n] * 9 + e];
+    }
   }
   if (buck && !(sMin < 0)) throw new Error('압축 응력이 없어 좌굴하지 않습니다 — 하중이 부재를 누르도록(압축) 방향을 바꿔 보세요');
   // 좌굴: Y = G X (고정 자유도는 0)
@@ -405,6 +470,7 @@ function modalMain(inp, progress) {
       const m = NB[n * 27 + s]; if (m < 0) continue; const w = GBk[n * 27 + s]; if (!w) continue;
       for (let d = 0; d < 3; d++) { if (!free[3 * n + d] || !free[3 * m + d]) continue; const y0 = (3 * n + d) * P, x0 = (3 * m + d) * P; for (let j = 0; j < P; j++) Y[y0 + j] += w * X[x0 + j]; }
     }
+    projB(Y);
   };
   // ---- 기하 멀티그리드 (격자를 축마다 반으로, 3선형 보간, 갈러킨 RᵀKR) — 블록 PCG의 전처리로 V-사이클 하나
   const gi = new Int32Array(nn * 3);
@@ -547,6 +613,7 @@ function modalMain(inp, progress) {
   let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff - 0.5;
   const X = new Float64Array(N), Y = new Float64Array(N), Xb = new Float64Array(N);
   for (let i = 0; i < ndof; i++) for (let j = 0; j < P; j++) Y[i * P + j] = free[i] ? (buck ? 1 : md[i]) * (j < 3 ? (i % 3 === j ? 1 : 0) : rnd()) : 0;
+  projB(Y);
   const GX = buck ? new Float64Array(N) : null;
   const maxIt = Math.min(20000, 4 * Math.cbrt(ndof) * 40 + 500), lamOld = new Float64Array(P).fill(0);
   let lam = new Float64Array(P), outer = 0, conv = false;
@@ -560,7 +627,7 @@ function modalMain(inp, progress) {
       const nr = new Float64Array(P); for (let i = 0; i < N; i++) nr[i % P] += Xb[i] * Xb[i];
       const top = Math.max(...nr);
       for (let j = 0; j < P; j++) { const z = !(nr[j] > 1e-24 * top); const k = z ? 0 : 1 / Math.sqrt(nr[j]); for (let i = 0; i < ndof; i++) Xb[i * P + j] = free[i] ? (z ? rnd() : Xb[i * P + j] * k) : 0; }
-      Kmul(L0, Xb, Y); Gmul(Xb, GX);
+      projB(Xb); Kmul(L0, Xb, Y); Gmul(Xb, GX);
     }
     for (let i = 0; i < ndof; i++) { if (!free[i]) continue; const o = i * P, mi = md[i];
       for (let a = 0; a < P; a++) { const xa = Xb[o + a]; if (!xa) continue; for (let b = a; b < P; b++) { Kr[a * P + b] += xa * Y[o + b]; Mr[a * P + b] += xa * (buck ? GX[o + b] : mi * Xb[o + b]); } } }
@@ -622,7 +689,7 @@ function modalMain(inp, progress) {
 function buckleMain(inp, progress) {
   const st = solverMain(inp, (it, res) => progress(0, res));
   const out = modalMain(Object.assign({}, inp, { buck: true, Ug: st.U, modal: false }), (it, res, f) => progress(it, res, f));
-  out.st = { maxVm: st.maxVm, maxU: st.maxU, it: st.it, maxR: st.maxR, maxK: st.maxK };
+  out.st = { maxVm: st.maxVm, maxU: st.maxU, it: st.it, maxR: st.maxR, maxK: st.maxK, rN: st.rN, rV: st.rV };
   return out;
 }
 
@@ -879,7 +946,8 @@ function topoMain(inp, progress) {
 let worker = null;
 function makeWorker() {
   // 정적 풀이(solverMain)와 모드 풀이(modalMain) 둘 다 — inp.modal로 고름. 큰 배열은 복사 없이 넘김
-  const src = `const solverMain = ${solverMain.toString()};
+  const src = `const pinProj = ${pinProj.toString()};
+const solverMain = ${solverMain.toString()};
 const modalMain = ${modalMain.toString()};
 const buckleMain = ${buckleMain.toString()};
 const thermalMain = ${thermalMain.toString()};
