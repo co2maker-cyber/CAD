@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -70,6 +70,10 @@ const DEFAULTS = {
   hgear: { m: 2, n: 20, h: 12, bore: 6, pa: 20, beta: 20, left: false, dbl: false, bl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   rack: { m: 2, n: 11, h: 8, hb: 5, pa: 20, beta: 0, left: false, bl: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   bevel: { m: 2, n: 20, n2: 30, sig: 90, h: 8, hb: 3, bore: 6, pa: 20, bl: 0, pair: false, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  pulley: { spec: 'GT2', n: 20, h: 7, bore: 5, fl: true, ft: 1, hd: 0, hl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  sprocket: { spec: '40', n: 17, h: 0, bore: 12, hd: 0, hl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  belt: { spec: 'GT2', n: 20, n2: 40, nl: 100, h: 6, ang: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  chain: { spec: '40', n: 17, n2: 34, nl: 60, ang: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   coil: { d: 20, wd: 2, p: 5, turns: 6, left: false, sq: false, closed: false, ground: false, x: 0, y: 0, z: 0, op: 'new', target: '' },
   text3d: { txt: 'Draftline', ch: 10, h: 2, font: 'sans', bold: true, align: 'center', side: 'top', sink: false, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   mesh: { src: '', fname: '', fext: 'stl', scale: 1, yup: false, fill: false, keep: 100, x: 0, y: 0, z: 0, op: 'new', target: '' },
@@ -79,7 +83,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'coil', 'text3d', 'mesh'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'pulley', 'sprocket', 'belt', 'chain', 'coil', 'text3d', 'mesh'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -517,6 +521,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !((f.plane === 'FACE' || isWP(f.plane)) && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = numOk(f.grow) ? numV(f.grow) : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
   for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isExpr(f.keep) ? f.keep : isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
   for (const f of feats) if (f.type === 'text3d') { f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; if (!TEXT_ALIGN.some(t => t[0] === f.align)) f.align = 'center'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.bold = !!f.bold; f.sink = !!f.sink; if (!numOk(f.rz)) f.rz = 0; }
+  for (const f of feats) if (DRIVES.includes(f.type)) { f.spec = String(f.spec); if (!driveOpts(f.type).some(q => q[0] === f.spec)) f.spec = DEFAULTS[f.type].spec; if (f.type === 'pulley') f.fl = !!f.fl; }
   for (const f of feats) if (f.type === 'mold') { if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; if (!MOLD_REFS.some(q => q[0] === f.ref)) f.ref = 'auto'; f.keep = f.keep !== false; for (const k of ['dx', 'dy', 'dz', 'h0', 'ms', 'mt', 'mb', 'shrink', 'open']) if (!numOk(f[k])) f[k] = DEFAULTS.mold[k]; }
   for (const f of feats) if (f.type === 'scale') { if (f.mode !== 'axes') f.mode = 'uni'; if (!SCALE_REFS.some(r => r[0] === f.ref)) f.ref = 'center'; f.copy = !!f.copy; for (const [k, v] of [['s', 2], ['sx', 1], ['sy', 1], ['sz', 1], ['px', 0], ['py', 0], ['pz', 0]]) if (!numOk(f[k])) f[k] = v; }
   for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; if (!JOINT_KINDS.includes(f.joint)) f.joint = 'none'; if (!numOk(f.jmin)) f.jmin = 0; else f.jmin = numV(f.jmin); if (!numOk(f.jmax)) f.jmax = f.joint === 'slide' ? 20 : 90; else f.jmax = numV(f.jmax); f.jlink = /^\d+$/.test(String(f.jlink ?? '')) ? String(f.jlink) : ''; if (!numOk(f.jratio)) f.jratio = 1; else f.jratio = numV(f.jratio); if (!numOk(f.joff)) f.joff = 0; else f.joff = numV(f.joff); }
@@ -1930,6 +1935,9 @@ function toolGeom(f, ents) {
     case 'rack': g = rackGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'bevel': g = bevelGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'pipe': return pipeGeom(f);
+    case 'pulley': case 'sprocket': g = wheelGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'belt': g = beltGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'chain': g = chainGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'coil': g = coilGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'text3d': g = textGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'mesh': g = meshGeom(f); g.translate(+f.x, +f.y, +f.z); break;
@@ -2135,8 +2143,9 @@ function bevelGeom(f) {
   return g;
 }
 // 치수 창·편집 창 안내
-const GEARS = ['gear', 'hgear', 'rack', 'bevel'];
+const GEARS = ['gear', 'hgear', 'rack', 'bevel'], hasGearInfo = t => GEARS.includes(t) || DRIVES.includes(t);
 function gearInfoText(f) {
+  if (DRIVES.includes(f.type)) return driveInfoText(f);
   const q = v => +v.toFixed(3);
   try {
     if (f.type === 'rack') { const r = rackPlan(f); return `랙 피치 ${q(r.p)} mm · 랙 길이 ${q(r.L)} mm · 피치선이 놓은 자리의 Y를 지납니다`; }
@@ -2171,17 +2180,191 @@ function gearRack(f0, n) {
   return { ...clone(DEFAULTS.rack), type: 'rack', m: f0.m, n: z, h: f0.h, pa: f0.pa, bl: f0.bl, beta: hel ? f0.beta : 0, left: hel ? !f.left : false, x: +(+f.x + dx).toFixed(6), y: +(+f.y - r.rp).toFixed(6), z: +f.z };
 }
 const gearRackOf = (bid, n) => gearPairOf(bid, n, gearRack);
+// 도형 피처를 만든 뒤 바디를 끌어 옮긴 만큼 (돌렸거나 모양이 바뀌었으면 오류)
+function bodyShift(src, b) {
+  const g0 = toolGeom(resolveFeat(src, true), D.getEnts()); g0.computeBoundingBox();
+  const A = g0.boundingBox, B = b.geom.boundingBox || (b.geom.computeBoundingBox(), b.geom.boundingBox), v = V3().subVectors(B.min, A.min);
+  if (V3().subVectors(B.max, A.max).distanceTo(v) > 0.01) throw new Error('기어를 만든 뒤 돌리거나 모양을 바꿔서 짝 자리를 정할 수 없습니다 — 바꾸기 전에 짝을 만드세요');
+  return v;
+}
 // 바디로 만든 짝 기어 피처 — 기어를 끌어 옮겼으면(크기·방향은 그대로) 그만큼 짝도 옮김
 function gearPairOf(bid, n, make = gearPair) {
   const src = state.features.find(x => 'b' + x.id === String(bid)), b = findBody(String(bid));
   if (!src || !GEARS.includes(src.type) || !b) throw new Error('기어 바디를 고르세요 — 평기어·헬리컬 기어·랙 기어·베벨 기어');
-  const p = make(src, n), g0 = toolGeom(resolveFeat(src, true), D.getEnts()); g0.computeBoundingBox();
-  const A = g0.boundingBox, B = b.geom.boundingBox || (b.geom.computeBoundingBox(), b.geom.boundingBox), v = V3().subVectors(B.min, A.min);
-  if (V3().subVectors(B.max, A.max).distanceTo(v) > 0.01) throw new Error('기어를 만든 뒤 돌리거나 모양을 바꿔서 짝 자리를 정할 수 없습니다 — 바꾸기 전에 짝을 만드세요');
+  const p = make(src, n), v = bodyShift(src, b);
   for (const k of ['x', 'y', 'z']) p[k] = +(p[k] + v[k]).toFixed(5);
   const fit = q => toolGeom(resolveFeat(q, true), D.getEnts());
   try { fit(p); } catch (e) { if (!(+p.bore > 0)) throw e; p.bore = 0; fit(p); } // 짝이 작아 축 구멍이 안 들어가면 구멍 없이
   return p;
+}
+// ---- 벨트·체인 전동: 타이밍 풀리·스프로킷·벨트·체인
+// 타이밍 벨트: p 피치, u 피치선 ~ 풀리 바깥면(PLD), hg 홈 깊이, ht 벨트 이 높이, tot 벨트 전체 두께, fh 플랜지가 바깥면보다 높은 만큼
+//  R = 둥근 홈 반지름 · rt = 벨트 이 반지름 | bw 홈 바닥 폭 · tw 벨트 이 뿌리 폭 · fi 홈 옆면 기울기° (사다리꼴)
+const BELTS = {
+  GT2: { p: 2, u: 0.254, hg: 0.77, R: 0.555, ht: 0.75, rt: 0.48, tot: 1.38, fh: 1.5 },
+  '3M': { p: 3, u: 0.381, hg: 1.28, R: 0.91, ht: 1.22, rt: 0.79, tot: 2.4, fh: 2 },
+  '5M': { p: 5, u: 0.5715, hg: 2.16, R: 1.56, ht: 2.06, rt: 1.35, tot: 3.8, fh: 2.5 },
+  '8M': { p: 8, u: 0.686, hg: 3.54, R: 2.57, ht: 3.36, rt: 2.2, tot: 6, fh: 4 },
+  XL: { p: 5.08, u: 0.254, hg: 1.4, bw: 1.32, fi: 25, ht: 1.27, tw: 2.45, tot: 2.3, fh: 2 },
+  L: { p: 9.525, u: 0.381, hg: 2.67, bw: 3.05, fi: 20, ht: 1.91, tw: 4.5, tot: 3.6, fh: 2.5 },
+};
+const BELT_OPTS = [['GT2', 'GT2 · 2 mm'], ['3M', 'HTD 3M · 3 mm'], ['5M', 'HTD 5M · 5 mm'], ['8M', 'HTD 8M · 8 mm'], ['XL', 'XL · 5.08 mm'], ['L', 'L · 9.525 mm']];
+// 롤러 체인: [피치, 롤러 지름, 안쪽 판 사이 폭, 판 높이, 판 두께]
+const CHAINS = { 25: [6.35, 3.3, 3.18, 6, 0.75], 35: [9.525, 5.08, 4.77, 9, 1.25], 40: [12.7, 7.92, 7.85, 12, 1.5], 50: [15.875, 10.16, 9.4, 15, 2.03], 60: [19.05, 11.91, 12.57, 18.1, 2.42], 80: [25.4, 15.88, 15.75, 24.1, 3.25], '06B': [9.525, 6.35, 5.72, 8.2, 1.3], '08B': [12.7, 8.51, 7.75, 11.8, 1.6], '10B': [15.875, 10.16, 9.65, 14.7, 1.7], '12B': [19.05, 12.07, 11.68, 16.1, 1.85], '16B': [25.4, 15.88, 17.02, 21, 4] };
+const CHAIN_OPTS = [['25', '25 (04C) · 6.35 mm'], ['35', '35 (06C) · 9.525 mm'], ['40', '40 (08A) · 12.7 mm'], ['50', '50 (10A) · 15.875 mm'], ['60', '60 (12A) · 19.05 mm'], ['80', '80 (16A) · 25.4 mm'], ['06B', '06B · 9.525 mm'], ['08B', '08B · 12.7 mm'], ['10B', '10B · 15.875 mm'], ['12B', '12B · 19.05 mm'], ['16B', '16B · 25.4 mm']];
+const DRIVES = ['pulley', 'sprocket', 'belt', 'chain'];
+const isChain = t => t === 'sprocket' || t === 'chain', driveOpts = t => isChain(t) ? CHAIN_OPTS : BELT_OPTS;
+function driveSpec(f) {
+  const k = String(f.spec);
+  if (!isChain(f.type)) { if (!Object.hasOwn(BELTS, k)) throw new Error('벨트 규격이 없습니다 — ' + Object.keys(BELTS).join(', ')); return BELTS[k]; }
+  if (!Object.hasOwn(CHAINS, k)) throw new Error('체인 규격이 없습니다 — ' + CHAIN_OPTS.map(c => c[0]).join(', '));
+  const [p, d1, b1, h2, t] = CHAINS[k]; return { p, d1, b1, h2, t };
+}
+// 피치원 반지름: 벨트는 둘레 = 잇수 × 피치, 체인은 핀이 피치 간격의 정다각형 꼭짓점
+const wheelR = (type, p, n) => isChain(type) ? p / (2 * Math.sin(Math.PI / n)) : p * n / TAU;
+function wheelTeeth(type, n) {
+  const lo = isChain(type) ? 7 : 10; if (!(Number.isInteger(n) && n >= lo && n <= 200)) throw new Error(isChain(type) ? '스프로킷 잇수는 7 ~ 200 사이여야 합니다' : '풀리 잇수는 10 ~ 200 사이여야 합니다');
+  return n;
+}
+// 풀리·스프로킷: 홈 하나(가운데가 각도 0)의 옆모습 [r, 각도]를 n번 돌림
+function wheelPlan(f) {
+  const s = driveSpec(f), n = wheelTeeth(f.type, +f.n), rp = wheelR(f.type, s.p, n), half = Math.PI / n, T = [], step = 3 * DEG;
+  const arc = (r, a, b) => { const k = Math.max(1, Math.ceil((b - a) / step)); for (let i = 0; i < k; i++) T.push([r, a + (b - a) * i / k]); }; // 끝점은 뺌
+  const mir = L => { for (let i = L.length - 1; i > 0; i--) T.push([L[i][0], -L[i][1]]); for (const q of L) T.push(q); }; // L = 홈 가운데 → 오른쪽
+  let ro, rf, h = +f.h, z = {};
+  if (f.type === 'pulley') {
+    if (!(h > 0)) throw new Error('이 폭은 0보다 커야 합니다');
+    ro = rp - s.u; rf = ro - s.hg; const L = [];
+    if (s.R) { const rc = rf + s.R; for (let i = 0; i <= 8; i++) { const t = Math.PI / 2 * i / 8, x = rc - s.R * Math.cos(t), y = s.R * Math.sin(t); L.push([Math.hypot(x, y), Math.atan2(y, x)]); } L.push([ro, L[8][1]]); }
+    else { const w = s.bw / 2; L.push([rf, 0], [Math.hypot(rf, w), Math.atan2(w, rf)]); const y = w + s.hg * Math.tan(s.fi * DEG); L.push([ro, Math.asin(y / ro)]); }
+    const a = L[L.length - 1][1]; if (!(a < half * 0.98) || L[L.length - 2][0] >= ro) throw new Error('잇수가 너무 적어 홈이 서로 겹칩니다');
+    arc(ro, -half, -a); mir(L); arc(ro, a, half); T.splice(T.findIndex(q => q[0] === ro && q[1] === a), 1); // 홈 끝점과 겹친 점
+    const fl = !!f.fl, ft = fl ? +f.ft : 0; if (fl && !(ft > 0)) throw new Error('플랜지 두께는 0보다 커야 합니다');
+    z = { ft, rfl: fl ? ro + s.fh : ro, H: h + 2 * ft };
+  } else {
+    if (!(h >= 0)) throw new Error('이 폭은 0 이상이어야 합니다'); if (h === 0) h = +(s.b1 * (s.p <= 12.7 ? 0.93 : 0.95)).toFixed(3);
+    if (h > s.b1) throw new Error(`이 폭이 체인 안쪽 폭(${s.b1} mm)보다 큽니다`);
+    const { p, d1 } = s, ri = 0.505 * d1, re = 0.12 * d1 * (n + 2), al = (130 - 90 / n) / 2 * DEG;
+    const da = 2 * rp + (1.25 * p + p * (1 - 1.6 / n)) / 2 - d1, F = [rp - (ri + re) * Math.cos(al), (ri + re) * Math.sin(al)], L = [];
+    ro = da / 2; rf = rp - ri;
+    for (let i = 0; i <= 8; i++) { const t = al * i / 8, x = rp - ri * Math.cos(t), y = ri * Math.sin(t); L.push([Math.hypot(x, y), Math.atan2(y, x)]); }
+    const P = g => { const x = F[0] + re * Math.cos(g), y = F[1] + re * Math.sin(g); return [Math.hypot(x, y), Math.atan2(y, x)]; }, out = g => { const q = P(g); return q[0] >= ro || q[1] >= half; };
+    let a = -al, b = 0; if (!out(b)) throw new Error('잇수가 너무 적어 이를 만들 수 없습니다'); for (let i = 0; i < 60; i++) { const m = (a + b) / 2; if (out(m)) b = m; else a = m; }
+    for (let i = 1; i <= 6; i++) L.push(P(-al + (b + al) * i / 6));
+    const e = L[L.length - 1];
+    if (half - e[1] < 1e-6) { ro = e[0]; L.pop(); T.push([ro, -half]); mir(L); } // 뾰족한 이 끝
+    else { const te = e[1]; e[0] = ro; arc(ro, -half, -te); mir(L); arc(ro, te, half); T.splice(T.findIndex((q, i) => i && q[0] === ro && q[1] === te && T[i - 1][1] === te), 1); }
+    z = { ft: 0, rfl: ro, H: h, ba: Math.min(0.13 * p, h * 0.3), rcl: Math.max(rf, ro - 0.5 * p) };
+  }
+  const bore = +f.bore || 0, hd = +f.hd || 0, hl = +f.hl || 0, hub = hd > 0 && hl > 0;
+  if (bore < 0 || bore / 2 > rf - Math.max(0.3, 0.05 * s.p)) throw new Error('축 구멍이 이뿌리원보다 작아야 합니다');
+  if (hd < 0 || hl < 0) throw new Error('허브 지름과 길이는 0 이상이어야 합니다');
+  if (hub) {
+    if (hd <= bore) throw new Error('허브 지름은 축 구멍보다 커야 합니다');
+    const m = f.type === 'pulley' ? 2 * (f.fl ? z.rfl : rf) : s.p / Math.tan(half) - s.h2 - 0.5;
+    if (hd > m) throw new Error(`허브 지름은 ${+m.toFixed(2)} mm 이하여야 합니다`);
+  }
+  return { s, n, rp, ro, rf, h, T, bore, hd, hl, hub, tip: z.rfl, ...z };
+}
+function wheelGeom(f) {
+  const q = wheelPlan(f), rz = (+f.rz || 0) * DEG, O = [];
+  for (let i = 0; i < q.n; i++) for (const [r, a] of q.T) O.push([r, a + TAU * i / q.n + rz]);
+  const at = (r, a, z) => V3(r * Math.cos(a), r * Math.sin(a), z), ring = z => O.map(([r, a]) => at(r, a, z)), circ = (r, z) => O.map(([, a]) => at(r, a, z));
+  const H = q.H, R = [circ(q.bore / 2, 0)], in0 = q.rf * 0.98 > q.bore / 2 ? q.rf * 0.98 : (q.rf + q.bore / 2) / 2;
+  if (q.ft > 0) R.push(circ(q.rfl, 0), circ(q.rfl, q.ft), ring(q.ft), ring(H - q.ft), circ(q.rfl, H - q.ft), circ(q.rfl, H));
+  else if (q.ba) { // 이 양옆을 비스듬히 깎음
+    const lo = z => O.map(([r, a]) => at(Math.min(r, q.rcl), a, z)), hi = s => O.map(([r, a]) => { const k = q.ba * Math.max(0, r - q.rcl) / (q.ro - q.rcl); return at(r, a, s ? H - k : k); });
+    R.push(circ(in0, 0), lo(0), hi(0), hi(1), lo(H), circ(in0, H));
+  } else R.push(circ(in0, 0), ring(0), ring(H), circ(in0, H));
+  if (q.hub) R.push(circ(q.hd / 2, H), circ(q.hd / 2, H + q.hl), circ(q.bore / 2, H + q.hl)); else R.push(circ(q.bore / 2, H));
+  return loopSolid(R);
+}
+// 두 바퀴를 감는 길: 첫 바퀴는 원점, 둘째는 +X로 C. ph = 접점 방향, 길이는 피치 수로 셈
+function driveLen(p, n1, n2, r1, r2, C) { const ph = Math.acos((r1 - r2) / C); return { ph, L: 2 * C * Math.sin(ph) / p + (n1 * (TAU - 2 * ph) + n2 * 2 * ph) / TAU }; }
+function driveCenter(type, p, n1, n2, N) { // 벨트 잇수(링크 수) → 중심 거리
+  const r1 = wheelR(type, p, n1), r2 = wheelR(type, p, n2), f = C => driveLen(p, n1, n2, r1, r2, C).L;
+  let a = r1 + r2, b = a + N * p; if (f(a) > N) throw new Error(isChain(type) ? '링크 수가 적어 두 바퀴를 감을 수 없습니다' : '벨트가 짧아 두 바퀴를 감을 수 없습니다');
+  for (let i = 0; i < 100; i++) { const m = (a + b) / 2; if (f(m) < N) a = m; else b = m; }
+  return (a + b) / 2;
+}
+function drivePlan(f) {
+  const s = driveSpec(f), wt = isChain(f.type) ? 'sprocket' : 'pulley', n1 = wheelTeeth(wt, +f.n), n2 = wheelTeeth(wt, +f.n2), N = +f.nl;
+  if (!(Number.isInteger(N) && N >= 10 && N <= 2000)) throw new Error(isChain(f.type) ? '링크 수는 10 ~ 2000 사이여야 합니다' : '벨트 잇수는 10 ~ 2000 사이여야 합니다');
+  if (isChain(f.type) && N % 2) throw new Error('링크 수는 짝수여야 합니다 — 안쪽 판과 바깥쪽 판이 번갈아 이어집니다');
+  const p = s.p, C = driveCenter(f.type, p, n1, n2, N), r1 = wheelR(f.type, p, n1), r2 = wheelR(f.type, p, n2), { ph } = driveLen(p, n1, n2, r1, r2, C), S = C * Math.sin(ph) / p;
+  const ang = (+f.ang || 0) * DEG, w1 = n1 * (TAU - 2 * ph) / TAU, w2 = n2 * 2 * ph / TAU, frac = x => x - Math.floor(x);
+  const s0 = frac(-((+f.rz || 0) * DEG - ang - ph) * n1 / TAU), B = [s0, s0 + w1, s0 + w1 + S, s0 + w1 + S + w2, s0 + N]; // 첫 바퀴의 홈이 정수 자리
+  const cx = C * Math.cos(ang), cy = C * Math.sin(ang), T = [r1 * Math.cos(ph), r1 * Math.sin(ph)], U = [C + r2 * Math.cos(ph), r2 * Math.sin(ph)];
+  // 길 위의 점: t = 피치 단위 자리, v = 안쪽으로 떨어진 거리
+  const at = (t, v = 0) => {
+    let x, y; if (t < B[0]) t += N; if (t > B[4]) t -= N;
+    if (t <= B[1]) { const a = ph + (t - B[0]) * TAU / n1; x = (r1 - v) * Math.cos(a); y = (r1 - v) * Math.sin(a); }
+    else if (t <= B[2]) { const k = (t - B[1]) / S, r = [Math.cos(ph), -Math.sin(ph)]; x = T[0] + (U[0] - T[0]) * k - v * r[0]; y = -(T[1] + (U[1] - T[1]) * k) - v * r[1]; }
+    else if (t <= B[3]) { const a = -ph + (t - B[2]) * TAU / n2; x = C + (r2 - v) * Math.cos(a); y = (r2 - v) * Math.sin(a); }
+    else { const k = (t - B[3]) / S; x = U[0] + (T[0] - U[0]) * k - v * Math.cos(ph); y = U[1] + (T[1] - U[1]) * k - v * Math.sin(ph); }
+    return [x * Math.cos(ang) - y * Math.sin(ang), x * Math.sin(ang) + y * Math.cos(ang)];
+  };
+  const rz2 = ((-ph - B[2] * TAU / n2 + ang) / DEG) % (360 / n2);
+  return { s, n1, n2, N, C, B, S, at, cx, cy, wrap: [w1, w2], len: N * p, rz2: (rz2 + 360 / n2) % (360 / n2) };
+}
+function beltGeom(f) {
+  const d = drivePlan(f), { s, N, B } = d, W = +f.h, p = s.p; if (!(W > 0)) throw new Error('벨트 폭은 0보다 커야 합니다');
+  const v0 = s.u * 0.9, vt = s.u + s.ht, vb = -(s.tot - s.ht - s.u), tooth = []; // 이 하나: [가로 mm, 안쪽 깊이] — 바깥면에 살짝 틈
+  if (s.rt) { tooth.push([-s.rt, v0]); for (let i = 0; i <= 12; i++) { const t = Math.PI * i / 12; tooth.push([-s.rt * Math.cos(t), vt - s.rt + s.rt * Math.sin(t)]); } tooth.push([s.rt, v0]); }
+  else { const a = s.tw / 2, b = a - s.ht * Math.tan(s.fi * DEG); tooth.push([-a, v0], [-b, vt], [0, vt], [b, vt], [a, v0]); }
+  const w = tooth[tooth.length - 1][0] / p, k0 = Math.ceil(B[0] - 0.5), pts = [], brk = [];
+  const wrap = (a, b, n) => { const m = Math.ceil((b - a) * 120 / n); for (let i = 0; i <= m; i++) brk.push(a + (b - a) * i / m); };
+  wrap(B[0], B[1], d.n1); wrap(B[2], B[3], d.n2);
+  const lo = k0 - w; for (let t of brk) { if (t < lo) t += N; if (t >= lo + N) t -= N; if (Math.abs(t - Math.round(t)) > w + 0.01) pts.push([t, v0]); }
+  for (let i = 0; i < N; i++) for (const [x, v] of tooth) pts.push([k0 + i + x / p, v]);
+  pts.forEach((q, i) => q.push(i)); pts.sort((a, b) => a[0] - b[0] || a[2] - b[2]);
+  const P = pts.filter((q, i) => !i || q[0] - pts[i - 1][0] > 1e-9 || q[1] !== pts[i - 1][1]);
+  const ring = (z, back) => P.map(([t, v]) => { const [x, y] = d.at(t, back ? vb : v); return V3(x, y, z); });
+  return loopSolid([ring(0), ring(0, true), ring(W, true), ring(W)]);
+}
+// 체인: 핀 자리마다 롤러, 링크마다 안쪽 판·바깥쪽 판을 번갈아 (핀은 만들지 않음 — 맞닿은 면으로 이어짐)
+function chainGeom(f) {
+  const d = drivePlan(f), { d1, b1, h2, t } = d.s, J = [], K = Math.ceil(d.B[0]), out = [[], [], []];
+  for (let i = 0; i < d.N; i++) J.push(d.at(K + i));
+  for (let i = 0; i < d.N; i++) {
+    const [x, y] = J[i], [X, Y] = J[(i + 1) % d.N], a = Math.atan2(Y - y, X - x), r = h2 / 2, pl = [], c = [];
+    for (let j = 0; j <= 10; j++) { const q = a + Math.PI / 2 + Math.PI * j / 10; pl.push([x + r * Math.cos(q), y + r * Math.sin(q)]); }
+    for (let j = 0; j <= 10; j++) { const q = a - Math.PI / 2 + Math.PI * j / 10; pl.push([X + r * Math.cos(q), Y + r * Math.sin(q)]); }
+    for (let j = 0; j < 24; j++) c.push([x + d1 / 2 * Math.cos(TAU * j / 24), y + d1 / 2 * Math.sin(TAU * j / 24)]);
+    out[0].push(c); out[i % 2 ? 2 : 1].push(pl);
+  }
+  const g = (L, z, h) => prismsGeom(L, z, z + h);
+  return mergeGeoms([g(out[0], 2 * t, b1), g(out[1], t, t), g(out[1], 2 * t + b1, t), g(out[2], 0, t), g(out[2], 3 * t + b1, t)]);
+}
+function driveInfoText(f) {
+  const q = v => +v.toFixed(3);
+  try {
+    if (f.type === 'pulley') { const r = wheelPlan(f); return `피치원 지름 Ø${q(2 * r.rp)} · 바깥지름 Ø${q(2 * r.ro)} mm` + (f.fl ? ` · 플랜지 지름 Ø${q(2 * r.rfl)} mm` : ''); }
+    if (f.type === 'sprocket') { const r = wheelPlan(f); return `피치원 지름 Ø${q(2 * r.rp)} · 바깥지름 Ø${q(2 * r.ro)} mm · 이 폭 ${q(r.h)} mm`; }
+    const d = drivePlan(f), ch = f.type === 'chain';
+    return `${ch ? '체인' : '벨트'} 길이 ${q(d.len)} mm · 중심 거리 ${q(d.C)} mm · 맞물린 이 ${Math.floor(d.wrap[0])}개와 ${Math.floor(d.wrap[1])}개`;
+  } catch (e) { return e.message; }
+}
+// 풀리·스프로킷의 짝과 벨트(체인): 바라는 중심 거리 c에 가장 가까운 정수 잇수(체인은 짝수 링크)를 골라 중심 거리를 다시 맞춤
+function driveMate(bid, o = {}) {
+  const src = state.features.find(x => 'b' + x.id === String(bid)), b = findBody(String(bid));
+  if (!src || !['pulley', 'sprocket'].includes(src.type) || !b) throw new Error('타이밍 풀리나 스프로킷 바디를 고르세요');
+  const v = bodyShift(src, b), f = resolveFeat(src, true), ch = src.type === 'sprocket', a = wheelPlan(f), p = a.s.p, z = wheelTeeth(src.type, o.n ?? a.n), ang = +o.ang || 0;
+  const w = clone(src); for (const k of ['id', 'suppressed', 'name']) delete w[k];
+  Object.assign(w, { op: 'new', target: '', n: z });
+  const fit = () => wheelPlan(resolveFeat(w, true)); let m;
+  try { m = fit(); } catch (e) { w.hd = 0; w.hl = 0; try { m = fit(); } catch (_) { w.bore = 0; m = fit(); } } // 짝이 작아 허브·축 구멍이 안 들어가면 빼고
+  const min = a.tip + m.tip + 0.5, len = C => driveLen(p, a.n, z, a.rp, m.rp, C).L, type = ch ? 'chain' : 'belt', st = ch ? 2 : 1;
+  let N;
+  if (o.nl != null) N = +o.nl;
+  else { const c = o.c ?? Math.max(min, 1.6 * (a.tip + m.tip)); if (!(c >= min)) throw new Error(`중심 거리가 짧아 두 바퀴가 부딪힙니다 — ${+min.toFixed(2)} mm 이상으로 하세요`); if (c > 1000 * p) throw new Error('중심 거리가 너무 큽니다'); N = Math.round(len(c) / st) * st; if (driveCenter(type, p, a.n, z, N) < min) N += st; }
+  const belt = { ...clone(DEFAULTS[type]), type, spec: src.spec, n: a.n, n2: z, nl: N, ang, rz: src.rz }, d = drivePlan(resolveFeat(belt, true));
+  if (d.C < min) throw new Error(`중심 거리가 짧아 두 바퀴가 부딪힙니다 — ${+min.toFixed(2)} mm 이상으로 하세요`);
+  const at = (q, x, y, dz) => { q.x = +(+f.x + v.x + x).toFixed(5); q.y = +(+f.y + v.y + y).toFixed(5); q.z = +(+f.z + v.z + dz).toFixed(5); };
+  at(w, d.cx, d.cy, 0); w.rz = +d.rz2.toFixed(6);
+  if (ch) at(belt, 0, 0, a.h / 2 - (4 * a.s.t + a.s.b1) / 2);
+  else { belt.h = +Math.max(a.h - 1, a.h * 0.6).toFixed(4); at(belt, 0, 0, a.ft + (a.h - belt.h) / 2); }
+  return { wheel: w, belt, C: d.C, N, len: d.len };
 }
 // 나선 스프링(코일): 나선 중심선을 따라 선 단면(원 또는 정사각형)을 밀어 닫힌 메시로
 //  d = 코일 지름(선 중심), wd = 선 지름(사각 단면이면 한 변), p = 피치, turns = 감은 수
@@ -5505,6 +5688,7 @@ const comChk = () => `<label class="chk" style="display:flex;gap:6px;align-items
 const MASS_HINT = '<p class="hint" style="margin-top:4px">관성 단위 kg·mm², 무게중심 기준 · 관성 곱 Pxy = ∫xy dm</p>';
 
 // ---------------------------------------------------------------- 패널
+const drv = { n: '20', c: '', ang: '0', belt: true }; // 짝 풀리·스프로킷 칸 (저장 안 함)
 function bodiesBefore(f) { return beforeIds[f.id] || bodies.map(b => ({ id: b.id, name: b.name })); }
 function opts(list, cur) { return list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join(''); }
 const OPLIST = [['new', '새 바디'], ['join', '결합 (더하기)'], ['cut', '잘라내기 (빼기)'], ['intersect', '교차 (겹친 부분만)']];
@@ -5544,6 +5728,10 @@ function fieldDefs(f) {
     case 'hgear': return [N('m', '모듈 (이 직각)'), N('n', '잇수'), N('h', '이 폭'), N('beta', '나선각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, { k: 'dbl', l: '헤링본', t: 'chk' }, N('bore', '축 구멍 지름'), N('pa', '압력각°'), N('bl', '백래시'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'rack': return [N('m', '모듈'), N('n', '잇수'), N('h', '이 폭'), N('hb', '받침 두께'), N('pa', '압력각°'), N('beta', '나선각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, N('bl', '백래시'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'bevel': return [N('m', '모듈 (큰 쪽)'), N('n', '잇수'), N('n2', '짝 기어 잇수'), N('sig', '축 사이 각°'), N('h', '이 폭'), N('hb', '받침 높이'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), N('bl', '백래시'), { k: 'pair', l: '짝 기어 자세', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'pulley': return [S('spec', '벨트 규격', BELT_OPTS), N('n', '잇수'), N('h', '이 폭'), N('bore', '축 구멍 지름'), { k: 'fl', l: '양쪽 플랜지', t: 'chk' }, N('ft', '플랜지 두께'), N('hd', '허브 지름'), N('hl', '허브 길이'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'sprocket': return [S('spec', '체인 규격', CHAIN_OPTS), N('n', '잇수'), N('h', '이 폭 (0 = 규격)'), N('bore', '축 구멍 지름'), N('hd', '허브 지름'), N('hl', '허브 길이'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'belt': return [S('spec', '벨트 규격', BELT_OPTS), N('n', '첫 풀리 잇수'), N('n2', '둘째 풀리 잇수'), N('nl', '벨트 잇수'), N('h', '벨트 폭'), N('ang', '둘째 바퀴 방향°'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'chain': return [S('spec', '체인 규격', CHAIN_OPTS), N('n', '첫 스프로킷 잇수'), N('n2', '둘째 스프로킷 잇수'), N('nl', '링크 수'), N('ang', '둘째 바퀴 방향°'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'text3d': return [{ k: 'txt', l: '글자', t: 'txt', ph: 'Draftline', nt: 1 }, N('ch', '글자 높이 (대문자)'), N('h', '두께 (높이·깊이)'), S('font', '글꼴', TEXT_FONTS), { k: 'bold', l: '굵게', t: 'chk', rr: 1 }, S('align', '맞춤', TEXT_ALIGN), S('side', '글자가 보는 쪽', TEXT_SIDES), { k: 'sink', l: '안쪽으로 (새김: 위치에서 안으로)', t: 'chk', rr: 1 }, N('rz', '글자 회전°'), { k: 'textinfo', t: 'textinfo' }, ...pos, ...opTarget];
     case 'mesh': return [N('scale', '배율 (인치 파일이면 25.4)'), { k: 'yup', l: 'Y축이 위인 파일 (세워 놓기)', t: 'chk' }, { k: 'fill', l: '구멍 메우기 (열린 모서리 고리를 막음)', t: 'chk', rr: 1 }, N('keep', '남길 삼각형 % (줄이기)'), { k: 'meshinfo', t: 'meshinfo' }, ...pos, ...opTarget];
     case 'relief': return [N('width', '폭 (mm)'), N('base', '바닥 두께'), N('height', '최대 높이'), { k: 'invert', l: '어두운 곳을 높게', t: 'chk' }, ...pos, ...opTarget];
@@ -5755,7 +5943,7 @@ function updateDlgStatus() {
   const shi = $('#sheetInfo'); if (shi && editing.feat.type === 'sheet') shi.textContent = sheetInfoText(rv(editing.feat));
   const fri = $('#frameInfo'); if (fri && editing.feat.type === 'frame') { const t = frameInfoHTML(rv(editing.feat)); if (fri.dataset.raw !== t) { fri.dataset.raw = t; fri.innerHTML = t; } }
   const ci = $('#coilInfo'); if (ci && editing.feat.type === 'coil') ci.textContent = coilInfoText(rv(editing.feat));
-  const gri = $('#gearInfo'); if (gri && GEARS.includes(editing.feat.type)) { const t = gearInfoText(rv(editing.feat)); if (gri.dataset.raw !== t) { gri.dataset.raw = t; gri.textContent = t; } }
+  const gri = $('#gearInfo'); if (gri && hasGearInfo(editing.feat.type)) { const t = gearInfoText(rv(editing.feat)); if (gri.dataset.raw !== t) { gri.dataset.raw = t; gri.textContent = t; } }
   const ppi = $('#pipeInfo'); if (ppi && editing.feat.type === 'pipe') { const t = pipeInfoText(rv(editing.feat)); if (ppi.dataset.raw !== t) { ppi.dataset.raw = t; ppi.textContent = t; } }
   const mti = $('#mateInfo'); if (mti && editing.feat.type === 'mate') mti.textContent = mateInfoText();
   const moi = $('#moldInfo'); if (moi && editing.feat.type === 'mold') { const t = moldInfoHTML(); if (moi.dataset.raw !== t) { moi.dataset.raw = t; moi.innerHTML = t; } }
@@ -5783,7 +5971,7 @@ function renderPanel() {
     for (const d of defs) h += d.t === 'chk' ? `<label for="p-${d.k}">${d.l}</label><input id="p-${d.k}" data-pf="${d.k}" type="checkbox" ${placing.f[d.k] ? 'checked' : ''} style="width:auto;justify-self:start">`
       : `<label for="p-${d.k}">${d.l}</label><input id="p-${d.k}" data-pf="${d.k}" inputmode="decimal" value="${esc(placing.f[d.k])}">`;
     if (placing.type === 'mesh') h += `</div><p class="hint" style="margin:10px 0 6px">${esc(meshInfoText(placing.f))}</p><div class="fields">`;
-    if (GEARS.includes(placing.type)) h += `</div><p class="hint" style="margin:10px 0 6px">${esc(gearInfoText({ type: placing.type, ...placing.f }))}</p><div class="fields">`;
+    if (hasGearInfo(placing.type)) h += `</div><p class="hint" style="margin:10px 0 6px">${esc(gearInfoText({ type: placing.type, ...placing.f }))}</p><div class="fields">`;
     if (placing.type === 'coil') h += `</div><p class="hint" style="margin:10px 0 6px">${esc(coilInfoText(placing.f))}</p><div class="fields">`;
     if (placing.type === 'relief' && placing.f.grid) h += `<label>이미지</label><span class="muted">${placing.f.grid.w}×${placing.f.grid.h} 칸</span>`;
     h += `<label for="p-hole">구멍으로</label><input id="p-hole" data-pf="__hole" type="checkbox" ${placing.hole ? 'checked' : ''} style="width:auto;justify-self:start"></div>
@@ -5813,6 +6001,8 @@ function renderPanel() {
       <div class="row" style="margin-top:8px"><button class="btn" data-cmd="dup">복제 (Ctrl+D)</button><button class="btn" data-cmd="drop">바닥에 (D)</button>${src ? `<button class="btn" data-editf="${src.id}">피처 편집</button>` : ''}</div>`;
     if (src && PRIMS.includes(src.type)) {
       h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}"${Object.keys(state.vars || {}).length ? ' autocomplete="off"' : ' inputmode="decimal"'} value="${esc(src[d.k])}">`).join('') + `</div>`;
+      if (DRIVES.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
+      if (src.type === 'pulley' || src.type === 'sprocket') h += `<div class="fields"><label for="dvN">짝 잇수</label><input id="dvN" data-dv="n" inputmode="numeric" value="${esc(drv.n)}"><label for="dvC">중심 거리</label><input id="dvC" data-dv="c" inputmode="decimal" placeholder="자동" value="${esc(drv.c)}"><label for="dvA">둘째 바퀴 방향°</label><input id="dvA" data-dv="ang" inputmode="decimal" value="${esc(drv.ang)}"><label for="dvB">${src.type === 'pulley' ? '벨트도 만들기' : '체인도 만들기'}</label><input id="dvB" data-dv="belt" type="checkbox" ${drv.belt ? 'checked' : ''} style="width:auto;justify-self:start"></div><p class="hint" style="margin-top:6px">${src.type === 'pulley' ? '벨트 잇수가 정수가 되도록 중심 거리를 가장 가까운 값으로 맞춥니다.' : '링크 수가 짝수가 되도록 중심 거리를 가장 가까운 값으로 맞춥니다.'}</p><div class="row" style="margin-top:8px"><button class="btn" id="driveMate">${src.type === 'pulley' ? '짝 풀리 만들기' : '짝 스프로킷 만들기'}</button></div>`;
       if (GEARS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p><div class="fields">${src.type === 'bevel' ? '' : `<label for="gpN">짝 잇수</label><input id="gpN" inputmode="numeric" value="20">`}</div><div class="row" style="margin-top:8px"><button class="btn" id="gearPair">짝 기어 만들기</button>${src.type === 'gear' || src.type === 'hgear' ? '<button class="btn" id="gearRack">짝 랙 만들기</button>' : ''}</div>`;
     }
     h += `</section>`;
@@ -6048,7 +6238,7 @@ let lastDims = {}; try { lastDims = JSON.parse(localStorage.getItem(DIMS_KEY) ||
 function askDims(type, extra, at) {
   if (editing) cancelEdit(false); if (placing) endPlace(); measureOff();
   const f = { ...clone(DEFAULTS[type]), ...(lastDims[type] || {}), ...(extra || {}), op: 'new' };
-  const defs = fieldDefs({ type, ...f }).filter(d => (d.t === 'num' || d.t === 'chk' || (type === 'text3d' && (d.t === 'txt' || (d.t === 'sel' && d.k !== 'op')))) && !['x', 'y', 'z'].includes(d.k));
+  const defs = fieldDefs({ type, ...f }).filter(d => (d.t === 'num' || d.t === 'chk' || d.k === 'spec' || (type === 'text3d' && (d.t === 'txt' || (d.t === 'sel' && d.k !== 'op')))) && !['x', 'y', 'z'].includes(d.k));
   let h = `<p class="hint">${at ? '치수를 입력하면 끌어다 놓은 자리에 바로 놓입니다.' : '치수를 입력하고 확인을 누른 뒤, 화면에서 놓을 자리를 클릭하세요.'} 단위 mm · Enter 확인 · Esc 취소</p><div class="fields dimf">`;
   for (const d of defs) h += d.t === 'chk' ? `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" type="checkbox" ${f[d.k] ? 'checked' : ''} style="width:auto;justify-self:start">`
     : d.t === 'txt' ? `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dmt="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}" translate="no" autocomplete="off" maxlength="80">`
@@ -6056,6 +6246,7 @@ function askDims(type, extra, at) {
     : `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" inputmode="decimal" autocomplete="off" value="${esc(f[d.k])}">`;
   h += `<label for="dm-hole">구멍으로</label><input id="dm-hole" type="checkbox" style="width:auto;justify-self:start"></div>`;
   if (type === 'relief' && f.grid) h += `<p class="hint">이미지 ${f.grid.w}×${f.grid.h} 칸</p>`;
+  if (DRIVES.includes(type)) h += `<p class="hint" id="dmGear">${esc(gearInfoText(rv({ type, ...f })))}</p>${type === 'pulley' || type === 'sprocket' ? '<p class="hint">놓은 뒤 바디를 고르고 오른쪽 패널에서 짝 바퀴와 벨트·체인을 한 번에 만들 수 있습니다.</p>' : ''}`;
   if (GEARS.includes(type)) h += `<p class="hint" id="dmGear">${esc(gearInfoText(rv({ type, ...f })))}</p><p class="hint">놓은 뒤 기어를 고르고 오른쪽 패널의 [짝 기어 만들기]를 누르면 맞물리는 자리에 짝이 생깁니다.</p>`;
   if (type === 'coil') h += `<p class="hint" id="dmCoil">${esc(coilInfoText(rv(f)))}</p>`;
   if (type === 'text3d') h += `<p class="hint" id="dmText">${esc(textInfoText(rv(f)))}</p><p class="hint">글자 윤곽은 이 브라우저에 깔린 글꼴로 만듭니다. 화면에서 바디 면을 누르면 그 면에 붙습니다 — 돋을새김(결합), "안쪽으로"를 켜면 새김(잘라내기).</p>`;
@@ -6068,7 +6259,7 @@ function askDims(type, extra, at) {
       if (el.type === 'checkbox') { nf[el.dataset.dm] = el.checked; continue; }
       const v = +el.value.replace(',', '.');
       if (el.value.trim() === '' || !isFinite(v)) { err.textContent = `${el.previousElementSibling.textContent}: 숫자를 입력하세요`; el.focus(); el.select(); return; }
-      if (el.dataset.dm !== 'rz' && (v < 0 || (v === 0 && !['r2', 'r1', 'bore', 'beta', 'bl', ...(type === 'bevel' ? ['hb'] : [])].includes(el.dataset.dm)))) { err.textContent = `${el.previousElementSibling.textContent}: 0보다 큰 값을 입력하세요`; el.focus(); el.select(); return; }
+      if (!['rz', 'ang'].includes(el.dataset.dm) && (v < 0 || (v === 0 && !['hd', 'hl', ...(type === 'sprocket' ? ['h'] : []), 'r2', 'r1', 'bore', 'beta', 'bl', ...(type === 'bevel' ? ['hb'] : [])].includes(el.dataset.dm)))) { err.textContent = `${el.previousElementSibling.textContent}: 0보다 큰 값을 입력하세요`; el.focus(); el.select(); return; }
       nf[el.dataset.dm] = v;
     }
     try { toolGeom({ type, ...nf, x: 0, y: 0, z: 0 }, D.getEnts()); } catch (e2) { err.textContent = e2.message; return; }
@@ -6083,7 +6274,7 @@ function askDims(type, extra, at) {
   const body = $('#xsBody');
   body.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } else if (e.key === 'Escape') { e.preventDefault(); closeSheet(); } e.stopPropagation(); };
   if (type === 'text3d') { let tm = 0; body.oninput = body.onchange = () => { clearTimeout(tm); tm = setTimeout(() => { const q = { ...f }; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); for (const el of body.querySelectorAll('[data-dmt]')) q[el.dataset.dmt] = el.value; const t = $('#dmText'); if (t) t.textContent = textInfoText(q); }, 150); }; }
-  if (GEARS.includes(type)) body.oninput = body.onchange = () => { const q = { type, ...f }; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); const t = $('#dmGear'); if (t) t.textContent = gearInfoText(q); };
+  if (hasGearInfo(type)) body.oninput = body.onchange = () => { const q = { type, ...f }; for (const el of body.querySelectorAll('[data-dmt]')) q[el.dataset.dmt] = el.value; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); const t = $('#dmGear'); if (t) t.textContent = gearInfoText(q); };
   if (type === 'coil') body.oninput = body.onchange = () => { const q = { ...f }; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); const t = $('#dmCoil'); if (t) t.textContent = coilInfoText(q); };
   const first = body.querySelector('input[data-dmt]') || body.querySelector('input[data-dm]:not([type=checkbox])'); if (first) setTimeout(() => { first.focus(); first.select(); }, 0);
 }
@@ -6093,9 +6284,9 @@ function openStdPart() {
   if (editing) cancelEdit(false); if (placing) endPlace();
   let cur = 'M6'; try { const v = localStorage.getItem(STD_KEY); if (STD_SIZES[v]) cur = v; } catch (_) {}
   const B = (k, name, svg) => `<button class="shape" data-sp="${k}"><svg viewBox="0 0 20 20">${svg}</svg><span>${name}</span></button>`;
-  const h = `<p class="hint">규격을 고르고 부품을 누르면 표준 치수가 채워진 치수 창이 열립니다. 기어는 모듈·잇수로, 압축 스프링은 지름·피치·감은 수로 정합니다.</p>
+  const h = `<p class="hint">규격을 고르고 부품을 누르면 표준 치수가 채워진 치수 창이 열립니다. 기어는 모듈·잇수로, 풀리·스프로킷·벨트·체인은 치수 창의 벨트·체인 규격과 잇수로, 압축 스프링은 지름·피치·감은 수로 정합니다.</p>
     <div class="fields" style="margin-bottom:10px"><label for="spSize">규격 (ISO 미터 나사)</label><select id="spSize">${opts(Object.keys(STD_SIZES).map(k => [k, `${k} · 피치 ${STD_SIZES[k][0]}`]), cur)}</select></div>
-    <div class="shapes">${B('bolt', '육각 볼트', '<path d="M4 3h12v4H4zM8 7v10l2 1 2-1V7M8 10h4M8 13h4"/>')}${B('socket', '소켓 볼트', '<path d="M5 3h10v5H5zM8 8v9l2 1 2-1V8M8 11h4M8 14h4M8.5 3v2h3V3"/>')}${B('nut', '육각 너트', '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><circle cx="10" cy="10" r="3.2"/>')}${B('washer', '평와셔', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3.5"/>')}${B('gear', '평기어', '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="1.8"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.2 2.2M13.5 13.5l2.2 2.2M4.3 15.7l2.2-2.2M13.5 6.5l2.2-2.2"/>')}${B('hgear', '헬리컬 기어', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2"/><path d="M8 3l3 4M13.5 4l.5 4.5M17 8.5l-4 3M15.5 15l-4-1.5M10 17l-2-4M4 14.500l3-3M3 8l4.500 1"/>')}${B('rack', '랙 기어', '<path d="M2 16v-5h1l1.500-5h2l1.500 5h1.500l1.500-5h2l1.500 5h1.500l1-3.500h1V16z"/>')}${B('bevel', '베벨 기어', '<path d="M3 15h14l-4-9H7zM3 15v2h14v-2M7.500 6L6 15M10 6v9M12.500 6L14 15"/>')}${B('coil', '압축 스프링', '<path d="M5 3h10M5 17h10M15 3L5 6.5l10 3.5-10 3.5L15 17"/>')}</div>`;
+    <div class="shapes">${B('bolt', '육각 볼트', '<path d="M4 3h12v4H4zM8 7v10l2 1 2-1V7M8 10h4M8 13h4"/>')}${B('socket', '소켓 볼트', '<path d="M5 3h10v5H5zM8 8v9l2 1 2-1V8M8 11h4M8 14h4M8.5 3v2h3V3"/>')}${B('nut', '육각 너트', '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><circle cx="10" cy="10" r="3.2"/>')}${B('washer', '평와셔', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3.5"/>')}${B('gear', '평기어', '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="1.8"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.2 2.2M13.5 13.5l2.2 2.2M4.3 15.7l2.2-2.2M13.5 6.5l2.2-2.2"/>')}${B('hgear', '헬리컬 기어', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2"/><path d="M8 3l3 4M13.5 4l.5 4.5M17 8.5l-4 3M15.5 15l-4-1.5M10 17l-2-4M4 14.500l3-3M3 8l4.500 1"/>')}${B('rack', '랙 기어', '<path d="M2 16v-5h1l1.500-5h2l1.500 5h1.500l1.500-5h2l1.500 5h1.500l1-3.500h1V16z"/>')}${B('bevel', '베벨 기어', '<path d="M3 15h14l-4-9H7zM3 15v2h14v-2M7.500 6L6 15M10 6v9M12.500 6L14 15"/>')}${B('pulley', '타이밍 풀리', '<circle cx="10" cy="10" r="7.5" stroke-dasharray="2 1.4"/><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2"/>')}${B('sprocket', '스프로킷', '<path d="M10 2l1.500 3 3-1.500.5 3.300 3.300.5L16.500 10l1.800 3-3.300.5-.5 3.300-3-1.300L10 18l-1.500-2.500-3 1.300L5 13.500 1.700 13 3.500 10 1.700 7 5 6.800l.5-3.300 3 1.500z"/><circle cx="10" cy="10" r="2"/>')}${B('belt', '타이밍 벨트', '<path d="M5 6h10a4 4 0 010 8H5a4 4 0 010-8z"/><path d="M5 8h10a2 2 0 010 4H5a2 2 0 010-4z" stroke-dasharray="1.500 1"/>')}${B('chain', '롤러 체인', '<rect x="1.500" y="7" width="9" height="6" rx="3"/><rect x="9.500" y="7" width="9" height="6" rx="3"/><circle cx="4.500" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="15.500" cy="10" r="1"/>')}${B('coil', '압축 스프링', '<path d="M5 3h10M5 17h10M15 3L5 6.5l10 3.5-10 3.5L15 17"/>')}</div>`;
   openSheet('표준 부품', h, [['닫기', closeSheet]]);
   xsheet.querySelector('.sheet').classList.add('sm');
   $('#xsBody').onclick = ev => {
@@ -7756,6 +7947,9 @@ const SCRIPT_HELP = `cad.<도형>({...})  상자 box{w,d,h} 원통 cylinder{r,h}
                    볼트 bolt{size:'M6', l, socket, thread, flip 또는 d,s,k,p} 너트 nut{size 또는 d,s,h,p} 와셔 washer{size 또는 d,d2,h} 평기어 gear{m,n,h,bore,pa}
                    헬리컬 기어 hgear{m(이 직각 모듈), n, h, beta(나선각°), left(왼쪽 감기), dbl(헤링본), bore, pa} 랙 기어 rack{m, n, h, hb(받침 두께), beta, left, pa} — 피치선이 y, 이는 +Y 쪽
                    베벨 기어 bevel{m, n, n2(짝 기어 잇수), sig(축 사이 각°), h(이 폭), hb(받침 높이), bore, pa, pair(짝 기어 자세)} · 기어 공통: bl(백래시), rz(돌리기°, 랙 제외)
+                   타이밍 풀리 pulley{spec:'GT2'|'3M'|'5M'|'8M'|'XL'|'L', n, h(이 폭), bore, fl(플랜지), ft(플랜지 두께), hd·hl(허브 지름·길이), rz} 타이밍 벨트 belt{spec, n, n2(두 풀리 잇수), nl(벨트 잇수), h(폭), ang(방향°), rz}
+                   스프로킷 sprocket{spec:'25'|'35'|'40'|'50'|'60'|'80'|'06B'|'08B'|'10B'|'12B'|'16B', n, h(0 = 규격), bore, hd, hl, rz} 롤러 체인 chain{spec, n, n2, nl(링크 수, 짝수), ang, rz}
+cad.driveMate(풀리·스프로킷 id, {n(짝 잇수), c(바라는 중심 거리) 또는 nl(벨트 잇수·링크 수), ang(방향°), belt:false(바퀴만)}) → {id, belt, center, teeth, length}
 cad.gearPair(기어id, {n(짝 잇수), rack:true(랙으로), name, color})  맞물리는 자리에 짝 기어 만들기 → 새 바디 id
                    스프링 coil{d(코일 지름), wd(선 지름), p(피치), turns(감은 수), left(왼감기), sq(사각 단면), closed(끝 감김 닫기), ground(양 끝 평평하게)}
                    3D 문자 text{txt:'글자', ch(글자 높이), h(두께), font:'sans'|'serif'|'mono', bold, align:'center'|'left'|'right', side:'top'|'front'|'back'|'right'|'left'|'bottom', sink(안쪽으로 새김), rz(회전°)}
@@ -7840,7 +8034,7 @@ function scriptAPI(logf) {
   const props = (id, p) => { if (!p) return; const o = (state.props[id] ||= {}); for (const k of ['name', 'color', 'mat', 'hole', 'hidden', 'tag']) if (p[k] !== undefined) o[k] = p[k];
     if (p.dens !== undefined) { if (!densOk(p.dens)) throw new Error(`dens: 0보다 크고 ${DENS_MAX} 이하인 g/cm³ 값이어야 합니다`); o.dens = +p.dens; o.mat = 'custom'; }
     if (o.mat !== undefined && o.mat !== 'custom' && !MATERIALS.some(m => m[0] === o.mat)) throw new Error(`mat: ${[...MATERIALS.map(m => m[0]), 'custom'].join(', ')}`); stale = true; };
-  const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa', 'wd', 'turns', 'ch', 'rz', 'beta', 'bl', 'hb', 'n2', 'sig']), BOOLS = new Set(['dbl', 'pair', 'socket', 'thread', 'flip', 'left', 'sq', 'closed', 'ground', 'bold', 'sink']), STRS = new Set(['txt', 'font', 'align', 'side']);
+  const NUMS = new Set(['w', 'd', 'h', 'r', 'r1', 'r2', 'R', 'x', 'y', 'z', 'l', 's', 'k', 'p', 'd2', 'm', 'n', 'bore', 'pa', 'wd', 'turns', 'ch', 'rz', 'beta', 'bl', 'hb', 'n2', 'sig', 'ft', 'hd', 'hl', 'nl', 'ang']), BOOLS = new Set(['fl', 'dbl', 'pair', 'socket', 'thread', 'flip', 'left', 'sq', 'closed', 'ground', 'bold', 'sink']), STRS = new Set(['txt', 'font', 'align', 'side']);
   const numOrExpr = (v, nm) => { if (typeof v === 'string' && v.trim() && !isFinite(+v)) { try { exprValue(v); } catch (e) { throw new Error(`${nm}: ${e.message}`); } return v; } if (!isFinite(+v)) throw new Error(`${nm} 값이 숫자가 아닙니다`); return +v; };
   const bossFeat = (kind, id, p) => { // cad.boss·cad.snap → 피처 boss (자리 = 면 위 점 + 법선, 법선 생략 = +Z)
     const f = { type: 'boss', body: String(id), kind };
@@ -7873,6 +8067,7 @@ function scriptAPI(logf) {
     if (p.size != null) { const sd = stdDims(type, p.size, !!p.socket); if (!sd) throw new Error(`${type}.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd); }
     if (type === 'text3d') { if (p.text != null && p.txt == null) p = { ...p, txt: p.text }; for (const k of STRS) if (p[k] != null) f[k] = k === 'txt' ? cleanTxt(p[k]) : String(p[k]);
       if (f.font && !TEXT_FONTS.some(t => t[0] === f.font)) throw new Error(`text.font: ${TEXT_FONTS.map(t => t[0]).join(', ')}`); if (f.align && !TEXT_ALIGN.some(t => t[0] === f.align)) throw new Error(`text.align: ${TEXT_ALIGN.map(t => t[0]).join(', ')}`); if (f.side && !TEXT_BASIS[f.side]) throw new Error(`text.side: ${Object.keys(TEXT_BASIS).join(', ')}`); }
+    if (DRIVES.includes(type) && p.spec != null) { f.spec = String(p.spec); driveSpec(f); }
     for (const [k, v] of Object.entries(p)) if (BOOLS.has(k)) f[k] = !!v; else if (NUMS.has(k)) { if (isExpr(v)) { try { exprValue(v); } catch (err) { throw new Error(`${type}.${k}: ${err.message}`); } f[k] = v.trim(); continue; } if (!isFinite(+v)) throw new Error(`${type}.${k} 값이 숫자가 아닙니다`); f[k] = +v; }
     const nf = push(f); const id = 'b' + nf.id;
     if (f.op === 'new') { props(id, p); return id; }
@@ -8042,6 +8237,13 @@ function scriptAPI(logf) {
       let x; try { x = exprValue(v); } catch (e) { throw new Error('joint: ' + e.message); }
       if (!(x >= R[0] - 1e-9 && x <= R[1] + 1e-9)) throw new Error(`joint: 값은 ${fmt(R[0])} ~ ${fmt(R[1])} 범위여야 합니다`);
       jointSet(f, x); stale = true; return x;
+    },
+    driveMate(id, o = {}) { // 풀리·스프로킷의 짝 바퀴와 벨트·체인
+      sync(); const num = k => { if (o[k] == null) return undefined; const v = +o[k]; if (!isFinite(v)) throw new Error(`driveMate.${k} 값이 숫자가 아닙니다`); return v; };
+      const r = driveMate(id, { n: num('n'), c: num('c'), nl: num('nl'), ang: num('ang') }), f = push(r.wheel); props('b' + f.id, o);
+      const out = { id: 'b' + f.id, center: +r.C.toFixed(6), teeth: r.N, length: +r.len.toFixed(4) };
+      if (o.belt !== false) out.belt = 'b' + push(r.belt).id;
+      return out;
     },
     gearPair(id, o = {}) { // 맞물리는 짝 기어(또는 랙) — 새 바디 id
       sync(); const n = o.n == null ? undefined : +o.n;
@@ -10329,6 +10531,7 @@ panel.addEventListener('input', ev => {
 // ---------------------------------------------------------------- 이벤트
 panel.addEventListener('input', ev => {
   const t = ev.target;
+  if (t.dataset.dv) { drv[t.dataset.dv] = t.type === 'checkbox' ? t.checked : t.value; return; }
   if (!editing && t.dataset.jr != null) { // 관절 슬라이더: 모델만 다시 계산 (패널은 놓을 때)
     const f = state.features.find(x => String(x.id) === t.dataset.jr); if (!f) return;
     if (joint.play) { cancelAnimationFrame(joint.play.raf); joint.play = null; for (const b of panel.querySelectorAll('[data-jplay]')) b.textContent = b.dataset.jplay === 'all' ? '모든 관절 함께 재생 ▶' : '움직임 재생 ▶'; }
@@ -10469,6 +10672,16 @@ panel.addEventListener('click', ev => {
   if (t.dataset.mx && editing) { editing.feat[t.dataset.mx] = null; regen(); renderDialog(); return; }
   if (t.dataset.lpick && editing) { loftPick = t.dataset.lpick === 'guide' ? 'guide' : 'spine'; renderDialog(); return; }
   if (t.id === 'frCsv' && editing) { try { D.openText('부재 목록 CSV', '용접 구조물 부재마다 길이·끝 각도·이음·무게입니다. 엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', frameCSV(rv(editing.feat)), 'draftline-frame.csv'); } catch (e) { flash(e.message); } return; }
+  if (t.id === 'driveMate' && !editing && selBody) {
+    try {
+      const n = exprValue(drv.n), ang = String(drv.ang).trim() ? exprValue(drv.ang) : 0, c = String(drv.c).trim() ? exprValue(drv.c) : undefined;
+      if (![n, ang, c ?? 0].every(isFinite)) throw new Error('숫자를 입력하세요');
+      const r = driveMate(selBody, { n, c, ang }), ch = r.belt.type === 'chain'; checkpoint();
+      const w = { ...r.wheel, id: state.nextFid++ }; insertFeat(w); if (drv.belt) insertFeat({ ...r.belt, id: state.nextFid++ });
+      selectOnly('b' + w.id); persist(); regen();
+      flash(ch ? `중심 거리 ${fmt(r.C)} mm · 체인 링크 ${r.N}개` : `중심 거리 ${fmt(r.C)} mm · 벨트 잇수 ${r.N}개 (길이 ${fmt(r.len)} mm)`);
+    } catch (e) { flash(e.message); } return;
+  }
   if ((t.id === 'gearPair' || t.id === 'gearRack') && !editing && selBody) {
     try {
       let p; if (t.id === 'gearRack') p = gearRackOf(selBody);
