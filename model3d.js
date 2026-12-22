@@ -308,14 +308,8 @@ function modelSummary() {
 function configStats() {
   if (editing) return '피처 편집 중에는 계산할 수 없습니다';
   if (!(state.configs || []).length) return '구성이 없습니다';
-  const save = { regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo }, lf = new Map(liveFace), ho = new Map(holderOf);
   const t0 = performance.now(), rows = new Map();
-  try {
-    for (const c of state.configs) { memo = save.memo; withVars(cfgVars(c), () => { buildModel(); rows.set(c.name, modelSummary()); }); }
-  } finally {
-    ({ regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo } = save);
-    liveFace.clear(); lf.forEach((v, k) => liveFace.set(k, v)); holderOf.clear(); ho.forEach((v, k) => holderOf.set(k, v));
-  }
+  for (const c of state.configs) atVars(cfgVars(c), () => rows.set(c.name, modelSummary()));
   cfgStat = { key: cfgKey(), rows, ms: performance.now() - t0 }; return '';
 }
 function configsHTML() {
@@ -360,6 +354,238 @@ function cfgEdit(t) {
   checkpoint(); if (e === '') delete c.vals[n]; else c.vals[n] = e;
   if (state.cfg === c.name && e !== '') { state.vars[n] = e; persist(); regen(); renderPanel(); return; }
   persist(); renderPanel();
+}
+
+// ---------------------------------------------------------------- 목표 찾기 (변수 하나를 바꿔 부피·무게·응력 등을 목표값에 맞춤)
+// 값마다 configStats처럼 화면 상태를 그대로 둔 채 모델을 다시 계산함. 결과는 [이 값 적용]을 눌러야 변수 표에 들어감
+const GOALS = [['V', '부피', 'mm³', 'volume'], ['m', '질량', 'g', 'mass'], ['sx', '전체 크기 X', 'mm', 'sizeX'], ['sy', '전체 크기 Y', 'mm', 'sizeY'], ['sz', '전체 크기 Z', 'mm', 'sizeZ'], ['cx', '무게중심 X', 'mm', 'comX'], ['cy', '무게중심 Y', 'mm', 'comY'], ['cz', '무게중심 Z', 'mm', 'comZ'],
+  ['vm', '최대 응력', 'MPa', 'stress'], ['sf', '안전율', '', 'safety'], ['u', '최대 변위', 'mm', 'disp']];
+const GOAL_FEA = new Set(['vm', 'sf', 'u']), GOAL_TOL = 1e-5, GOAL_TOLF = 0.01, GOAL_MAX = 60, GOAL_MAXF = 24;
+let goal = { v: '', k: 'V', body: '', t: '', lo: '', hi: '', step: '', run: null, prog: '', msg: '', res: null }; // 저장 안 함
+// 변수 값을 바꾼 모델로 fn을 실행하고 화면 상태를 되돌림
+function atVars(vars, fn) {
+  const save = { regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo }, lf = new Map(liveFace), ho = new Map(holderOf);
+  try { return withVars(vars, () => { buildModel(); return fn(); }); }
+  finally {
+    ({ regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo } = save);
+    liveFace.clear(); lf.forEach((v, k) => liveFace.set(k, v)); holderOf.clear(); ho.forEach((v, k) => holderOf.set(k, v));
+  }
+}
+const goalKey = () => hashStr(JSON.stringify(D.getEnts()) + '|' + JSON.stringify(state));
+// 지금 bodies에서 잰 값 (구조 해석 값은 여기서 안 함)
+function goalMeasure(k, id) {
+  const list = id ? [findBody(id)].filter(Boolean) : bodies.filter(b => !isHole(b)); if (!list.length) throw new Error('잴 바디가 없습니다');
+  if (k[0] === 's' && k !== 'sf') { const bb = new THREE.Box3(); for (const b of list) { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); } return bb.getSize(V3())[k[1]]; }
+  const r = massOf(list); return k === 'V' ? r.V : k === 'm' ? r.m : r.c[k[1]];
+}
+// 찾는 순서: 양 끝·지금 값 → 범위를 2·4·8등분 → 오류가 시작되는 경계 → 가장 가까운 곳 둘레. 목표를 사이에 둔 두 값이 나오면 역이차 보간·이분으로 좁힘
+// yield x → 그 값에서 잰 수(모델에 오류가 나면 null)를 next로 받음. 반환 {x, f, ok, why, n, tries}
+function* goalGen(o) {
+  const { x0, target: t, step = 0, max, rel, abs = false, xtol } = o, T = new Map();
+  const grid = x => step ? +(Math.round(x / step) * step).toPrecision(12) : x;
+  let lo = o.lo, hi = o.hi; if (step) { lo = +(Math.ceil(lo / step - 1e-9) * step).toPrecision(12); hi = +(Math.floor(hi / step + 1e-9) * step).toPrecision(12); }
+  if (lo > hi) return { x: null, f: null, ok: false, why: 'nostep', n: 0, tries: [] };
+  const vals = () => [...T.values()].filter(f => f != null);
+  const tol = () => { let s = Math.abs(t); if (abs) { const v = vals(); s = Math.max(s, Math.max(...v) - Math.min(...v)); } return rel * s; };
+  const at = function* (x) { x = grid(Math.min(hi, Math.max(lo, x))); if (!T.has(x)) { if (T.size >= max) return undefined; const f = yield x; T.set(x, f == null || !isFinite(f) ? null : f); } return T.get(x); };
+  const sorted = () => [...T].sort((a, b) => a[0] - b[0]);
+  const best = () => [...T].filter(q => q[1] != null).sort((a, b) => Math.abs(a[1] - t) - Math.abs(b[1] - t) || Math.abs(a[0] - x0) - Math.abs(b[0] - x0))[0];
+  const hit = () => { const b = best(); return b && Math.abs(b[1] - t) <= tol() ? b : null; };
+  const cross = () => { const S = sorted(); let r = null, d = Infinity; for (let i = 1; i < S.length; i++) { const a = S[i - 1], b = S[i]; if (a[1] == null || b[1] == null || (a[1] - t) * (b[1] - t) > 0) continue; const w = Math.abs(a[0] + (b[0] - a[0]) * (a[1] === b[1] ? 0.5 : (t - a[1]) / (b[1] - a[1])) - x0); if (w < d) { d = w; r = [a, b]; } } return r; };
+  const end = why => { const b = best(), ok = !!(b && Math.abs(b[1] - t) <= tol()); return { x: b ? b[0] : null, f: b ? b[1] : null, ok, why: ok ? '' : why, n: T.size, tries: sorted() }; };
+  yield* at(lo); yield* at(hi); if (x0 >= lo && x0 <= hi) yield* at(x0);
+  let br = hit() ? null : cross();
+  for (let m = 2; m <= 8 && !br && !hit(); m *= 2) { for (let i = 1; i < m; i += 2) yield* at(lo + (hi - lo) * i / m); br = cross(); }
+  if (!vals().length) return end('err');
+  if (!br && !hit()) for (const [a0, b0] of (S => S.slice(1).map((b, i) => [S[i], b]).filter(([a, b]) => (a[1] == null) !== (b[1] == null)))(sorted())) { // 오류가 나기 시작하는 경계까지 다가감
+    let g = a0[1] != null ? a0[0] : b0[0], e = a0[1] != null ? b0[0] : a0[0];
+    for (let i = 0; i < 10 && !br && !hit(); i++) { const x = grid((g + e) / 2); if (x === g || x === e) break; const f = yield* at(x); if (f === undefined) break; if (f == null) e = x; else g = x; br = cross(); }
+    if (br || hit()) break;
+  }
+  if (!br && !hit()) { // 목표를 지나지 않음: 가장 가까운 시도의 양옆을 황금 분할로 살핌 (봉우리·골이 목표에 닿는지)
+    const flat = (v => Math.max(...v) - Math.min(...v) <= 1e-7 * Math.max(...v.map(Math.abs)))(vals()); if (flat && vals().length > 2) return end('flat');
+    const S = sorted(), i = S.findIndex(q => q[0] === best()[0]);
+    if (i > 0 && i < S.length - 1) { let a = S[i - 1][0], b = S[i + 1][0]; const R = 0.381966;
+      for (let k = 0; k < 24 && !br && !hit() && b - a > Math.max(xtol, step); k++) { const m = best()[0], x = grid(m - a > b - m ? m - R * (m - a) : m + R * (b - m)); if (T.has(x) || (yield* at(x)) == null) break; const n = best()[0]; if (n === m) { if (x < m) a = x; else b = x; } else if (n > m) a = m; else b = m; br = cross(); } }
+    if (!br && !hit()) return end('range');
+  }
+  let why = '';
+  if (!hit()) {
+    // Chandrupatla 방법: 매끄러우면 역이차 보간, 아니면 이분 (첫걸음은 직선 보간)
+    let [[x1, f1], [x2, f2]] = br, x3, f3, u; f1 -= t; f2 -= t; u = f1 / (f1 - f2);
+    while (!hit()) {
+      const w = Math.abs(x2 - x1), a = Math.min(x1, x2), b = Math.max(x1, x2); if (w <= (step ? step * 1.0001 : xtol)) { why = step ? 'step' : 'jump'; break; }
+      const e = Math.min(0.5, xtol / w / 2); let x = grid(x1 + Math.min(1 - e, Math.max(e, u)) * (x2 - x1)); if (x <= a) x = step ? grid(a + step) : (a + b) / 2; else if (x >= b) x = step ? grid(b - step) : (a + b) / 2;
+      let f = yield* at(x); if (f === null) { x = grid((a + b) / 2 + w * 0.01); f = yield* at(x); }
+      if (f === undefined) { why = 'max'; break; } if (f === null || x <= a || x >= b) { why = 'gap'; break; }
+      f -= t; if (f * f1 > 0) { x3 = x1; f3 = f1; } else { x3 = x2; f3 = f2; x2 = x1; f2 = f1; } x1 = x; f1 = f;
+      const xi = (x1 - x2) / (x3 - x2), ph = (f1 - f2) / (f3 - f2);
+      u = ph * ph < xi && (1 - ph) ** 2 < 1 - xi ? f1 / (f2 - f1) * f3 / (f2 - f3) + (x3 - x1) / (x2 - x1) * f1 / (f3 - f1) * f2 / (f3 - f2) : 0.5; if (!isFinite(u)) u = 0.5;
+    }
+  }
+  const h = hit();
+  if (h && !step) { // 허용 오차 안에서 자리수가 가장 짧은 값으로
+    const N = [...T].filter(q => q[1] != null && q[0] !== h[0]).sort((p, q) => Math.abs(p[0] - h[0]) - Math.abs(q[0] - h[0]))[0], sl = N ? Math.abs((N[1] - h[1]) / (N[0] - h[0])) : Infinity;
+    for (let d = 0; d <= 8; d++) { const x = +h[0].toFixed(d); if (x === h[0]) break; if (x < lo || x > hi || Math.abs(x - h[0]) * sl > 0.6 * tol()) continue; const f = yield* at(x); if (f != null && Math.abs(f - t) <= tol()) return { ...end(''), x, f, ok: true, why: '' }; }
+  }
+  return end(why);
+}
+// 형상이 바뀐 바디에서 해석 조건의 면을 다시 찾음: 바디 상자 안 비율로 점을 옮긴 뒤, 같은 쪽을 보는(먼저 0.8° 안, 없으면 25° 안) 가장 가까운 면으로
+function goalFace(q, bb0, g, round) {
+  g.computeBoundingBox(); const bb = g.boundingBox, p = V3(), n = V3(q[3], q[4], q[5]).normalize(), a = g.attributes.position.array;
+  for (const c of ['x', 'y', 'z']) { const w = bb0.max[c] - bb0.min[c], v = q['xyz'.indexOf(c)]; p[c] = w > 1e-9 ? bb.min[c] + (v - bb0.min[c]) / w * (bb.max[c] - bb.min[c]) : bb.min[c]; }
+  const tr = new THREE.Triangle(), c = V3(), tn = V3();
+  for (const lim of round ? [0.9] : [0.9999, 0.9]) {
+    let d = Infinity, out = null;
+    for (let i = 0; i < a.length; i += 9) {
+      tr.a.fromArray(a, i); tr.b.fromArray(a, i + 3); tr.c.fromArray(a, i + 6); if (tr.getArea() < 1e-7) continue;
+      tr.getNormal(tn); if (tn.dot(n) < lim) continue; tr.closestPointToPoint(p, c); const e = c.distanceTo(p); if (e < d - 1e-9) { d = e; const m = tr.getMidpoint(V3()); c.lerp(m, 1e-3); out = [c.x, c.y, c.z, tn.x, tn.y, tn.z]; }
+    }
+    if (out) return out;
+  }
+  return null;
+}
+const GOAL_LOST = '해석 조건의 면을 바디에서 찾지 못했습니다 — 구조 해석 창에서 면을 다시 고르세요';
+// 해석 창의 받침·하중 (목표 찾기용): 바디 상자와 함께 기억
+function goalSim() {
+  const list = simBodies(); if (!list.length) throw new Error('구조 해석 창에서 바디·고정면·하중을 먼저 정하세요');
+  if (!simHeld() || !simLoaded()) throw new Error('구조 해석 창에서 고정면과 하중을 먼저 정하세요');
+  if (sim.th === 'field') throw new Error('열 해석 결과 온도는 목표 찾기에 쓸 수 없습니다 — 고르게 온도 변화 ΔT로 바꾸세요');
+  if (sim.load.length && !(+sim.force > 0)) throw new Error('힘은 0보다 커야 합니다');
+  const box = new Map(list.map(b => { b.geom.computeBoundingBox(); return [b.id, b.geom.boundingBox.clone()]; }));
+  for (const fc of [...sim.fix, ...sim.rol, ...sim.load, ...sim.prs]) if (!facePatch(fcBody(fc).geom, fc, geomScale(fcBody(fc).geom)).length) throw new Error(GOAL_LOST);
+  for (const fc of sim.pin) if (typeof pinCyl(fc) === 'string') throw new Error(GOAL_LOST);
+  return { ids: list.map(b => b.id), box, den: DENS[sim.density][0], o: { force: +sim.force, dir: sim.dir, th: sim.th, dT: sim.dT, tRef: sim.tRef, pinAx: sim.pinAx, sw: simExtra().sw }, fix: sim.fix.slice(), rol: sim.rol.slice(), pin: sim.pin.slice(), load: sim.load.slice(), prs: sim.prs.slice() };
+}
+// 지금 bodies(값을 바꾼 모델)에 맞춘 해석 입력
+function goalFaces(S) {
+  const map = (L, round) => L.map(fc => { const id = fcBody(fc) ? fc.bid || S.ids[0] : S.ids[0], b = findBody(id); if (!b || !S.box.has(id)) throw new Error(GOAL_LOST); const q = goalFace(fc, S.box.get(id), b.geom, round); if (!q) throw new Error(GOAL_LOST); const out = simFace(q, id); if (fc.v != null) out.v = fc.v; return out; });
+  return { fix: map(S.fix), rol: map(S.rol), pin: map(S.pin, true), load: map(S.load), prs: map(S.prs) };
+}
+function goalInput(S) {
+  const list = S.ids.map(findBody); if (list.some(b => !b)) throw new Error('해석할 바디가 없습니다');
+  const F = goalFaces(S); return staticInput(list, F.fix, F.load, { ...S.o, field: null, rol: F.rol, pin: F.pin, prs: F.prs }, S.den);
+}
+const goalPickR = (k, R) => k === 'vm' ? R.maxVm : k === 'sf' ? 1 / Math.max(1e-12, R.maxR) : R.maxU;
+const goalVars = (n, x) => ({ ...(state.vars || {}), [n]: String(x) });
+// 새로 생긴 피처 오류가 있으면 그 값은 못 쓰는 값
+function goalCheck(old) { const e = Object.keys(errors).find(k => !(k in old)); if (e) { const f = state.features.find(q => String(q.id) === e); throw new Error(`${f ? featChipIn(f, state.features) + ': ' : ''}${errors[e]}`); } }
+const goalAuto = v => v > 0 ? [v / 2, v * 2] : v < 0 ? [v * 2, v / 2] : [-10, 10];
+const goalNum = v => String(+(+v).toPrecision(10)), goalFmt = (k, v) => k === 'V' || k === 'm' ? (Math.abs(v) >= 1000 ? fmt(v) : String(+v.toPrecision(6))) : GOAL_FEA.has(k) ? fmtS(v) : String(+v.toFixed(4));
+// 칸 검사 → goalGen에 넘길 값
+function goalOpts(q) {
+  const vv = varValues(), n = q.v; if (!n || !(n in (state.vars || {}))) throw new Error('바꿀 변수가 없습니다 — 변수 표에 변수를 추가하세요');
+  const num = (v, nm) => { let x; try { x = +exprValue(v); } catch (_) { x = NaN; } if (String(v).trim() === '' || !isFinite(x)) throw new Error(`${nm}에 숫자를 입력하세요`); return x; };
+  const x0 = vv.vals.get(n), au = goalAuto(isFinite(x0) ? x0 : 0), blank = v => v == null || String(v).trim() === '';
+  const target = num(q.t, '목표값'), lo = blank(q.lo) ? au[0] : num(q.lo, '최솟값'), hi = blank(q.hi) ? au[1] : num(q.hi, '최댓값'), step = blank(q.step) ? 0 : num(q.step, '값 간격');
+  const com = q.k[0] === 'c', fea = GOAL_FEA.has(q.k);
+  if (!com && !(target > 0)) throw new Error('목표값은 0보다 커야 합니다');
+  if (!(lo < hi)) throw new Error('최솟값은 최댓값보다 작아야 합니다');
+  if (step < 0) throw new Error('값 간격은 0보다 커야 합니다');
+  return { x0: isFinite(x0) ? x0 : (lo + hi) / 2, target, lo, hi, step, abs: com, rel: q.tol || (fea ? GOAL_TOLF : GOAL_TOL), max: fea ? GOAL_MAXF : GOAL_MAX, xtol: (hi - lo) * (fea ? 1e-4 : 1e-9) };
+}
+async function goalRun() {
+  if (goal.run) return; goal.msg = ''; goal.res = null;
+  const names = Object.keys(state.vars || {}), q = { v: names.includes(goal.v) ? goal.v : names[0], k: goal.k, body: goal.body && findBody(goal.body) ? goal.body : '', t: goal.t, lo: goal.lo, hi: goal.hi, step: goal.step }, fea = GOAL_FEA.has(q.k);
+  let o, S = null; try { if (sim.running) throw new Error('구조 해석이 끝난 뒤 다시 누르세요'); o = goalOpts(q); if (fea) S = goalSim(); } catch (e) { goal.msg = e.message; renderPanel(); return; }
+  const tok = goal.run = {}, key = goalKey(), old = { ...errors }, gen = goalGen(o), t0 = performance.now(); let last = '', n = 0, live = () => goal.run === tok;
+  goal.prog = '계산 중…'; renderPanel();
+  try {
+    let r = gen.next();
+    while (!r.done) {
+      await new Promise(f => setTimeout(f, n ? 0 : 30)); if (!live()) return;
+      if (editing || goalKey() !== key) throw new Error('모델이 바뀌어 멈췄습니다');
+      const x = r.value; n++; let f = null, si = null;
+      goal.prog = `계산 중… ${n}번째 값`; const el = $('#goalProg'); if (el) el.textContent = goal.prog;
+      try {
+        f = atVars(goalVars(q.v, x), () => { goalCheck(old); if (fea) { si = goalInput(S); return null; } return goalMeasure(q.k, q.body); });
+        if (si) { const R = await solve(si.inp, () => {}); if (!live()) return; checkSpin(si, R); f = goalPickR(q.k, R); }
+      } catch (e) { last = e.message; f = null; }
+      r = gen.next(f);
+    }
+    if (editing || goalKey() !== key) throw new Error('모델이 바뀌어 멈췄습니다');
+    goal.res = { ...r.value, q, o, S, last, key, ms: performance.now() - t0 };
+  } catch (e) { if (live()) goal.msg = e.message; }
+  finally { if (live()) { goal.run = null; if (!editing) renderPanel(); } }
+}
+function goalStop() { const fea = GOAL_FEA.has(goal.k) && !sim.running; goal.run = null; if (fea) cancelSolve(); goal.msg = '멈췄습니다'; renderPanel(); }
+function goalWhy(r) {
+  const k = r.q.k, v = r.tries.map(q => q[1]).filter(f => f != null);
+  switch (r.why) {
+    case 'range': return `이 범위에서 나온 값은 ${goalFmt(k, Math.min(...v))} ~ ${goalFmt(k, Math.max(...v))}입니다 — 범위를 넓히거나 목표를 바꿔 보세요`;
+    case 'flat': return '이 변수를 바꿔도 값이 변하지 않습니다 — 변수를 쓰는 칸이 있는지 확인하세요';
+    case 'jump': return GOAL_FEA.has(k) ? '해석 격자가 바뀌면서 값이 뛰어 목표를 건너뜁니다' : '값이 이 자리에서 갑자기 바뀌어 목표를 건너뜁니다';
+    case 'gap': return '목표 가까이의 값에서는 모델에 오류가 납니다';
+    case 'step': return '값 간격에 맞는 값 가운데 가장 가까운 것입니다';
+    case 'max': return '계산 횟수 한도에 닿았습니다';
+    case 'nostep': return '범위 안에 값 간격에 맞는 값이 없습니다';
+    case 'err': return '범위 안의 어느 값에서도 계산하지 못했습니다';
+  }
+  return '';
+}
+function goalApply() {
+  const r = goal.res; if (!r || r.x == null || r.key !== goalKey()) return;
+  checkpoint(); state.vars[r.q.v] = goalNum(r.x); persist(); regen();
+  if (r.S && sim.body === r.S.ids[0]) try { Object.assign(sim, goalFaces(r.S)); simInvalidate(); } catch (_) {} // 해석 창의 면도 새 형상을 따라감
+  goal.res = { ...r, key: goalKey(), done: true }; renderPanel();
+}
+function goalHTML() {
+  const vars = state.vars || {}, names = Object.keys(vars); if (!names.length) return '';
+  const v = names.includes(goal.v) ? goal.v : names[0], fea = GOAL_FEA.has(goal.k), x0 = varValues().vals.get(v), au = goalAuto(x0 == null ? 0 : x0), solids = bodies.filter(b => !isHole(b)), run = !!goal.run, dis = run ? ' disabled' : '';
+  let now = ''; if (!fea) try { now = goalFmt(goal.k, goalMeasure(goal.k, goal.body)); } catch (_) {}
+  const inp = (k, l, ph) => `<label for="goal-${k}">${l}</label><input id="goal-${k}" data-goal="${k}" value="${esc(goal[k])}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false"${dis}>`;
+  let h = `<section id="goalSec"><h2>목표 찾기</h2><div class="fields"><label for="goal-v">바꿀 변수</label><select id="goal-v" data-goal="v" translate="no"${dis}>${opts(names.map(n => [n, n]), v)}</select>
+    <label for="goal-k">맞출 값</label><select id="goal-k" data-goal="k"${dis}>${opts(GOALS.map(g => [g[0], g[2] ? `${g[1]} (${g[2]})` : g[1]]), goal.k)}</select>`;
+  if (!fea) h += `<label for="goal-body">잴 바디</label><select id="goal-body" data-goal="body"${dis}>${opts([['', '모두'], ...solids.map(b => [b.id, b.name])], goal.body)}</select>`;
+  h += inp('t', '목표값', now) + inp('lo', '최솟값', goalNum(au[0])) + inp('hi', '최댓값', goalNum(au[1])) + inp('step', '값 간격', '') + `</div>`;
+  h += `<p class="hint" style="margin-top:6px">${fea ? '구조 해석 창에서 정한 바디·고정면·하중으로 값마다 다시 해석합니다 (오차 1%).' : '목표값·최솟값·최댓값의 흐린 숫자는 지금 값과 자동 범위입니다.'} 값 간격을 주면(예: 1 = 정수) 그 배수만 씁니다.</p>`;
+  h += `<div class="row" style="margin-top:8px">${run ? `<button class="btn" id="goalStop">멈추기</button><span class="hint" id="goalProg" role="status">${esc(goal.prog)}</span>` : '<button class="btn" id="goalGo">찾기</button>'}</div>`;
+  if (goal.msg) h += `<p class="dlg-err" id="goalMsg">${esc(goal.msg)}</p>`;
+  const r = goal.res;
+  if (r && r.key === goalKey()) {
+    const g = GOALS.find(q => q[0] === r.q.k), un = g[2] ? ' ' + g[2] : '', w = goalWhy(r);
+    h += `<div id="goalRes" style="margin-top:8px">`;
+    if (r.x != null) h += `<p style="margin:0;font-size:13px">${r.ok ? '찾았습니다' : '목표에 닿지 못했습니다 — 가장 가까운 값'}: <b translate="no">${esc(r.q.v)} = ${goalNum(r.x)}</b></p><p class="hint"><span>${g[1]}</span> <span translate="no">${goalFmt(r.q.k, r.f)}${un}</span> · <span>목표</span> <span translate="no">${goalFmt(r.q.k, r.o.target)}${un}</span></p>`;
+    if (w) h += `<p class="hint" style="color:var(--c1)">${w}</p>`; if (r.last && (r.why === 'err' || r.why === 'gap')) h += `<p class="hint">${esc(r.last)}</p>`;
+    if (r.tries.length) h += `<details style="margin-top:4px"><summary class="hint">계산한 값 ${r.tries.length}개</summary><table class="xtable"><thead><tr><th translate="no">${esc(r.q.v)}</th><th>${g[2] ? `${g[1]} (${g[2]})` : g[1]}</th></tr></thead><tbody>${r.tries.map(([x, f]) => `<tr><td class="n">${goalNum(+x.toPrecision(7))}</td><td class="n">${f == null ? '오류' : goalFmt(r.q.k, f)}</td></tr>`).join('')}</tbody></table></details>`;
+    if (r.done) h += `<p class="hint">변수 표에 적용했습니다 (실행 취소로 되돌릴 수 있음)</p>`;
+    else if (r.x != null && r.x !== x0) h += `<div class="row" style="margin-top:8px"><button class="btn primary" id="goalApply">이 값 적용</button></div>`;
+    h += `</div>`;
+  }
+  return h + `</section>`;
+}
+// 스크립트: cad.goalSeek (화면이 멈춘 채 차례로 계산)
+function goalScript(o, stress) {
+  const bad = m => { throw new Error('cad.goalSeek: ' + m); }; if (!o || typeof o !== 'object') bad("{var:'L', goal:'volume', target:1000} 형식으로 주세요");
+  const g = GOALS.find(q => q[3] === String(o.goal ?? 'volume')); if (!g) bad(`goal은 ${GOALS.map(q => q[3]).join('·')} 가운데 하나입니다`);
+  const k = g[0], fea = GOAL_FEA.has(k), id = o.id == null ? '' : String(o.id); if (id && !findBody(id)) bad(`바디 ${id}이(가) 없습니다`);
+  if (o.tol != null && !(+o.tol > 0 && +o.tol < 1)) bad('tol은 0과 1 사이여야 합니다');
+  const q = { v: String(o.var ?? ''), k, body: id, t: o.target ?? '', lo: o.min, hi: o.max, step: o.step, tol: o.tol == null ? 0 : +o.tol };
+  let p; try { p = goalOpts(q); } catch (e) { bad(e.message); }
+  let S = null, base = null;
+  if (fea) {
+    if (!id) bad('응력·안전율·변위는 id(바디)와 sim({fix, load, force…})이 필요합니다'); if (!o.sim || typeof o.sim !== 'object') bad('응력·안전율·변위는 id(바디)와 sim({fix, load, force…})이 필요합니다');
+    if (o.sim.thermal) bad('sim에 thermal은 쓸 수 없습니다 (dT는 됩니다)');
+    base = [id, ...[].concat(o.sim.with || []).map(String)].map(i => findBody(i) || bad(`바디 ${i}이(가) 없습니다`)); S = new Map(base.map(b => { b.geom.computeBoundingBox(); return [b.id, b.geom.boundingBox.clone()]; }));
+  }
+  // 받침·하중 자리마다 처음 형상에서 놓인 바디를 기억
+  const F = {}; if (fea) for (const key of ['fix', 'load', 'roller', 'pressure', 'pin']) { const v = o.sim[key]; if (v == null) continue; const L = (Array.isArray(v) && !Array.isArray(v[0]) ? [v] : v).map(a => [].concat(a).map(Number));
+    F[key] = L.map((a, i) => { if (a.length < 6) bad(`${key} ${i + 1}은(는) 법선까지 [x,y,z,nx,ny,nz] 형식으로 주세요`); const b = base.find(x => key === 'pin' ? typeof pinCyl(simFace(a.slice(0, 6), x.id)) !== 'string' : facePatch(x.geom, a.slice(0, 6), geomScale(x.geom)).length); if (!b) bad(`${key} ${i + 1}이(가) 바디의 면 위에 있지 않습니다`); return { a, bid: b.id }; }); }
+  const old = { ...errors }, gen = goalGen(p); let r = gen.next(), last = '';
+  while (!r.done) {
+    let f = null; const x = r.value;
+    try {
+      f = atVars(goalVars(q.v, x), () => {
+        goalCheck(old); if (!fea) return goalMeasure(k, id);
+        const s = { ...o.sim }; for (const key in F) s[key] = F[key].map(({ a, bid }) => { const b = findBody(bid), w = b && goalFace(a, S.get(bid), b.geom, key === 'pin'); if (!w) throw new Error(GOAL_LOST); return [...w, ...a.slice(6)]; });
+        const R = stress(id, s); return k === 'vm' ? R.maxStress : k === 'sf' ? R.safety : R.maxDisp;
+      });
+    } catch (e) { last = e.message; }
+    r = gen.next(f);
+  }
+  const z = r.value; if (z.x == null) bad(goalWhy({ ...z, q }) + (last ? ` — ${last}` : ''));
+  const x = +goalNum(z.x), app = o.apply == null ? z.ok : !!o.apply; if (app) state.vars[q.v] = String(x);
+  return { value: x, result: +z.f.toPrecision(10), target: p.target, ok: z.ok, reason: z.why, evals: z.n, applied: app, tries: z.tries.map(([a, f]) => [+(+a).toPrecision(10), f == null ? null : +f.toPrecision(10)]) };
 }
 
 // ---------------------------------------------------------------- 작업 평면 패널
@@ -6905,7 +7131,7 @@ function renderPanel() {
     if (measure.pts.length === 2) { const [a, c] = measure.pts, d = c.clone().sub(a); m = `<b>${fmt(d.length())} mm</b><br>ΔX ${fmt(d.x)} · ΔY ${fmt(d.y)} · ΔZ ${fmt(d.z)}`; }
     h += `<section><h2>측정</h2><p class="hint">${m}</p></section>`;
   }
-  h += jointsHTML() + varsHTML() + configsHTML() + wpHTML() + p3HTML();
+  h += jointsHTML() + varsHTML() + configsHTML() + goalHTML() + wpHTML() + p3HTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
   h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석'], ['surf', '곡면 매끄러움'], ['cmp', '형상 비교'], ['print', '3D 프린팅 준비']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
@@ -9908,6 +10134,7 @@ cad.path3d({pts:[[x,y,z] 또는 [x,y,z,굽힘 반지름]...], r:기본 굽힘 �
 cad.pipe(3D 스케치 id 또는 [[x,y,z]...], {d:바깥지름, t:벽 두께(0 = 속이 찬 봉), r:굽힘 반지름, op, target})  배관   cad.sweep({ profiles, path3:3D 스케치 id, twist, scale, anchor })  3D 스케치를 따라 스윕
 cad.workplanes() → [{id, name, kind, origin, normal, x, uses}]  작업 평면 목록 (원점·법선·스케치 X 방향, 쓰는 피처 수)
 cad.configs({ small:{L:20}, big:{L:80} }) → ['small','big']  설계 표 (구성 값이 null이면 그 구성, 전체가 null이면 모두 지움)   cad.useConfig('big')   cad.configTable() → [{name,volume,size,bodies,errors}]
+cad.goalSeek({var:'L', goal:'volume'|'mass'|'sizeX'|'sizeY'|'sizeZ'|'comX'|'comY'|'comZ'|'stress'|'safety'|'disp', target, min, max, step, tol, id, sim:{fix, load, force…}, apply}) → {value, result, ok, reason, evals, applied, tries}  목표 찾기 — 변수를 바꿔 목표값에 맞춤 (stress·safety·disp는 id와 sim = cad.stress의 조건, 면은 법선까지)
 cad.rollback(n) → n  롤백 막대: 앞 피처 n개만 계산 (음수 = 끝에서 빼기, 'end' = 모두)   cad.reorder(피처 id, 자리) → 피처 id 순서   cad.features() → [{id,type,name,rolled,error}]
 cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {scale, counts:{vis,hid,notes,hatch,cut}, sy, svg, dxf, details, holes, balloons}  A3 2D 도면 (section: 단면도 A-A, sy = 자르는 평면 Y, 생략 = 가운데)
   holeTable: 'top'|'front'|'right'|true = 구멍 표 (holes: [{label:'A1', x, y, d, lines}] — X·Y는 투상도 왼쪽 아래 모서리 기준)   balloons: 'iso'|'front'|'top'|'right'|true = 부품 번호 풍선 (balloons: [{no, name, view, at}])
@@ -10374,6 +10601,7 @@ function scriptAPI(logf) {
     },
     features() { return state.features.map((f, i) => ({ id: f.id, type: f.type, name: featChipIn(f, state.features), rolled: i >= rollN(), error: errors[f.id] || '', suppressed: !!f.suppressed })); },
     useConfig(name) { const c = cfgOf(String(name)); if (!c) throw new Error(`useConfig: 없는 구성: ${name}`); applyConfig(c); stale = true; const vv = varValues(); return Object.fromEntries([...vv.vals]); },
+    goalSeek(o) { sync(); const r = goalScript(o, cad.stress); if (r.applied) stale = true; return r; },
     configTable() { sync(); const m = configStats(); if (m) throw new Error('configTable: ' + m); return state.configs.map(c => { const r = cfgStat.rows.get(c.name); return { name: c.name, volume: r.V, size: r.size, bodies: r.n, errors: r.err }; }); },
     mass(id) {
       sync(); const ids = id == null ? null : (Array.isArray(id) ? id : [id]).map(String);
@@ -11857,6 +12085,7 @@ function staticResult(list, si, R, time) {
   return { si, G, R, parts, size, maxS, mat: keys[0], M: Ms[0], worst, sf: 1 / Math.max(1e-12, R.maxR), F: ext.F, time, fixedN: fixed, rolN, pinN, react: reactions(si, R), nLoad: loadNodes.length, auto, hot, th, ext };
 }
 async function runSim() {
+  if (goal.run && GOAL_FEA.has(goal.k)) { flash('목표 찾기가 계산하는 중입니다 — 끝나거나 멈춘 뒤 실행하세요'); return; }
   if (sim.kind === 'modal') return runModal();
   if (sim.kind === 'freq') return runFreq();
   if (sim.kind === 'buckle') return runBuckle();
@@ -13362,6 +13591,7 @@ panel.addEventListener('change', ev => {
   if (t.id === 'jStop') { joint.stopHit = t.checked; return; }
   if (!editing && (t.dataset.vn != null || t.dataset.ve != null)) { varEdit(t); return; }
   if (!editing && (t.dataset.cname != null || t.dataset.cv != null)) { cfgEdit(t); return; }
+  if (!editing && t.dataset.goal) { goal[t.dataset.goal] = t.value.trim(); goal.msg = ''; goal.res = null; if (t.tagName === 'SELECT') { if (t.dataset.goal !== 'body') goal.t = ''; if (t.dataset.goal === 'v') goal.lo = goal.hi = goal.step = ''; renderPanel(); const el = $('#' + t.id); if (el) el.focus(); } else { for (const x of ['#goalRes', '#goalMsg']) { const el = $(x); if (el) el.remove(); } } return; }
   if (!editing && t.dataset.wp != null) { wpEdit(t); return; }
   if (!editing && t.dataset.p3 != null) { p3Edit(t); return; }
   if (editing) {
@@ -13438,6 +13668,7 @@ panel.addEventListener('change', ev => {
   if (t.id === 'vSec') { view.section = t.value !== 'off'; if (view.section) { view.secAxis = t.value; const bx = sceneBox(); view.secPos = +((bx.min[t.value] + bx.max[t.value]) / 2).toFixed(1); } rebuildScene(); renderPanel(); return; }
 });
 panel.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && !editing && ev.target.dataset && ev.target.dataset.goal && ev.target.tagName === 'INPUT') { goal[ev.target.dataset.goal] = ev.target.value.trim(); goalRun(); return; }
   if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.cmseg || ev.target.dataset.vn != null || ev.target.dataset.ve != null || ev.target.dataset.cname != null || ev.target.dataset.cv != null || ev.target.dataset.wp != null || ev.target.dataset.p3 != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
@@ -13469,6 +13700,9 @@ panel.addEventListener('click', ev => {
   if (t.dataset.p3pipe != null) { const w = (state.paths3 || [])[+t.dataset.p3pipe]; if (w) { p3For0 = w.id; try { startFeature('pipe'); } finally { p3For0 = ''; } } return; }
   if (t.dataset.wpdel != null) { const ws = state.wplanes || [], w = ws[+t.dataset.wpdel]; if (w) { const u = wpUses(w); checkpoint(); ws.splice(+t.dataset.wpdel, 1); if (wpPick && wpPick.id === w.id) wpPick = null; wpMsg = u ? `작업 평면을 지웠습니다 — 이 평면을 쓰던 피처 ${u}개에 오류가 납니다 (실행 취소로 되돌릴 수 있음)` : ''; persist(); regen(); } return; }
   if (t.dataset.wppick != null) { const w = (state.wplanes || [])[+t.dataset.wppick]; if (w) { wpPick = wpPick && wpPick.id === w.id ? null : { id: w.id, pts: [] }; p3Pick = null; if (wpPick) { if (measure.on) command('measure'); projectOff(); flash('바디 위의 점 세 개를 차례로 클릭하세요 (꼭짓점 가까이면 꼭짓점에 붙음)'); } rebuildScene(); renderPanel(); } return; }
+  if (t.id === 'goalGo') { goalRun(); return; }
+  if (t.id === 'goalStop') { goalStop(); return; }
+  if (t.id === 'goalApply') { goalApply(); return; }
   if (t.id === 'cfgCalc') { cfgMsg = configStats(); renderPanel(); return; }
   if (t.dataset.vdel != null) { const n = Object.keys(state.vars || {})[+t.dataset.vdel]; if (n != null) { checkpoint(); delVar(n); varMsg = ''; persist(); regen(); renderPanel(); } return; }
   if (t.dataset.cmd) { command(t.dataset.cmd); return; }
