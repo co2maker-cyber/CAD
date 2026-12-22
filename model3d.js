@@ -9349,6 +9349,7 @@ cad.buckle(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 누르는 하�
 cad.stress·cad.buckle·cad.fatigue 공통: roller:[[x,y,z,nx,ny,nz]...] 롤러면 (면에 수직인 방향만 막음, cad.modes도), pin:[[x,y,z(,nx,ny,nz)]...] 핀 지지 (구멍 안쪽·축 옆면 — 반지름 방향만 막음, cad.modes도), pinAxial: true 핀 축 방향도 막기, pressure:[[x,y,z,nx,ny,nz,MPa]...] 압력면 (음수 = 당김), gravity: true | '-z' | {dir, g} 자중 → weight N, pressure N
 cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], reactions:[{kind, index, force:[X,Y,Z] N, moment N·mm, at}], reactionSum, loadSum, thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
 cad.loadCases(id, {fix, roller, pin, density, with} 같이 쓰는 받침, {이름: {load, force, dir, pressure, gravity, dT, thermal, ref}, ...}) → {cases:[{name, maxStress, maxDisp, safety, reactions, ...} 또는 {name, error}], worst: 안전율이 가장 낮은 케이스, maxStress, maxDisp, safety}  하중 케이스 비교
+cad.loadCases(id, 받침, 케이스, {조합 이름: {케이스 이름: 계수, ...}, ...}) → 위의 값 + {combos:[{name, factors, maxStress, maxDisp, safety, reactions, probe, ...}], worstCombo}  하중 조합 (계수를 곱해 더함)
 cad.fatigue(id, {cad.stress와 같은 조건, R: 하중비 최소/최대 (기본 -1 = 양진, 0 = 편진), target: 목표 반복 수 (기본 1e6), surface: 'polish'|'mach'|'hot'|'forge' 또는 계수 0.1~1, mean:'goodman'|'gerber'|'none'}) → {life: 반복 수 또는 'infinite', safety, amp, meanStress, eq, maxStress, yieldSafety, bodies, probe}  피로 수명 추정
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
 cad.thermal(id, {..., transient:{time: 초 (생략 = 알아서), steps: 간격 수, init: 시작 온도 °C, heatOff: 열 끄는 시각 초, goal: 목표 온도 °C}}) → {times, max, avg, min, stored:[J], probe:[[°C]...], total, tau, steady, goal:{max, avg, min, probe}}  시간에 따른 열 (닿는 시각은 초, null = 안 닿음)
@@ -9932,7 +9933,7 @@ function scriptAPI(logf) {
       return { ...extOut(r.ext), factors: R.factors.map(rd), critical: F ? R.factors.map(v => rd(v * F)) : null, criticalDT: th === 'dt' ? R.factors.map(v => rd(v * dT)) : null, maxStress: rd(R.st.maxVm), yieldSafety: rd(1 / Math.max(1e-12, R.st.maxR)),
         yieldFirst: R.factors[0] > 1 / Math.max(1e-12, R.st.maxR), elements: R.ne, converged: R.conv };
     },
-    stress(id, o) {
+    stress(id, o, raw) {
       o = o || {}; sync();
       const one = i => { const b = findBody(String(i)); if (!b || isHole(b)) throw new Error(`cad.stress: 바디 ${i}이(가) 없습니다`); return b; };
       const list = [one(id)]; for (const i of [].concat(o.with || [])) { const x = one(i); if (!list.includes(x)) list.push(x); }
@@ -9965,21 +9966,26 @@ function scriptAPI(logf) {
       }
       if (!load.length && !ex.prs.length && !ex.sw && th === 'none') throw new Error('cad.stress: 하중이 없습니다 — load·pressure·gravity·dT·thermal 가운데 하나는 주세요');
       let r; try { r = staticInput(list, fix, load, { force, dir, th, dT, tRef: ref, field, ...ex }, DENS[den][0]); } catch (e) { throw new Error('cad.stress: ' + e.message); }
-      const R = solverMain(r.inp, () => {}), rd = v => +(+v).toPrecision(6), G = r.G;
-      const probe = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => { const v = sampleField(G, R, V3(+q[0], +q[1], +q[2]), 0); return v == null ? null : { stress: rd(v.vm), disp: v.u.toArray().map(rd) }; });
+      const R = solverMain(r.inp, () => {});
       try { checkSpin(r, R); } catch (e) { throw new Error('cad.stress: ' + e.message); }
-      const A = reactions(r, R), v3 = (v, top) => v.toArray().map(x => Math.abs(x) < top * 1e-9 ? 0 : rd(x));
-      return { ...extOut(r.ext), reactions: A.rows.map(q => ({ kind: { fix: 'fix', rol: 'roller', pin: 'pin' }[q.kind], index: q.i, force: v3(q.F, A.top), moment: v3(q.M, A.top * simSizeOf(list)), at: v3(q.c, 1) })), reactionSum: v3(A.sum, A.top), loadSum: v3(A.load, A.top), maxStress: rd(R.maxVm), maxDisp: rd(R.maxU), safety: rd(1 / Math.max(1e-12, R.maxR)), bodies: list.map((x, k) => ({ id: x.id, maxStress: rd(R.maxK[k]), alpha: MECH[r.keys[k]].a })),
-        thermal: r.th ? { kind: r.th.kind, min: rd(r.th.lo), max: rd(r.th.hi), ref: r.th.kind === 'field' ? r.th.ref : undefined } : null, probe, elements: R.ne, iterations: R.it };
+      if (raw) Object.assign(raw, { list, r, R }); // 하중 조합이 씀
+      return stressOut(list, r, R, o);
     },
-    loadCases(id, o, cases) {
+    loadCases(id, o, cases, combos) {
       o = o || {}; const bad = m => { throw new Error('cad.loadCases: ' + m); };
       if (!cases || typeof cases !== 'object' || Array.isArray(cases) || !Object.keys(cases).length) bad('셋째 인자는 {이름: {load, force, …}} 형식이어야 합니다');
       const names = Object.keys(cases), LOADS = ['load', 'force', 'dir', 'pressure', 'gravity', 'dT', 'thermal', 'ref']; if (names.length > LC_MAX) bad(`하중 케이스는 ${LC_MAX}개까지입니다`);
       for (const k of LOADS) if (o[k] != null) bad(`${k}은(는) 케이스마다 주세요 — 둘째 인자는 받침(fix·roller·pin)과 격자만`);
-      const rows = names.map(name => { try { const q = {}; for (const k of LOADS) if (cases[name] && cases[name][k] != null) q[k] = cases[name][k]; return { name, ...cad.stress(id, { ...o, ...q }) }; } catch (e) { return { name, error: String(e.message).replace('cad.stress: ', '') }; } });
+      const K = combos == null ? [] : Object.entries(combos); if (combos != null && (typeof combos !== 'object' || Array.isArray(combos))) bad('넷째 인자는 {조합 이름: {케이스 이름: 계수}} 형식이어야 합니다');
+      if (K.length > LC_CMAX) bad(`하중 조합은 ${LC_CMAX}개까지입니다`);
+      const KT = K.map(([name, q]) => { const terms = Object.entries(q || {}).map(([n, c]) => { if (!names.includes(n)) bad(`조합 ${name}: 없는 케이스 — ${n}`); const v = +exprValue(c); if (v !== 0 && !lcFok(v)) bad(`계수는 −${LC_FMAX} ~ ${LC_FMAX} 사이의 수여야 합니다`); return [n, v]; }).filter(x => x[1]); if (!terms.length) bad(`조합 ${name}: 계수를 하나 이상 넣으세요`); return { name, terms }; });
+      const raws = {};
+      const rows = names.map(name => { try { const q = {}; for (const k of LOADS) if (cases[name] && cases[name][k] != null) q[k] = cases[name][k]; return { name, ...cad.stress(id, { ...o, ...q }, K.length ? (raws[name] = {}) : null) }; } catch (e) { return { name, error: String(e.message).replace('cad.stress: ', '') }; } });
       const ok = rows.filter(r => !r.error), worst = ok.reduce((a, r) => !a || r.safety < a.safety ? r : a, null);
-      return { cases: rows, worst: worst ? worst.name : null, maxStress: ok.length ? Math.max(...ok.map(r => r.maxStress)) : null, maxDisp: ok.length ? Math.max(...ok.map(r => r.maxDisp)) : null, safety: worst ? worst.safety : null };
+      const com = KT.map(({ name, terms }) => { const no = terms.find(([n]) => !raws[n].R); if (no) return { name, error: rows.find(x => x.name === no[0]).error };
+        const A = terms.map(([n, c]) => ({ c, si: raws[n].r, R: raws[n].R })), x = combineStatic(A); return { name, factors: Object.fromEntries(terms), ...stressOut(raws[terms[0][0]].list, x.si, x.R, o) }; });
+      const cw = com.reduce((a, r) => r.error || (a && a.safety <= r.safety) ? a : r, null);
+      return { ...(K.length ? { combos: com, worstCombo: cw ? cw.name : null } : {}), cases: rows, worst: worst ? worst.name : null, maxStress: ok.length ? Math.max(...ok.map(r => r.maxStress)) : null, maxDisp: ok.length ? Math.max(...ok.map(r => r.maxDisp)) : null, safety: worst ? worst.safety : null };
     },
     fatigue(id, o) {
       o = o || {};
@@ -10958,8 +10964,8 @@ function simSizeOf(list) { const bb = new THREE.Box3(); for (const b of list) { 
 function simOverlays() {
   const list0 = simBodies(); if (!list0.length) return;
   const size = sim.result ? sim.result.size : simSize();
-  const showFaces = !(sim.result && sim.show);
-  for (const [list, col] of (sim.kind === 'thermal' ? [[sim.tfix, TH_COL.tfix], [sim.hin, TH_COL.hin]] : sim.kind === 'modal' ? [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol], [sim.pin, SUP_COL.pin]] : sim.kind === 'topo' ? [[sim.fix, SUP_COL.fix], [sim.load, SUP_COL.load]] : [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol], [sim.pin, SUP_COL.pin], [sim.load, SUP_COL.load], [sim.prs, SUP_COL.prs]])) for (const fc of list) {
+  const showFaces = !(sim.result && sim.show), com = sim.result && sim.result.combo; // 조합 결과에는 지금 하중의 화살표를 그리지 않음
+  for (const [list, col] of (sim.kind === 'thermal' ? [[sim.tfix, TH_COL.tfix], [sim.hin, TH_COL.hin]] : sim.kind === 'modal' ? [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol], [sim.pin, SUP_COL.pin]] : sim.kind === 'topo' ? [[sim.fix, SUP_COL.fix], [sim.load, SUP_COL.load]] : [[sim.fix, SUP_COL.fix], [sim.rol, SUP_COL.rol], [sim.pin, SUP_COL.pin], ...(com ? [] : [[sim.load, SUP_COL.load], [sim.prs, SUP_COL.prs]])])) for (const fc of list) {
     const b = fcBody(fc); if (!b) continue;
     const cy = list === sim.pin ? pinCyl(fc) : null, pos = cy ? cy.tris || [] : facePatch(b.geom, fc, geomScale(b.geom)); if (!pos.length) continue;
     if (showFaces) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -10971,7 +10977,7 @@ function simOverlays() {
       const ar = new THREE.ArrowHelper(d, from, L, col, L * 0.28, L * 0.16); ar.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 9; } }); gBodies.add(ar);
     }
   }
-  if (sim.sw && (sim.kind === 'static' || sim.kind === 'buckle')) { // 자중 방향: 바디들 가운데에 화살표
+  if (sim.sw && !com && (sim.kind === 'static' || sim.kind === 'buckle')) { // 자중 방향: 바디들 가운데에 화살표
     const bb = new THREE.Box3(); for (const b of list0) { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); }
     const L = size * 0.24, d = loadDir([0, 0, 0, 0, 0, 1], sim.swDir), ar = new THREE.ArrowHelper(d, bb.getCenter(V3()).addScaledVector(d, -L / 2), L, SUP_COL.sw, L * 0.28, L * 0.16);
     ar.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 9; } }); ar.userData.sw = true; gBodies.add(ar);
@@ -11278,9 +11284,10 @@ async function runSim() {
   rebuildScene(); renderPanel();
 }
 // ---------------------------------------------------------------- 하중 케이스 (정적 응력 — 받침은 같이 쓰고 하중만 바꿔 비교)
-// state.lcase = {cases: [{name, load, force, dir, prs, sw, th, dT, tRef}], sup: {body, with, fix, rol, pin, pinAx}} — 면 = [x, y, z, nx, ny, nz, 바디 id(, MPa)], sup = 마지막에 쓴 받침(새로고침 뒤 되살림)
-const LC_MAX = 12;
-let lcI = -1, lcMsg = '';
+// state.lcase = {cases: [{name, load, force, dir, prs, sw, th, dT, tRef}], sup: {body, with, fix, rol, pin, pinAx}, combos: [{name, terms: [[케이스 이름, 계수]…]}]} — 면 = [x, y, z, nx, ny, nz, 바디 id(, MPa)], sup = 마지막에 쓴 받침(새로고침 뒤 되살림)
+const LC_MAX = 12, LC_CMAX = 12, LC_FMAX = 1000; // 케이스·조합 개수, 계수 크기 상한
+const lcFok = v => typeof v === 'number' && isFinite(v) && v !== 0 && Math.abs(v) <= LC_FMAX;
+let lcI = -1, lcMsg = '', lkMsg = '';
 const lcRes = new Map(); // 조건 키 → {si, R, time, geoms, therm} | {err, geoms, therm} (저장 안 함)
 const lcPack = fc => [...fc.slice(0, 6).map(Number), fc.bid, ...(fc.v != null ? [fc.v] : [])];
 const lcFace = q => { const fc = simFace(q.slice(0, 6), q[6]); if (q.length > 7) fc.v = +q[7]; return fc; };
@@ -11298,7 +11305,14 @@ function cleanLcase(v) {
     names.add(o.name); cases.push(o);
   }
   if (!cases.length) return null;
-  const out = { cases }, u = v.sup;
+  const out = { cases }, u = v.sup, combos = [], cn = new Set();
+  for (const k of Array.isArray(v.combos) ? v.combos : []) {
+    if (!k || typeof k !== 'object' || combos.length >= LC_CMAX) continue;
+    const name = String(k.name ?? '').trim().slice(0, 40), seen = new Set(); if (!name || cn.has(name)) continue;
+    const terms = (Array.isArray(k.terms) ? k.terms : []).filter(q => Array.isArray(q) && names.has(q[0]) && !seen.has(q[0]) && lcFok(q[1]) && seen.add(q[0])).map(q => [q[0], q[1]]);
+    cn.add(name); combos.push({ name, terms });
+  }
+  if (combos.length) out.combos = combos;
   if (u && typeof u === 'object' && u.body) out.sup = { body: String(u.body), with: (Array.isArray(u.with) ? u.with : []).map(String).slice(0, SIM_MAXB - 1), fix: fs(u.fix), rol: fs(u.rol), pin: (Array.isArray(u.pin) ? u.pin : []).filter(q => Array.isArray(q) && q.length >= 7 && q.slice(0, 6).every(x => typeof x === 'number' && isFinite(x))).map(q => [...q.slice(0, 6), String(q[6])]), pinAx: !!u.pinAx };
   return out;
 }
@@ -11326,18 +11340,19 @@ function lcPut(c, list, q) {
 // 지금 조건과 같은 케이스 번호 (마지막에 고른 케이스가 먼저), 없으면 −1
 function lcActive() { const L = lcCases(), g = lcSig(lcNow()); return L[lcI] && lcSig(L[lcI]) === g ? lcI : L.findIndex(c => lcSig(c) === g); }
 function lcRemember(si, R, time) { const i = lcActive(); if (i >= 0) lcPut(lcCases()[i], simBodies(), { si, R, time }); } // [해석 실행]으로 푼 것도 표에
+const lcOwnResult = () => sim.result && simKindOf(sim.result) === 'static' && !sim.result.combo; // 화면의 결과가 지금 하중으로 푼 것인지 (조합 결과가 아니라)
 const lcNewName = () => { let i = 1; while (lcCases().some(c => c.name === 'LC' + i)) i++; return 'LC' + i; };
 function lcSet(fn) { checkpoint(); const o = state.lcase ||= { cases: [] }; fn(o.cases); if (simHeld()) o.sup = lcSup(); if (!o.cases.length) delete state.lcase; persist(); }
 function lcAdd() {
   if (lcCases().length >= LC_MAX) { lcMsg = `하중 케이스는 ${LC_MAX}개까지입니다`; return; }
   if (!simLoaded()) { lcMsg = '하중이 없습니다 — 하중면이나 압력면을 고르거나, 자중 또는 열팽창을 켜세요'; return; }
   lcSet(L => { L.push({ name: lcNewName(), ...lcNow() }); lcI = L.length - 1; });
-  if (sim.result && simKindOf(sim.result) === 'static') lcPut(lcCases()[lcI], simBodies(), { si: sim.result.si, R: sim.result.R, time: sim.result.time });
+  if (lcOwnResult()) lcPut(lcCases()[lcI], simBodies(), { si: sim.result.si, R: sim.result.R, time: sim.result.time });
 }
 // 케이스의 하중을 화면 조건으로 옮기고, 풀어 둔 결과가 있으면 바로 보여 줌
 function lcShow(i) {
   const c = lcCases()[i]; if (!c || sim.running) return;
-  lcI = i; lcMsg = ''; sim.err = ''; sim.pick = null; sim.load = c.load.map(lcFace); sim.prs = c.prs.map(lcFace);
+  lcI = i; lcMsg = lkMsg = ''; sim.err = ''; sim.pick = null; sim.load = c.load.map(lcFace); sim.prs = c.prs.map(lcFace);
   if (c.load.length) { sim.force = c.force; sim.dir = c.dir; }
   sim.sw = !!c.sw; if (c.sw) { sim.swDir = c.sw.dir; sim.swG = c.sw.g; }
   sim.th = c.th || 'none'; if (c.th === 'dt') sim.dT = c.dT; else if (c.th === 'field') sim.tRef = c.tRef;
@@ -11348,9 +11363,60 @@ function lcShow(i) {
 }
 // 안전율이 가장 낮은 케이스 번호 (풀린 것 가운데)
 function lcWorst(rows) { let w = -1; rows.forEach((r, i) => { if (r && !r.err && (w < 0 || r.R.maxR > rows[w].R.maxR)) w = i; }); return w; }
+// 정적 풀이 → cad.stress가 돌려주는 값 (하중 조합도 같은 모양)
+function stressOut(list, r, R, o) {
+  const rd = v => +(+v).toPrecision(6), G = r.G;
+  const probe = [].concat(o.probe == null ? [] : (Array.isArray(o.probe[0]) ? o.probe : [o.probe])).map(q => { const v = sampleField(G, R, V3(+q[0], +q[1], +q[2]), 0); return v == null ? null : { stress: rd(v.vm), disp: v.u.toArray().map(rd) }; });
+  const A = reactions(r, R), v3 = (v, top) => v.toArray().map(x => Math.abs(x) < top * 1e-9 ? 0 : rd(x));
+  return { ...extOut(r.ext), reactions: A.rows.map(q => ({ kind: { fix: 'fix', rol: 'roller', pin: 'pin' }[q.kind], index: q.i, force: v3(q.F, A.top), moment: v3(q.M, A.top * simSizeOf(list)), at: v3(q.c, 1) })), reactionSum: v3(A.sum, A.top), loadSum: v3(A.load, A.top), maxStress: rd(R.maxVm), maxDisp: rd(R.maxU), safety: rd(1 / Math.max(1e-12, R.maxR)), bodies: list.map((x, k) => ({ id: x.id, maxStress: rd(R.maxK[k]), alpha: MECH[r.keys[k]].a })),
+  thermal: r.th ? { kind: r.th.kind, min: rd(r.th.lo), max: rd(r.th.hi), ref: r.th.kind === 'field' ? r.th.ref : undefined } : null, probe, elements: R.ne, iterations: R.it };
+}
+// ---- 하중 조합: 선형이라 케이스 결과의 변위를 계수만큼 더하면 조합의 변위 — 응력은 더한 변위에서 다시 계산(폰 미제스 값끼리는 더할 수 없음)
+// parts = [{c(계수), si, R}] (받침·격자·재질이 모두 같은 풀이) → {si, R}
+function combineStatic(parts) {
+  const A = parts[0], n = A.si.inp, inp = { ...n }, U = new Float64Array(A.R.U.length), rV = new Float64Array(A.R.rV.length), loadSum = [0, 0, 0], nodes = [], vec = [];
+  delete inp.als; delete inp.dTn; delete inp.dTu; delete inp.bf;
+  let dTu = 0, dTn = null, als = null;
+  for (const { c, si, R } of parts) {
+    if (R.U.length !== U.length || R.rV.length !== rV.length) throw new Error('케이스마다 격자가 달라 더할 수 없습니다');
+    for (let i = 0; i < U.length; i++) U[i] += c * R.U[i];
+    for (let i = 0; i < rV.length; i++) rV[i] += c * R.rV[i];
+    for (let d = 0; d < 3; d++) loadSum[d] += c * R.loadSum[d];
+    const q = si.inp; for (const g of q.loadNodes) nodes.push(g); for (const v of q.loadVec) vec.push(c * v);
+    if (q.bf) { inp.bf ||= new Float64Array(q.bf.length); q.bf.forEach((v, i) => { inp.bf[i] += c * v; }); }
+    if (q.als) { als = q.als; if (q.dTn) { dTn ||= new Float32Array(q.dTn.length); for (let i = 0; i < dTn.length; i++) dTn[i] += c * q.dTn[i]; } else dTu += c * q.dTu; }
+  }
+  if (als) { inp.als = als; if (dTn) { if (dTu) for (let i = 0; i < dTn.length; i++) dTn[i] += dTu; inp.dTn = dTn; } else inp.dTu = dTu; }
+  inp.loadNodes = Int32Array.from(nodes); inp.loadVec = Float64Array.from(vec); inp.given = U;
+  const R = solverMain(inp, () => {}); delete inp.given; R.rV = rV; R.loadSum = loadSum; // 반력도 그대로 더한 값 (변위 반올림이 끼지 않게)
+  return { si: { ...A.si, inp, th: null, ext: { F: 0, prs: [], sw: null }, loadNodes: [...new Set(parts.flatMap(p => p.si.loadNodes))] }, R };
+}
+const lcCombos = () => (state.lcase && state.lcase.combos) || [];
+const lcComRes = new Map(); // 계수 글자 → {src: 케이스 R들, si, R, time} (저장 안 함)
+// 조합의 결과: null(아직 안 푼 케이스가 있음) | {err} | {si, R, time}
+function lcCombo(k, list) {
+  if (!k.terms.length) return { err: '계수를 하나 이상 넣으세요' };
+  const L = lcCases(), rs = k.terms.map(([n]) => { const c = L.find(x => x.name === n); return c ? lcGet(c, list) : null; });
+  const bad = rs.findIndex(r => r && r.err); if (bad >= 0) return { err: '풀지 못한 케이스가 들어 있습니다', at: k.terms[bad][0] };
+  if (rs.some(r => !r)) return null;
+  const key = JSON.stringify(k.terms), old = lcComRes.get(key); if (old && old.src.length === rs.length && old.src.every((R, i) => R === rs[i].R)) return old;
+  const live = new Set(lcCombos().map(x => JSON.stringify(x.terms))); for (const q of [...lcComRes.keys()]) if (!live.has(q)) lcComRes.delete(q);
+  const t0 = performance.now(), out = { ...combineStatic(k.terms.map(([, c], i) => ({ c, si: rs[i].si, R: rs[i].R }))), src: rs.map(r => r.R) }; out.time = performance.now() - t0;
+  lcComRes.set(key, out); return out;
+}
+const lcTerms = k => k.terms.map(([n, c], i) => `<span translate="no">${i ? (c < 0 ? ' − ' : ' + ') : c < 0 ? '−' : ''}${+Math.abs(c).toPrecision(6)} × ${esc(n)}</span>`).join('');
+function lcComShow(i) {
+  const k = lcCombos()[i]; if (!k || sim.running) return;
+  lkMsg = ''; sim.err = ''; sim.pick = null; simInvalidate(); const list = simBodies(), r = lcCombo(k, list);
+  if (r && !r.err) { sim.result = staticResult(list, r.si, r.R, r.time); sim.result.combo = k.name; sim.scale = sim.result.auto; buildSimGeom(); }
+  else if (!r) lkMsg = '아직 풀지 않은 케이스가 있습니다 — [모든 케이스 해석]을 먼저 누르세요';
+  rebuildScene(); renderPanel();
+}
+// 화면에 있는 조합 결과가 지금 조합·케이스와 다르면 버림 (계수·케이스·받침·밀도를 바꾸거나 실행 취소한 뒤)
+function lcComStale(list) { const r = sim.result, k = r && lcCombos().find(x => x.name === r.combo), q = k && lcCombo(k, list); return !q || q.R !== r.R; }
 async function runCases() {
   const list = simBodies(), b = list[0], L = lcCases(); if (!b || sim.running || !L.length) return;
-  sim.err = ''; lcMsg = '';
+  sim.err = ''; lcMsg = lkMsg = '';
   if (!simHeld()) { sim.err = '고정면·롤러면·핀 지지를 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
   state.lcase.sup = lcSup(); persist();
   const key0 = lcKey(L[0], list), same = () => sim.open && sim.kind === 'static' && simBody() === b && lcCases() === L && L.length && lcKey(L[0], simBodies()) === key0;
@@ -11370,8 +11436,9 @@ async function runCases() {
     } catch (err) { if (!same()) break; lcPut(c, list, { err: '해석하지 못했습니다: ' + (err && err.message || err) }); }
   }
   sim.running = false; if (!same()) { renderPanel(); return; }
-  const w = lcWorst(L.map(c => lcGet(c, list)));
-  if (w >= 0) { lcShow(w); flash(`하중 케이스 ${L.length}개 해석 완료 — 가장 나쁜 케이스의 안전율 ${lcSf(1 / Math.max(1e-12, lcGet(L[w], list).R.maxR))}`); }
+  const w = lcWorst(L.map(c => lcGet(c, list))), K = lcCombos(), kr = K.map(k => lcCombo(k, list)), kw = lcWorst(kr);
+  if (kw >= 0 && (w < 0 || kr[kw].R.maxR > lcGet(L[w], list).R.maxR)) { lcComShow(kw); flash(`하중 케이스 ${L.length}개와 조합 ${K.length}개 계산 완료 — 가장 나쁜 조합의 안전율 ${lcSf(1 / Math.max(1e-12, kr[kw].R.maxR))}`); }
+  else if (w >= 0) { lcShow(w); flash(`하중 케이스 ${L.length}개 해석 완료 — 가장 나쁜 케이스의 안전율 ${lcSf(1 / Math.max(1e-12, lcGet(L[w], list).R.maxR))}`); }
   else { rebuildScene(); renderPanel(); }
 }
 const lcSf = v => v >= 100 ? '100+' : fmt(v);
@@ -11387,7 +11454,7 @@ function lcHTML(list) {
   const L = lcCases(), dis = sim.running ? ' disabled' : ''; let h = `<section id="lcSec"><h2>하중 케이스</h2>`;
   if (!L.length) h += `<p class="hint">지금 건 하중을 이름 붙여 저장해 두고, 받침은 그대로 둔 채 여러 하중을 한 번에 풀어 비교합니다 (예: 자중만 · 위에서 누름 · 옆에서 밂).</p>`;
   else {
-    const rows = L.map(c => lcGet(c, list)), w = lcWorst(rows), on = lcActive(), done = rows.filter(Boolean).length, col = v => v < 1 ? 'var(--c1)' : v < 2 ? 'var(--c2)' : 'var(--c3)';
+    const rows = L.map(c => lcGet(c, list)), w = lcWorst(rows), on = sim.result && sim.result.combo ? -1 : lcActive(), done = rows.filter(Boolean).length, col = v => v < 1 ? 'var(--c1)' : v < 2 ? 'var(--c2)' : 'var(--c3)';
     h += `<div class="cfgwrap"><table class="cfgt lct"><thead><tr><th></th><th>최대 응력<br><span translate="no">MPa</span></th><th>최대 변위<br><span translate="no">mm</span></th><th>안전율</th></tr></thead>`;
     L.forEach((c, i) => {
       const r = rows[i], sf = r && !r.err ? 1 / Math.max(1e-12, r.R.maxR) : 0, b = i === w && done > 1 ? 'font-weight:700;' : '', cl = i === on ? ' class="on"' : '';
@@ -11398,24 +11465,70 @@ function lcHTML(list) {
     h += `</table></div>`;
     if (w >= 0 && done > 1) h += `<p class="hint" id="lcWorst" style="margin-top:6px"><span>가장 나쁜 케이스:</span> <b translate="no">${esc(L[w].name)}</b> <span>안전율 ${lcSf(1 / Math.max(1e-12, rows[w].R.maxR))}</span></p>`;
     h += `<p class="hint" style="margin-top:4px">${done < L.length ? '— 는 아직 풀지 않은 케이스입니다. 받침·격자·재질·바디를 바꾸면 다시 풀어야 합니다.' : '○를 누르면 그 케이스의 하중과 결과를 화면에 보여 줍니다.'}</p>`;
-    if (on < 0 && L[lcI] && simLoaded()) h += `<p class="hint" style="color:var(--c1)"><span>고른 케이스</span> <b translate="no">${esc(L[lcI].name)}</b> <span>— 하중이 바뀌었습니다</span> <button class="btn" id="lcSave"${dis}>케이스에 저장</button></p>`;
+    if (on < 0 && L[lcI] && simLoaded() && !(sim.result && sim.result.combo)) h += `<p class="hint" style="color:var(--c1)"><span>고른 케이스</span> <b translate="no">${esc(L[lcI].name)}</b> <span>— 하중이 바뀌었습니다</span> <button class="btn" id="lcSave"${dis}>케이스에 저장</button></p>`;
   }
   if (lcMsg) h += `<p class="dlg-err">${esc(lcMsg)}</p>`;
-  return h + `<div class="row" style="margin-top:8px"><button class="btn" id="lcAdd"${dis}>지금 하중을 케이스로 추가</button>${L.length ? `<button class="btn primary" id="lcRun"${dis}>모든 케이스 해석</button>` : ''}</div></section>`;
+  return h + `<div class="row" style="margin-top:8px"><button class="btn" id="lcAdd"${dis}>지금 하중을 케이스로 추가</button>${L.length ? `<button class="btn primary" id="lcRun"${dis}>모든 케이스 해석</button>` : ''}</div></section>` + (L.length ? lcComHTML(list, dis) : '');
+}
+// 하중 조합: 케이스마다 계수 칸, 케이스 결과가 있으면 바로 계산
+function lcComHTML(list, dis) {
+  const K = lcCombos(), L = lcCases(), col = v => v < 1 ? 'var(--c1)' : v < 2 ? 'var(--c2)' : 'var(--c3)'; let h = `<section id="lcCom"><h2>하중 조합</h2>`;
+  if (!K.length) h += `<p class="hint">저장한 케이스에 계수를 곱해 더합니다 (예: 1.2 × 자중 + 1.6 × 짐). 케이스를 풀어 두었으면 다시 풀지 않고 바로 나옵니다.</p>`;
+  else {
+    const rows = K.map(k => sim.running ? null : lcCombo(k, list)), w = lcWorst(rows), done = rows.filter(r => r && !r.err).length, cur = sim.result && sim.result.combo;
+    h += `<div class="cfgwrap"><table class="cfgt lct"><thead><tr><th></th><th>최대 응력<br><span translate="no">MPa</span></th><th>최대 변위<br><span translate="no">mm</span></th><th>안전율</th></tr></thead>`;
+    K.forEach((k, i) => {
+      const r = rows[i], ok = r && !r.err, sf = ok ? 1 / Math.max(1e-12, r.R.maxR) : 0, b = i === w && done > 1 ? 'font-weight:700;' : '', on = k.name === cur, cl = on ? ' class="on"' : '', v = f => r ? r.err ? '✕' : f() : '—';
+      h += `<tbody><tr${cl}><td><button class="btn${on ? ' primary' : ''}" data-lkuse="${i}" aria-pressed="${on}" title="이 조합 보기" aria-label="이 조합 보기"${dis}>${on ? '●' : '○'}</button></td><td colspan="3"><div class="lcn"><input data-lkname="${i}" value="${esc(k.name)}" aria-label="조합 이름" autocomplete="off" spellcheck="false"${dis}><button class="btn" data-lkdel="${i}" title="조합 지우기" aria-label="조합 지우기"${dis}>✕</button></div></td></tr>
+        <tr${cl}><td></td><td class="n" style="${b}">${v(() => fmt(r.R.maxVm))}</td><td class="n" style="${b}">${v(() => fmtSmall(r.R.maxU))}</td><td class="n" style="${b}${ok ? `color:${col(sf)}` : ''}">${v(() => lcSf(sf))}</td></tr>
+        <tr class="lcd"><td></td><td colspan="3"><div class="lcf">${L.map((c, j) => { const q = k.terms.find(x => x[0] === c.name); return `<label for="lk${i}_${j}" translate="no" title="${esc(c.name)}">${esc(c.name)}</label><span>×</span><input id="lk${i}_${j}" data-lkf="${i}:${j}" value="${q ? q[1] : ''}" placeholder="0" autocomplete="off"${dis}>`; }).join('')}</div>${r && r.err ? `<div class="dlg-err"><span>${r.err}</span>${r.at ? ` <b translate="no">${esc(r.at)}</b>` : ''}</div>` : ''}</td></tr></tbody>`;
+    });
+    h += `</table></div>`;
+    if (w >= 0 && done > 1) h += `<p class="hint" id="lcComWorst" style="margin-top:6px"><span>가장 나쁜 조합:</span> <b translate="no">${esc(K[w].name)}</b> <span>안전율 ${lcSf(1 / Math.max(1e-12, rows[w].R.maxR))}</span></p>`;
+    h += `<p class="hint" style="margin-top:4px">빈 칸은 그 케이스를 빼고, 음수는 반대 방향으로 겁니다. 변위를 더한 뒤 응력을 다시 계산하므로 케이스 응력을 그냥 더한 값과 다릅니다.</p>`;
+  }
+  if (lkMsg) h += `<p class="dlg-err">${esc(lkMsg)}</p>`;
+  return h + `<div class="row" style="margin-top:8px"><button class="btn" id="lkAdd"${dis}>조합 추가</button></div></section>`;
 }
 function lcClick(t) {
-  lcMsg = '';
+  lcMsg = lkMsg = '';
   if (t.dataset.lcuse) return lcShow(+t.dataset.lcuse);
   if (t.id === 'lcRun') return runCases();
-  if (t.dataset.lcdel) { const i = +t.dataset.lcdel; lcSet(L => L.splice(i, 1)); lcI = lcI === i ? -1 : lcI > i ? lcI - 1 : lcI; }
-  else if (t.id === 'lcSave') { const c = lcCases()[lcI]; if (c && simLoaded()) { lcSet(L => { L[lcI] = { name: c.name, ...lcNow() }; }); if (sim.result && simKindOf(sim.result) === 'static') lcPut(lcCases()[lcI], simBodies(), { si: sim.result.si, R: sim.result.R, time: sim.result.time }); } }
+  if (t.dataset.lkuse) return lcComShow(+t.dataset.lkuse);
+  if (t.dataset.lkdel) lcSet(() => { const K = state.lcase.combos; K.splice(+t.dataset.lkdel, 1); if (!K.length) delete state.lcase.combos; });
+  else if (t.id === 'lkAdd') {
+    if (lcCombos().length >= LC_CMAX) lkMsg = `하중 조합은 ${LC_CMAX}개까지입니다`;
+    else { let n = 1; while (lcCombos().some(k => k.name === 'C' + n)) n++; lcSet(L => { (state.lcase.combos ||= []).push({ name: 'C' + n, terms: L.map(c => [c.name, 1]) }); }); }
+  }
+  else if (t.dataset.lcdel) { const i = +t.dataset.lcdel, gone = lcCases()[i].name; lcSet(L => { L.splice(i, 1); for (const k of lcCombos()) k.terms = k.terms.filter(q => q[0] !== gone); }); lcI = lcI === i ? -1 : lcI > i ? lcI - 1 : lcI; }
+  else if (t.id === 'lcSave') { const c = lcCases()[lcI]; if (c && simLoaded()) { lcSet(L => { L[lcI] = { name: c.name, ...lcNow() }; }); if (lcOwnResult()) lcPut(lcCases()[lcI], simBodies(), { si: sim.result.si, R: sim.result.R, time: sim.result.time }); } }
   else lcAdd();
   renderPanel();
 }
 function lcRename(i, v) {
   const n = v.trim().slice(0, 40), L = lcCases(); lcMsg = '';
   if (!L[i] || L[i].name === n) { renderPanel(); return; }
-  if (!n) lcMsg = '케이스 이름이 비어 있습니다'; else if (L.some((c, k) => k !== i && c.name === n)) lcMsg = '같은 이름의 케이스가 있습니다'; else lcSet(a => { a[i].name = n; });
+  if (!n) lcMsg = '케이스 이름이 비어 있습니다'; else if (L.some((c, k) => k !== i && c.name === n)) lcMsg = '같은 이름의 케이스가 있습니다'; else lcSet(a => { for (const k of lcCombos()) for (const q of k.terms) if (q[0] === a[i].name) q[0] = n; a[i].name = n; });
+  renderPanel();
+}
+function lcComRename(i, v) {
+  const n = v.trim().slice(0, 40), K = lcCombos(); lkMsg = '';
+  if (K[i] && K[i].name !== n) {
+    if (!n) lkMsg = '조합 이름이 비어 있습니다'; else if (K.some((k, j) => j !== i && k.name === n)) lkMsg = '같은 이름의 조합이 있습니다';
+    else { const old = K[i].name; lcSet(() => { K[i].name = n; }); if (sim.result && sim.result.combo === old) sim.result.combo = n; }
+  }
+  renderPanel();
+}
+// 계수 칸 (수식·변수는 지금 값으로 계산해 넣음, 빈 칸·0 = 뺌)
+function lcFactor(i, j, s) {
+  const k = lcCombos()[i], c = lcCases()[j]; lkMsg = ''; if (!k || !c) return;
+  let v = 0; if (s.trim()) try { v = +exprValue(s.trim()); } catch (_) { v = NaN; }
+  if (v !== 0 && !lcFok(v)) lkMsg = `계수는 −${LC_FMAX} ~ ${LC_FMAX} 사이의 수여야 합니다`;
+  else {
+    const shown = sim.result && sim.result.combo === k.name;
+    lcSet(L => { const m = new Map(k.terms); if (v) m.set(c.name, v); else m.delete(c.name); k.terms = L.filter(x => m.has(x.name)).map(x => [x.name, m.get(x.name)]); });
+    if (shown) return lcComShow(i);
+  }
   renderPanel();
 }
 // ---------------------------------------------------------------- 고유 진동수 (모드) 해석
@@ -12249,7 +12362,7 @@ function renderSimPanel() {
   const b = simBody();
   if (!b) { sim.open = false; renderPanel(); return; }
   const list = simBodies();
-  if (sim.result && (simKindOf(sim.result) !== sim.kind || sim.result.parts.length !== list.length || sim.result.parts.some((p, i) => p.geom !== list[i].geom || p.mat !== simMatKey(list[i]) || (p.rho != null && p.rho !== simRho(list[i]))))) simInvalidate();
+  if (sim.result && (simKindOf(sim.result) !== sim.kind || sim.result.parts.length !== list.length || sim.result.parts.some((p, i) => p.geom !== list[i].geom || p.mat !== simMatKey(list[i]) || (p.rho != null && p.rho !== simRho(list[i]))) || (sim.result.combo && !sim.running && lcComStale(list)))) { const c = sim.result.combo; simInvalidate(); if (c) rebuildScene(); }
   if (sim.kind === 'thermal') { renderThermalPanel(); return; }
   if (sim.kind === 'topo') { renderTopoPanel(); return; }
   const mk = simMatKey(b), M = MECH[mk], cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id), modal = sim.kind === 'modal', buck = sim.kind === 'buckle';
@@ -12301,10 +12414,10 @@ function renderSimPanel() {
     const multi = r.parts.length > 1, sf = r.sf, sfc = sf < 1 ? 'var(--c1)' : sf < 2 ? 'var(--c2)' : 'var(--c3)', verdict = sf < 1 ? '항복(영구 변형·파손) 예상' : sf < 2 ? '여유가 적음' : '안전';
     const sfTxt = v => v >= 100 ? '100 이상' : fmt(v), sfCol = v => v < 1 ? 'var(--c1)' : v < 2 ? 'var(--c2)' : 'var(--c3)';
     const lg = 'linear-gradient(90deg,' + [0, 0.25, 0.5, 0.75, 1].map(t => { const c = heat(t); return `rgb(${c.map(v => Math.round(v * 255)).join(',')})`; }).join(',') + ')';
-    h += `<section><h2>결과</h2><dl class="info"><dt>최대 응력 (폰 미제스)</dt><dd>${fmt(r.R.maxVm)} MPa</dd><dt>최대 변위</dt><dd>${fmtSmall(r.R.maxU)} mm</dd>
+    h += `<section><h2>결과</h2><dl class="info">${r.combo ? `<dt>하중 조합</dt><dd><b translate="no">${esc(r.combo)}</b> = ${lcTerms(lcCombos().find(k => k.name === r.combo))}</dd>` : ''}<dt>최대 응력 (폰 미제스)</dt><dd>${fmt(r.R.maxVm)} MPa</dd><dt>최대 변위</dt><dd>${fmtSmall(r.R.maxU)} mm</dd>
       <dt>안전율 (항복 ÷ 최대 응력)</dt><dd style="color:${sfc};font-weight:600">${sfTxt(sf)} · ${verdict}</dd>
       ${r.th ? `<dt>열팽창 하중</dt><dd>${r.th.kind === 'dt' ? `ΔT ${r.th.dT > 0 ? '+' : ''}${fmtDeg(r.th.dT)} °C (고르게)` : `열 해석 온도 ${fmtDeg(r.th.lo)} ~ ${fmtDeg(r.th.hi)} °C · 기준 ${fmtDeg(r.th.ref)} °C`}${r.F ? ` + 힘 ${fmt(r.F)} N` : ''}</dd>` : ''}${extRows(r)}
-      <dt>요소 / 계산</dt><dd>${r.R.ne.toLocaleString()}개 · ${r.R.it}회 · ${(r.time / 1000).toFixed(1)} s</dd></dl>
+      <dt>요소 / 계산</dt><dd>${r.R.ne.toLocaleString()}개 · ${r.combo ? '케이스 결과를 더함' : `${r.R.it}회`} · ${(r.time / 1000).toFixed(1)} s</dd></dl>
       ${multi ? `<div class="cfgwrap" style="margin-top:10px"><table class="xtable"><thead><tr><th>바디</th><th>재질</th><th>최대 응력</th><th>안전율</th></tr></thead><tbody>${r.parts.map(p =>
         `<tr${p === r.worst ? ' style="font-weight:600"' : ''}><td translate="no">${esc(p.name)}</td><td>${esc(MATERIALS.find(m => m[0] === p.mat)[1])}</td><td class="n" style="white-space:nowrap">${fmt(p.maxVm)} MPa</td><td class="n" style="color:${sfCol(p.sf)}">${sfTxt(p.sf)}</td></tr>`).join('')}</tbody></table></div>
       <p class="hint" style="margin-top:6px">전체 안전율은 가장 약한 바디(굵게 표시) 기준입니다. 같은 힘이라도 항복강도가 낮은 재질(플라스틱·고무 등)이 먼저 무리합니다.</p>` : ''}
@@ -12336,7 +12449,7 @@ panel.addEventListener('click', ev => {
   else if (t.id === 'trCsv') { if (sim.result && sim.result.tr) download('temperature-time.csv', trCSV(sim.result), 'text/csv'); }
   else if (t.dataset.simclear) { sim[t.dataset.simclear].length = 0; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smRun') { sim.pick = null; runSim(); }
-  else if (t.dataset.lcuse || t.dataset.lcdel || ['lcAdd', 'lcRun', 'lcSave'].includes(t.id)) lcClick(t);
+  else if (t.dataset.lcuse || t.dataset.lcdel || t.dataset.lkuse || t.dataset.lkdel || ['lcAdd', 'lcRun', 'lcSave', 'lkAdd'].includes(t.id)) lcClick(t);
   else if (t.id === 'reactBolt') openBolt(true);
   else if (t.id === 'smCancel') { cancelSolve(); sim.running = false; sim.prog = ''; renderPanel(); }
   else if (t.id === 'smClose') closeSim();
@@ -12358,6 +12471,8 @@ panel.addEventListener('change', ev => {
   if (t.id === 'smBody') { simSetBodies(t.value, sim.with); sim.pick = simFirstPick(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smMat') setSimMat(sim.body, t.value);
   else if (t.dataset.lcname) lcRename(+t.dataset.lcname, t.value);
+  else if (t.dataset.lkname) lcComRename(+t.dataset.lkname, t.value);
+  else if (t.dataset.lkf) { const [i, j] = t.dataset.lkf.split(':'); lcFactor(+i, +j, t.value); }
   else if (t.dataset.smmat) setSimMat(t.dataset.smmat, t.value);
   else if (t.dataset.smwith) { const id = t.dataset.smwith; simSetBodies(sim.body, t.checked ? [...sim.with, id] : sim.with.filter(x => x !== id)); rebuildScene(); renderPanel(); }
   else if (t.id === 'smF') { const v = +t.value; if (v > 0) { sim.force = v; simInvalidate(); rebuildScene(); } renderPanel(); }

@@ -306,7 +306,9 @@ function solverMain(inp, progress) {
   let rz = 0; for (let i = 0; i < ndof; i++) rz += r[i] * z[i];
   const fn = Math.sqrt(f.reduce((s, v) => s + v * v, 0)) || 1, maxIt = Math.min(20000, 4 * Math.cbrt(ndof) * 40 + 500);
   let it = 0, res = 1;
-  for (; it < maxIt; it++) {
+  // inp.given = 이미 아는 격자 절점 변위(하중 조합) → 풀지 않고 응력만 다시 계산
+  if (inp.given) { for (let g = 0; g < map.length; g++) { const m = map[g]; if (m >= 0) for (let d = 0; d < 3; d++) u[3 * m + d] = inp.given[3 * g + d]; } res = 0; }
+  else for (; it < maxIt; it++) {
     Kmul(p, Ap);
     let pAp = 0; for (let i = 0; i < ndof; i++) pAp += p[i] * Ap[i];
     if (!(pAp > 0)) break;
