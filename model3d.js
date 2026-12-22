@@ -125,7 +125,7 @@ let selBody = null, selSet = new Set();
 function selectOnly(id) { selBody = id || null; selSet = new Set(id ? [id] : []); }
 function toggleSel(id) { if (selSet.has(id)) { selSet.delete(id); if (selBody === id) selBody = [...selSet].pop() || null; } else { selSet.add(id); selBody = id; } }
 let regions = [], regionsByKey = new Map(), sketchLinesCache = [];
-let view = { display: 'edges', sfKind: 'zebra', sfN: 12, sfAxis: 'z', sfMeas: 'max', sfR: 5, sfAng: 25, sfSeam: true, sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, thMin: 1, thMax: 5, clGap: 0, clTouch: false, prDir: 'z', prAng: 45, prLayer: 0.2, prGrid: 2, prSup: true, prSlice: 0, prInfill: 20, prSpeed: 50, prMat: 'pla' };
+let view = { display: 'edges', cmA: '', cmB: '', cmTol: 0.1, cmRange: 0, cmFit: 'none', cmGhost: true, sfKind: 'zebra', sfN: 12, sfAxis: 'z', sfMeas: 'max', sfR: 5, sfAng: 25, sfSeam: true, sketch: true, section: false, secAxis: 'z', secPos: 0, snap: 1, explode: 0, exMode: 'radial', exSeq: false, exLines: true, draftDir: 'z', draftAng: 1, thMin: 1, thMax: 5, clGap: 0, clTouch: false, prDir: 'z', prAng: 45, prLayer: 0.2, prGrid: 2, prSup: true, prSlice: 0, prInfill: 20, prSpeed: 50, prMat: 'pla' };
 let clash = null;            // 간섭 검사 결과 {pairs:[{a,b,V,geom}], geoms:{id:geom}}
 let measure = { on: false, pts: [] };
 let dirty = true;
@@ -462,6 +462,7 @@ function load() {
   try { const v = JSON.parse(localStorage.getItem(KEY + '.view') || 'null'); if (v) view = Object.assign(view, v); } catch (_) {}
   if (!(+view.thMin >= 0 && +view.thMin < 1e4)) view.thMin = 1; if (!(+view.thMax > +view.thMin && +view.thMax <= 1e4)) view.thMax = Math.max(5, +view.thMin * 2 || 5);
   if (sfOpts(view)) Object.assign(view, SF_DEF); for (const [k, L] of [['sfKind', SF_KINDS], ['sfAxis', SF_AXES], ['sfMeas', SF_MEAS]]) if (!L.some(q => q[0] === view[k])) view[k] = SF_DEF[k];
+  if (cmOpts(view)) Object.assign(view, CM_DEF);
   if (typeof prOpts(view) === 'string') Object.assign(view, PR_DEF); view.prSlice = 0;
 }
 function seed() {
@@ -584,7 +585,7 @@ let varsSeen = null;
 function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
-  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, sfKind: view.sfKind, sfN: +view.sfN, sfAxis: view.sfAxis, sfMeas: view.sfMeas, sfR: +view.sfR, sfAng: +view.sfAng, sfSeam: !!view.sfSeam, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines, prDir: view.prDir, prAng: +view.prAng, prLayer: +view.prLayer, prGrid: +view.prGrid, prSup: !!view.prSup, prInfill: +view.prInfill, prSpeed: +view.prSpeed, prMat: view.prMat })); } catch (_) {}
+  try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, sfKind: view.sfKind, sfN: +view.sfN, sfAxis: view.sfAxis, sfMeas: view.sfMeas, sfR: +view.sfR, sfAng: +view.sfAng, sfSeam: !!view.sfSeam, cmA: view.cmA, cmB: view.cmB, cmTol: +view.cmTol, cmRange: +view.cmRange, cmFit: view.cmFit, cmGhost: !!view.cmGhost, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines, prDir: view.prDir, prAng: +view.prAng, prLayer: +view.prLayer, prGrid: +view.prGrid, prSup: !!view.prSup, prInfill: +view.prInfill, prSpeed: +view.prSpeed, prMat: view.prMat })); } catch (_) {}
   persistMeshes();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
@@ -6045,12 +6046,13 @@ function rebuildScene() {
   disposeGroup(gBodies); disposeGroup(gSketch);
   const clip = view.section ? [clipPlane] : [];
   if (view.section) { const n = { x: V3(-1, 0, 0), y: V3(0, -1, 0), z: V3(0, 0, -1) }[view.secAxis]; clipPlane.set(n, +view.secPos); }
-  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick', srf = view.display === 'surf', prt = view.display === 'print', pro = prt ? viewPrOpts() : null;
+  const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick', srf = view.display === 'surf', cmp = view.display === 'cmp' ? cmPair() : null, prt = view.display === 'print', pro = prt ? viewPrOpts() : null;
   scene.environment = real ? envMap() : null; renderer.toneMapping = real ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping; renderer.toneMappingExposure = real ? 1.2 : 1;
   hemi.intensity = real ? 0.35 : 1.4; key.intensity = real ? 1.1 : 2.2; sun.visible = real; gHelpers.visible = !real;
   const exo = explodeOffsets();
   bodies.forEach((b, i) => {
     if (state.props[b.id] && state.props[b.id].hidden) return;
+    if (cmp && b === cmp.B) return; // 형상 비교의 기준 바디는 cmGhost가 그림
     const sel = selSet.has(b.id), hole = !!(state.props[b.id] && state.props[b.id].hole), ex = exo.get(b.id) || V3();
     const common = { side: THREE.DoubleSide, clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
       emissive: sel ? new THREE.Color(T.accent) : new THREE.Color(0), emissiveIntensity: sel ? 0.28 : 0 }; // DoubleSide: 불리언 결과에 섞인 뒤집힌 조각 삼각형도 제대로 칠함
@@ -6073,6 +6075,8 @@ function rebuildScene() {
     else if (dra && !hole) { geom = draftGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (thk && !hole) { geom = thickGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (srf && !hole) { geom = surfGeom(b.geom); own = true; mat = view.sfKind === 'curv' ? new THREE.MeshLambertMaterial({ ...common, vertexColors: true }) : zebraMat(clip, sel); if (view.sfSeam) for (const o of surfSeams(b, ex, clip)) gBodies.add(o); }
+    else if (cmp && b === cmp.A) { const d = cmData(b.geom, cmp.B.geom, view.cmFit); geom = cmGeom(d); own = true; mat = new THREE.MeshLambertMaterial({ ...common, emissiveIntensity: 0, vertexColors: true }); if (view.cmGhost) for (const o of cmGhost(cmp, d, ex, clip)) gBodies.add(o); }
+    else if (cmp && !hole) mat = new THREE.MeshStandardMaterial({ ...common, color: bodyColor(b, i), transparent: true, opacity: 0.12, depthWrite: false }); // 비교하지 않는 바디는 흐리게
     else if (prt && !hole) { geom = printGeom(b.geom, pro); own = true; const pc = printClip(b, pro, ex); mat = new THREE.MeshLambertMaterial({ ...common, clippingPlanes: pc ? [pc, ...clip] : clip, vertexColors: true }); for (const o of printOverlay(b, pro, ex)) gBodies.add(o); }
     else if (real && !hole) {
       const p = state.props[b.id] || {}, ap = p.mat ? APPEAR[p.mat] : null;
@@ -6407,7 +6411,7 @@ function rebuildMeasure() {
   if (cam.on) for (const l of camLines()) gMeasure.add(l);
   if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
   if (view.com && !editing && bodies.length) comMarker();
-  if (!editing) { thickMarker(); surfMarker(); }
+  if (!editing) { thickMarker(); surfMarker(); cmMarker(); }
   if (measure.pts.length === 2) { const g = new THREE.BufferGeometry().setFromPoints(measure.pts); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
 }
 const sizeAt = p => camera.position.distanceTo(p);
@@ -6903,7 +6907,7 @@ function renderPanel() {
   }
   h += jointsHTML() + varsHTML() + configsHTML() + wpHTML() + p3HTML();
   const box = sceneBox(), ax = { x: 'x', y: 'y', z: 'z' }[view.secAxis];
-  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석'], ['surf', '곡면 매끄러움'], ['print', '3D 프린팅 준비']], view.display)}</select>
+  h += `<section><h2>보기</h2><div class="fields"><label for="vSnap">그리드 스냅</label><select id="vSnap">${opts([[0.1, '0.1 mm'], [0.5, '0.5 mm'], [1, '1 mm'], [2, '2 mm'], [5, '5 mm'], [10, '10 mm']], view.snap)}</select><label for="vDisp">표시</label><select id="vDisp">${opts([['edges', '음영 + 모서리'], ['shaded', '음영'], ['render', '사실적 렌더링'], ['xray', '반투명'], ['wire', '와이어프레임'], ['draft', '구배 분석'], ['thick', '두께 분석'], ['surf', '곡면 매끄러움'], ['cmp', '형상 비교'], ['print', '3D 프린팅 준비']], view.display)}</select>
     <label for="vSec">단면</label><select id="vSec">${opts([['off', '끄기'], ['x', 'X 방향'], ['y', 'Y 방향'], ['z', 'Z 방향']], view.section ? view.secAxis : 'off')}</select></div>
     ${view.section ? `<input type="range" id="vSecPos" min="${box.min[ax] - 1}" max="${box.max[ax] + 1}" step="0.1" value="${view.secPos}" style="width:100%;margin-top:8px" aria-label="단면 위치"><p class="hint">단면 위치 ${fmt(view.secPos)} mm</p>` : ''}
     ${view.display === 'render' ? `<p class="hint" style="margin-top:8px">바디의 <b>재질</b>(강철·황동·유리 등)에 따라 겉모습이 바뀝니다. PNG 버튼으로 이미지를 저장하세요.</p>` : ''}
@@ -6911,6 +6915,7 @@ function renderPanel() {
       <div class="legend"><i style="background:#3fa34d"></i><span>양(+) 구배 — 금형에서 잘 빠짐</span><i style="background:#e0b23a"></i><span>구배 부족 (±${fmt(view.draftAng)}° 안, 수직에 가까움)</span><i style="background:#d0453a"></i><span>음(−) 구배 — 언더컷, 반대쪽 금형</span></div>` : ''}
     ${view.display === 'thick' ? thickPanelHTML() : ''}
     ${view.display === 'surf' ? surfPanelHTML() : ''}
+    ${view.display === 'cmp' ? cmPanelHTML() : ''}
     ${view.display === 'print' ? printPanelHTML() : ''}
     ${exPanelHTML()}
     </section>`;
@@ -8188,32 +8193,38 @@ function thickRay(bvh, p, n, sc, ray) { // p에서 −n으로: 맞은편 벽까�
 // 잘게 나눈 삼각형(pos)과 꼭짓점마다 두께(val, 못 잰 곳 NaN), 삼각형 넓이·가운데 두께
 function thickData(g) {
   let d = thickCache.get(g); if (d) return d;
-  const t0 = performance.now(), src = g.index ? g.toNonIndexed() : g, a = src.attributes.position.array, nT = a.length / 9;
+  const t0 = performance.now(), bvh = bvhOf(g), Q = V3(), ray = new THREE.Ray(), cache = new Map(), rnd = n => Math.round(n * 1e4);
+  d = splitSurface(g, TH_MAXTRI, 24, true); const sc = d.sc, q = sc * 1e-6, val = d.val = new Float32Array(d.n * 3), mid = d.mid = new Float32Array(d.n);
+  for (let i = 0; i < d.n; i++) {
+    const c = d.src[i] * 6, N = V3(d.info[c], d.info[c + 1], d.info[c + 2]); let s = 0;
+    for (let m = 0; m < 3; m++) {
+      const o = i * 9 + m * 3, x = d.pos[o], y = d.pos[o + 1], z = d.pos[o + 2], k = `${Math.round(x / q)},${Math.round(y / q)},${Math.round(z / q)},${rnd(N.x)},${rnd(N.y)},${rnd(N.z)}`; let r = cache.get(k);
+      if (r === undefined) { Q.set(x + (d.info[c + 3] - x) * 0.01, y + (d.info[c + 4] - y) * 0.01, z + (d.info[c + 5] - z) * 0.01); r = thickRay(bvh, Q, N, sc, ray); if (r == null) r = NaN; cache.set(k, r); }
+      val[i * 3 + m] = r; s += r;
+    }
+    mid[i] = s / 3;
+  }
+  d.ms = performance.now() - t0; thickCache.set(g, d); return d;
+}
+// 표면을 고르게 잘게 나눔 → {pos, area, n, sc} (max = 삼각형 수 상한, cap = 한 삼각형의 변을 나누는 수 상한). info = 원래 삼각형마다 [법선, 가운데], src = 원래 삼각형 번호
+function splitSurface(g, max, cap, info) {
+  const src = g.index ? g.toNonIndexed() : g, a = src.attributes.position.array, nT = a.length / 9;
   g.computeBoundingBox(); const sc = Math.max(1e-6, g.boundingBox.getSize(V3()).length());
-  const A = V3(), B = V3(), C = V3(), N = V3(), e1 = V3(), e2 = V3(), P = V3(), Q = V3(), ray = new THREE.Ray();
-  const len = new Float32Array(nT); let L = sc / 60, tot = 0;
+  const A = V3(), B = V3(), C = V3(), N = V3(), e1 = V3(), e2 = V3(), len = new Float32Array(nT); let L = sc / 60, tot = 0;
   for (let i = 0; i < nT; i++) { A.fromArray(a, i * 9); B.fromArray(a, i * 9 + 3); C.fromArray(a, i * 9 + 6); len[i] = Math.max(A.distanceTo(B), B.distanceTo(C), C.distanceTo(A)); }
-  const count = L => { let s = 0; for (let i = 0; i < nT; i++) { const k = Math.min(24, Math.max(1, Math.ceil(len[i] / L))); s += k * k; } return s; };
-  for (let it = 0; it < 30 && (tot = count(L)) > TH_MAXTRI; it++) L *= Math.sqrt(tot / TH_MAXTRI) * 1.05;
-  const bvh = bvhOf(g), pos = new Float32Array(tot * 9), val = new Float32Array(tot * 3), area = new Float32Array(tot), mid = new Float32Array(tot), cache = new Map();
-  const q = sc * 1e-6, key = (p, n) => `${Math.round(p.x / q)},${Math.round(p.y / q)},${Math.round(p.z / q)},${Math.round(n.x * 1e4)},${Math.round(n.y * 1e4)},${Math.round(n.z * 1e4)}`;
-  let w = 0;
+  const count = L => { let s = 0; for (let i = 0; i < nT; i++) { const k = Math.min(cap, Math.max(1, Math.ceil(len[i] / L))); s += k * k; } return s; };
+  for (let it = 0; it < 30 && (tot = count(L)) > max; it++) L *= Math.sqrt(tot / max) * 1.05; tot = count(L);
+  const pos = new Float32Array(tot * 9), area = new Float32Array(tot), from = info ? new Uint32Array(tot) : null, inf = info ? new Float64Array(nT * 6) : null; let w = 0;
   for (let i = 0; i < nT; i++) {
     A.fromArray(a, i * 9); B.fromArray(a, i * 9 + 3); C.fromArray(a, i * 9 + 6);
     e1.subVectors(B, A); e2.subVectors(C, A); N.crossVectors(e1, e2); const ar = N.length() / 2; if (!(ar > 0)) continue; N.normalize();
-    const cx = (A.x + B.x + C.x) / 3, cy = (A.y + B.y + C.y) / 3, cz = (A.z + B.z + C.z) / 3;
-    const k = Math.min(24, Math.max(1, Math.ceil(len[i] / L))), sub = ar / (k * k);
-    const at = (u, v, out) => out.copy(A).addScaledVector(e1, u / k).addScaledVector(e2, v / k);
-    const sample = p => { const kk = key(p, N); let r = cache.get(kk); if (r === undefined) { Q.set(p.x + (cx - p.x) * 0.01, p.y + (cy - p.y) * 0.01, p.z + (cz - p.z) * 0.01); r = thickRay(bvh, Q, N, sc, ray); if (r == null) r = NaN; cache.set(kk, r); } return r; };
-    const tri = (u0, v0, u1, v1, u2, v2) => {
-      let s = 0, m = 0;
-      for (const [u, v] of [[u0, v0], [u1, v1], [u2, v2]]) { at(u, v, P); pos[w * 9 + m * 3] = P.x; pos[w * 9 + m * 3 + 1] = P.y; pos[w * 9 + m * 3 + 2] = P.z; const r = sample(P); val[w * 3 + m] = r; s += r; m++; }
-      area[w] = sub; mid[w] = s / 3; w++;
-    };
+    if (info) inf.set([N.x, N.y, N.z, (A.x + B.x + C.x) / 3, (A.y + B.y + C.y) / 3, (A.z + B.z + C.z) / 3], i * 6);
+    const k = Math.min(cap, Math.max(1, Math.ceil(len[i] / L))), sub = ar / (k * k);
+    const put = (o, u, v) => { pos[o] = A.x + e1.x * (u / k) + e2.x * (v / k); pos[o + 1] = A.y + e1.y * (u / k) + e2.y * (v / k); pos[o + 2] = A.z + e1.z * (u / k) + e2.z * (v / k); };
+    const tri = (u0, v0, u1, v1, u2, v2) => { put(w * 9, u0, v0); put(w * 9 + 3, u1, v1); put(w * 9 + 6, u2, v2); area[w] = sub; if (info) from[w] = i; w++; };
     for (let u = 0; u < k; u++) for (let v = 0; v < k - u; v++) { tri(u, v, u + 1, v, u, v + 1); if (u + v < k - 1) tri(u + 1, v, u + 1, v + 1, u, v + 1); }
   }
-  d = { pos: pos.subarray(0, w * 9), val: val.subarray(0, w * 3), area: area.subarray(0, w), mid: mid.subarray(0, w), n: w, sc, ms: performance.now() - t0 };
-  thickCache.set(g, d); return d;
+  return { pos: pos.subarray(0, w * 9), area: area.subarray(0, w), n: w, sc, src: from, info: inf };
 }
 // 두께 통계: 최소(가장 얇은 점)·최대·넓이 평균·얇은 곳(기준 미만) 넓이 비율, 못 잰 넓이 비율
 function thickStats(g, thin) {
@@ -8516,6 +8527,141 @@ function surfMarker() {
   const p = surfPick.p.clone().add(explodeOffsets().get(b.id) || V3()), col = '#e0115f', sz = Math.max(2, sizeAt(p) * 0.03);
   const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); s.position.copy(p); s.scale.setScalar(sizeAt(p) * 0.007); s.renderOrder = 12; gMeasure.add(s);
   const sp = labelSprite(sfR(sfVal(surfPick.r.k1, surfPick.r.k2, 'max')), col, sz * 0.7); sp.position.copy(p).addScaledVector(camera.up, sz * 0.6); gMeasure.add(sp);
+}
+// ---- 형상 비교: 비교할 바디(A) 표면의 점마다 기준 바디(B) 표면까지 가장 가까운 거리 (+ = B 밖으로 튀어나옴, − = B 안쪽으로 들어감)
+const CM_FITS = [['none', '지금 자리 그대로'], ['box', '가운데 맞추기'], ['fit', '모양에 맞추기 (옮기고 돌림)']], CM_DEF = { cmTol: 0.1, cmRange: 0, cmFit: 'none', cmGhost: true, cmA: '', cmB: '' };
+const CM_OK = new THREE.Color('#58a868'), CM_POS = [new THREE.Color('#ecc94b'), new THREE.Color('#c0392b')], CM_NEG = [new THREE.Color('#6cc3e0'), new THREE.Color('#1f4fa8')], CM_NONE = new THREE.Color('#9aa3ab');
+function cmOpts(v) { // 검사: 문제면 문구
+  if (!(+v.cmTol >= 0 && +v.cmTol <= 1e4)) return '허용 오차는 0 이상이어야 합니다';
+  if (!(+v.cmRange === 0 || (+v.cmRange > +v.cmTol && +v.cmRange <= 1e5))) return '색 범위는 허용 오차보다 커야 합니다 (0 = 자동)';
+  return CM_FITS.some(q => q[0] === v.cmFit) ? '' : '자리 맞추기 값이 잘못되었습니다';
+}
+const cmHidden = b => !!(state.props[b.id] && state.props[b.id].hidden);
+// 화면에서 비교할 두 바디 — 고르지 않았으면 A = 마지막 바디, B = 첫 바디
+function cmPair() {
+  const L = bodies.filter(b => !isHole(b) && triCount(b.geom)), by = id => L.find(b => b.id === id); let B = by(view.cmB), A = by(view.cmA);
+  if (A && cmHidden(A)) A = null; if (B && B === A) B = null;
+  if (!A) A = L.filter(b => b !== B && !cmHidden(b)).pop(); if (!A) return null;
+  if (!B) B = L.find(b => b !== A); return B ? { A, B } : null;
+}
+// 가장 가까운 점 → {d: 부호 있는 거리, q}
+function cmDist(bvh, p, eps, out = {}) {
+  const h = bvh.closestPointToPoint(p, out); if (!h) return null;
+  return { d: h.distance <= eps ? 0 : insideBVH(bvh, p) ? -h.distance : h.distance, q: h.point };
+}
+// 6×6 대칭 방정식 (피벗 가우스)
+function cmSolve(A, b) {
+  const n = b.length;
+  for (let i = 0; i < n; i++) {
+    let p = i; for (let r = i + 1; r < n; r++) if (Math.abs(A[r][i]) > Math.abs(A[p][i])) p = r; if (Math.abs(A[p][i]) < 1e-300) return null;
+    [A[i], A[p]] = [A[p], A[i]]; [b[i], b[p]] = [b[p], b[i]];
+    for (let r = i + 1; r < n; r++) { const f = A[r][i] / A[i][i]; for (let c = i; c < n; c++) A[r][c] -= f * A[i][c]; b[r] -= f * b[i]; }
+  }
+  for (let i = n - 1; i >= 0; i--) { for (let c = i + 1; c < n; c++) b[i] -= A[i][c] * b[c]; b[i] /= A[i][i]; } return b;
+}
+// A를 B에 겹치는 이동·회전 행렬. fit = 점-평면 거리를 되풀이해 줄임(멀리 어긋난 점은 가볍게), 지금 자리와 가운데 맞춘 자리에서 시작해 나은 쪽
+function cmAlign(ga, gb, fit) {
+  const I = new THREE.Matrix4(); if (fit === 'none') return I;
+  ga.computeBoundingBox(); gb.computeBoundingBox(); const ca = ga.boundingBox.getCenter(V3()), sc = Math.max(1e-6, gb.boundingBox.getSize(V3()).length(), ga.boundingBox.getSize(V3()).length());
+  const T0 = new THREE.Matrix4().setPosition(gb.boundingBox.getCenter(V3()).sub(ca)); if (fit === 'box') return T0;
+  const S = splitSurface(ga, 6000, 24), pts = [], bvh = bvhOf(gb), pa = bvh.geometry.attributes.position, ix = bvh.geometry.index; let tot = 0, acc = 0; for (let i = 0; i < S.n; i++) tot += S.area[i];
+  const step = tot / 900; for (let i = 0; i < S.n; i++) { acc += S.area[i]; if (acc < step) continue; acc %= step; const t = i * 9; pts.push(V3((S.pos[t] + S.pos[t + 3] + S.pos[t + 6]) / 3, (S.pos[t + 1] + S.pos[t + 4] + S.pos[t + 7]) / 3, (S.pos[t + 2] + S.pos[t + 5] + S.pos[t + 8]) / 3)); }
+  const p = V3(), r = V3(), n = V3(), a = V3(), b = V3(), c = V3(), x = V3(), h = {}; let best = null;
+  const near = (M, q) => { p.copy(q).applyMatrix4(M); bvh.closestPointToPoint(p, h); return h; };
+  for (const M0 of [I, T0]) {
+    const M = M0.clone();
+    for (let it = 0; it < 60; it++) {
+      const D = pts.map(q => near(M, q).distance), s = Math.max([...D].sort((u, v) => u - v)[D.length >> 1] * 3, sc * 1e-5), C = ca.clone().applyMatrix4(M);
+      const H = Array.from({ length: 6 }, () => new Array(6).fill(0)), g = new Array(6).fill(0);
+      pts.forEach((q, i) => {
+        near(M, q); const f = h.faceIndex * 3, v = k => ix ? ix.getX(f + k) : f + k; a.fromBufferAttribute(pa, v(0)); b.fromBufferAttribute(pa, v(1)); c.fromBufferAttribute(pa, v(2));
+        n.subVectors(b, a).cross(c.sub(a)); const e = r.subVectors(p, h.point).length(); if (e > sc * 1e-7 && Math.abs(r.dot(n)) < 0.2 * e * n.length()) n.copy(r); if (!(n.lengthSq() > 0)) return; n.normalize(); // 모서리에 걸린 점은 두 점을 잇는 방향으로
+        const w = 1 / (1 + (D[i] / s) ** 2), d = r.dot(n); x.subVectors(p, C).divideScalar(sc).cross(n); const J = [x.x, x.y, x.z, n.x, n.y, n.z];
+        for (let u = 0; u < 6; u++) { g[u] -= w * J[u] * d; for (let k = 0; k < 6; k++) H[u][k] += w * J[u] * J[k]; }
+      });
+      const tr = H.reduce((q, R, i) => q + R[i], 0) / 6; for (let u = 0; u < 6; u++) H[u][u] += tr * 1e-5 + 1e-12; // 미끄러져도 되는 방향(원통 축 둘레 등)은 그대로 둠
+      const s6 = cmSolve(H, g); if (!s6) break; const w3 = V3(s6[0], s6[1], s6[2]).divideScalar(sc), th = Math.min(0.5, w3.length()), t3 = V3(s6[3], s6[4], s6[5]);
+      const R = new THREE.Matrix4(); if (th > 0) R.makeRotationAxis(w3.clone().normalize(), th);
+      M.premultiply(new THREE.Matrix4().makeTranslation(-C.x, -C.y, -C.z)).premultiply(R).premultiply(new THREE.Matrix4().makeTranslation(C.x + t3.x, C.y + t3.y, C.z + t3.z));
+      if (th < 1e-7 && t3.length() < sc * 1e-7) break;
+    }
+    const e = pts.reduce((q, v) => q + near(M, v).distance, 0) / pts.length; if (!best || e < best.e - sc * 1e-9) best = { M, e };
+  }
+  return best.M;
+}
+// ga 표면을 잘게 나눈 점마다 gb까지 거리 (M = ga → gb 좌표)
+function cmField(ga, gb, M, max) {
+  const S = splitSurface(ga, max, 64), bvh = bvhOf(gb), val = new Float32Array(S.n * 3), seen = new Map(), q = S.sc * 1e-6, p = V3(), h = {};
+  for (let i = 0; i < S.n * 3; i++) {
+    const x = S.pos[i * 3], y = S.pos[i * 3 + 1], z = S.pos[i * 3 + 2], k = `${Math.round(x / q)},${Math.round(y / q)},${Math.round(z / q)}`; let v = seen.get(k);
+    if (v === undefined) { const r = cmDist(bvh, p.set(x, y, z).applyMatrix4(M), S.sc * 2e-7, h); v = r ? r.d : NaN; seen.set(k, v); } val[i] = v;
+  }
+  return { ...S, val };
+}
+let cmCache = []; // 최근 비교 [{ga, gb, fit, …}]
+function cmData(ga, gb, fit) {
+  let d = cmCache.find(c => c.ga === ga && c.gb === gb && c.fit === fit); if (d) return d;
+  const t0 = performance.now(), M = cmAlign(ga, gb, fit), inv = M.clone().invert(), F = cmField(ga, gb, M, 40000), K = cmField(gb, ga, inv, 15000);
+  let mx = 0, mn = 0, ix = -1, ii = -1, sa = 0, s1 = 0, s2 = 0, sq = 0, bk = 0, ib = -1; const at = (S, i) => i < 0 ? null : V3().fromArray(S.pos, i * 3);
+  for (let i = 0; i < F.n * 3; i++) { const v = F.val[i], w = F.area[i / 3 | 0] / 3; if (!isFinite(v)) continue; if (v > mx) { mx = v; ix = i; } if (v < mn) { mn = v; ii = i; } sa += w; s1 += w * v; s2 += w * Math.abs(v); sq += w * v * v; }
+  for (let i = 0; i < K.n * 3; i++) { const v = Math.abs(K.val[i]); if (v > bk) { bk = v; ib = i; } }
+  const e = M.elements, c = ga.boundingBox.getCenter(V3()), rot = Math.acos(Math.max(-1, Math.min(1, (e[0] + e[5] + e[10] - 1) / 2))) / DEG, bp = at(K, ib);
+  d = { ga, gb, fit, M, inv, F, max: mx, min: mn, maxAt: at(F, ix), minAt: at(F, ii), avg: s1 / sa, abs: s2 / sa, rms: Math.sqrt(sq / sa), back: bk, backAt: bp && bp.applyMatrix4(inv), shift: c.clone().applyMatrix4(M).sub(c), rot, dV: massProps(ga).V - massProps(gb).V, open: openEdgesOf(gb), ms: performance.now() - t0 };
+  cmCache.unshift(d); cmCache.length = Math.min(cmCache.length, 4); return d;
+}
+function cmWithin(d, tol) { let s = 0, a = 0; for (let i = 0; i < d.F.n * 3; i++) { const w = d.F.area[i / 3 | 0]; a += w; if (Math.abs(d.F.val[i]) <= tol + d.F.sc * 1e-6) s += w; } return a > 0 ? 100 * s / a : 0; }
+const cmRangeOf = d => +view.cmRange > 0 ? +view.cmRange : Math.max(d.max, -d.min, +view.cmTol * 2, 1e-3);
+function cmColor(v, R, out) {
+  if (!isFinite(v)) return out.copy(CM_NONE); const tol = +view.cmTol, a = Math.abs(v); if (a <= tol + 1e-6) return out.copy(CM_OK);
+  const [c0, c1] = v > 0 ? CM_POS : CM_NEG; return out.copy(c0).lerp(c1, Math.min(1, (a - tol) / Math.max(1e-9, R - tol)));
+}
+function cmGeom(d) {
+  const n = d.F.n * 3, col = new Float32Array(n * 3), c = new THREE.Color(), R = cmRangeOf(d); for (let i = 0; i < n; i++) { cmColor(d.F.val[i], R, c); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(d.F.pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals(); return g;
+}
+// 기준 바디: 비교할 바디에 맞춘 자리에 흐린 겉 + 모서리
+function cmGhost(P, d, ex, clip) {
+  const m = new THREE.Mesh(P.B.geom, new THREE.MeshStandardMaterial({ color: '#8d979f', transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: clip, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 })), ep = [];
+  for (const [a, c] of edgeSegs(P.B.geom, 25)) ep.push(a.x, a.y, a.z, c.x, c.y, c.z);
+  const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3)); const l = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: T.muted, transparent: true, opacity: 0.6, clippingPlanes: clip }));
+  m.userData.keepGeom = true; for (const o of [m, l]) { o.userData.cmp = true; o.matrixAutoUpdate = false; o.matrix.copy(d.inv).premultiply(new THREE.Matrix4().makeTranslation(ex.x, ex.y, ex.z)); } return [m, l];
+}
+const cmSg = v => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtS(Math.abs(v))} mm`;
+let cmPick = null; // 누른 자리 {bid, p, d, q}
+function cmPanelHTML() {
+  const P = cmPair(); if (!P) return '<p class="hint">비교하려면 솔리드 바디가 두 개 있어야 합니다.</p>';
+  const L = bodies.filter(b => !isHole(b)), o = (l, cur) => l.map(b => `<option value="${esc(b.id)}" ${b === cur ? 'selected' : ''}>${esc(b.name)}</option>`).join('');
+  const d = cmData(P.A.geom, P.B.geom, view.cmFit), R = cmRangeOf(d), tol = +view.cmTol, f = fmtS;
+  let h = `<div class="fields" style="margin-top:8px"><label for="cmA">비교할 바디</label><select id="cmA" translate="no">${o(L.filter(b => !cmHidden(b)), P.A)}</select><label for="cmB">기준 바디</label><select id="cmB" translate="no">${o(L, P.B)}</select>
+    <label for="cmFit">자리 맞추기</label><select id="cmFit">${opts(CM_FITS, view.cmFit)}</select><label for="cmTol">허용 오차 (mm)</label><input id="cmTol" inputmode="decimal" value="${fmt(tol)}"><label for="cmRange">색 범위 (mm)</label><input id="cmRange" inputmode="decimal" value="${+view.cmRange ? fmt(+view.cmRange) : ''}" placeholder="${f(R)}" title="이 거리에서 색이 가장 진함 (비우면 가장 큰 거리)"></div>
+    <label class="chk" style="margin-top:8px"><input type="checkbox" id="cmGhost"${view.cmGhost ? ' checked' : ''}> <span>기준 바디 겹쳐 보기</span></label>
+    <div class="sfbar" translate="no" style="background:linear-gradient(90deg,#1f4fa8,#6cc3e0 42%,#58a868 42%,#58a868 58%,#ecc94b 58%,#c0392b)"></div><div class="sftick" translate="no"><span>−${f(R)}</span><span>±${f(tol)}</span><span>+${f(R)}</span></div><div class="sftick"><span>기준보다 들어감</span><span>허용 오차 안</span><span>기준보다 튀어나옴</span></div>`;
+  h += cmPick ? `<p class="hint" id="cmPickT"><span>누른 점의 거리:</span> <b translate="no">${cmSg(cmPick.d)}</b></p>` : '<p class="hint">비교할 바디의 표면을 누르면 그 점의 거리를 잽니다.</p>';
+  const go = (k, t) => ` <button class="btn" data-cmgo="${k}">${t}</button>`;
+  h += `<dl class="info" id="cmRes" style="margin-top:8px"><dt>허용 오차 안 넓이</dt><dd translate="no">${f(cmWithin(d, tol))}%</dd><dt>가장 튀어나온 곳</dt><dd translate="no">${cmSg(d.max)}</dd><dt>가장 들어간 곳</dt><dd translate="no">${cmSg(d.min)}</dd><dt>평균 거리</dt><dd translate="no">${f(d.abs)} mm</dd><dt>평균 (부호 있음)</dt><dd translate="no">${cmSg(d.avg)}</dd><dt>제곱 평균 (RMS)</dt><dd translate="no">${f(d.rms)} mm</dd><dt>기준 쪽에서 잰 최대</dt><dd translate="no">${f(d.back)} mm</dd><dt>부피 차이</dt><dd translate="no">${d.dV > 0 ? '+' : d.dV < 0 ? '−' : ''}${f(Math.abs(d.dV))} mm³</dd>${view.cmFit !== 'none' ? `<dt>맞추려고 옮긴 거리</dt><dd translate="no">${f(d.shift.length())} mm</dd>` : ''}${view.cmFit === 'fit' ? `<dt>맞추려고 돌린 각</dt><dd translate="no">${f(d.rot)}°</dd>` : ''}</dl>
+    <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:8px">${d.maxAt ? go('max', '튀어나온 곳') : ''}${d.minAt ? go('min', '들어간 곳') : ''}${d.back > Math.max(tol, d.max, -d.min) * 1.01 + 1e-6 ? go('back', '기준에만 있는 곳') : ''} <button class="btn" id="cmSwap">두 바디 바꾸기</button></div>`;
+  if (d.back > Math.max(tol, d.max, -d.min) * 1.01 + 1e-6) h += '<p class="hint">기준 쪽에서 잰 최대가 더 큽니다 — 비교할 바디에 빠진 모양이 있을 수 있습니다.</p>';
+  if (d.open > 8) h += '<p class="hint">기준 바디 메시에 틈이 있어 + / − 가 뒤바뀐 곳이 있을 수 있습니다.</p>';
+  return h;
+}
+function cmMarker() {
+  if (view.display !== 'cmp' || !cmPick) return; const P = cmPair(); if (!P || P.A.id !== cmPick.bid) { cmPick = null; return; }
+  const d = cmData(P.A.geom, P.B.geom, view.cmFit), r = cmDist(bvhOf(P.B.geom), cmPick.p.clone().applyMatrix4(d.M), d.F.sc * 2e-7); if (!r) return; cmPick.d = cmPick.q ? cmPick.v : r.d;
+  const ex = explodeOffsets().get(P.A.id) || V3(), p = cmPick.p.clone().add(ex), q = cmPick.q ? cmPick.q.clone().add(ex) : r.q.clone().applyMatrix4(d.inv).add(ex), col = '#e0115f', sz = Math.max(2, sizeAt(p) * 0.03);
+  for (const c of p.distanceTo(q) > 1e-6 ? [p, q] : [p]) { const s = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: col, depthTest: false })); s.position.copy(c); s.scale.setScalar(sizeAt(p) * 0.007); s.renderOrder = 12; gMeasure.add(s); }
+  const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([p, q]), new THREE.LineBasicMaterial({ color: col, depthTest: false })); l.renderOrder = 12; gMeasure.add(l);
+  const sp = labelSprite(cmSg(cmPick.d), col, sz * 0.7); sp.position.copy(p).addScaledVector(camera.up, sz * 0.6); gMeasure.add(sp);
+}
+function cmGo(k) { // 가장 튀어나온/들어간 곳, 기준에만 있는 곳
+  const P = cmPair(); if (!P) return; const d = cmData(P.A.geom, P.B.geom, view.cmFit), p = d[k + 'At']; if (!p) return;
+  if (k === 'back') { const h = bvhOf(P.A.geom).closestPointToPoint(p, {}); cmPick = { bid: P.A.id, p: p.clone(), q: h.point.clone(), v: d.back, d: d.back }; } else cmPick = { bid: P.A.id, p: p.clone(), d: d[k] };
+  rebuildMeasure(); draw(); renderPanel();
+}
+function cmChange(t) {
+  const k = t.id, P = cmPair(); if (k === 'cmA' || k === 'cmB') { const o = k === 'cmA' ? 'B' : 'A', me = k === 'cmA' ? 'A' : 'B'; if (P) { view.cmA = P.A.id; view.cmB = P.B.id; if (P[o].id === t.value) view['cm' + o] = P[me].id; } view[k] = t.value; }
+  else { const nv = { ...view }; if (k === 'cmGhost') nv[k] = t.checked; else if (k === 'cmFit') nv[k] = t.value; else { let v = NaN; try { v = t.value.trim() === '' && k === 'cmRange' ? 0 : exprValue(t.value); } catch (_) {} nv[k] = v; }
+    const m = cmOpts(nv); if (m) { flash(m); renderPanel(); return; } view[k] = nv[k]; }
+  if (k !== 'cmTol' && k !== 'cmRange' && k !== 'cmGhost') cmPick = null; persist(); rebuildScene(); rebuildMeasure(); renderPanel(); draw(); const el = $('#' + k); if (el) el.focus();
 }
 // 3D 프린팅 준비: 출력 방향(위쪽)·임계 각도로 오버행 면, 서포트 기둥(격자), 층 슬라이스, 재료·시간 대략 추정
 // 바디마다 따로 출력한다고 보고 각 바디의 가장 낮은 점이 출력판(베드)
@@ -9741,6 +9887,7 @@ cad.cnc({op:'drill', body: id, face:[x,y,z] 또는 regions:[원 키], hd(이 지
 cad.cncList([{op, tool, …}, …], {g43, sim, save}) → 가공 여러 개를 공구 교환(M6)이 든 G-code 하나로 {tools:[{no, type, d}], ops:[{tool, time(초), rest:{spots, before, after(mm²)}, check:''|'none'|'over'}], time, sim, gcode} (save:true면 공구 목록에 저장, 인자 없이 = 저장된 목록, null = 지우기)
 cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
 cad.curvature(id, {edge: 모서리로 볼 각도°}) → {convexR, concaveR: 가장 작은 볼록·오목 반지름 mm, convexAt, concaveAt, flatPct, convexPct, concavePct, saddlePct, seam: 곡률이 바뀌는 이음매 mm, kink: 살짝 각진 이음매 mm, kinkMax°, rough: 이웃과 값이 어긋난 넓이 % (크면 메시가 고르지 않음)}   cad.curvature(id, {at:[x,y,z]}) → {k1, k2, r1, r2: 휨 반지름 mm (볼록 +, 오목 −, null = 곧음)}
+cad.compare(a, b, {tol: 허용 오차 mm, fit:'none'|'box'|'fit'}) → 바디 a의 표면을 기준 바디 b와 비교 {max, min: 가장 튀어나온·들어간 거리 mm (+ 밖, − 안), maxAt, minAt, avg, avgAbs, rms, within: 허용 오차 안 넓이 %, back: b 쪽에서 잰 최대, backAt, volumeDiff, shift, rot}   cad.compare(a, b, {at:[x,y,z]}) → {distance, nearest}
 cad.print(id, {dir:'z'|'-z'|'x'|'-x'|'y'|'-y', angle, layer, grid, infill, speed, mat:'pla'|'petg'|'abs'|'nylon'|'tpu', supports, slice}) → 3D 프린팅 준비 {overhang, overhangPct, base, supportVolume, columns, height, layers, volume, grams, minutes, slice:{area, loops}}
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
@@ -10279,6 +10426,13 @@ function scriptAPI(logf) {
         if (o.at) { const q = o.at.map(Number); if ((q.length !== 3 && q.length !== 6) || q.some(v => !isFinite(v))) throw new Error('cad.curvature: at = [x,y,z] 또는 [x,y,z,nx,ny,nz]'); const r = surfAt(b, V3(q[0], q[1], q[2]), q.length === 6 ? V3(q[3], q[4], q[5]).normalize() : null); return r ? { k1: rd(r.k1), k2: rd(r.k2), r1: r.k1 ? rd(1 / r.k1) : null, r2: r.k2 ? rd(1 / r.k2) : null, normal: r.n.toArray().map(rd) } : null; }
         const s = surfStats(b.geom); return { convexR: rd(s.vexR), concaveR: rd(s.caveR), convexAt: xyz(s.vexAt), concaveAt: xyz(s.caveAt), flatPct: rd(s.flat), convexPct: rd(s.vex), concavePct: rd(s.cave), saddlePct: rd(s.saddle), seam: rd(s.seam), kink: rd(s.kink), kinkMax: rd(s.kinkMax), open: s.open, rough: rd(s.rough) };
       } finally { view.sfAng = keep; }
+    },
+    compare(a, b, o) {
+      o = o || {}; sync(); const get = id => { const q = findBody(String(id)); if (!q) throw new Error(`cad.compare: 바디 ${id}이(가) 없습니다`); return q; }, A = get(a), B = get(b); if (A === B) throw new Error('cad.compare: 서로 다른 바디 두 개를 주세요');
+      const tol = o.tol == null ? +view.cmTol : +exprValue(o.tol), fit = o.fit == null ? 'none' : o.fit === true ? 'fit' : String(o.fit), m = cmOpts({ cmTol: tol, cmRange: 0, cmFit: fit }); if (m) throw new Error('cad.compare: ' + m);
+      const d = cmData(A.geom, B.geom, fit), rd = v => +(+v).toPrecision(8), xyz = p => p ? p.toArray().map(v => +v.toFixed(6)) : null;
+      if (o.at) { const q = [].concat(o.at).map(Number); if (q.length !== 3 || q.some(v => !isFinite(v))) throw new Error('cad.compare: at = [x,y,z]'); const r = cmDist(bvhOf(B.geom), V3(...q).applyMatrix4(d.M), d.F.sc * 2e-7); return { distance: rd(r.d), nearest: xyz(r.q.clone().applyMatrix4(d.inv)) }; }
+      return { max: rd(d.max), min: rd(d.min), maxAt: xyz(d.maxAt), minAt: xyz(d.minAt), avg: rd(d.avg), avgAbs: rd(d.abs), rms: rd(d.rms), within: rd(cmWithin(d, tol)), back: rd(d.back), backAt: xyz(d.backAt), volumeDiff: rd(d.dV), shift: xyz(d.shift), rot: rd(d.rot), openEdges: d.open, samples: d.F.n * 3 };
     },
     thickness(id, o) {
       o = o || {}; sync();
@@ -13033,7 +13187,8 @@ panel.addEventListener('change', ev => {
     const cur = exOwn(b.id) || explodePlan().get(b.id)?.d || V3(); const nv = cur.clone(); nv[k] = raw === '' ? (explodePlan().get(b.id)?.d[k] ?? 0) : +v;
     checkpoint(); (state.props[b.id] ||= {}).ex = nv.toArray().map(x => +x.toPrecision(12)); persist(); if (!(view.explode > 0)) view.explode = 1; syncToolButtons(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'comShow') { view.com = t.checked; persist(); rebuildMeasure(); draw(); return; }
-  if (t.id === 'vDisp') { view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
+  if (['cmA', 'cmB', 'cmFit', 'cmTol', 'cmRange', 'cmGhost'].includes(t.id)) { cmChange(t); return; }
+  if (t.id === 'vDisp') { if (t.value === 'cmp') { cmPick = null; const q = selected().filter(b => !isHole(b)); if (q.length === 2) { view.cmA = q[0].id; view.cmB = q[1].id; } } view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
   if (t.id === 'camSrc' || t.id === 'camOp' || t.id === 'camSide' || t.id === 'camDir' || t.id === 'camEntry' || t.id === 'camArcs' || t.id === 'camSim' || t.id === 'camBody' || t.id === 'camGapBy' || t.id === 'camZig' || t.id === 'camCross' || t.id === 'camRough' || t.id === 'camHd' || t.id === 'camCyc' || t.id === 'camDref' || t.id === 'camAuto' || t.id === 'camCan' || t.id === 'camG43' || t.dataset.camr || t.dataset.cam) { camChange(t); return; }
   if (t.id === 'pjWhat') { proj.what = ['edge', 'section'].includes(t.value) ? t.value : 'face'; rebuildMeasure(); draw(); renderPanel(); return; }
@@ -13075,6 +13230,8 @@ panel.addEventListener('click', ev => {
   if (t.id === 'prCmp') { t.textContent = '계산 중…'; t.disabled = true; setTimeout(() => { prCmp = printCompare(); renderPanel(); }, 30); return; }
   if (t.dataset.prdir) { view.prDir = t.dataset.prdir; view.prSlice = 0; prCmp = printCompare(); persist(); rebuildScene(); renderPanel(); draw(); return; }
   if (t.dataset.sfgo) { const [id, k] = t.dataset.sfgo.split(':'), b = findBody(id), q = b && surfStats(b.geom)[k]; if (q) { surfPick = { bid: b.id, p: q.p, n: q.n, r: null }; rebuildMeasure(); draw(); renderPanel(); } return; }
+  if (t.dataset.cmgo) { cmGo(t.dataset.cmgo); return; }
+  if (t.id === 'cmSwap') { const P = cmPair(); if (P) { if (cmHidden(P.B)) state.props[P.B.id].hidden = false; view.cmA = P.B.id; view.cmB = P.A.id; cmPick = null; persist(); rebuildScene(); rebuildMeasure(); renderPanel(); draw(); } return; }
   if (t.dataset.thin) { const b = findBody(t.dataset.thin), s = b && thickStats(b.geom, +view.thMin); if (s) { thickPick = { bid: b.id, p: s.at, n: s.nrm, d: s.min }; rebuildMeasure(); draw(); renderPanel(); } return; }
   if (t.id === 'vExPlay') { if (view.explode > 0) animateExplode(0); else { view.explode = 0; animateExplode(1); } return; }
   if (t.id === 'vExReset') { checkpoint(); for (const id in state.props) if (state.props[id]) delete state.props[id].ex; persist(); rebuildScene(); renderPanel(); return; }
@@ -13742,6 +13899,7 @@ renderer.domElement.addEventListener('pointerup', e => {
   if (editing) return;
   const id = hits.length ? hits[0].object.userData.bid : null;
   if (view.display === 'thick') { const b = id && findBody(id); if (b && !isHole(b)) { const h0 = hits[0], p = h0.point.clone().sub(h0.object.userData.ex || V3()), n = h0.face.normal.clone().transformDirection(h0.object.matrixWorld); thickPick = { bid: id, p, n, d: thickAt(b, p, n) }; } else thickPick = null; rebuildMeasure(); }
+  if (view.display === 'cmp') { const P = cmPair(), h0 = hits.find(h => P && h.object.userData.bid === P.A.id); cmPick = h0 ? { bid: P.A.id, p: h0.point.clone().sub(h0.object.userData.ex || V3()), d: 0 } : null; rebuildMeasure(); }
   if (view.display === 'surf') { const b = id && findBody(id), h0 = hits[0]; surfPick = b && !isHole(b) ? { bid: id, p: h0.point.clone().sub(h0.object.userData.ex || V3()), n: h0.face.normal.clone().transformDirection(h0.object.matrixWorld), r: null } : null; rebuildMeasure(); }
   if (e.shiftKey && id) toggleSel(id); else selectOnly(id);
   rebuildScene(); renderPanel();
