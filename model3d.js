@@ -21,8 +21,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -45,6 +45,7 @@ const DEFAULTS = {
   fillet3d: { body: '', edges: [], r: 3, vr: false, r2: 1, vpts: '', vmode: 'lin', vflip: false },
   chamfer3d: { body: '', edges: [], d: 2 },
   shell: { body: '', t: 2, faces: [], dir: 'in' },
+  infill: { body: '', kind: 'honey', cell: 8, wall: 1, skin: 2, dir: 'z', open: 'none' },
   hole: { body: '', pts: [], kind: 'simple', size: 'M6', d: 6.4, depth: 10, thru: false, tip: true, cd: 11, cdepth: 6.4, cang: 90, p: 1, thread: true },
   boss: { body: '', pts: [], kind: 'boss', size: 'M3', d: 7, h: 10, hd: 2.5, hdep: 8, ribs: 4, rt: 1.2, rl: 4, rh: 7, ang: 0, l: 12, t: 2, tt: 1.2, w: 8, hk: 1, la: 30, ra: 90 },
   vent: { body: '', pts: [], kind: 'slot', area: 'rect', aw: 40, ah: 24, ad: 30, m: 2, sw: 2, sl: 0, dir: 'x', hd: 3, stag: true, rib: 1.5, ang: 0, thru: true, depth: 2 },
@@ -96,6 +97,7 @@ let errors = {};             // fid → 메시지
 let beforeIds = {};          // fid → 그 피처 직전의 바디 목록
 let patMarks = [];           // 편집 중인 패턴의 복사본 번호 표시 {num, p, off}
 let draftTool = null;        // 편집 중인 잘라내기/교차 도구 형상 (미리보기)
+let infillDraft = null; // 속 채움 편집 중: 칸 수·부피 (안내 문구용)
 let moldDraft = null; // 금형 분리 편집 중: {info, under: 언더컷 면 삼각형, m} — 안내 문구·빨간 표시용
 let scaleDraft = null; // 배율 편집 중: {a: 바꾸기 전 크기, b: 바꾼 뒤 크기, k: [x,y,z], p: 기준점} — 안내 문구용
 let mateDraft = null, mateMeshes = []; // 맞춤 편집 중: 움직일 바디의 옮기기 전 형상·행렬, 화면 클릭용 메시
@@ -498,6 +500,7 @@ function cleanTol(t) {
 function sanitizeState(d) {
   const feats = d.features.filter(f => f && NAMES[f.type]).map(f => ({ ...clone(DEFAULTS[f.type]), ...f }));
   for (const f of feats) if (f.type === 'hole') { f.pts = holePts(f).map(q => q.map(Number)); if (!HOLE_KINDS.some(k => k[0] === f.kind)) f.kind = 'simple'; }
+  for (const f of feats) if (f.type === 'infill') { if (!INFILL_KINDS.some(k => k[0] === f.kind)) f.kind = 'honey'; if (!INFILL_AX[f.dir]) f.dir = 'z'; if (!INFILL_OPENS.some(k => k[0] === f.open)) f.open = 'none'; }
   for (const f of feats) if (f.type === 'vent') { f.pts = holePts(f).map(q => q.map(Number)); if (!VENT_KINDS.some(k => k[0] === f.kind)) f.kind = 'slot'; if (!VENT_AREAS.some(k => k[0] === f.area)) f.area = 'rect'; if (f.dir !== 'y') f.dir = 'x'; f.stag = !!f.stag; f.thru = !!f.thru; }
   for (const f of feats) if (f.type === 'boss') { f.pts = holePts(f).map(q => q.map(Number)); if (!BOSS_KINDS.some(k => k[0] === f.kind)) f.kind = 'boss'; if (f.size && !BOSS_SIZES[f.size]) f.size = ''; }
   for (const f of feats) if (PROFILED.includes(f.type) || (f.type === 'pattern' && f.kind === 'path' && f.plane === 'FACE')) {
@@ -4192,6 +4195,11 @@ function runFeature(f, ents, isDraft) {
       if (!triCount(g) || !(massProps(g).V > 0)) throw new Error('결과가 비어 있습니다 — 각도를 줄이세요');
       b.geom = g; return;
     }
+    case 'infill': {
+      const b = targetOf(f, 'body'), r = infillGeom(b.geom, f);
+      if (isDraft) { infillDraft = r; draftTool = r.voids; }
+      b.geom = r.geom; return;
+    }
     case 'shell': {
       const b = targetOf(f, 'body'), base = b.geom, scale = geomScale(base), t = +f.t;
       if (isDraft) { pickGeom = base; draftFaces = f.faces.map(fc => facePatch(base, fc, scale)); }
@@ -4209,6 +4217,295 @@ function runFeature(f, ents, isDraft) {
       b.geom = g; return;
     }
   }
+}
+
+// ---------------------------------------------------------------- 속 채움: 겉 두께만 남기고 속을 허니콤(육각 벽)·라티스(격자 봉)로 비움
+// 불리언 연산을 쓰지 않음: 겉에서 skin만큼 안쪽으로 옮긴 형상을 칸(볼록 기둥)마다 직접 잘라 빈 곳을 만들고, 뒤집어 바디에 더함 → 칸이 수백 개여도 빠르고 닫힌 메시
+const INFILL_KINDS = [['honey', '허니콤 (육각 벽)'], ['lattice', '라티스 (격자 봉)']];
+const INFILL_DIRS = [['z', 'Z 방향'], ['x', 'X 방향'], ['y', 'Y 방향']];
+const INFILL_OPENS = [['none', '막힘 (겉면 유지)'], ['pos', '+ 쪽 끝 면 열기'], ['neg', '− 쪽 끝 면 열기'], ['both', '양쪽 끝 면 열기']];
+const INFILL_MAX = 3000, INFILL_TRIS = 400000;
+const INFILL_AX = { z: [0, 1, 2], x: [1, 2, 0], y: [2, 0, 1] }; // 칸 방향이 셋째 축인 오른손 좌표 (u, v, w)
+// 볼록 다각형을 평면(n·p ≤ c)으로 자르기. 변마다 만든 평면 번호(lab, 원래 변 = -1)를 이어 줌
+function clipPoly(P, L, n, c, id) {
+  const m = P.length, d = P.map(p => c - (n[0] * p[0] + n[1] * p[1] + n[2] * p[2]));
+  if (d.every(v => v >= 0)) return [P, L];
+  if (d.every(v => v < 0)) return null;
+  const Q = [], M = [];
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m, a = d[i] >= 0, b = d[j] >= 0;
+    if (a) { Q.push(P[i]); M.push(L[i]); }
+    if (a === b) continue;
+    // 이웃 삼각형과 같은 점이 나오도록 끝점 순서를 고정해 계산
+    let p = P[i], q = P[j], dp = d[i], dq = d[j]; if (p[0] > q[0] || (p[0] === q[0] && (p[1] > q[1] || (p[1] === q[1] && p[2] > q[2])))) { [p, q] = [q, p]; [dp, dq] = [dq, dp]; }
+    const t = dp / (dp - dq), X = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, p[2] + (q[2] - p[2]) * t];
+    Q.push(X); M.push(a ? id : L[i]);
+  }
+  return Q.length > 2 ? [Q, M] : null;
+}
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+// 꼭짓점 모으기 (tol 안의 점은 같은 번호)
+function vertPool(tol) {
+  const V = [], grid = new Map(), cell = tol * 8, ck = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) | 0;
+  return { V, id(p) {
+    const f = p.map(v => v / cell), c = f.map(Math.floor), r = f.map((v, k) => v - c[k] < 0.13 ? [0, -1] : v - c[k] > 0.87 ? [0, 1] : [0]);
+    for (const x of r[0]) for (const y of r[1]) for (const z of r[2]) { const l = grid.get(ck(c[0] + x, c[1] + y, c[2] + z)); if (l) for (const j of l) { const q = V[j]; if (Math.abs(q[0] - p[0]) <= tol && Math.abs(q[1] - p[1]) <= tol && Math.abs(q[2] - p[2]) <= tol) return j; } }
+    const j = V.length, k = ck(...c), l = grid.get(k); V.push(p); if (l) l.push(j); else grid.set(k, [j]); return j;
+  } };
+}
+// 방향 있는 변 → 고리 (맞은편 변끼리는 지움)
+function edgeLoops(E) {
+  const cnt = new Map(), out = new Map(), K = (a, b) => a * 67108864 + b;
+  for (const [a, b] of E) if (a !== b) { const r = K(b, a), c = cnt.get(r); if (c) { if (c > 1) cnt.set(r, c - 1); else cnt.delete(r); } else cnt.set(K(a, b), (cnt.get(K(a, b)) || 0) + 1); }
+  for (const [k, c] of cnt) { const a = Math.floor(k / 67108864), b = k - a * 67108864; let l = out.get(a); if (!l) out.set(a, l = []); for (let i = 0; i < c; i++) l.push(b); }
+  const loops = [];
+  for (const [s, l0] of out) while (l0.length) {
+    const L = [s]; let v = l0.pop();
+    while (v !== s) { L.push(v); const l = out.get(v); if (!l || !l.length) return null; v = l.pop(); }
+    if (L.length > 2) loops.push(L);
+  }
+  return loops;
+}
+// 구멍들을 바깥 고리에 다리로 이어 한 고리로 (오른쪽 끝이 먼 구멍부터, 가장 가까운 보이는 꼭짓점으로)
+function bridgeHoles(P, nc, hs) {
+  let I = Array.from({ length: nc }, (_, i) => i), s = nc; const H = hs.map(n => { const h = Array.from({ length: n }, (_, i) => s + i); s += n; let m = 0; h.forEach((v, i) => { if (P[v][0] > P[h[m]][0]) m = i; }); return [...h.slice(m), ...h.slice(0, m)]; }).sort((a, b) => P[b[0]][0] - P[a[0]][0]);
+  const ar = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), cr = (a, b, c, d) => ar(a, b, c) * ar(a, b, d) < 0 && ar(c, d, a) * ar(c, d, b) < 0;
+  H.forEach((h, hi) => {
+    const p = P[h[0]], segs = [I, ...H.slice(hi)].flatMap(L => L.map((v, i) => [v, L[(i + 1) % L.length]]));
+    const c = I.map((v, i) => ({ i, v, d: Math.hypot(P[v][0] - p[0], P[v][1] - p[1]) })).sort((x, y) => x.d - y.d);
+    const inC = ({ i, v }) => { const a = P[I[(i + I.length - 1) % I.length]], b = P[v], n = P[I[(i + 1) % I.length]]; return ar(a, b, n) >= 0 ? ar(a, b, p) > 0 && ar(b, n, p) > 0 : ar(a, b, p) > 0 || ar(b, n, p) > 0; };
+    const q = c.find(x => inC(x) && !segs.some(([a, b]) => a !== x.v && b !== x.v && a !== h[0] && b !== h[0] && cr(p, P[x.v], P[a], P[b]))) || c[0];
+    I = [...I.slice(0, q.i + 1), ...h, h[0], ...I.slice(q.i)];
+  });
+  return I;
+}
+// 다각형(꼭짓점 번호 고리 I) 귀 자르기 — 아주 가는 다각형에서도 꼭짓점을 빠뜨리지 않음 (항상 n − 2개)
+function earClip(P, I) {
+  const out = [], ar = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]), same = (a, b) => a[0] === b[0] && a[1] === b[1];
+  while (I.length > 3) {
+    let best = -1, bq = -1e99; const m = I.length;
+    for (let i = 0; i < m; i++) {
+      const ia = I[(i + m - 1) % m], ib = I[i], ic = I[(i + 1) % m], a = P[ia], b = P[ib], c = P[ic], s = ar(a, b, c), l = Math.max(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(c[0] - b[0], c[1] - b[1]), Math.hypot(a[0] - c[0], a[1] - c[1])) || 1; let q = s / (l * l);
+      if (s > 0 && q > bq && I.some(k => k !== ia && k !== ib && k !== ic && !same(P[k], a) && !same(P[k], b) && !same(P[k], c) && ar(a, b, P[k]) >= 0 && ar(b, c, P[k]) >= 0 && ar(c, a, P[k]) >= 0)) q -= 10;
+      if (q > bq) { bq = q; best = i; }
+    }
+    out.push([I[(best + m - 1) % m], I[best], I[(best + 1) % m]]); I.splice(best, 1);
+  }
+  out.push([...I]); return out;
+}
+// 한 평면(법선 n) 위의 고리들(반시계 = 바깥, 시계 = 구멍)을 삼각형으로. 한 직선 위의 점도 모두 써서 이웃 면과 꼭짓점이 맞음
+function fillLoops(V, loops, n, tol) {
+  const k = Math.abs(n[0]) > Math.abs(n[1]) ? (Math.abs(n[0]) > Math.abs(n[2]) ? 0 : 2) : (Math.abs(n[1]) > Math.abs(n[2]) ? 1 : 2), s = n[k] > 0 ? 1 : -1, ax = [(k + 1) % 3, (k + 2) % 3], P2 = i => [V[i][ax[0]], V[i][ax[1]] * s];
+  const area = L => { let a = 0; for (let i = 0; i < L.length; i++) { const p = P2(L[i]), q = P2(L[(i + 1) % L.length]); a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+  const inside = (p, L) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const a = P2(L[i]), b = P2(L[j]); if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  const all = loops.map(L => ({ L, a: area(L), h: [] })).filter(o => Math.abs(o.a) > tol * tol), outs = all.filter(o => o.a > 0), out = [];
+  for (const h of all) if (h.a < 0) { const p = P2(h.L[0]); let b = null; for (const o of outs) if ((!b || o.a < b.a) && inside(p, o.L)) b = o; if (!b) return null; b.h.push(h); }
+  for (const o of outs) {
+    const chain = new Map(), simp = L => { // 한 직선 위의 가운데 점은 빼 두었다가 나중에 삼각형을 나눠 되돌림
+      const keep = L.filter((v, i) => { const a = P2(L[(i + L.length - 1) % L.length]), b = P2(v), c = P2(L[(i + 1) % L.length]), ux = b[0] - a[0], uy = b[1] - a[1], wx = c[0] - b[0], wy = c[1] - b[1]; return Math.abs(ux * wy - uy * wx) > 1e-7 * Math.hypot(ux, uy) * Math.hypot(wx, wy) || ux * wx + uy * wy < 0; });
+      if (keep.length < 3) return null; const st = new Set(keep); let i0 = L.indexOf(keep[0]), cur = L[i0], mid = [];
+      for (let i = 1; i <= L.length; i++) { const v = L[(i0 + i) % L.length]; if (st.has(v)) { if (mid.length) chain.set(cur + ',' + v, mid); cur = v; mid = []; } else mid.push(v); }
+      return keep;
+    };
+    const C = simp(o.L), H = o.h.map(h => simp(h.L)); if (!C || H.some(h => !h)) return null;
+    // 구멍이 줄지어 있으면 삼각분할이 일부 점을 빠뜨릴 수 있어, 조금씩 돌려 가며 삼각형 수가 맞는 것을 씀
+    const id = [...C, ...H.flat()], need = id.length + 2 * H.length - 2; let T2 = null;
+    for (const an of [0.3711, 1.2347, 2.0913, 0.8059, 2.7331, 0]) { const cs = Math.cos(an), sn = Math.sin(an), p0 = P2(C[0]), R2 = i => { const p = P2(i), x = p[0] - p0[0], y = p[1] - p0[1]; return new THREE.Vector2(x * cs - y * sn, x * sn + y * cs); }; const t = THREE.ShapeUtils.triangulateShape(C.map(R2), H.map(h => h.map(R2))); if (t.length === need) { T2 = t; break; } }
+    if (!T2 && need < 1500) T2 = earClip(id.map(P2), bridgeHoles(id.map(P2), C.length, H.map(h => h.length)));
+    if (!T2) return null;
+    for (const t of T2) {
+      const v = t.map(i => id[i]), mids = [0, 1, 2].map(e => chain.get(v[e] + ',' + v[(e + 1) % 3])), nm = mids.filter(Boolean).length;
+      if (!nm) { out.push(v); continue; }
+      if (nm === 1) { const e = mids.findIndex(Boolean), c = v[(e + 2) % 3], R = [v[e], ...mids[e], v[(e + 1) % 3]]; for (let i = 0; i + 1 < R.length; i++) out.push([R[i], R[i + 1], c]); continue; }
+      const R = []; for (let e = 0; e < 3; e++) R.push(v[e], ...(mids[e] || []));
+      const g = V.length; V.push([0, 1, 2].map(d => (V[v[0]][d] + V[v[1]][d] + V[v[2]][d]) / 3)); for (let i = 0; i < R.length; i++) out.push([R[i], R[(i + 1) % R.length], g]);
+    }
+  }
+  return out;
+}
+// 한 칸: 자른 겉면 조각(polys) + 칸 평면마다 뚜껑. planes = [{n, c}], lines = 칸 모서리 [{a, b(평면 번호), o, d, len(없으면 끝없음)}], skip = 뚜껑을 만들지 않을 평면
+function cellSolid(pool, polys, planes, lines, skip, insideAt) {
+  const T = [], caps = planes.map(() => []), hits = new Map(), lk = (a, b) => a < b ? a * 64 + b : b * 64 + a;
+  for (const { P, L, n, flat } of polys) {
+    const I = P.map(p => pool.id(p)), m = I.length;
+    for (let i = 0; i < m; i++) {
+      const j = (i + 1) % m, a = L[(i + m - 1) % m], b = L[i];
+      if (L[i] >= 0 && I[i] !== I[j]) caps[L[i]].push([I[j], I[i]]);
+      if (a >= 0 && b >= 0 && a !== b) { const k = lk(a, b); let l = hits.get(k); if (!l) hits.set(k, l = []); l.push({ id: I[i], n }); }
+    }
+    const J = I.filter((v, i) => v !== I[(i + 1) % m]); for (let i = 1; i + 1 < J.length; i++) if (J[i] !== J[0] && J[i + 1] !== J[0]) T.push([J[0], J[i], J[i + 1], flat ? 1 : 0]);
+  }
+  for (const { a, b, o, d, len } of lines) {
+    const at = i => dot3(pool.V[i], d) - dot3(o, d), h = (hits.get(lk(a, b)) || []).map(x => ({ id: x.id, t: at(x.id), out: dot3(x.n, d) > 0 })).sort((x, y) => x.t - y.t || (x.out ? 1 : -1)), end = t => pool.id([0, 1, 2].map(k => o[k] + d[k] * t)), seg = [];
+    let s = null;
+    if (len != null && (h.length ? h[0].out : insideAt([0, 1, 2].map(k => o[k] + d[k] * len / 2)))) s = end(0);
+    for (const x of h) { if (x.out) { if (s === null) return null; seg.push([s, x.id]); s = null; } else { if (s !== null) return null; s = x.id; } }
+    if (s !== null) { if (len == null) return null; seg.push([s, end(len)]); }
+    const up = dot3(cross3(planes[a].n, planes[b].n), d) > 0;
+    for (const [p, q] of seg) if (p !== q) { caps[a].push(up ? [p, q] : [q, p]); caps[b].push(up ? [q, p] : [p, q]); }
+  }
+  for (let k = 0; k < planes.length; k++) {
+    if (skip[k] || !caps[k].length) continue;
+    const L = edgeLoops(caps[k]); if (!L) return null;
+    const F = fillLoops(pool.V, L, planes[k].n, 1e-6); if (!F) return null; for (const t of F) T.push([...t, 0]);
+  }
+  return T;
+}
+// 불리언 결과처럼 한 평면이 가는 조각으로 잘게 나뉜 메시를, 평면마다 꼭 필요한 꼭짓점만 남겨 다시 나눔 (모양은 그대로). 안 되면 null
+function tidyFlats(g) { for (const w of [2e-5, 1e-4, 5e-4]) { const r = tidyFlatsAt(g, w); if (r) return r; } return null; }
+function tidyFlatsAt(g, weld) {
+  const a = g.attributes.position.array, pool = vertPool(weld), V = pool.V, F = [];
+  for (let i = 0; i < a.length; i += 9) { const t = [0, 3, 6].map(j => pool.id([a[i + j], a[i + j + 1], a[i + j + 2]])); if (t[0] !== t[1] && t[1] !== t[2] && t[2] !== t[0]) F.push(t); }
+  const sub = (p, q) => [p[0] - q[0], p[1] - q[1], p[2] - q[2]], K = (x, y) => x * 67108864 + y, em = new Map();
+  const N = F.map(t => cross3(sub(V[t[1]], V[t[0]]), sub(V[t[2]], V[t[0]]))), A = N.map(n => Math.hypot(...n));
+  for (let i = 0; i < F.length; i++) for (let e = 0; e < 3; e++) { const k = K(F[i][e], F[i][(e + 1) % 3]); if (em.has(k)) return null; em.set(k, i); }
+  const R = new Int32Array(F.length).fill(-1), RN = [], tol = 1.6e-3;
+  const thin = F.map((t, i) => { const l = Math.max(...[0, 1, 2].map(e => Math.hypot(...sub(V[t[e]], V[t[(e + 1) % 3]])))); return A[i] / l < 0.01; });
+  for (const s of F.map((_, i) => i).sort((x, y) => A[y] - A[x])) {
+    if (R[s] >= 0) continue; if (!(A[s] > 0)) return null;
+    const n = N[s].map(v => v / A[s]), c = dot3(n, V[F[s][0]]), r = RN.length, st = [s]; RN.push(n); R[s] = r;
+    while (st.length) { const t = F[st.pop()]; for (let e = 0; e < 3; e++) { const j = em.get(K(t[(e + 1) % 3], t[e])); if (j === undefined) return null; if (R[j] >= 0 || (!thin[j] && dot3(N[j], n) < 0.99999 * A[j]) || F[j].some(v => Math.abs(dot3(n, V[v]) - c) > tol)) continue; R[j] = r; st.push(j); } }
+  }
+  const E = RN.map(() => []), nb = new Map(), link = (x, y) => { let l = nb.get(x); if (!l) nb.set(x, l = new Set()); l.add(y); };
+  for (const [k, i] of em) { const x = Math.floor(k / 67108864), y = k - x * 67108864, j = em.get(K(y, x)); if (R[i] !== R[j]) { E[R[i]].push([x, y]); link(x, y); link(y, x); } }
+  const gone = new Set();
+  for (const [v, l] of nb) { // 경계 위에서 곧게 지나가기만 하는 꼭짓점은 양쪽 면에서 함께 뺌
+    if (l.size !== 2) continue; const [p, q] = [...l], d = sub(V[q], V[p]), L = Math.hypot(...d), e = sub(V[v], V[p]); if (L < 1e-9 || nb.get(p).has(q)) continue;
+    const t = dot3(e, d) / L; if (t < 0 || t > L || Math.hypot(...cross3(e, d)) / L > 1e-4) continue;
+    gone.add(v); nb.get(p).delete(v); nb.get(q).delete(v); nb.get(p).add(q); nb.get(q).add(p);
+  }
+  const W = [];
+  for (let r = 0; r < E.length; r++) {
+    const L = edgeLoops(E[r]); if (!L) return null; const L2 = L.map(l => l.filter(v => !gone.has(v))).filter(l => l.length > 2); if (!L2.length) continue;
+    const T = fillLoops(V, L2, RN[r], 1e-6); if (!T) return null; for (const t of T) for (const v of t) W.push(...V[v]);
+  }
+  const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(W, 3)); o.computeVertexNormals(); o.computeBoundingBox();
+  const v0 = massProps(g).V; return Math.abs(massProps(o).V - v0) < Math.abs(v0) * 1e-4 + 1e-3 ? o : null;
+}
+const triVol = (V, T) => { let v = 0; if (!T.length) return 0; const o = V[T[0][0]]; for (const t of T) { const a = V[t[0]], b = V[t[1]], c = V[t[2]], x = [a[0] - o[0], a[1] - o[1], a[2] - o[2]], y = [b[0] - o[0], b[1] - o[1], b[2] - o[2]], z = [c[0] - o[0], c[1] - o[1], c[2] - o[2]]; v += dot3(x, cross3(y, z)); } return v / 6; };
+function infillCheck(f) {
+  const cell = +f.cell, wall = +f.wall, skin = +f.skin, nm = f.kind === 'lattice' ? '봉 굵기' : '칸 벽 두께';
+  if (!(cell > 0)) throw new Error('칸 크기는 0보다 커야 합니다');
+  if (!(wall > 0)) throw new Error(`${nm}는 0보다 커야 합니다`);
+  if (!(skin > 0)) throw new Error('겉 두께는 0보다 커야 합니다');
+  return { cell, wall, skin };
+}
+// 채우기 전에 바디 메시를 닫고 평면 조각을 정리 (불리언 틈이 남은 바디는 꿰매기를 더 세게 해 봄)
+function infillBase(g0) {
+  const g = healedGeom(g0), v0 = massProps(g).V, ok = h => h && !openEdgesOf(h) && Math.abs(massProps(h).V - v0) < Math.abs(v0) * 2e-3;
+  for (const gap of [0, 5e-3, 1e-2]) {
+    let h = gap ? healMesh(g, { gap, budget: 1500 }) : g;
+    if (gap && openEdgesOf(h)) { const w = vertPool(1e-6), I = [], a = h.attributes.position.array; for (let i = 0; i < a.length; i += 3) I.push(w.id([a[i], a[i + 1], a[i + 2]])); const q = fillHoles(new Float32Array(w.V.flat()), new Uint32Array(I)), P = new Float32Array(q.i.length * 3); q.i.forEach((v, k) => { for (let d = 0; d < 3; d++) P[k * 3 + d] = q.v[v * 3 + d]; }); h = new THREE.BufferGeometry(); h.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); h.computeVertexNormals(); h.computeBoundingBox(); }
+    if (!ok(h)) continue; const t = tidyFlats(h); return ok(t) ? t : h;
+  }
+  throw new Error('바디 메시에 틈이 있어 속을 채울 수 없습니다 — 타임라인에서 속 채움을 구멍·결합보다 앞으로 옮겨 보세요');
+}
+const infillCache = new WeakMap(); // 바디 형상 → {키, 결과} (같은 값이면 다시 계산하지 않음)
+function infillGeom(base0, f) {
+  const { cell, wall, skin } = infillCheck(f), key = JSON.stringify([f.kind, cell, wall, skin, f.dir, f.open]), ck = infillCache.get(base0); if (ck && ck.key === key) return ck.r;
+  const base = infillBase(base0);
+  const scale = geomScale(base), AX = INFILL_AX[f.dir] || INFILL_AX.z;
+  let inner = offsetMesh(base, -skin, [], scale, 'push', true);
+  const V0 = massProps(base).V, thickErr = '겉 두께가 바디의 얇은 곳에 비해 두껍습니다 — 겉 두께를 줄이세요';
+  if (!triCount(inner) || !(massProps(inner).V > 0) || massProps(inner).V >= V0) throw new Error(thickErr);
+  { // 안쪽 형상의 모든 점이 겉면에서 겉 두께만큼 떨어져 있어야 함 (얇은 벽에서 뒤집히거나 서로 지나치지 않게)
+    const bvh = bvhOf(base), a = inner.attributes.position.array, seen = new Set(), P = V3(), hit = {};
+    for (let i = 0; i < a.length; i += 3) { const k = a[i] + ',' + a[i + 1] + ',' + a[i + 2]; if (seen.has(k)) continue; seen.add(k); P.set(a[i], a[i + 1], a[i + 2]); const h = bvh.closestPointToPoint(P, hit); if (h && h.distance < skin * 0.95 - 1e-3) throw new Error(thickErr); }
+  }
+  if (openEdgesOf(inner)) inner = healMesh(inner, { budget: 1500, maxOpen: 8 }); if (openEdgesOf(inner)) throw new Error(thickErr);
+  const loc = g => { const a = g.attributes.position.array, T = []; for (let i = 0; i < a.length; i += 9) { const P = [0, 3, 6].map(j => AX.map(k => a[i + j + k])), n = cross3([0, 1, 2].map(k => P[1][k] - P[0][k]), [0, 1, 2].map(k => P[2][k] - P[0][k])), l = Math.hypot(...n); if (l > 1e-12) T.push({ P, n: n.map(v => v / l) }); } return T; };
+  const wp = vertPool(1e-4); // 같은 자리 꼭짓점은 같은 값으로 (0.0001 mm)
+  const IT = loc(inner).map(t => ({ ...t, P: t.P.map(p => wp.V[wp.id(p)]) })).filter(t => t.P[0] !== t.P[1] && t.P[1] !== t.P[2] && t.P[2] !== t.P[0]), lo = [1e99, 1e99, 1e99], hi = [-1e99, -1e99, -1e99], VV = [];
+  { const s = new Set(); for (const t of IT) for (const p of t.P) { for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); } const q = p.join(); if (!s.has(q)) { s.add(q); VV.push(p); } } }
+  const pitch = cell + wall, ctr = [0, 1, 2].map(k => (lo[k] + hi[k]) / 2), tolF = 3e-3;
+  // 열 끝 면: 안쪽 형상의 끝 평면(칸 뚜껑을 걷어 냄)과 바디의 끝 평면(구멍 난 면으로 다시 나눔)
+  const sides = [['pos', 1], ['neg', -1]].filter(s => f.open === s[0] || f.open === 'both').map(([, s]) => {
+    let h = -1e99; const BT = loc(base); for (const t of BT) for (const p of t.P) h = Math.max(h, p[2] * s);
+    if (!BT.some(t => t.n[2] * s > 0.99999 && Math.abs(t.P[0][2] * s - h) < tolF)) throw new Error('칸 방향 끝에 평평한 면이 없어 열 수 없습니다 — 막힘으로 두거나 방향을 바꾸세요');
+    return { s, h: h * s, hi: h * s - skin * s };
+  });
+  for (const t of IT) t.side = sides.findIndex(q => t.n[2] * q.s > 0.99999 && t.P.every(p => Math.abs(p[2] - q.hi) < tolF));
+  // 빈 곳 안쪽 판정: 가는 조각을 스치는 광선이 있을 수 있어 세 방향 가운데 많은 쪽
+  const rb = bvhOf(inner), rays = [V3(0.5377, 0.3189, 0.7805), V3(-0.6121, 0.7013, 0.3655), V3(0.2311, -0.5477, -0.8041)].map(d => new THREE.Ray(V3(), d.normalize())), insideAt = p => { let c = 0; for (const r of rays) { AX.forEach((k, i) => r.origin.setComponent(k, p[i])); const h = rb.raycastFirst(r, THREE.DoubleSide); if (h && h.face.normal.dot(r.direction) > 0) c++; } return c > 1; };
+  // 칸 평면이 안쪽 형상의 면·꼭짓점과 딱 겹치면 자르기가 애매해지므로, 겹치지 않는 자리로 격자를 조금 옮김
+  const gapTo = (vals, per, off, sh) => { let m = 1e99; for (const v of vals) for (const o of off) { let d = (v - sh - o) % per; if (d < 0) d += per; m = Math.min(m, d, per - d); } return m; };
+  const shifts = (vals, per, off) => { const need = Math.min(0.01, per * 1e-3), c = [0, 0.031, -0.043, 0.077, -0.091, 0.123, -0.147, 0.183, 0.219, -0.237].map(k => ({ sh: k * per, m: gapTo(vals, per, off, k * per) })); return [...c.filter(q => q.m >= need), ...c.filter(q => q.m < need).sort((x, y) => y.m - x.m)].map(q => q.sh); };
+  let best = null;
+  const attempt = no => {
+    const pool = vertPool(1e-6), T = []; let cells = 0;
+    const polys0 = IT.map(t => ({ P: t.P, L: [-1, -1, -1], n: t.n, flat: t.side }));
+    const cut = (list, n, c, id) => { const o = []; for (const q of list) { const r = clipPoly(q.P, q.L, n, c, id); if (r) o.push(r[0] === q.P ? q : { P: r[0], L: r[1], n: q.n, flat: q.flat }); } return o; };
+    const over = () => { if (T.length > INFILL_TRIS) throw new Error('칸이 너무 많습니다 — 칸 크기를 키우세요'); };
+    if (f.kind === 'lattice') {
+      const br = [0, 1, 2].map(k => {
+        const sh = shifts(VV.map(p => p[k] - ctr[k]), pitch, [-cell / 2, cell / 2]), s = ctr[k] + sh[no % sh.length], i0 = Math.floor((lo[k] - s) / pitch - 0.5) , i1 = Math.ceil((hi[k] - s) / pitch + 0.5), L = [];
+        for (let i = i0; i <= i1; i++) { L.push([s + i * pitch - cell / 2, s + i * pitch + cell / 2, 1]); L.push([s + i * pitch + cell / 2, s + (i + 1) * pitch - cell / 2, 0]); }
+        return L.filter(b => b[1] > lo[k] && b[0] < hi[k]);
+      });
+      if (br[0].length * br[1].length * br[2].length / 8 > INFILL_MAX) throw new Error(`칸이 너무 많습니다 (${INFILL_MAX}개 넘음) — 칸 크기를 키우세요`);
+      const N6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+      const slab = (list, k, b) => cut(cut(list, N6[2 * k], b[1], 2 * k), N6[2 * k + 1], -b[0], 2 * k + 1);
+      for (const x of br[0]) { const px = slab(polys0, 0, x); for (const y of br[1]) { if (x[2] + y[2] < 1) continue; const py = slab(px, 1, y); for (const z of br[2]) {
+        const w = x[2] + y[2] + z[2]; if (w < 2) continue;
+        const P = slab(py, 2, z), B = [x, y, z], planes = N6.map((n, i) => ({ n, c: i % 2 ? -B[i >> 1][0] : B[i >> 1][1] }));
+        if (!P.length && !insideAt(B.map(b => (b[0] + b[1]) / 2))) continue;
+        // 이웃 상자도 빈 곳이면 그 사이 뚜껑은 없음
+        const skip = N6.map((n, i) => { const k = i >> 1; return w - B[k][2] + (1 - B[k][2]) >= 2; }), lines = [];
+        for (let k = 0; k < 3; k++) { const u = (k + 1) % 3, v = (k + 2) % 3; for (const iu of [0, 1]) for (const iv of [0, 1]) { const o = [0, 0, 0], d = [0, 0, 0]; o[k] = B[k][0]; o[u] = B[u][iu]; o[v] = B[v][iv]; d[k] = 1; lines.push({ a: 2 * u + (iu ? 0 : 1), b: 2 * v + (iv ? 0 : 1), o, d, len: B[k][1] - B[k][0] }); } }
+        const t = cellSolid(pool, P.map(q => ({ ...q, flat: q.flat >= 0 })), planes, lines, skip, insideAt); if (!t) return null;
+        for (const q of t) T.push(q); if (w === 3) cells++; over();
+      } } }
+    } else {
+      const H = pitch * Math.sqrt(3) / 2, dirs = [0, 1, 2].map(i => [Math.cos(i * Math.PI / 3), Math.sin(i * Math.PI / 3), 0]), R = cell / Math.sqrt(3);
+      const sc = [0, 0.031, -0.043, 0.077, -0.091, 0.123].flatMap(a => [0, 0.027, -0.061, 0.101].map(b => [a * pitch, b * pitch])).map((s, i) => ({ s, i, m: Math.min(...dirs.map(d => gapTo(VV.map(p => (p[0] - ctr[0]) * d[0] + (p[1] - ctr[1]) * d[1]), pitch / 2, [-cell / 2, cell / 2], s[0] * d[0] + s[1] * d[1]))) }));
+      const need = Math.min(0.01, pitch * 1e-3), ok = [...sc.filter(q => q.m >= need), ...sc.filter(q => q.m < need).sort((a, b) => b.m - a.m)], s = ok[no % ok.length].s, cx = ctr[0] + s[0], cy = ctr[1] + s[1];
+      const j0 = Math.floor((lo[1] - cy - R) / H), j1 = Math.ceil((hi[1] - cy + R) / H), i0 = Math.floor((lo[0] - cx - pitch) / pitch), i1 = Math.ceil((hi[0] - cx + pitch) / pitch);
+      if ((j1 - j0) * (i1 - i0) > INFILL_MAX) throw new Error(`칸이 너무 많습니다 (${INFILL_MAX}개 넘음) — 칸 크기를 키우세요`);
+      const bx = polys0.map(q => [Math.min(q.P[0][0], q.P[1][0], q.P[2][0]), Math.max(q.P[0][0], q.P[1][0], q.P[2][0]), Math.min(q.P[0][1], q.P[1][1], q.P[2][1]), Math.max(q.P[0][1], q.P[1][1], q.P[2][1])]);
+      const area = cell * cell * Math.sqrt(3) / 2, N6 = [0, 1, 2, 3, 4, 5].map(i => [Math.cos(i * Math.PI / 3), Math.sin(i * Math.PI / 3), 0]);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+        const x = cx + (i + (((j % 2) + 2) % 2) / 2) * pitch, y = cy + j * H; let P = polys0.filter((_, q) => bx[q][0] < x + cell / 2 && bx[q][1] > x - cell / 2 && bx[q][2] < y + R && bx[q][3] > y - R); if (!P.length) continue;
+        const planes = N6.map(n => ({ n, c: n[0] * x + n[1] * y + cell / 2 }));
+        for (let k = 0; k < 6 && P.length; k++) P = cut(P, planes[k].n, planes[k].c, k); if (!P.length) continue;
+        const lines = N6.map((_, k) => { const a = (k + 0.5) * Math.PI / 3; return { a: k, b: (k + 1) % 6, o: [x + R * Math.cos(a), y + R * Math.sin(a), 0], d: [0, 0, 1] }; });
+        const t = cellSolid(pool, P.map(q => ({ ...q, flat: q.flat >= 0 })), planes, lines, [], insideAt); if (!t) return null;
+        if (triVol(pool.V, t) < 0.02 * area * cell) continue; // 겉면에 걸린 아주 작은 조각 칸은 채워 둠
+        for (const q of t) T.push(q); cells++; over();
+      }
+    }
+    if (!T.length) throw new Error('칸이 하나도 들어가지 않습니다 — 칸 크기나 겉 두께를 줄이세요');
+    // 끝 면 열기: 안쪽 끝 평면의 뚜껑을 걷고 윤곽을 바디 끝 면까지 세운 뒤, 끝 면을 구멍 난 면으로 다시 나눔
+    const V = pool.V; let voids = T, drop = null, extra = [];
+    if (sides.length) {
+      const BT = loc(base), Vb = vertPool(1e-5); drop = new Set(); voids = T.filter(t => !t[3]);
+      for (const q of sides) {
+        const top = T.filter(t => t[3] && Math.abs(V[t[0]][2] - q.hi) < tolF); if (!top.length) return null;
+        const L = edgeLoops(top.flatMap(t => [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]])); if (!L) return null;
+        const up = new Map(), lift = i => { let j = up.get(i); if (j === undefined) { j = V.length; V.push([V[i][0], V[i][1], q.h]); up.set(i, j); } return j; }, E = [];
+        for (const l of L) for (let i = 0; i < l.length; i++) { const a = l[i], b = l[(i + 1) % l.length], a2 = lift(a), b2 = lift(b); voids.push([a, b, b2], [a, b2, a2]); E.push([Vb.id(V[b2]), Vb.id(V[a2])]); }
+        const n = [0, 0, q.s];
+        BT.forEach((t, i) => { if (t.n[2] * q.s > 0.99999 && t.P.every(p => Math.abs(p[2] - q.h) < tolF)) { drop.add(i); const I = t.P.map(p => Vb.id(p)); E.push([I[0], I[1]], [I[1], I[2]], [I[2], I[0]]); } });
+        const L2 = edgeLoops(E); if (!L2) return null; const F = fillLoops(Vb.V, L2, n, 1e-6); if (!F) return null;
+        for (const t of F) extra.push(t.map(i => Vb.V[i]));
+      }
+      if (triVol(V, voids) <= 0) return null;
+      drop = { BT, drop };
+    }
+    const W = []; const put = (p, q, r) => { for (const v of [p, q, r]) { const o = [0, 0, 0]; AX.forEach((k, i) => { o[k] = v[i]; }); W.push(o[0], o[1], o[2]); } };
+    if (drop) { drop.BT.forEach((t, i) => { if (!drop.drop.has(i)) put(...t.P); }); extra.forEach(t => put(...t)); }
+    else { const a = base.attributes.position.array; for (let i = 0; i < a.length; i++) W.push(a[i]); }
+    const nb = W.length; for (const t of voids) put(V[t[0]], V[t[2]], V[t[1]]);
+    const mk = a => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); g.computeVertexNormals(); g.computeBoundingBox(); return g; };
+    const geom = mk(W), vg = flipWinding(mk(W.slice(nb))), op = openEdgesOf(geom);
+    return { geom, voids: vg, cells, op, V: massProps(geom).V, V0 };
+  };
+  for (let no = 0; no < 6; no++) { const r = attempt(no); if (r && (!best || r.op < best.op)) best = r; if (best && !best.op) break; }
+  if (!best || !(best.V > 0) || best.V >= V0) throw new Error('속을 채우지 못했습니다 — 칸 크기나 겉 두께를 조금 바꿔 보세요');
+  infillCache.set(base0, { key, r: best }); return best;
+}
+function infillInfoText(f) {
+  if (!infillDraft || errors[editing.feat.id]) return '';
+  const d = infillDraft; return `${f.kind === 'lattice' ? '라티스' : '허니콤'} 칸 ${d.cells}개 · 비운 부피 ${fmt(d.V0 - d.V)} mm³ · 무게 ${fmt((d.V0 - d.V) / d.V0 * 100)}% 줄어듦`;
 }
 
 // ---------------------------------------------------------------- 쉘: 표면을 두께만큼 안쪽으로 오프셋한 형상
@@ -4230,7 +4527,8 @@ function triGrid(g, scale) {
 const faceOf = fc => ({ p: V3(fc[0], fc[1], fc[2]), n: V3(fc[3], fc[4], fc[5]).normalize() });
 function shellInner(g, t, faces, scale) { return offsetMesh(g, -t, faces, scale, 'push'); }
 // 표면을 s만큼(+ 바깥, - 안쪽) 옮긴 형상. 열 면은 'push'면 바깥으로 밀어 뚫고, 'flush'면 원래 평면에 그대로 둠
-function offsetMesh(g, s, faces, scale, mode) {
+// smooth: 접선으로 이어진 면들(모깎기 경계) 위의 점도 가까운 모서리의 다른 면을 따르게 함 (속 채움)
+function offsetMesh(g, s, faces, scale, mode, smooth) {
   const t = Math.max(Math.abs(s), 1e-3);
   const a = g.attributes.position.array, { tris, at } = triGrid(g, scale), tol = Math.max(0.03, scale * 3e-4), tp = Math.max(0.01, scale * 1e-4);
   const open = faces.map(faceOf), ext = t + Math.max(1, scale * 0.02);
@@ -4260,7 +4558,7 @@ function offsetMesh(g, s, faces, scale, mode) {
     // 뒤집힌 조각 삼각형 때문에 정반대 법선이 함께 모이면 넓이가 작은 쪽을 버림 (서로 상쇄돼 점이 안 움직이는 것 방지)
     for (let i = cl.length - 1; i >= 0; i--) if (cl.some(c => c !== cl[i] && c.n.dot(cl[i].n) < -0.99 && c.w >= cl[i].w)) cl.splice(i, 1);
     // 면 하나에만 놓인 점이 같은 면의 모서리에서 두께 안쪽에 있으면, 그 모서리의 다른 면 방향도 따름
-    if (cl.length === 1) {
+    if (cl.length === 1 || (smooth && cl.length && cl.every(c => c.n.dot(cl[0].n) > 0.94))) {
       const n0 = cl[0].n, w0 = cl[0].w;
       for (const ei of egrid.get(Math.floor(P.x / ecell) + ',' + Math.floor(P.y / ecell) + ',' + Math.floor(P.z / ecell)) || []) {
         const E = edges[ei]; if (!E.ns.some(n => n.dot(n0) > 0.9999)) continue;
@@ -4672,7 +4970,7 @@ function regen() {
 function buildModel() {
   const ents = D.entsFor ? D.entsFor(state.vars || {}) : D.getEnts(); // 구동 치수 값이 변수면 그 값으로 푼 스케치
   regions = sketchRegions(ents); regionsByKey = new Map(regions.map(r => [r.key, r]));
-  bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; scaleDraft = null; moldDraft = null; wrapDraft = null; threadDraft = null; flangeDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
+  bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; scaleDraft = null; moldDraft = null; infillDraft = null; wrapDraft = null; threadDraft = null; flangeDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
   // 바뀌지 않은 앞쪽 피처는 저장해 둔 결과를 다시 씀 (서명 = 스케치 + 이름 + 지금까지의 피처)
   let sig = hashStr(JSON.stringify(ents) + '|' + JSON.stringify(Object.entries(state.props).map(([k, v]) => [k, v && v.name])));
   const list = activeList(), nextMemo = [];
@@ -4765,6 +5063,7 @@ function rebuildScene() {
       return;
     }
     if (moldDraft && editing && editing.feat.type === 'mold' && (b.id === 'b' + editing.feat.id || b.id === 'b' + editing.feat.id + 'c')) mat = new THREE.MeshStandardMaterial({ ...common, color: bodyColor(b, i), roughness: 0.55, metalness: 0.08, transparent: true, opacity: 0.3, depthWrite: false }); // 금형 편집 중: 안쪽 바디가 보이게
+    else if (infillDraft && editing && editing.feat.type === 'infill' && b.id === editing.feat.body) mat = new THREE.MeshStandardMaterial({ ...common, color: bodyColor(b, i), roughness: 0.55, metalness: 0.08, transparent: true, opacity: 0.25, depthWrite: false }); // 속 채움 편집 중: 안쪽 칸이 보이게
     else if (dra && !hole) { geom = draftGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (thk && !hole) { geom = thickGeom(b.geom); own = true; mat = new THREE.MeshLambertMaterial({ ...common, vertexColors: true }); }
     else if (prt && !hole) { geom = printGeom(b.geom, pro); own = true; const pc = printClip(b, pro, ex); mat = new THREE.MeshLambertMaterial({ ...common, clippingPlanes: pc ? [pc, ...clip] : clip, vertexColors: true }); for (const o of printOverlay(b, pro, ex)) gBodies.add(o); }
@@ -5269,6 +5568,7 @@ function fieldDefs(f) {
     case 'fillet3d': return [{ k: 'body', l: '바디', t: 'body' }, N('r', f.vr ? '시작 반지름' : '반지름'), { k: 'vr', l: '가변 반지름', t: 'chk', rr: 1 },
       ...(f.vr ? [N('r2', '끝 반지름'), { k: 'vpts', l: '중간 반지름', t: 'txt', ph: '예: 50:1.5' }, S('vmode', '바뀌는 모양', [['lin', '고르게 (직선)'], ['smooth', '부드럽게']]), { k: 'vflip', l: '시작·끝 바꾸기', t: 'chk' }, { k: 'vrinfo', t: 'vrinfo' }] : []), { k: 'edges', t: 'edges' }];
     case 'chamfer3d': return [{ k: 'body', l: '바디', t: 'body' }, N('d', '거리'), { k: 'edges', t: 'edges' }];
+    case 'infill': return [{ k: 'body', l: '바디', t: 'body' }, S('kind', '채움 모양', INFILL_KINDS), N('cell', '칸 크기'), N('wall', f.kind === 'lattice' ? '봉 굵기' : '칸 벽 두께'), N('skin', '겉 두께'), S('dir', '칸 방향', INFILL_DIRS), S('open', '끝 면', INFILL_OPENS), { k: 'infillinfo', t: 'infillinfo' }];
     case 'shell': return [{ k: 'body', l: '바디', t: 'body' }, N('t', '벽 두께'), S('dir', '방향', [['in', '안쪽 (바깥 크기 유지)'], ['out', '바깥쪽 (안쪽 크기 유지)'], ['both', '양쪽 (반반)']]), { k: 'faces', t: 'faces' }];
     case 'hole': {
       const k = f.kind, sizes = [['', '직접 입력'], ...Object.keys(STD_SIZES).map(m => [m, m])];
@@ -5333,6 +5633,7 @@ function renderDialog() {
       h += `</div><p style="margin:8px 0 0"><button class="btn" id="mateSwap">움직일 바디 ↔ 기준 바디</button></p><div class="fields" style="margin-top:8px">`;
     }
     else if (d.t === 'flinfo') h += `</div><p class="hint" style="margin:10px 0 6px">고른 모서리 <b id="flCount">${(f.edges || []).length}</b>개 — 화면에 표시된 판금 옆 모서리(곧은 구간의 폭 끝)를 클릭해 고르거나 다시 눌러 뺍니다. 굽힘은 모서리 바깥에서 시작하고, 길이는 바닥 판 바깥 면에서 잰 바깥 꼭짓점 길이입니다.</p><p class="hint" style="margin:0 0 6px" id="flInfo"></p><div class="row" style="margin:0 0 6px"><button class="btn" id="flClear">모서리 모두 빼기</button></div><div class="fields" style="margin-top:8px">`;
+    else if (d.t === 'infillinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="infillInfo"></p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'ventinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="ventInfo"></p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'bossinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="bossInfo"></p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'moldinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="moldInfo"></p><div class="fields" style="margin-top:8px">`;
@@ -5458,6 +5759,7 @@ function updateDlgStatus() {
   const moi = $('#moldInfo'); if (moi && editing.feat.type === 'mold') { const t = moldInfoHTML(); if (moi.dataset.raw !== t) { moi.dataset.raw = t; moi.innerHTML = t; } }
   const sci = $('#scaleInfo'); if (sci && editing.feat.type === 'scale') { const t = scaleInfoHTML(); if (sci.dataset.raw !== t) { sci.dataset.raw = t; sci.innerHTML = t; } }
   const fli = $('#flInfo'); if (fli && editing.feat.type === 'flange') { const t = flangeInfoText(rv(editing.feat)); if (fli.dataset.raw !== t) { fli.dataset.raw = t; fli.textContent = t; } const fc = $('#flCount'); if (fc) fc.textContent = (editing.feat.edges || []).length; }
+  const ifi = $('#infillInfo'); if (ifi && editing.feat.type === 'infill') { const t = infillInfoText(rv(editing.feat)); if (ifi.dataset.raw !== t) { ifi.dataset.raw = t; ifi.textContent = t; } }
   const vni = $('#ventInfo'); if (vni && editing.feat.type === 'vent') { const t = ventInfoText(rv(editing.feat)); if (vni.dataset.raw !== t) { vni.dataset.raw = t; vni.textContent = t; } }
   const bsi = $('#bossInfo'); if (bsi && editing.feat.type === 'boss') { const t = bossInfoText(rv(editing.feat)); if (bsi.dataset.raw !== t) { bsi.dataset.raw = t; bsi.textContent = t; } }
   const cti = $('#cthInfo'); if (cti && editing.feat.type === 'cthread') { const t = threadInfoText(rv(editing.feat)); if (cti.dataset.raw !== t) { cti.dataset.raw = t; cti.textContent = t; } }
@@ -5606,7 +5908,7 @@ function startFeature(type) {
   if (PROFILED.includes(type)) {
     if (!view.sketch) { view.sketch = true; }
   }
-  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'scale' || type === 'split' || type === 'mold' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'hole' || type === 'boss' || type === 'vent' || type === 'flange' || type === 'pushpull' || type === 'taper' || type === 'rib' || type === 'copy' || type === 'mate' || type === 'wrap' || type === 'cthread') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
+  if ((type === 'boolean' || type === 'move' || type === 'pattern' || type === 'mirror' || type === 'scale' || type === 'split' || type === 'mold' || type === 'fillet3d' || type === 'chamfer3d' || type === 'shell' || type === 'infill' || type === 'hole' || type === 'boss' || type === 'vent' || type === 'flange' || type === 'pushpull' || type === 'taper' || type === 'rib' || type === 'copy' || type === 'mate' || type === 'wrap' || type === 'cthread') && !bodies.length) { flash('먼저 바디를 만드세요 — 돌출이나 상자부터 시작합니다'); return; }
   if (selBody) { if ('body' in f) f.body = selBody; if (type === 'pattern') f.more = [...selSet].filter(x => x !== selBody); if (type === 'boolean') { f.target = selBody; f.tools = [...selSet].filter(x => x !== selBody); } }
   const last = bodies.length ? bodies[bodies.length - 1].id : '';
   if (type === 'mate') { // 고른 바디(없으면 마지막 바디)를 움직이고, 함께 고른 다른 바디(없으면 그 앞 바디)를 기준으로
@@ -7313,6 +7615,7 @@ cad.pattern(id, {kind:'rect', nx,dx, ny,dy, nz,dz} 또는 {kind:'circ', n, angle
 cad.mold(id, {dir:'z'|'-z'|'x'|'-x'|'y'|'-y'|[x,y,z], parting:'auto'|'mid'|'min'|'max'|높이, side, top, bottom: 블록 여유, shrink: 수축률 %, open: 벌리기, keep}) → {cavity, core: 바디 id, height, block, cavityVolume, coreVolume, undercut, noDraft, trapped}  금형 코어·캐비티 분리
 cad.scale(id, 2 또는 [sx, sy, sz], {ref:'center'|'bottom'|'origin'|[x,y,z], copy}) = 바디 배율 (copy면 새 바디 id 반환, 배율에 변수 수식 가능)
 cad.shell(id, {t, dir})   cad.hole(id, {pts:[[x,y,z(,nx,ny,nz)]...], kind:'simple'|'cbore'|'csink'|'tap', size:'M6', d, depth, thru, cd, cdepth, cang, p, thread, tip})  법선 기본 +Z
+cad.infill(id, {kind:'honey'|'lattice', cell, wall, skin, dir:'z'|'x'|'y', open:'none'|'pos'|'neg'|'both'}) = 속 채움 (겉 두께 skin만 남기고 속을 허니콤 벽·격자 봉으로 비움, wall = 벽·봉 굵기)
 cad.boss(id, {pts:[[x,y,z(,nx,ny,nz)]...], size:'M3', d, h, hd, hdep, ribs, rt, rl, rh, ang}) = 나사 보스 (원통 + 나사 구멍 + 거셋 리브)
 cad.snap(id, {pts, l, t, tt, w, hk, la, ra, ang}) = 스냅 핏 훅 (외팔보 + 걸쇠, ang = 걸쇠 방향°)
 cad.flange(id, {edges:[[구간, 'top'|'bot']...] 또는 'all'|'top'|'bot', len, ang, br, side:'pos'|'neg', relief:'rect'|'round'|'none', rw, rd}) = 판금 모서리 플랜지 (id = 판금 바디, 구간 = 판금 선의 곧은 구간 번호, top = 폭 끝 쪽, len = 바깥 꼭짓점 길이) — 전개도·flat에 반영
@@ -7657,6 +7960,12 @@ function scriptAPI(logf) {
     },
     boss(id, p = {}) { return bossFeat('boss', id, p); },
     snap(id, p = {}) { return bossFeat('snap', id, p); },
+    infill(id, p = {}) { // 속 채움 (허니콤·라티스) → 피처 infill
+      const f = { type: 'infill', body: String(id) };
+      for (const [k, list] of [['kind', INFILL_KINDS], ['dir', INFILL_DIRS], ['open', INFILL_OPENS]]) if (p[k] != null) { if (!list.some(x => x[0] === p[k])) throw new Error(`infill.${k}: ${list.map(x => x[0]).join(', ')}`); f[k] = p[k]; }
+      for (const k of ['cell', 'wall', 'skin']) if (p[k] != null) f[k] = numOrExpr(p[k], `infill.${k}`);
+      push(f); return id;
+    },
     vent(id, p = {}) { // 통풍구·그릴 → 피처 vent
       const f = { type: 'vent', body: String(id) };
       for (const [k, list] of [['kind', VENT_KINDS], ['area', VENT_AREAS], ['dir', VENT_DIRS]]) if (p[k] != null) { if (!list.some(x => x[0] === p[k])) throw new Error(`vent.${k}: ${list.map(x => x[0]).join(', ')}`); f[k] = p[k]; }
