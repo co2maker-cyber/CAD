@@ -695,6 +695,57 @@ function buckleMain(inp, progress) {
   return out;
 }
 
+// ---------------------------------------------------------------- 주파수 응답 (사인파로 흔드는 힘에 대한 정상 상태 진폭)
+// M ü + C u̇ + K u = f·cos(ωt), 모드마다 감쇠비 ζ. 정적 풀이 u_s + 모드 중첩 + 정적 보정(모드 가속도법):
+//   u(ω) = u_s + Σ φ_j c_j (H_j − 1),  H_j = 1 / (1 − r² + 2iζr), r = ω/ω_j,  c_j = φ_jᵀ M u_s / φ_jᵀ M φ_j  (= φ_jᵀ f / ω_j² m_j, K φ = ω² M φ이므로)
+// 구하지 않은 높은 모드도 정적 몫은 u_s에 들어 있어 0 Hz에서 정적 처짐과 똑같음. 뒤의 계산(harmCurve 등)은 풀이 없이 감쇠·주파수만 바꿔 다시 할 수 있음
+function harmMain(inp, progress) {
+  const st = solverMain(inp, (it, res) => progress(0, res));
+  const md = modalMain(Object.assign({}, inp, { harm: false, modal: true }), (it, res, f) => progress(it, res, f));
+  const { nx, ny, nz, solid, mat, rhos } = inp, nx1 = nx + 1, ny1 = ny + 1, map = md.map, m = new Float64Array(map.length), ve = inp.hx * inp.hy * inp.hz / 8;
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const cell = i + nx * (j + ny * k); if (!solid[cell]) continue; const w = rhos[mat ? Math.min(rhos.length - 1, Math.max(0, mat[cell] - 1)) : 0] * ve;
+    for (let c = 0; c < 8; c++) m[(i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)))] += w;
+  }
+  const us = st.U, c = md.U.map(F => { let a = 0, b = 0; for (let g = 0; g < m.length; g++) { if (!m[g]) continue; for (let d = 0; d < 3; d++) { const v = F[3 * g + d]; a += m[g] * v * us[3 * g + d]; b += m[g] * v * v; } } return b ? a / b : 0; });
+  return { harm: true, us, U: md.U, freqs: md.freqs, c, map, mass: md.mass, ne: md.ne, nn: md.nn, outer: md.outer, cg: md.cg, conv: md.conv, st: { maxVm: st.maxVm, maxU: st.maxU, maxR: st.maxR, rN: st.rN, rV: st.rV } };
+}
+// 모드마다 c_j (H_j − 1)의 [실수, 허수]
+export const harmCoef = (R, f, z) => R.freqs.map((fj, j) => { const r = f / fj, a = 1 - r * r, b = 2 * z * r, q = a * a + b * b; return [R.c[j] * (a / q - 1), -R.c[j] * b / q]; });
+// 한 점이 타원을 그리며 흔들릴 때 가장 멀리 간 거리(타원의 긴 반지름)
+export const harmAmp = (a, b, c, x, y, z) => { const A = a * a + b * b + c * c, B = x * x + y * y + z * z, C = a * x + b * y + c * z; return Math.sqrt((A + B) / 2 + Math.sqrt((A - B) ** 2 / 4 + C * C)); };
+// 정적 값과 모드 값(점마다 3개씩)을 합쳐 {re, im}
+export function harmSum(us, U, C) {
+  const re = Float32Array.from(us), im = new Float32Array(us.length);
+  U.forEach((F, j) => { const [a, b] = C[j]; for (let i = 0; i < re.length; i++) { re[i] += a * F[i]; im[i] += b * F[i]; } });
+  return { re, im };
+}
+// 주파수마다 가장 크게 흔들리는 절점의 진폭
+export function harmCurve(R, fs, z) {
+  if (!R.pk) { const ids = []; for (let g = 0; g < R.map.length; g++) if (R.map[g] >= 0) ids.push(g); const take = F => { const o = new Float64Array(ids.length * 3); ids.forEach((g, i) => { for (let d = 0; d < 3; d++) o[3 * i + d] = F[3 * g + d]; }); return o; }; R.pk = { ids, us: take(R.us), U: R.U.map(take) }; }
+  const { ids, us, U } = R.pk, n = U.length, amp = new Float64Array(fs.length), at = new Int32Array(fs.length), v = new Float64Array(6);
+  fs.forEach((f, k) => {
+    const C = harmCoef(R, f, z); let best = -1, bi = 0;
+    for (let i = 0; i < ids.length; i++) {
+      for (let d = 0; d < 3; d++) { const o = 3 * i + d; let a = us[o], b = 0; for (let j = 0; j < n; j++) { const q = U[j][o]; a += C[j][0] * q; b += C[j][1] * q; } v[d] = a; v[3 + d] = b; }
+      const w = harmAmp(v[0], v[1], v[2], v[3], v[4], v[5]); if (w > best) { best = w; bi = i; }
+    }
+    amp[k] = best; at[k] = ids[bi];
+  });
+  return { amp, at };
+}
+// 그 주파수에서 한 번 흔들리는 동안 절점마다 가장 큰 폰 미제스 응력. 폰 미제스²은 cos·sin의 이차식이라 위상 0°·90°·45°의 세 값이면 최댓값이 나옴
+export function harmStress(inp, R, f, z) {
+  const { re, im } = harmSum(R.us, R.U, harmCoef(R, f, z)), run = (a, b) => solverMain(Object.assign({}, inp, { als: null, given: re.map((v, i) => a * v + b * im[i]) }), () => {});
+  const A = run(1, 0), B = run(0, 1), D = run(Math.SQRT1_2, -Math.SQRT1_2), nm = A.nm, top = (a, b, d) => { a *= a; b *= b; const q = 2 * d * d - a - b; return Math.sqrt((a + b) / 2 + Math.sqrt((a - b) ** 2 + q * q) / 2); };
+  const NVk = A.NVk.map((v, i) => top(v, B.NVk[i], D.NVk[i])), NV = A.NV.map((v, i) => top(v, B.NV[i], D.NV[i])), fx = new Uint8Array(A.map.length);
+  for (const g of inp.fixed) fx[g] = 1; for (let i = 0; i < (inp.pin || []).length; i += 4) fx[inp.pin[i]] = 1;
+  const maxK = new Array(nm).fill(0); let maxVm = 0, maxR = 0, at = -1;
+  for (let g = 0; g < fx.length; g++) { const m = A.map[g]; if (m < 0 || fx[g]) continue; maxVm = Math.max(maxVm, NV[g]);
+    for (let q = 0; q < nm; q++) if (A.cntk[m * nm + q]) { const v = NVk[m * nm + q]; maxK[q] = Math.max(maxK[q], v); if (v / A.sys[q] > maxR) { maxR = v / A.sys[q]; at = g; } } }
+  return { map: A.map, nm, cntk: A.cntk, cnt: A.cnt, NVk, NV, U: A.U, maxVm, maxK, maxR, at };
+}
+
 // ---------------------------------------------------------------- 정상 상태 열전도 (스칼라 — 절점마다 온도 하나)
 // 입력: 격자 + ks(재질마다 열전도율 W/mm·K) + fixed/fixT(고정 온도 절점·°C) + qNodes/qVals(절점 열 입력 W) + h(대류 계수 W/mm²·K, 0 = 없음)·tamb(주위 온도)
 // 대류는 빈 칸(또는 격자 밖)과 맞닿은 칸 면마다(고정 온도·열 입력 면 제외) 넓이 × h를 네 꼭짓점에 1/4씩 (집중). 풀이 = 자코비 전처리 공액경사법
@@ -1030,20 +1081,21 @@ function makeWorker() {
 const solverMain = ${solverMain.toString()};
 const modalMain = ${modalMain.toString()};
 const buckleMain = ${buckleMain.toString()};
+const harmMain = ${harmMain.toString()};
 const thermalMain = ${thermalMain.toString()};
 const topoMain = ${topoMain.toString()};
 const bufs = o => { const s = new Set(); for (const v of Object.values(o)) { if (v && v.buffer instanceof ArrayBuffer) s.add(v.buffer); else if (Array.isArray(v)) for (const w of v) if (w && w.buffer instanceof ArrayBuffer) s.add(w.buffer); } return [...s]; };
-onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res, f, ch) => postMessage({ progress: true, it, res, f, ch })) : ev.data.thermal ? thermalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.buckle ? buckleMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
+onmessage = ev => { try { const out = ev.data.topo ? topoMain(ev.data, (it, res, f, ch) => postMessage({ progress: true, it, res, f, ch })) : ev.data.thermal ? thermalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.harm ? harmMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.buckle ? buckleMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : ev.data.modal ? modalMain(ev.data, (it, res, f) => postMessage({ progress: true, it, res, f })) : solverMain(ev.data, (it, res) => postMessage({ progress: true, it, res })); postMessage({ done: true, out }, bufs(out)); } catch (err) { postMessage({ error: String(err && err.message || err) }); } };`;
   return new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
 }
 export function cancelSolve() { if (worker) { worker.terminate(); worker = null; } }
 // 워커가 안 되는 환경이면 메인 스레드에서 계산
-export { solverMain, modalMain, buckleMain, thermalMain, topoMain };
+export { solverMain, modalMain, buckleMain, harmMain, thermalMain, topoMain };
 export function solve(inp, onProgress) {
   return new Promise((resolve, reject) => {
     cancelSolve();
     try { worker = makeWorker(); } catch (_) { worker = null; }
-    const main = inp.topo ? topoMain : inp.thermal ? thermalMain : inp.buckle ? buckleMain : inp.modal ? modalMain : solverMain;
+    const main = inp.topo ? topoMain : inp.thermal ? thermalMain : inp.harm ? harmMain : inp.buckle ? buckleMain : inp.modal ? modalMain : solverMain;
     if (!worker) { setTimeout(() => { try { resolve(main(inp, onProgress)); } catch (e) { reject(e); } }, 30); return; }
     worker.onmessage = ev => {
       const d = ev.data;
