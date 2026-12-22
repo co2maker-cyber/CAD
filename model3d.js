@@ -5,7 +5,7 @@ import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
-import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID, camSim } from './extras3d.js';
+import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camGcode, camCheck, CAM_DEF, CAM_RAPID, camSim, nestPack, NEST_ROTS, NEST_MAX } from './extras3d.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, thermalMain, topoMain, heat } from './sim3d.js';
@@ -224,7 +224,7 @@ function renameVar(a, b) {
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
   for (const w of state.wplanes || []) { for (const k of ['off', 'ang']) if (isExpr(w[k])) w[k] = sub(w[k]); w.pts = w.pts.map(x => isExpr(x) ? sub(x) : x); }
   for (const w of state.paths3 || []) { if (isExpr(w.br)) w.br = sub(w.br); w.pts = w.pts.map(q => q.map(x => isExpr(x) ? sub(x) : x)); }
-  stkRename(sub); // 공차 누적
+  stkRename(sub); nestRename(sub); // 공차 누적 · 판재 네스팅
   if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
@@ -542,6 +542,7 @@ function sanitizeState(d) {
   const dwgdt = cleanDwGdt(d.dwgdt); if (dwgdt.length) out.dwgdt = dwgdt;
   const dwsym = cleanDwSym(d.dwsym); if (dwsym.length) out.dwsym = dwsym;
   const stacks = cleanStacks(d.stacks); if (stacks.length) out.stacks = stacks;
+  const nest = cleanNest(d.nest); if (nest) out.nest = nest;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
 }
@@ -3209,7 +3210,7 @@ function sheetInfoText(f) {
 }
 // 전개도를 2D 스케치로: 외곽(플랜지·릴리프 포함 폴리선) + 굽힘 영역 경계(파선) + 굽힘 가운데 선(중심선) + 굽힘 표시 문자. 기존 스케치 오른쪽에 놓음
 // x = 판금 선 방향 전개 길이, y = 폭 (y 0 = 폭 시작 쪽 z0 모서리, y W = 끝 쪽 z1 모서리)
-function sheetFlat(f) {
+function sheetFlat(f, dry) { // dry = 스케치에 넣지 않고 도형 목록만 (왼쪽 아래 0,0, layer = 레이어 이름)
   const r = resolveFeat(f, true), ents0 = D.getEnts(), pl = sheetPlan(r, ents0), L = pl.flat, W = pl.w, fps = sheetFlangePlans(r, ents0);
   const xa = [], xb = []; { let s = 0; pl.seg.forEach((v, i) => { xa.push(s); s += v; xb.push(s); if (i < pl.kb.length) s += pl.kb[i]; }); }
   const fl = { top: [], bot: [] }; // 구간마다 플랜지 (먼저 만든 것)
@@ -3238,8 +3239,8 @@ function sheetFlat(f) {
   const ring = []; for (const p of bot.concat(top)) { const l = ring[ring.length - 1]; if (l && Math.hypot(l.x - p.x, l.y - p.y) < 1e-9) ring.pop(); ring.push(p); }
   if (ring.length > 1 && Math.hypot(ring[0].x - ring[ring.length - 1].x, ring[0].y - ring[ring.length - 1].y) < 1e-9) ring.pop();
   const ex = entBox(ents0), G = Math.max(10, Math.round(Math.max(L, ext.y1 - ext.y0) * 0.15));
-  const x0 = ex ? ex.x1 + G : 0, y0 = (ex ? ex.y0 : 0) - ext.y0, X = v => +(x0 + v).toFixed(6), Y = v => +(y0 + v).toFixed(6);
-  const lo = D.ensureLayer('외형선', 'solid', 0), lb = D.ensureLayer('굽힘선', 'dash', 1), lc = D.ensureLayer('굽힘 중심', 'center', 1);
+  const x0 = ex && !dry ? ex.x1 + G : 0, y0 = (ex && !dry ? ex.y0 : 0) - ext.y0, X = v => +(x0 + v).toFixed(6), Y = v => +(y0 + v).toFixed(6);
+  const lay = dry ? n => n : D.ensureLayer, lo = lay('외형선', 'solid', 0), lb = lay('굽힘선', 'dash', 1), lc = lay('굽힘 중심', 'center', 1);
   const ents = [{ type: 'pline', pts: ring.map(p => ({ x: X(p.x), y: Y(p.y), ...(p.b ? { b: p.b } : {}) })), closed: true, layer: lo }];
   const hh = +Math.max(1.5, Math.min(5, W / 12)).toPrecision(2);
   let s = 0; const lines = [];
@@ -3259,6 +3260,7 @@ function sheetFlat(f) {
     ents.push({ type: 'text', p: { x: X((xa[i] + xb[i]) / 2 - hf * 3), y: Y(Yv(fp.kb / 2 + (fp.kb > hf ? 0 : hf)) - hf / 2) }, s: `${fp.sg > 0 ? '▲' : '▼'} ${+fp.ang.toFixed(2)}° R${+fp.r.toFixed(3)}`, h: hf, rot: 0, layer: lc });
     flanges.push({ seg: i + 1, side, ang: fp.ang, length: +(fp.kb + fp.Ls).toFixed(6), allowance: +fp.kb.toFixed(6), at: +Yv(fp.kb / 2).toFixed(6) });
   });
+  if (dry) return { ents };
   const ids = D.addEnts(ents);
   return { ids, length: +L.toFixed(6), width: W, bends: pl.bends.map((bd, i) => ({ ang: +(bd.th / DEG).toFixed(6), dir: bd.s > 0 ? 'left' : 'right', at: lines[i], allowance: +pl.kb[i].toFixed(6) })), flanges, x0: X(0), y0: Y(0) };
 }
@@ -6545,7 +6547,19 @@ function fitLoop(P, closed, tol) {
   }
   if (!closed) out.push({ x: r6(a[n - 1].x), y: r6(a[n - 1].y) });
   if (!closed && out.length === 2 && !out[0].b) return { type: 'line', a: { x: out[0].x, y: out[0].y }, b: { x: out[1].x, y: out[1].y } };
-  return { type: 'pline', pts: out, closed };
+  return (closed && wholeCircle(out, tol)) || { type: 'pline', pts: out, closed };
+}
+// 반 바퀴 넘는 원호 하나와 그 원 위의 짧은 조각들로만 된 닫힌 고리 = 원 (구멍 테두리에 메시 이음 점이 끼어 원으로 못 맞춘 것)
+function wholeCircle(P, tol) {
+  const n = P.length; let k = 0; P.forEach((p, i) => { if (Math.abs(p.b || 0) > Math.abs(P[k].b || 0)) k = i; });
+  const cir = i => { const p = P[i], q = P[(i + 1) % n], th = 4 * Math.atan(p.b), d = Math.hypot(q.x - p.x, q.y - p.y), h = d / 2 / Math.tan(th / 2); return d < 1e-9 ? null : { x: (p.x + q.x) / 2 - (q.y - p.y) / d * h, y: (p.y + q.y) / 2 + (q.x - p.x) / d * h, r: d / 2 / Math.abs(Math.sin(th / 2)) }; };
+  if (!(Math.abs(P[k].b || 0) >= 1)) return null; const c = cir(k); if (!c) return null; const e = Math.max(tol, c.r * 5e-3);
+  let sum = 0; for (let i = 0; i < n; i++) {
+    const p = P[i], q = P[(i + 1) % n]; if (Math.abs(Math.hypot(p.x - c.x, p.y - c.y) - c.r) > e) return null;
+    if (p.b) { const m = cir(i); if (!m || Math.hypot(m.x - c.x, m.y - c.y) > e || Math.abs(m.r - c.r) > e) return null; sum += 4 * Math.atan(p.b); }
+    else { const a = 2 * Math.asin(Math.min(1, Math.hypot(q.x - p.x, q.y - p.y) / 2 / c.r)); if (a > 25 * DEG) return null; sum += a * Math.sign(P[k].b); }
+  }
+  return Math.abs(Math.abs(sum) - TAU) < 0.05 ? { type: 'circle', c: { x: r6(+c.x.toFixed(5)), y: r6(+c.y.toFixed(5)) }, r: r6(+c.r.toFixed(5)) } : null;
 }
 // 면 윤곽 → { ents, hl(3D 강조 고리) }
 function projectFace(b, fc, plane) {
@@ -6554,7 +6568,9 @@ function projectFace(b, fc, plane) {
   const { M, pn } = projBasis(plane, [R.o.x, R.o.y, R.o.z, R.n.x, R.n.y, R.n.z]);
   if (Math.abs(pn.dot(R.n)) < 1e-3) throw new Error('면이 투영 평면에 수직이라 선으로 찌그러집니다 — 다른 투영 평면을 고르세요');
   const to3 = q => R.o.clone().addScaledVector(R.u, q.x).addScaledVector(R.v, q.y), hl = [], ents = [];
-  for (const L of [R.outer, ...R.holes]) {
+  // 불리언 메시의 이음이 남긴 바늘 모양 가짜 구멍(폭 0.01 mm 안쪽)은 뺌
+  const thin = L => 2 * Math.abs(THREE.ShapeUtils.area(L)) < 0.01 * L.reduce((t, q, i) => t + q.distanceTo(L[(i + 1) % L.length]), 0);
+  for (const L of [R.outer, ...R.holes.filter(h => !thin(h))]) {
     const P3 = L.map(to3); hl.push(P3);
     const e = fitLoop(P3.map(P => { const Q = P.clone().applyMatrix4(M); return V2(Q.x, Q.y); }), true, tol); if (e) ents.push(e);
   }
@@ -7647,6 +7663,207 @@ function stackScript(o) {
   const rd = v => +v.toFixed(6), R = r => ({ min: rd(r.min), max: rd(r.max), tol: rd(r.t), ok: r.ok });
   return { name: k.name, nominal: rd(c.nom), mean: rd(c.mean), sigma: rd(c.sigma), worst: R(c.worst), rss: R(c.rss), reject: c.reject, rows: k.rows.map((r, i) => ({ name: r.n, up: rd(c.rows[i].up), lo: rd(c.rows[i].lo), worstPct: rd(c.rows[i].wp), rssPct: rd(c.rows[i].sp) })) };
 }
+// ---------------------------------------------------------------- 판재 네스팅 (판 부품·판금 전개도를 판재에 배치)
+// state.nest = {W, H, gap, margin, rot, inHoles, label, qty:{바디 id: 개수}} — 숫자 칸은 변수 수식 가능. 배치 결과(nst.res)는 저장하지 않음
+const NEST_ROT_L = [['none', '돌리지 않음'], ['half', '180°만 (결 방향 유지)'], ['quarter', '90°씩'], ['eighth', '45°씩']];
+const NEST_DEF = { W: 1000, H: 500, gap: 2, margin: 5, rot: 'quarter', inHoles: true, label: true };
+let nst = { res: null, msg: '' };
+function cleanNest(v) {
+  if (!v || typeof v !== 'object') return null;
+  const num = k => { const x = stkStr(v[k]); return x === '' ? NEST_DEF[k] : x; }, qty = {};
+  for (const [k, q] of Object.entries(v.qty && typeof v.qty === 'object' ? v.qty : {}).slice(0, 500)) { const x = stkStr(q); if (/^b\d+c?$/.test(k) && x !== '') qty[k] = x; }
+  return { W: num('W'), H: num('H'), gap: num('gap'), margin: num('margin'), rot: NEST_ROTS[v.rot] ? v.rot : 'quarter', inHoles: v.inHoles !== false, label: v.label !== false, qty };
+}
+function nestRename(sub) { const n = state.nest; if (!n) return; for (const k of ['W', 'H', 'gap', 'margin']) if (isExpr(n[k])) n[k] = sub(n[k]); for (const k in n.qty) if (isExpr(n.qty[k])) n.qty[k] = sub(n.qty[k]); }
+const nestNow = () => cleanNest(state.nest || NEST_DEF);
+function nestSet(fn) { checkpoint(); const n = nestNow(); fn(n); state.nest = n; persist(); }
+// 두께가 고른 바디 → 두께 가운데 단면의 윤곽 {ents:[바깥, 구멍…], thick, rough}
+// 넓은 면의 법선마다 두께 방향 세 곳(가운데·양 끝 가까이)을 잘라 넓이와 자리가 같고 넓이 × 두께 = 부피이면 판
+const plateCache = new WeakMap();
+function plateOf(b) {
+  const g = b.geom; if (plateCache.has(g)) return plateCache.get(g);
+  const a = g.attributes.position.array, V = Math.abs(massProps(g).V), C = new Map(), A = V3(), B = V3();
+  for (let i = 0; i < a.length; i += 9) {
+    A.set(a[i + 3] - a[i], a[i + 4] - a[i + 1], a[i + 5] - a[i + 2]); B.set(a[i + 6] - a[i], a[i + 7] - a[i + 1], a[i + 8] - a[i + 2]);
+    const n = A.clone().cross(B), ar = n.length() / 2; if (ar < 1e-9) continue; n.normalize();
+    const s = n.z > 1e-6 || (Math.abs(n.z) <= 1e-6 && (n.y > 1e-6 || (Math.abs(n.y) <= 1e-6 && n.x > 0))) ? 1 : -1, k = [n.x, n.y, n.z].map(v => Math.round(v * s * 500)).join(','); // 마주 보는 두 면을 한 묶음으로
+    let c = C.get(k); if (!c) C.set(k, c = { n: V3(), A: 0, big: 0 }); c.A += ar; if (ar > c.big) { c.big = ar; c.n.copy(n).multiplyScalar(s); }
+  }
+  let best = null;
+  for (const c of [...C.values()].sort((p, q) => q.A - p.A).slice(0, 6)) {
+    let lo = Infinity, hi = -Infinity; for (let i = 0; i < a.length; i += 3) { const h = a[i] * c.n.x + a[i + 1] * c.n.y + a[i + 2] * c.n.z; if (h < lo) lo = h; if (h > hi) hi = h; }
+    const t = hi - lo; if (!(t > 1e-6) || Math.abs(c.A / 2 * t - V) > V * 0.25) continue;
+    const cut = k => { // 두께의 k배 깊이 단면 → 바깥 고리 하나 + 구멍
+      let q; try { q = sectionBody(b, 'FACE', t * k, [c.n.x * hi, c.n.y * hi, c.n.z * hi, c.n.x, c.n.y, c.n.z]); } catch (_) { return null; }
+      if (q.ents.some(e => e.type !== 'circle' && !e.closed)) return null;
+      const L = q.ents.map(e => ({ e, P: nestPts(e) })).map(q => ({ ...q, area: Math.abs(THREE.ShapeUtils.area(q.P)), per: q.P.reduce((s, p, i) => s + Math.hypot(p.x - q.P[(i + 1) % q.P.length].x, p.y - q.P[(i + 1) % q.P.length].y), 0) })).filter(q => 2 * q.area > 0.01 * q.per).sort((p, q) => q.area - p.area); // 바늘 모양 잡음은 뺌
+      if (!L.length) return null; const O = L[0].P, xs = O.map(p => p.x), ys = O.map(p => p.y), box = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+      const inO = p => { let w = false; for (let i = 0, j = O.length - 1; i < O.length; j = i++) if ((O[i].y > p.y) !== (O[j].y > p.y) && p.x < (O[j].x - O[i].x) * (p.y - O[i].y) / (O[j].y - O[i].y) + O[i].x) w = !w; return w; };
+      return L.slice(1).every(q => inO(q.P[0])) ? { ents: L.map(q => q.e), area: L[0].area - L.slice(1).reduce((s, q) => s + q.area, 0), box } : null;
+    };
+    const m = cut(0.5); if (!m || t > Math.min(m.box[2] - m.box[0], m.box[3] - m.box[1]) * 1.0001) continue; // 봉처럼 두께가 더 큰 것은 판이 아님
+    let err = Math.abs(m.area * t - V) / V; const lim = Math.max(m.box[2] - m.box[0], m.box[3] - m.box[1]); if (err > 0.1) continue;
+    for (const k of [0.07, 0.93]) { const q = cut(k); err = q ? Math.max(err, Math.abs(q.area - m.area) / m.area, ...q.box.map((v, i) => Math.abs(v - m.box[i]) / lim)) : 1; }
+    if (err > 0.1) continue;
+    const rough = err > 0.02; if (!best || (best.rough && !rough) || (best.rough === rough && t < best.thick - 1e-6)) best = { ents: m.ents, thick: t, rough };
+  }
+  const out = best && { ...best, thick: +best.thick.toFixed(4) }; plateCache.set(g, out); return out;
+}
+const nestPts = e => e.type === 'circle' ? Array.from({ length: 72 }, (_, i) => ({ x: e.c.x + e.r * Math.cos(i * TAU / 72), y: e.c.y + e.r * Math.sin(i * TAU / 72) })) : D.plinePts(e);
+// 부품 하나의 배치용 자료: 판 → 면 윤곽, 굽힌 판금 → 전개도
+function nestPart(b) {
+  const sf = activeList().find(x => 'b' + x.id === b.id && x.type === 'sheet');
+  if (sf && sheetPlan(resolveFeat(sf, true), D.getEnts()).bends.length) {
+    const r = sheetFlat(sf, true), later = activeList().some(x => x !== sf && !x.suppressed && x.type !== 'flange' && (x.body === b.id || x.target === b.id) && !['mate', 'mold'].includes(x.type));
+    return { ents: [r.ents[0]], extra: r.ents.slice(1), thick: +(+resolveFeat(sf, true).thick).toFixed(4), flat: true, note: later ? '전개도 (뒤에 뚫은 구멍 등은 빠짐)' : '판금 전개도' };
+  }
+  const p = plateOf(b); if (!p) return null;
+  return { ents: p.ents, extra: [], thick: p.thick, note: p.rough ? '두께가 조금 고르지 않음 — 두께 가운데 단면의 윤곽을 씀' : '' };
+}
+// 보이는 솔리드 바디 → 배치할 부품 줄 (같은 모양·두께·재질은 한 줄)
+function nestRows(only) {
+  const rows = [], skip = [], by = new Map(), qty = nestNow().qty;
+  for (const b of only || drawBodies()) {
+    let p = null, why = '두께가 고른 판이 아닙니다'; try { p = nestPart(b); } catch (err) { why = String(err && err.message || err); }
+    if (!p) { skip.push({ id: b.id, name: b.name, why }); continue; }
+    const mt = matOf(b), P = nestPts(p.ents[0]), x0 = Math.min(...P.map(q => q.x)), y0 = Math.min(...P.map(q => q.y)), w = Math.max(...P.map(q => q.x)) - x0, h = Math.max(...P.map(q => q.y)) - y0;
+    const gk = `${p.thick.toFixed(2)}|${mt[0]}|${mt[2]}`, sig = gk + '|' + p.ents.map(e => e.type === 'circle' ? `c${(e.c.x - x0).toFixed(2)},${(e.c.y - y0).toFixed(2)},${e.r.toFixed(2)}` : e.pts.map(q => `${(q.x - x0).toFixed(2)},${(q.y - y0).toFixed(2)},${(q.b || 0).toFixed(3)}`).sort().join(' ')).sort().join('|') + p.note;
+    const old = by.get(sig); if (old) { old.ids.push(b.id); continue; }
+    const r = { ...p, id: b.id, ids: [b.id], name: b.name, mat: mt[1], gk, w, h }; by.set(sig, r); rows.push(r);
+  }
+  rows.forEach((r, i) => { r.no = i + 1; r.q = qty[r.id] ?? r.ids.length; });
+  return { rows, skip };
+}
+function nestCheck(o) {
+  const W = stkNum(o.W, '판재 폭 W'), H = stkNum(o.H, '판재 높이 H'), gap = stkNum(o.gap, '부품 간격'), margin = stkNum(o.margin, '가장자리 여백');
+  if (!(W > 0 && H > 0 && W <= 1e5 && H <= 1e5)) throw new Error('판재 크기는 0보다 크고 100000 mm 이하여야 합니다');
+  if (!(gap >= 0 && gap <= 1000)) throw new Error('부품 간격은 0 ~ 1000 mm 사이여야 합니다');
+  if (!(margin >= 0) || 2 * margin >= Math.min(W, H)) throw new Error('가장자리 여백이 판재보다 큽니다');
+  return { W, H, gap, margin, rot: o.rot, inHoles: o.inHoles };
+}
+const nestQty = (v, name) => { const q = stkNum(v, '개수'); if (!(Number.isInteger(q) && q >= 0 && q <= NEST_MAX)) throw new Error(`개수는 0 ~ ${NEST_MAX} 사이의 정수여야 합니다 — ${name}`); return q; };
+// 두께·재질마다 따로 배치 → {groups:[{thick, mat, rows, pack}], opt, sheets, parts, util, unplaced}
+function nestRun(rows, o, ms = 1500) {
+  const opt = nestCheck(o), G = new Map(); let total = 0;
+  for (const r of rows) { const q = nestQty(r.q, r.name); total += q; if (!q) continue; if (!G.has(r.gk)) G.set(r.gk, []); G.get(r.gk).push({ ...r, q }); }
+  if (!G.size) throw new Error('배치할 부품이 없습니다 — 개수를 1 이상으로 하세요');
+  if (total > NEST_MAX) throw new Error(`부품은 한 번에 ${NEST_MAX}개까지입니다`);
+  const groups = [...G.values()].map(L => ({ thick: L[0].thick, mat: L[0].mat, rows: L, pack: nestPack(L.map(r => ({ ents: r.ents, qty: r.q })), { ...opt, ms: ms / G.size }) }));
+  const sheets = groups.reduce((s, g) => s + g.pack.sheets.length, 0), need = groups.reduce((s, g) => s + g.pack.need, 0);
+  return { groups, opt, sheets, parts: groups.reduce((s, g) => s + g.pack.sheets.reduce((k, q) => k + q.items.length, 0), 0), util: sheets ? need / (sheets * opt.W * opt.H) : 0, unplaced: groups.flatMap(g => g.pack.unplaced.map(u => ({ row: g.rows[u.part], n: u.n }))) };
+}
+function nestMove(e, ang, x, y) { // 도형을 ang° 돌린 뒤 (x, y)만큼 옮김
+  const a = ang * DEG, c = ang % 90 ? Math.cos(a) : Math.round(Math.cos(a)), s = ang % 90 ? Math.sin(a) : Math.round(Math.sin(a)), P = p => ({ x: +(p.x * c - p.y * s + x).toFixed(6), y: +(p.x * s + p.y * c + y).toFixed(6), ...(p.b ? { b: p.b } : {}) });
+  return e.type === 'circle' ? { ...e, c: P(e.c) } : e.type === 'line' ? { ...e, a: P(e.a), b: P(e.b) } : e.type === 'text' ? { ...e, p: P(e.p), rot: ((e.rot + ang) % 360 + 360) % 360 } : { ...e, pts: e.pts.map(P) };
+}
+// 부품 번호를 쓸 자리: 가로로 훑은 재료 구간의 가운데 중 윤곽에서 가장 먼 곳
+function nestLabelAt(ents) {
+  const L = ents.map(nestPts), ys = L[0].map(p => p.y), y0 = Math.min(...ys), y1 = Math.max(...ys); let best = null;
+  for (let k = 1; k < 16; k++) {
+    const y = y0 + (y1 - y0) * (k + 0.013) / 16, X = []; for (const P of L) for (let i = 0, j = P.length - 1; i < P.length; j = i++) if ((P[i].y > y) !== (P[j].y > y)) X.push((P[j].x - P[i].x) * (y - P[i].y) / (P[j].y - P[i].y) + P[i].x);
+    X.sort((a, b) => a - b); for (let i = 0; i + 1 < X.length; i += 2) {
+      const x = (X[i] + X[i + 1]) / 2; let d = Infinity; for (const P of L) for (let a = 0, b = P.length - 1; a < P.length; b = a++) { const ux = P[a].x - P[b].x, uy = P[a].y - P[b].y, t = Math.max(0, Math.min(1, ((x - P[b].x) * ux + (y - P[b].y) * uy) / (ux * ux + uy * uy || 1))); d = Math.min(d, Math.hypot(x - P[b].x - ux * t, y - P[b].y - uy * t)); }
+      if (!best || d > best.d * 1.001) best = { d, x, y };
+    }
+  }
+  return best && { x: best.x, y: best.y, h: Math.max(1, Math.min(12, best.d)) };
+}
+// 판 하나의 도형 목록 (레이어 키 sheet·cut·bend·bendc·label, 판 왼쪽 아래 = dx, dy)
+function nestSheetEnts(g, sh, res, no, label, dx, dy) {
+  const { W, H } = res.opt, out = [{ type: 'pline', closed: true, k: 'sheet', pts: [[0, 0], [W, 0], [W, H], [0, H]].map(([x, y]) => ({ x: x + dx, y: y + dy })) }];
+  if (label) { const h = +Math.max(3, Math.min(W, H) / 40).toPrecision(2); out.push({ type: 'text', k: 'label', p: { x: dx, y: dy + H + h * 0.6 }, s: `#${no}  T${fmt(g.thick)}  ${fmt(W)}x${fmt(H)}`, h, rot: 0 }); }
+  for (const it of sh.items) {
+    const r = g.rows[it.part]; for (const e of r.ents) out.push({ ...nestMove(e, it.ang, it.x + dx, it.y + dy), k: 'cut' });
+    for (const e of r.extra) out.push({ ...nestMove(e, it.ang, it.x + dx, it.y + dy), k: e.type === 'text' ? 'label' : e.layer === '굽힘 중심' ? 'bendc' : 'bend' });
+    if (label) { const q = nestLabelAt(r.ents.map(e => nestMove(e, it.ang, it.x + dx, it.y + dy))), s = String(r.no); if (q) out.push({ type: 'text', k: 'label', p: { x: +(q.x - s.length * q.h * 0.3).toFixed(4), y: +(q.y - q.h / 2).toFixed(4) }, s, h: +q.h.toPrecision(3), rot: 0 }); }
+  }
+  return out;
+}
+function nestEnts(res, label, only) { // 판을 왼쪽 → 오른쪽으로 늘어놓음 (only = 그 번호 판만)
+  const out = [], G = Math.max(20, Math.round(res.opt.W * 0.05)); let no = 0, k = 0;
+  for (const g of res.groups) for (const sh of g.pack.sheets) { no++; if (only && only !== no) continue; out.push(...nestSheetEnts(g, sh, res, no, label, k++ * (res.opt.W + G), 0)); }
+  return out;
+}
+function nestToSketch(res, label) {
+  const L = nestEnts(res, label); if (L.length > 20000) throw new Error(`도형이 너무 많습니다 (${L.length}개)`);
+  const ex = entBox(D.getEnts()), dx = ex ? ex.x1 + Math.max(20, Math.round(res.opt.W * 0.05)) : 0, dy = ex ? ex.y0 : 0;
+  const lay = { sheet: ['판재', 'solid', 4], cut: ['외형선', 'solid', 0], bend: ['굽힘선', 'dash', 1], bendc: ['굽힘 중심', 'center', 1], label: ['부품 번호', 'solid', 4] }, id = {};
+  return D.addEnts(L.map(e => { const { k, ...q } = nestMove(e, 0, dx, dy); id[k] ??= D.ensureLayer(...lay[k]); return { ...q, layer: id[k] }; }));
+}
+// DXF (R12) — 레이어 SHEET 판재 · CUT 자를 윤곽 · BEND 굽힘선 · BEND_CENTER 굽힘 중심 · LABEL 번호
+function nestDXF(ents) {
+  const o = [], g = (c, v) => { o.push(String(c)); o.push(typeof v === 'number' ? String(+v.toFixed(6)) : v); }, LN = { sheet: ['SHEET', 8, 'CONTINUOUS'], cut: ['CUT', 7, 'CONTINUOUS'], bend: ['BEND', 5, 'DASHED'], bendc: ['BEND_CENTER', 1, 'CENTER'], label: ['LABEL', 3, 'CONTINUOUS'] };
+  g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(9, '$INSUNITS'); g(70, 4); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LTYPE'); g(70, 3);
+  for (const [n, d, p] of [['CONTINUOUS', 'Solid line', []], ['DASHED', '__ __ __', [6, -3]], ['CENTER', '____ _ ____', [16, -3, 3, -3]]]) { g(0, 'LTYPE'); g(2, n); g(70, 0); g(3, d); g(72, 65); g(73, p.length); g(40, p.reduce((s, v) => s + Math.abs(v), 0)); p.forEach(v => g(49, v)); }
+  g(0, 'ENDTAB'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 5); for (const [n, c, lt] of Object.values(LN)) { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, lt); } g(0, 'ENDTAB'); g(0, 'ENDSEC'); g(0, 'SECTION'); g(2, 'ENTITIES');
+  for (const e of ents) {
+    const l = LN[e.k][0], at = (c, p) => { g(c, p.x); g(c + 10, p.y); g(c + 20, 0); };
+    if (e.type === 'circle') { g(0, 'CIRCLE'); g(8, l); at(10, e.c); g(40, e.r); }
+    else if (e.type === 'line') { g(0, 'LINE'); g(8, l); at(10, e.a); at(11, e.b); }
+    else if (e.type === 'text') { g(0, 'TEXT'); g(8, l); at(10, e.p); g(40, e.h); g(1, e.s.replace(/°/g, '%%d').replace(/▲/g, 'UP').replace(/▼/g, 'DOWN')); g(50, e.rot); }
+    else { g(0, 'POLYLINE'); g(8, l); g(66, 1); at(10, { x: 0, y: 0 }); g(70, e.closed ? 1 : 0); for (const q of e.pts) { g(0, 'VERTEX'); g(8, l); at(10, q); if (q.b) g(42, q.b); } g(0, 'SEQEND'); g(8, l); }
+  }
+  g(0, 'ENDSEC'); g(0, 'EOF'); return o.join('\n');
+}
+function nestSVG(g, sh, res, no) {
+  const { W, H, margin: m } = res.opt, n2 = v => +v.toFixed(3), path = L => L.map(e => 'M' + nestPts(e).map(p => `${n2(p.x)} ${n2(H - p.y)}`).join('L') + 'Z').join('');
+  let s = `<rect x="0" y="0" width="${W}" height="${H}" class="nsS"/>${m > 0 ? `<rect x="${m}" y="${m}" width="${W - 2 * m}" height="${H - 2 * m}" class="nsM"/>` : ''}`;
+  for (const it of sh.items) {
+    const r = g.rows[it.part], E = r.ents.map(e => nestMove(e, it.ang, it.x, it.y)), q = nestLabelAt(E);
+    s += `<g class="nsP nsc${r.no % 6}"><title translate="no">${esc(`${r.no}. ${r.name}`)}</title><path d="${path(E)}" fill-rule="evenodd"/>${r.extra.filter(e => e.type === 'line' && e.layer === '굽힘 중심').map(e => { const k = nestMove(e, it.ang, it.x, it.y); return `<path class="nsB" d="M${n2(k.a.x)} ${n2(H - k.a.y)}L${n2(k.b.x)} ${n2(H - k.b.y)}"/>`; }).join('')}${q ? `<text x="${n2(q.x)}" y="${n2(H - q.y)}" font-size="${n2(Math.max(q.h, Math.min(q.h * 2.5, W / 50)))}">${r.no}</text>` : ''}</g>`;
+  }
+  return `<svg class="nsv" viewBox="${-W * 0.005} ${-H * 0.005} ${W * 1.01} ${H * 1.01}" role="img" aria-label="판 ${no}">${s}</svg>`;
+}
+const pct1 = v => fmt(+(v * 100).toFixed(1));
+function nestHTML(R) {
+  const n = nestNow(), ex = ' autocomplete="off" spellcheck="false"', { rows, skip } = R;
+  if (!rows.length) return `<p class="hint">판재에 놓을 부품이 없습니다 — 두께가 고른 판 바디나 판금 바디를 만들어 보이게 해 두세요.</p>` + nestSkipHTML(skip);
+  const inp = (k, l) => `<label>${l} <input data-ns="${k}" value="${esc(n[k])}"${ex}></label>`;
+  let h = `<div class="row stkh">${inp('W', '판재 폭 W')}${inp('H', '판재 높이 H')}${inp('gap', '부품 간격')}${inp('margin', '가장자리 여백')}<label>부품 돌리기 <select data-ns="rot">${opts(NEST_ROT_L, n.rot)}</select></label></div>
+    <div class="row stkh"><label><input type="checkbox" data-ns="inHoles" ${n.inHoles ? 'checked' : ''}> 큰 구멍 안에도 놓기</label><label><input type="checkbox" data-ns="label" ${n.label ? 'checked' : ''}> 번호 글자 넣기</label></div>
+    <div class="cfgwrap"><table class="cfgt stkt nst"><thead><tr><th>번호</th><th>부품명</th><th>두께</th><th>재질</th><th>크기 (mm)</th><th>개수</th><th></th></tr></thead><tbody>`;
+  for (const r of rows) h += `<tr><td class="n">${r.no}</td><td translate="no" title="${esc(r.ids.map(i => (findBody(i) || {}).name).join(', '))}">${esc(r.name)}${r.ids.length > 1 ? ` ×${r.ids.length}` : ''}</td><td class="n">${fmt(r.thick)}</td><td>${esc(r.mat)}</td><td class="n">${fmt(+r.w.toFixed(2))} × ${fmt(+r.h.toFixed(2))}</td><td><input data-nq="${r.id}" value="${esc(r.q)}" aria-label="개수"${ex}></td><td class="hint">${esc(r.note)}</td></tr>`;
+  h += `</tbody></table></div>` + nestSkipHTML(skip);
+  if (nst.msg) h += `<p class="hint err" id="nsErr">${esc(nst.msg)}</p>`;
+  const res = nst.res; if (!res) return h + `<p class="hint">[배치하기]를 누르면 부품을 겹치지 않게 놓아 봅니다. 두께나 재질이 다른 부품은 판을 따로 씁니다. 개수를 0으로 하면 그 부품은 뺍니다.</p>`;
+  h += `<p id="nsInfo"><b>판재 ${res.sheets}장</b> · <span>부품 ${res.parts}개</span> · <span>이용률 ${pct1(res.util)}%</span></p>`;
+  for (const u of res.unplaced) h += `<p class="hint err"><span>판재보다 커서 놓지 못함:</span> <b translate="no">${u.row.no}. ${esc(u.row.name)} ×${u.n}</b></p>`;
+  let no = 0; for (const g of res.groups) for (const sh of g.pack.sheets) {
+    no++; h += `<div class="nsh"><div class="row stkh"><b>판 ${no}</b><span>두께 ${fmt(g.thick)} mm</span><span>${esc(g.mat)}</span><span>부품 ${sh.items.length}개</span><span>이용률 ${pct1(sh.util)}%</span><span>쓴 자리 ${fmt(+Math.min(res.opt.W, sh.ux + res.opt.margin).toFixed(1))} × ${fmt(+Math.min(res.opt.H, sh.uy + res.opt.margin).toFixed(1))} mm</span><button class="btn sm" data-nsd="${no}">이 판만 DXF</button></div>${nestSVG(g, sh, res, no)}</div>`;
+  }
+  return h + `<p class="hint">이용률은 부품의 실제 넓이(구멍 제외) ÷ 판재 넓이입니다. 자를 때 녹거나 깎이는 폭은 보정하지 않으니 부품 간격에 넣어 두세요. DXF 레이어: CUT 자를 윤곽 · SHEET 판재 · BEND 굽힘선 · BEND_CENTER 굽힘 중심 · LABEL 번호.</p>`;
+}
+const nestSkipHTML = L => L.length ? `<details class="hint"><summary>판재에 놓을 수 없는 바디 ${L.length}개</summary>${L.slice(0, 50).map(s => `<div><b translate="no">${esc(s.name)}</b> — <span>${esc(s.why)}</span></div>`).join('')}</details>` : '';
+function openNest() {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) ? (act.dataset.ns ? `[data-ns="${act.dataset.ns}"]` : act.dataset.nq ? `[data-nq="${act.dataset.nq}"]` : '') : '', top = xsheet.hidden ? 0 : body.scrollTop;
+  const R = nestRows(); if (xsheet.hidden) { nst = { res: null, msg: '' }; }
+  const run = () => { nst.msg = ''; nst.res = null; flash('배치를 계산하는 중…'); setTimeout(() => { try { nst.res = nestRun(R.rows, nestNow()); $('#flash3d').hidden = true; } catch (err) { nst.msg = String(err && err.message || err); } openNest(); }, 30); };
+  const dxf = only => { if (propLocked()) { flash(PROP_LOCK_MSG); return; } const s = nestDXF(nestEnts(nst.res, nestNow().label, only)); closeSheet(); D.openText('네스팅 DXF', 'AutoCAD R12 형식입니다. .dxf로 저장해 레이저·워터젯·CNC 프로그램에서 여세요.', s, only ? `draftline-nest-${only}.dxf` : 'draftline-nest.dxf'); };
+  const acts = !R.rows.length ? [] : [['배치하기', run, !nst.res]]; if (nst.res && nst.res.sheets) acts.push(['스케치에 넣기', () => {
+    if (propLocked()) { flash(PROP_LOCK_MSG); return; } try { const k = nst.res.sheets; nestToSketch(nst.res, nestNow().label); closeSheet(); flash(`판재 ${k}장을 스케치에 넣었습니다`); } catch (err) { nst.msg = String(err && err.message || err); openNest(); } }], ['DXF 저장', () => dxf(0), true]);
+  openSheet('판재 네스팅', nestHTML(R), acts); body.scrollTop = top; if (key) { const el = body.querySelector(key); if (el) { el.focus(); if (el.select) el.select(); } }
+  const again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('[data-ns]')) openNest(); }, 0);
+  for (const el of body.querySelectorAll('[data-ns],[data-nq]')) {
+    el.onchange = () => { const k = el.dataset.ns, v = el.type === 'checkbox' ? el.checked : k === 'rot' ? el.value : stkStr(el.value); nst.msg = ''; if (k !== 'label') nst.res = null; nestSet(n => { if (k) n[k] = v === '' ? NEST_DEF[k] : v; else if (v === '') delete n.qty[el.dataset.nq]; else n.qty[el.dataset.nq] = v; }); again(); };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); el.blur(); } };
+  }
+  for (const el of body.querySelectorAll('[data-nsd]')) el.onclick = () => dxf(+el.dataset.nsd);
+}
+// 스크립트: {ids, W, H, gap, margin, rot, inHoles, label, qty, sketch, dxf} → 배치 결과
+function nestScript(o = {}) {
+  const bad = m => { throw new Error('cad.nest: ' + m); }; if (!o || typeof o !== 'object') bad('인자는 {W, H, gap, margin, rot, qty} 형식이어야 합니다');
+  if (o.rot != null && !NEST_ROTS[o.rot]) bad("rot은 'none'·'half'·'quarter'·'eighth' 가운데 하나입니다");
+  const L = o.ids == null ? drawBodies() : [].concat(o.ids).map(id => findBody(id) || bad(`바디 ${id}이(가) 없습니다`)), R = nestRows(L), n = cleanNest({ ...nestNow(), ...o, qty: {} });
+  if (o.ids != null && R.skip.length) bad(`${R.skip[0].name}: ${R.skip[0].why}`);
+  if (typeof o.qty === 'object' && o.qty) for (const id of Object.keys(o.qty)) if (!R.rows.some(r => r.ids.includes(id))) bad(`qty의 바디 ${id}이(가) 배치할 부품에 없습니다`);
+  for (const r of R.rows) { r.q = r.ids.length; if (o.qty != null) { if (typeof o.qty === 'object') { const k = r.ids.find(i => i in o.qty); if (k) r.q = o.qty[k]; } else r.q = o.qty; } }
+  let res; try { res = nestRun(R.rows, n); } catch (err) { bad(err.message); }
+  if ((o.sketch || o.dxf) && propLocked()) bad(PROP_LOCK_MSG);
+  const rd = v => +v.toFixed(6), name = g => it => ({ id: g.rows[it.part].id, name: g.rows[it.part].name, x: it.x, y: it.y, ang: it.ang });
+  return { sheets: res.groups.flatMap(g => g.pack.sheets.map(s => ({ thick: g.thick, material: g.mat, util: rd(s.util), used: [rd(s.ux), rd(s.uy)], parts: s.items.map(name(g)) }))), parts: res.parts, util: rd(res.util), unplaced: res.unplaced.map(u => ({ id: u.row.id, name: u.row.name, n: u.n })), skipped: R.skip,
+    ...(o.sketch ? { sketch: nestToSketch(res, n.label) } : {}), ...(o.dxf ? { dxf: nestDXF(nestEnts(res, n.label)) } : {}) };
+}
 let lastDrawing = null;
 // 도면 위 치수 추가 중: null 또는 {a, b} (고른 점 {view, x, y, px, py})
 let dwPick = null;
@@ -8111,6 +8328,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   gdt: [{k:'fcf', view, p:[x,y], at:[x,y], sym:'flat'|'par'|'perp'|'pos'|…, tol, dia, mc:'M'|'L', d:['A','B']} | {k:'dat', view, p, at, L:'A'}] = 기하 공차 틀·데이텀 (생략 = 도면 창에서 더한 것)   cad.drawingGdt(목록 | null)
   syms: [{k:'sr', view, p:[x,y], at:[x,y], ra:3.2, par:'Ra'|'Rz', proc:'any'|'mrr'|'nmr'} | {k:'weld', view, p, at, type:'fillet'|'square'|'v'|'bevel', side:'arrow'|'other'|'both', size, len, around, field}] = 표면 거칠기·용접 기호 (생략 = 도면 창에서 더한 것)   cad.drawingSymbols(목록 | null)
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
+cad.nest({W, H, gap, margin, rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
 sketch.fromDrawing('all'|'front'|'top'|'right'|'section', {hidden, section, sy}) → {ids, lines, hatches, dx, dy}  투상을 1:1 스케치 도형으로 (3각법 배치, 기존 스케치 오른쪽)
@@ -8728,6 +8946,7 @@ function scriptAPI(logf) {
       if (d.symErr) throw new Error('cad.drawing: ' + d.symErr);
       return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), syms: d.syms.map(q => ({ n: q.n, k: q.k, view: q.view, label: q.label, paper: q.tip })), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
     },
+    nest(o) { sync(); const r = nestScript(o); if (o && o.sketch) stale = true; return r; }, // 판재 네스팅
     tolStack(o) { const r = stackScript(o); if (o.save) stale = true; return r; }, // 공차 누적: 이어진 치수의 최악·통계 합
     tolStacks(list) { // 저장한 누적 목록 (null = 모두 지우기)
       if (list === null) { delete state.stacks; stale = true; } else if (list !== undefined) throw new Error('cad.tolStacks: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.tolStack({…, save:true})');
@@ -11136,6 +11355,7 @@ function command(c) {
     case 'drawing': return openDrawing();
     case 'clash': return runClash();
     case 'tolstack': return openStack();
+    case 'nest': return openNest();
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
     case 'bom': return openBOM();
     case 'script': return openScript();

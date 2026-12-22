@@ -1541,3 +1541,236 @@ export function camSim(res, frac, st) {
   st.removed = rem * cx * cy; st.remaining = st.stock - st.removed;
   return st;
 }
+
+// ---------------------------------------------------------------- 판재 네스팅 (부품 윤곽을 판재에 겹치지 않게 배치)
+// 부품 = {ents:[바깥 고리, 구멍…]} — 고리는 {type:'circle', c, r} 또는 닫힌 {type:'pline', pts:[{x, y, b}]}.
+// 고리를 실제보다 조금도 작지 않은 다각형으로 바꾸고(볼록한 원호 = 접선 다각형, 오목한 원호 = 현) 볼록 조각으로 나눔 →
+// 놓인 부품과 새 부품의 조각 쌍마다 민코프스키 합(+ 간격 원) = 새 부품을 둘 수 없는 자리(NFP) → 그 경계의 꼭짓점·교차점이 놓을 자리 후보
+const NS_EPS = 1e-6, NS_CAP = 36;
+export const NEST_ROTS = { none: [0], half: [0, 180], quarter: [0, 90, 180, 270], eighth: [0, 45, 90, 135, 180, 225, 270, 315] };
+export const NEST_MAX = 1000; // 한 번에 놓을 부품 수
+const nsArea = P => { let s = 0; for (let i = 0, j = P.length - 1; i < P.length; j = i++) s += P[j][0] * P[i][1] - P[i][0] * P[j][1]; return s / 2; };
+const nsSteps = R => { const c = R / (R + Math.max(0.03, Math.min(0.1, R * 0.004))); return Math.max(16, Math.min(48, Math.ceil(Math.PI / Math.acos(c) / 8) * 8)); };
+// 고리의 정확한 넓이 (부호 있음, 원호 구간 포함)
+function nsLoopArea(e) {
+  if (e.type === 'circle') return Math.PI * e.r * e.r;
+  const n = e.pts.length; let s = nsArea(e.pts.map(p => [p.x, p.y]));
+  e.pts.forEach((p, i) => { if (!p.b) return; const q = e.pts[(i + 1) % n], th = 4 * Math.atan(p.b), R = Math.hypot(q.x - p.x, q.y - p.y) / 2 / Math.sin(Math.abs(th) / 2); s += Math.sign(p.b) * R * R / 2 * (Math.abs(th) - Math.sin(Math.abs(th))); });
+  return s;
+}
+// 고리 → 재료를 왼쪽에 둔 다각형 (바깥 = 반시계, 구멍 = 시계), 재료 쪽으로 절대 작아지지 않음
+function nsRing(e, hole) {
+  if (e.type === 'circle') {
+    const n = nsSteps(e.r), R = hole ? e.r : e.r / Math.cos(Math.PI / n), out = [];
+    for (let i = 0; i < n; i++) { const a = (i + 0.5) / n * 2 * Math.PI * (hole ? -1 : 1); out.push([e.c.x + R * Math.cos(a), e.c.y + R * Math.sin(a)]); }
+    return out;
+  }
+  let P = e.pts.map(p => ({ x: p.x, y: p.y, b: p.b || 0 })); const n = P.length;
+  if ((nsLoopArea(e) > 0) === !!hole) P = P.map((_, i) => ({ x: P[n - 1 - i].x, y: P[n - 1 - i].y, b: -P[(2 * n - 2 - i) % n].b }));
+  const out = [], put = (x, y) => { const l = out[out.length - 1]; if (!l || Math.hypot(l[0] - x, l[1] - y) > 1e-7) out.push([x, y]); };
+  P.forEach((p, i) => {
+    put(p.x, p.y); if (!p.b) return;
+    const q = P[(i + 1) % n], th = 4 * Math.atan(p.b), d = Math.hypot(q.x - p.x, q.y - p.y); if (d < 1e-9) return;
+    const h = d / 2 / Math.tan(th / 2), cx = (p.x + q.x) / 2 - (q.y - p.y) / d * h, cy = (p.y + q.y) / 2 + (q.x - p.x) / d * h, R = Math.hypot(p.x - cx, p.y - cy);
+    const a0 = Math.atan2(p.y - cy, p.x - cx), k = Math.max(1, Math.ceil(Math.abs(th) / (2 * Math.PI / nsSteps(R)) - 1e-9)), st = th / k;
+    if (th > 0) { const T = R / Math.cos(st / 2); for (let j = 0; j < k; j++) put(cx + T * Math.cos(a0 + (j + 0.5) * st), cy + T * Math.sin(a0 + (j + 0.5) * st)); }
+    else for (let j = 1; j < k; j++) put(cx + R * Math.cos(a0 + j * st), cy + R * Math.sin(a0 + j * st));
+  });
+  while (out.length > 1 && Math.hypot(out[0][0] - out[out.length - 1][0], out[0][1] - out[out.length - 1][1]) <= 1e-7) out.pop();
+  return nsClean(out);
+}
+const nsCross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+function nsClean(P) { // 한 직선 위의 점 빼기
+  let Q = P;
+  for (let again = true; again && Q.length > 3;) { const n = Q.length, R = Q.filter((q, i) => { const a = Q[(i + n - 1) % n], b = Q[(i + 1) % n]; return Math.abs(nsCross(a, q, b)) > 1e-9 * Math.max(1, Math.hypot(b[0] - a[0], b[1] - a[1])); }); again = R.length < n && R.length >= 3; if (R.length < 3) break; Q = R; }
+  return Q;
+}
+// 꼭짓점이 너무 많은 윤곽을 바깥쪽으로만 부풀려 줄임: 오목한 꼭짓점 메우기 또는 볼록한 짧은 변을 이웃 변의 교점으로
+function nsSimplify(loops, cap) {
+  let total = loops.reduce((s, l) => s + l.length, 0); const blocked = new Set();
+  const inTri = (p, a, b, c) => { const u = nsCross(a, b, p), v = nsCross(b, c, p), w = nsCross(c, a, p); return (u >= -1e-12 && v >= -1e-12 && w >= -1e-12) || (u <= 1e-12 && v <= 1e-12 && w <= 1e-12); };
+  const cut = (a, b, c, d) => nsCross(a, b, c) * nsCross(a, b, d) < 0 && nsCross(c, d, a) * nsCross(c, d, b) < 0;
+  for (let guard = 0; total > cap && guard < 5000; guard++) {
+    let best = null;
+    loops.forEach((L, li) => {
+      const n = L.length; if (n < 4) return;
+      for (let i = 0; i < n; i++) {
+        const a = L[(i + n - 1) % n], p = L[i], q = L[(i + 1) % n], c = L[(i + 2) % n], s = nsCross(a, p, q); let cost, X = null;
+        if (s <= 0) cost = -s / 2;
+        else {
+          if (nsCross(p, q, c) <= 0) continue;
+          const d1 = [p[0] - a[0], p[1] - a[1]], d2 = [q[0] - c[0], q[1] - c[1]], det = d1[0] * d2[1] - d1[1] * d2[0]; if (Math.abs(det) < 1e-12) continue;
+          const t = ((q[0] - p[0]) * d2[1] - (q[1] - p[1]) * d2[0]) / det, u = ((q[0] - p[0]) * d1[1] - (q[1] - p[1]) * d1[0]) / det; if (t < 0 || u < 0) continue;
+          X = [p[0] + t * d1[0], p[1] + t * d1[1]]; cost = Math.abs(nsCross(p, X, q)) / 2;
+        }
+        if ((!best || cost < best.cost) && !blocked.has(p)) best = { li, i, X, cost, a, p, q };
+      }
+    });
+    if (!best) break;
+    const { li, i, X, a, p, q } = best, L = loops[li], T = X ? [p, X, q] : [a, p, q]; let bad = false;
+    for (const M of loops) for (let k = 0; k < M.length && !bad; k++) { const v = M[k], w = M[(k + 1) % M.length]; if (v !== a && v !== p && v !== q && inTri(v, ...T)) bad = true; if (X && (cut(p, X, v, w) || cut(X, q, v, w))) bad = true; }
+    if (bad) { blocked.add(p); continue; }
+    if (X) { if (i + 1 < L.length) L.splice(i, 2, X); else { L.splice(i, 1, X); L.shift(); } } else L.splice(i, 1);
+    total--; if (guard % 16 === 0) blocked.clear();
+  }
+  return loops;
+}
+function nsHull(P) {
+  const S = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]), half = L => { const h = []; for (const p of L) { while (h.length > 1 && nsCross(h[h.length - 2], h[h.length - 1], p) <= 1e-12) h.pop(); h.push(p); } h.pop(); return h; };
+  return half(S).concat(half(S.slice().reverse()));
+}
+const nsConvex = P => P.every((q, i) => nsCross(P[(i + P.length - 1) % P.length], q, P[(i + 1) % P.length]) >= -1e-9);
+// 다각형(구멍 포함) → 볼록 조각들
+function nsPieces(loops) {
+  if (loops.length === 1 && nsConvex(loops[0])) return [loops[0]];
+  const all = loops.flat(), V = l => l.map(p => new THREE.Vector2(p[0], p[1])), want = loops.reduce((s, l) => s + nsArea(l), 0);
+  let T = THREE.ShapeUtils.triangulateShape(V(loops[0]), loops.slice(1).map(V)).map(t => t.map(i => all[i])).map(t => nsArea(t) < 0 ? t.reverse() : t).filter(t => nsArea(t) > 1e-12);
+  if (Math.abs(T.reduce((s, t) => s + nsArea(t), 0) - want) > Math.max(1e-6, want * 1e-6)) return loops.length > 1 ? nsPieces([loops[0]]) : [nsHull(loops[0])];
+  for (let again = true; again;) { // 맞닿은 조각을 볼록한 동안 합침
+    again = false;
+    for (let i = 0; i < T.length && !again; i++) for (let j = i + 1; j < T.length && !again; j++) {
+      const A = T[i], B = T[j]; let hit = null;
+      for (let k = 0; k < A.length && !hit; k++) { const m = B.indexOf(A[(k + 1) % A.length]); if (m >= 0 && B[(m + 1) % B.length] === A[k]) hit = [k, m]; }
+      if (!hit) continue; const [k, m] = hit, M = [];
+      for (let q = 1; q <= A.length; q++) M.push(A[(k + q) % A.length]); for (let q = 2; q < B.length; q++) M.push(B[(m + q) % B.length]);
+      if (nsConvex(M)) { T[i] = M; T.splice(j, 1); again = true; }
+    }
+  }
+  return T.map(nsClean);
+}
+function nsMink(A, B) { // 볼록 다각형(반시계) 둘의 합
+  const low = P => { let k = 0; P.forEach((p, i) => { if (p[1] < P[k][1] - 1e-12 || (Math.abs(p[1] - P[k][1]) <= 1e-12 && p[0] < P[k][0])) k = i; }); return k; };
+  const a0 = low(A), b0 = low(B), n = A.length, m = B.length, out = []; let i = 0, j = 0;
+  while (i < n || j < m) {
+    const a = A[(a0 + i) % n], b = B[(b0 + j) % m]; out.push([a[0] + b[0], a[1] + b[1]]);
+    const u = A[(a0 + i + 1) % n], v = B[(b0 + j + 1) % m], c = (u[0] - a[0]) * (v[1] - b[1]) - (u[1] - a[1]) * (v[0] - b[0]);
+    if (j >= m) i++; else if (i >= n) j++; else if (c > 1e-12) i++; else if (c < -1e-12) j++; else { i++; j++; }
+  }
+  return nsClean(out);
+}
+const nsBox = P => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const [x, y] of P) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } return { x0, y0, x1, y1 }; };
+const nsRot = a => { const r = a * Math.PI / 180, c = a % 90 ? Math.cos(r) : Math.round(Math.cos(r)), s = a % 90 ? Math.sin(r) : Math.round(Math.sin(r)); return p => [p[0] * c - p[1] * s, p[0] * s + p[1] * c]; };
+// 둘 수 없는 자리: polys(볼록 조각마다 변의 안쪽 법선 식) + segs(합집합의 경계 선분)
+function nsNfp(A, B, gap) { // A·B = 볼록 조각 목록, B를 t만큼 옮겼을 때 간격보다 가까운 t의 집합
+  const D = []; if (gap > 0) for (let i = 0; i < 16; i++) { const a = (i + 0.5) / 16 * 2 * Math.PI, R = gap / Math.cos(Math.PI / 16); D.push([R * Math.cos(a), R * Math.sin(a)]); }
+  const As = gap > 0 ? A.map(a => nsMink(a, D)) : A, Bn = B.map(b => b.map(([x, y]) => [-x, -y])), polys = [];
+  for (const a of As) for (const b of Bn) {
+    const P = nsMink(a, b), E = []; P.forEach((p, i) => { const q = P[(i + 1) % P.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); if (l > 1e-10) { const nx = -(q[1] - p[1]) / l, ny = (q[0] - p[0]) / l; E.push(nx, ny, nx * p[0] + ny * p[1]); } });
+    polys.push({ P, E, ...nsBox(P) });
+  }
+  const segs = [];
+  polys.forEach((p, i) => p.P.forEach((a, k) => {
+    const b = p.P[(k + 1) % p.P.length], dx = b[0] - a[0], dy = b[1] - a[1], ins = [];
+    for (let j = 0; j < polys.length; j++) {
+      const q = polys[j]; if (j === i || Math.max(a[0], b[0]) <= q.x0 || Math.min(a[0], b[0]) >= q.x1 || Math.max(a[1], b[1]) <= q.y0 || Math.min(a[1], b[1]) >= q.y1) continue;
+      let t0 = 0, t1 = 1; const E = q.E;
+      for (let e = 0; e < E.length && t0 < t1; e += 3) { const s = E[e] * a[0] + E[e + 1] * a[1] - E[e + 2] - NS_EPS, d = E[e] * dx + E[e + 1] * dy; if (Math.abs(d) < 1e-12) { if (s <= 0) t1 = -1; } else if (d > 0) t0 = Math.max(t0, -s / d); else t1 = Math.min(t1, -s / d); }
+      if (t0 < t1) ins.push([t0, t1]);
+    }
+    ins.sort((u, v) => u[0] - v[0]); let t = 0; const add = (u, v) => segs.push([a[0] + dx * u, a[1] + dy * u, a[0] + dx * v, a[1] + dy * v]);
+    for (const [u, v] of ins) { if (u > t) add(t, u); if (v > t) t = v; } if (t < 1) add(t, 1);
+  }));
+  return { polys, segs, ...polys.reduce((b, p) => ({ x0: Math.min(b.x0, p.x0), y0: Math.min(b.y0, p.y0), x1: Math.max(b.x1, p.x1), y1: Math.max(b.y1, p.y1) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }) };
+}
+// parts = [{ents, qty}], opt = {W, H, gap, margin, rot(NEST_ROTS 키), inHoles, ms}
+// → {sheets:[{items:[{part, x, y, ang}], area, util, ux, uy}], unplaced:[{part, n}], util, need, trials}  (점 p → ang만큼 돌린 뒤 (x, y)만큼 옮김, 판재 왼쪽 아래 = 0,0)
+export function nestPack(parts, opt) {
+  const W = +opt.W, H = +opt.H, gap = +opt.gap || 0, mg = +opt.margin || 0, angs = NEST_ROTS[opt.rot] || NEST_ROTS.quarter, t0 = Date.now(), ms = opt.ms == null ? 1500 : opt.ms;
+  // 부품 → 다각형·조각 (자세마다)
+  const T = parts.map(p => {
+    const area = Math.abs(nsLoopArea(p.ents[0])) - p.ents.slice(1).reduce((s, e) => s + Math.abs(nsLoopArea(e)), 0), outer = nsRing(p.ents[0], false), bb = nsBox(outer);
+    return { area, outer, qty: Math.max(0, Math.round(p.qty == null ? 1 : p.qty)), min: Math.min(bb.x1 - bb.x0, bb.y1 - bb.y0), holes: p.ents.slice(1).map(e => nsRing(e, true)) };
+  });
+  const small = Math.min(...T.filter(t => t.qty).map(t => t.min)); // 가장 작은 부품도 못 드는 구멍은 무시
+  const heavy = T.filter(t => t.qty && t.outer.length > 24).length > 10 ? 24 : NS_CAP;
+  T.forEach(t => {
+    const hs = opt.inHoles === false ? [] : t.holes.filter(h => { const b = nsBox(h); return Math.hypot(b.x1 - b.x0, b.y1 - b.y0) >= small + 2 * gap; });
+    const convex = !hs.length && nsConvex(t.outer), loops = [t.outer.slice(), ...hs.map(h => h.slice())];
+    const L = convex ? loops : nsSimplify(loops, heavy + hs.length * 8).filter((l, i) => i === 0 || (l.length > 2 && nsArea(l) < -1e-9)), pcs = nsPieces(L);
+    t.pose = angs.map(a => { const R = nsRot(a), P = pcs.map(q => q.map(R)), b = nsBox(P.flat()); return { a, P, b, w: b.x1 - b.x0, h: b.y1 - b.y0 }; });
+    // 돌려도 같은 모양(원·직사각형·정사각형)이면 자세를 줄임
+    const sig = q => q.P.flat().map(p => Math.round((p[0] - q.b.x0) * 1e4) + ',' + Math.round((p[1] - q.b.y0) * 1e4)).sort().join(';'), seen = new Set();
+    t.use = t.pose.map((q, i) => i).filter(i => { const k = sig(t.pose[i]); if (seen.has(k)) return false; seen.add(k); return true; });
+    t.fit = t.use.filter(i => t.pose[i].w <= W - 2 * mg + NS_EPS && t.pose[i].h <= H - 2 * mg + NS_EPS);
+  });
+  // 바깥 상자만 보는 자세(T[n + i]) — 원처럼 엇갈리면 오히려 손해인 부품을 바둑판으로 놓아 보는 시도용
+  const nT = T.length; for (let i = 0; i < nT; i++) { const t = T[i], B = q => [[[q.b.x0, q.b.y0], [q.b.x1, q.b.y0], [q.b.x1, q.b.y1], [q.b.x0, q.b.y1]]]; T.push({ ...t, pose: t.pose.map(q => ({ ...q, P: B(q) })), fit: t.fit.filter((r, k) => t.fit.findIndex(m => Math.abs(t.pose[m].w - t.pose[r].w) < 1e-4 && Math.abs(t.pose[m].h - t.pose[r].h) < 1e-4) === k), box: true }); }
+  const cache = new Map(), nr = angs.length, stp = nr > 1 ? angs[1] : 0;
+  const rotNfp = (N, a) => { if (!a) return N; const R = nsRot(a), polys = N.polys.map(p => { const P = p.P.map(R), E = []; for (let e = 0; e < p.E.length; e += 3) { const n = R([p.E[e], p.E[e + 1]]); E.push(n[0], n[1], p.E[e + 2]); } return { P, E, ...nsBox(P) }; });
+    return { polys, segs: N.segs.map(s => [...R([s[0], s[1]]), ...R([s[2], s[3]])]), ...nsBox(polys.flatMap(p => p.P)) }; };
+  const nfp = (a, ra, b, rb) => { // 돌린 각의 차이가 같으면 돌려서 다시 씀
+    const k = `${a}|${ra}|${b}|${rb}`; let N = cache.get(k); if (N) return N;
+    if (ra && !T[a].box) N = rotNfp(nfp(a, 0, b, (rb - ra + nr) % nr), ra * stp); else N = nsNfp(T[a].pose[ra].P, T[b].pose[rb].P, gap);
+    cache.set(k, N); return N;
+  };
+  const inside = (L, x, y, skip) => { for (let q = 0; q < L.length; q++) { if (q === skip) continue; const N = L[q], px = x - N.dx, py = y - N.dy; if (px <= N.x0 || px >= N.x1 || py <= N.y0 || py >= N.y1) continue;
+    for (const p of N.N.polys) { if (px <= p.x0 || px >= p.x1 || py <= p.y0 || py >= p.y1) continue; const E = p.E; let ok = true; for (let e = 0; e < E.length; e += 3) if (E[e] * px + E[e + 1] * py - E[e + 2] <= NS_EPS) { ok = false; break; } if (ok) return true; } } return false; };
+  // 판 하나에서 (부품, 자세)의 후보 자리 — 부품이 놓일 때마다 새 NFP만 더함
+  const update = (sh, t, r) => {
+    const key = t * 16 + r, q = T[t].pose[r]; let S = sh.st.get(key);
+    if (!S) { const X0 = mg - q.b.x0, X1 = W - mg - q.b.x1, Y0 = mg - q.b.y0, Y1 = H - mg - q.b.y1; S = { X0, X1: Math.max(X0, X1), Y0, Y1: Math.max(Y0, Y1), L: [], C: [[X0, Y0], [X0, Math.max(Y0, Y1)], [Math.max(X0, X1), Y0], [Math.max(X0, X1), Math.max(Y0, Y1)]] }; sh.st.set(key, S); }
+    const { X0, X1, Y0, Y1, L } = S;
+    while (L.length < sh.items.length) {
+      const it = sh.items[L.length], N = nfp(it.t, it.r, t, r), e = { N, dx: it.x, dy: it.y, x0: N.x0, y0: N.y0, x1: N.x1, y1: N.y1 };
+      S.C = S.C.filter(c => !inside([e], c[0], c[1], -1));
+      const near = L.filter(o => o.dx + o.x0 < e.dx + e.x1 && o.dx + o.x1 > e.dx + e.x0 && o.dy + o.y0 < e.dy + e.y1 && o.dy + o.y1 > e.dy + e.y0), seen = new Set(S.C.map(c => Math.round(c[0] * 1e4) + ',' + Math.round(c[1] * 1e4)));
+      const cand = (x, y) => {
+        if (x < X0 - NS_EPS || x > X1 + NS_EPS || y < Y0 - NS_EPS || y > Y1 + NS_EPS) return; x = Math.max(X0, Math.min(X1, x)); y = Math.max(Y0, Math.min(Y1, y));
+        const k = Math.round(x * 1e4) + ',' + Math.round(y * 1e4); if (seen.has(k)) return; if (inside([e], x, y, -1) || inside(near, x, y, -1)) return; seen.add(k); S.C.push([x, y]);
+      };
+      for (const s of N.segs) {
+        const ax = s[0] + e.dx, ay = s[1] + e.dy, bx = s[2] + e.dx, by = s[3] + e.dy, dx = bx - ax, dy = by - ay, lx = Math.min(ax, bx), hx = Math.max(ax, bx), ly = Math.min(ay, by), hy = Math.max(ay, by);
+        if (hx < X0 - NS_EPS || lx > X1 + NS_EPS || hy < Y0 - NS_EPS || ly > Y1 + NS_EPS) continue;
+        cand(ax, ay); cand(bx, by);
+        for (const v of [X0, X1]) if ((ax - v) * (bx - v) < 0) cand(v, ay + dy * (v - ax) / dx);
+        for (const v of [Y0, Y1]) if ((ay - v) * (by - v) < 0) cand(ax + dx * (v - ay) / dy, v);
+        for (const o of near) {
+          const ox = o.dx, oy = o.dy; if (lx > ox + o.x1 || hx < ox + o.x0 || ly > oy + o.y1 || hy < oy + o.y0) continue;
+          for (const z of o.N.segs) {
+            const cx = z[0] + ox, cy = z[1] + oy, ex = z[2] - z[0], ey = z[3] - z[1]; if (Math.min(cx, cx + ex) > hx || Math.max(cx, cx + ex) < lx || Math.min(cy, cy + ey) > hy || Math.max(cy, cy + ey) < ly) continue;
+            const det = dx * ey - dy * ex; if (Math.abs(det) < 1e-12) continue; const u = ((cx - ax) * ey - (cy - ay) * ex) / det, w = ((cx - ax) * dy - (cy - ay) * dx) / det; if (u >= 0 && u <= 1 && w >= 0 && w <= 1) cand(ax + dx * u, ay + dy * u);
+          }
+        }
+      }
+      L.push(e);
+    }
+    return S;
+  };
+  const list0 = []; for (let i = 0; i < nT; i++) for (let k = 0; k < T[i].qty; k++) list0.push(i);
+  if (list0.length > NEST_MAX) throw new Error(`부품은 한 번에 ${NEST_MAX}개까지입니다`);
+  const run = (order, axis, first) => {
+    const sheets = [], left = new Map(), full = new Map(); // full: 부품 → 앞의 몇 판에 더 못 들어가는지
+    for (const t of order) {
+      if (!first && Date.now() - t0 > ms) return null;
+      if (!T[t].fit.length) { left.set(t, (left.get(t) || 0) + 1); continue; }
+      for (let s = full.get(t) || 0; ; s++) {
+        if (s === sheets.length) sheets.push({ items: [], st: new Map(), ux: 0, uy: 0 });
+        const sh = sheets[s]; let best = null;
+        for (const r of T[t].fit) {
+          const q = T[t].pose[r], S = update(sh, t, r);
+          for (const [x, y] of S.C) {
+            const x1 = x + q.b.x1, y1 = y + q.b.y1, a = axis ? y1 : x1, b = axis ? x1 : y1, u = Math.max(axis ? sh.uy : sh.ux, a), d = !best ? -1 : Math.abs(u - best.u) > 1e-4 ? u - best.u : Math.abs(a - best.a) > 1e-4 ? a - best.a : b - best.b; // 쓴 길이 → 부품 끝 → 낮은 자리 순
+            if (d < 0) best = { u, a, b, x, y, r, x1, y1 };
+          }
+        }
+        if (!best) { full.set(t, s + 1); continue; }
+        sh.items.push({ t, r: best.r, x: best.x, y: best.y }); sh.ux = Math.max(sh.ux, best.x1); sh.uy = Math.max(sh.uy, best.y1); break;
+      }
+    }
+    const l = sheets[sheets.length - 1], miss = [...left.values()].reduce((a, b) => a + b, 0);
+    return { sheets, left, cost: miss * 1e6 + sheets.length + (l ? Math.min(l.ux / W, l.uy / H) * 0.999 : 0) };
+  };
+  const dim = (t, k) => { const q = T[t].pose[0]; return k === 0 ? T[t].area : k === 1 ? Math.max(q.w, q.h) : k === 2 ? q.w : k === 3 ? q.h : q.w * q.h; };
+  let best = null, order = null, axis = 0, trials = 0;
+  for (const k of [4, 1, 3, 2, 0]) for (const ax of [0, 1]) { const o = list0.slice().sort((a, b) => dim(b, k) - dim(a, k) || a - b), r = run(o, ax, !best); if (!r) break; trials++; if (!best || r.cost < best.cost - 1e-9) { best = r; order = o; axis = ax; } }
+  for (const k of [4, 3]) for (const ax of [0, 1]) { const o = list0.map(t => t + nT).sort((a, b) => dim(b, k) - dim(a, k) || a - b), r = run(o, ax, false); if (!r) break; trials++; if (r.cost < best.cost - 1e-9) { best = r; order = null; } }
+  let seed = 12345; const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  const kinds = new Set(list0).size;
+  for (let k = 0; k < 60 && kinds > 1 && order && Date.now() - t0 < ms; k++) { // 순서를 조금씩 바꿔 더 나은 배치 찾기
+    const o = order.slice(), i = Math.floor(rnd() * o.length), j = Math.floor(rnd() * o.length), v = o.splice(i, 1)[0]; o.splice(j, 0, v); if (rnd() < 0.5) { const a = Math.floor(rnd() * o.length), b = Math.floor(rnd() * o.length); [o[a], o[b]] = [o[b], o[a]]; }
+    const ax = rnd() < 0.2 ? 1 - axis : axis, r = run(o, ax, false); if (!r) break; trials++; if (r.cost <= best.cost) { best = r; order = o; axis = ax; }
+  }
+  const sheets = best.sheets.map(s => { const area = s.items.reduce((a, i) => a + T[i.t].area, 0); return { items: s.items.map(i => ({ part: i.t % nT, x: +i.x.toFixed(6), y: +i.y.toFixed(6), ang: angs[i.r] })), area, util: area / (W * H), ux: s.ux, uy: s.uy }; });
+  const need = sheets.reduce((s, q) => s + q.area, 0);
+  return { sheets, unplaced: [...best.left].map(([part, n]) => ({ part: part % nT, n })), util: sheets.length ? need / (W * H * sheets.length) : 0, need, trials, areas: T.slice(0, nT).map(t => t.area) };
+}
