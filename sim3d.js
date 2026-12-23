@@ -780,6 +780,28 @@ export function shockModal(freqs, z, shape, td, ts) {
   });
   return { g, D };
 }
+// 떨어뜨림 → 펄스: 높이 h(mm)에서 떨어진 속도 v = √(2Gh)가 펄스 동안 −e·v가 됨(e = 되튐). 펄스 넓이 = v(1 + e)에서 가장 큰 가속도가 정해짐
+// 멈추는 시간 td(초) 또는 멈추는 거리 stop(mm)을 주면 나머지를 구함. 거리 = 속도가 0이 될 때까지 더 내려간 길이
+const DROP_K = { half: 2 / Math.PI, tri: 0.5, rect: 1, saw: 0.5 }, DROP_G = 9806.65; // mm/s²
+export function dropPulse(shape, h, e, { td, stop }) {
+  const v = Math.sqrt(2 * DROP_G * h), K = DROP_K[shape], A = u => shape === 'half' ? (1 - Math.cos(Math.PI * u)) / 2 : shape === 'tri' ? (u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) ** 2) : shape === 'rect' ? u : u * u;
+  let a = 0, b = 1; if (e > 0) for (let i = 0; i < 60; i++) { const m = (a + b) / 2; if ((1 + e) * A(m) < 1) a = m; else b = m; } // 속도가 0이 되는 때
+  let c = 0; const N = 400; for (let i = 0; i <= N; i++) c += (i === 0 || i === N ? 1 : i % 2 ? 4 : 2) * (1 - (1 + e) * A(b * i / N)); c *= b / N / 3;
+  if (stop != null) td = stop / (v * c);
+  return { v, dv: v * (1 + e), td, g: v * (1 + e) / (K * td) / DROP_G, stop: v * td * c };
+}
+// 충격 응답 스펙트럼: 고유 진동수가 f인 1자유도계가 이 펄스를 받을 때의 최댓값(가만히 걸었을 때 = 1). ω²·상대 변위 기준(등가 정적 가속도)
+// → 주파수마다 {max, prim: 펄스가 걸린 동안, res: 펄스가 끝난 뒤}
+export function shockSpectrum(shape, z, td, fs) {
+  return fs.map(f => {
+    const S = new Set([0, td]), n1 = Math.min(2000, Math.max(64, Math.ceil(td * f * 32))); for (let i = 1; i < n1; i++) S.add(td * i / n1);
+    for (const t0 of [0, td / 2]) for (let i = 1; i <= 64; i++) { const t = t0 + i / 32 / f; if (t < td) S.add(t); }
+    for (let i = 1; i <= 96; i++) S.add(td + 1.5 * i / 96 / f);
+    const ts = Float64Array.from(S).sort(), d = shockModal([f], z, shape, td, ts).D[0]; let prim = 0, res = 0;
+    for (let k = 0; k < ts.length; k++) { const v = Math.abs(d[k]); if (ts[k] <= td) { if (v > prim) prim = v; } if (ts[k] >= td && v > res) res = v; }
+    return { f, max: Math.max(prim, res), prim, res };
+  });
+}
 // 시각 k의 [정적 몫, 모드 몫…]
 export const shockCoef = (R, T, k) => [T.g[k], ...R.c.map((c, j) => c * (T.D[j][k] - T.g[k]))];
 const shockPk = R => { if (!R.pk) { const ids = []; for (let g = 0; g < R.map.length; g++) if (R.map[g] >= 0) ids.push(g); const take = F => { const o = new Float64Array(ids.length * 3); ids.forEach((g, i) => { for (let d = 0; d < 3; d++) o[3 * i + d] = F[3 * g + d]; }); return o; }; R.pk = { ids, us: take(R.us), U: R.U.map(take) }; } return R.pk; };
