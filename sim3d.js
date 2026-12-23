@@ -63,7 +63,8 @@ export function fatEval(C, S, R, mean, N) {
 // 바디 메시를 한 변 h인 정육면체 격자로: 각 (x,y) 기둥마다 +Z 광선 한 번으로 안쪽 구간을 채움
 export function voxelize(geom, target) { return voxelizeMulti([geom], target); }
 // 여러 바디를 한 격자에: 칸마다 바디 번호(mat = 1부터, 0 = 빈 칸). 겹친 칸은 앞 바디가 가짐
-export function voxelizeMulti(geoms, target) {
+// 격자 크기를 정하는 값: 바디 부피 합 vol, 가장 얇은 바디의 가장 얇은 방향 thin (수렴 검사도 씀)
+export function gridBase(geoms) {
   const gs = geoms.map(g0 => { const g = g0.clone(); g.computeBoundingBox(); return g; });
   const bb = gs[0].boundingBox.clone(); gs.forEach(g => bb.union(g.boundingBox));
   const size = bb.getSize(V3());
@@ -73,6 +74,10 @@ export function voxelizeMulti(geoms, target) {
     for (let i = 0; i < a.length; i += 9) v += (a[i] * (a[i + 4] * a[i + 8] - a[i + 5] * a[i + 7]) - a[i + 1] * (a[i + 3] * a[i + 8] - a[i + 5] * a[i + 6]) + a[i + 2] * (a[i + 3] * a[i + 7] - a[i + 4] * a[i + 6])) / 6;
     vol += Math.abs(v) || sz.x * sz.y * sz.z; thin = Math.min(thin, sz.x, sz.y, sz.z);
   }
+  return { gs, bb, size, vol, thin };
+}
+export function voxelizeMulti(geoms, target) {
+  const { gs, bb, size, vol, thin } = gridBase(geoms);
   let h = Math.cbrt(vol / target);
   // 가장 얇은 바디의 가장 얇은 방향에도 최소 2칸
   h = Math.min(h, Math.max(1e-3, thin / 2));

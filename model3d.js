@@ -10,7 +10,7 @@ import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
-import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, thermalMain, topoMain, heat } from './sim3d.js';
+import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, gridBase, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, thermalMain, topoMain, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -11791,6 +11791,7 @@ cad.buckle(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 누르는 하�
 cad.harmonic(id, {fix, load:[[x,y,z,nx,ny,nz]...] 흔들리는 하중면, force: 진폭 N, dir, damping: 감쇠비 % (기본 2), range:[시작, 끝] Hz, at:[Hz...] 자세히 볼 주파수, base:{dir:'x'|'y'|'z', g} 힘 대신 받침 흔들기, probe:[[x,y,z]...], n: 모드 수 1~8 (기본 6), density (기본 fast), with}) → {freqs, static:{disp, stress}, range, reliable: 믿을 만한 상한 Hz, peaks:[{f, disp: 진폭 mm, gain: 정적의 몇 배}], at:[{f, disp, gain, stress MPa, safety, probe:[mm]}], elements}  주파수 응답 (roller·pin·pressure도, 계산하는 동안 화면이 멈춤)
 cad.stress·cad.buckle·cad.fatigue 공통: roller:[[x,y,z,nx,ny,nz]...] 롤러면 (면에 수직인 방향만 막음, cad.modes도), pin:[[x,y,z(,nx,ny,nz)]...] 핀 지지 (구멍 안쪽·축 옆면 — 반지름 방향만 막음, cad.modes도), pinAxial: true 핀 축 방향도 막기, pressure:[[x,y,z,nx,ny,nz,MPa]...] 압력면 (음수 = 당김), gravity: true | '-z' | {dir, g} 자중 → weight N, pressure N
 cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], reactions:[{kind, index, force:[X,Y,Z] N, moment N·mm, at}], reactionSum, loadSum, thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
+cad.meshCheck(id, {fix, load, force, … cad.stress와 같은 조건, finest:'normal'|'fine'|'max'(가장 촘촘한 격자), tol:5(허용 오차 %)}) → {ok, verdict:'ok'|'sing'|'more'|'disp', disp:{value, error(%), estimate, ok, state}, stress:{…, at, where:'fix'|'pin'|'edge'|'mat'|'free'}, away:{…, distance}(그 자리 둘레를 뺀 최대 응력), grids:[{elements, size, maxStress, maxDisp, awayStress, volumeError, probe}]}  격자 수렴 검사
 cad.loadCases(id, {fix, roller, pin, density, with} 같이 쓰는 받침, {이름: {load, force, dir, pressure, gravity, dT, thermal, ref}, ...}) → {cases:[{name, maxStress, maxDisp, safety, reactions, ...} 또는 {name, error}], worst: 안전율이 가장 낮은 케이스, maxStress, maxDisp, safety}  하중 케이스 비교
 cad.loadCases(id, 받침, 케이스, {조합 이름: {케이스 이름: 계수, ...}, ...}) → 위의 값 + {combos:[{name, factors, maxStress, maxDisp, safety, reactions, probe, ...}], worstCombo}  하중 조합 (계수를 곱해 더함)
 cad.fatigue(id, {cad.stress와 같은 조건, R: 하중비 최소/최대 (기본 -1 = 양진, 0 = 편진), target: 목표 반복 수 (기본 1e6), surface: 'polish'|'mach'|'hot'|'forge' 또는 계수 0.1~1, mean:'goodman'|'gerber'|'none'}) → {life: 반복 수 또는 'infinite', safety, amp, meanStress, eq, maxStress, yieldSafety, bodies, probe}  피로 수명 추정
@@ -12520,11 +12521,29 @@ function scriptAPI(logf) {
         const R = thermalMain(r.inp, () => {}); field = { G: r.G, T: R.T, map: R.map, tmin: R.tmin, tmax: R.tmax }; th = 'field';
       }
       if (!load.length && !ex.prs.length && !ex.sw && th === 'none') throw new Error('cad.stress: 하중이 없습니다 — load·pressure·gravity·dT·thermal 가운데 하나는 주세요');
-      let r; try { r = staticInput(list, fix, load, { force, dir, th, dT, tRef: ref, field, ...ex }, DENS[den][0]); } catch (e) { throw new Error('cad.stress: ' + e.message); }
+      let r; try { r = staticInput(list, fix, load, { force, dir, th, dT, tRef: ref, field, ...ex }, (raw && raw.target) || DENS[den][0]); } catch (e) { throw new Error('cad.stress: ' + e.message); }
       const R = solverMain(r.inp, () => {});
       try { checkSpin(r, R); } catch (e) { throw new Error('cad.stress: ' + e.message); }
-      if (raw) Object.assign(raw, { list, r, R }); // 하중 조합이 씀
+      if (raw) Object.assign(raw, { list, r, R, fix, ex }); // 하중 조합·격자 수렴 검사가 씀
       return stressOut(list, r, R, o);
+    },
+    meshCheck(id, o) {
+      o = o || {}; const bad = m => { throw new Error('cad.meshCheck: ' + m); };
+      if (o.density != null) bad("density 대신 finest: 'normal'·'fine'·'max'를 쓰세요");
+      const fin = o.finest == null ? 'fine' : String(o.finest); if (!CV_FIN[fin]) bad("finest는 'normal'·'fine'·'max' 가운데 하나입니다");
+      const tol = o.tol == null ? 5 : +exprValue(o.tol); if (!cvTolOk(tol)) bad('tol은 0.5 ~ 50 (%)이어야 합니다');
+      sync(); const list = [...new Set([id, ...[].concat(o.with || [])].map(i => { const b = findBody(String(i)); if (!b || isHole(b)) bad(`바디 ${i}이(가) 없습니다`); return b; }))];
+      let plan; try { plan = cvPlan(list, CV_FIN[fin][0]); } catch (e) { bad(e.message); }
+      let ctx = null, last = null; const rows = [];
+      for (const h of plan.hs) {
+        const raw = { target: plan.vol / h ** 3 }; let out;
+        try { out = cad.stress(id, o, raw); } catch (e) { last = String(e.message).replace('cad.stress: ', ''); if (!raw.r && !/격자/.test(last)) bad(last); rows.push({ h, err: last }); continue; }
+        ctx ||= { ...cvZone(list, raw.fix, raw.ex.pin, plan.d), vol: plan.vol, off: plan.off }; const q = cvRow(raw.r, raw.R, ctx); if (!cvSame(rows, q)) rows.push({ ...q, probe: out.probe });
+      }
+      const S = cvSum(rows, tol / 100); if (!S) bad(last || CV_FEW);
+      const rd = v => v == null ? null : +(+v).toPrecision(6), one = q => q && { value: rd(q.v), error: rd(q.err * 100), estimate: rd(q.est), ok: q.st === 'ok', state: q.st };
+      return { ok: S.u.st === 'ok' && S.s.st === 'ok', verdict: S.verdict, disp: one(S.u), stress: { ...one(S.s), at: S.at.toArray().map(rd), where: S.why }, away: S.o ? { ...one(S.o), at: S.oAt.toArray().map(rd), distance: rd(plan.d) } : null,
+        grids: rows.map(q => q.err ? { size: rd(q.h), error: q.err } : { elements: q.ne, size: rd(q.h), maxStress: rd(q.s.vm), maxDisp: rd(q.u), awayStress: q.o ? rd(q.o.vm) : null, volumeError: rd(q.dv * 100), probe: q.probe }) };
     },
     loadCases(id, o, cases, combos) {
       o = o || {}; const bad = m => { throw new Error('cad.loadCases: ' + m); };
@@ -13424,7 +13443,7 @@ function startRange(meta, parts) {
 const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
 const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
 const SIM_MAXB = 8;
-let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tpr: [], tr: false, trT: '', trU: 'min', trN: 60, trI: 20, trOff: '', trGoal: '', trPlay: false, tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], pin: [], pinAx: false, react: true, prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, hEx: 'force', hDir: 'z', hG: 1, hZ: 2, hN: 6, hF0: 0, hF1: '', hMode: 'disp', fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6 };
+let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tpr: [], tr: false, trT: '', trU: 'min', trN: 60, trI: 20, trOff: '', trGoal: '', trPlay: false, tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], pin: [], pinAx: false, react: true, prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, hEx: 'force', hDir: 'z', hG: 1, hZ: 2, hN: 6, hF0: 0, hF1: '', hMode: 'disp', fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6, cvFin: 'fine', cvTol: 5 };
 const TH_LOADS = [['none', '없음'], ['dt', '고르게 온도 변화 ΔT'], ['field', '열 해석 결과 온도']];
 const simBody = () => findBody(sim.body);
 // 함께 해석하는 바디들 (첫째 = 기준 바디). 붙어 있는 바디는 맞닿은 면이 붙은 것(용접·접착)으로 계산
@@ -13826,6 +13845,15 @@ function staticResult(list, si, R, time) {
   const worst = parts.reduce((a, p) => p.sf < a.sf ? p : a, parts[0]);
   return { si, G, R, parts, size, maxS, mat: keys[0], M: Ms[0], worst, sf: 1 / Math.max(1e-12, R.maxR), F: ext.F, time, fixedN: fixed, rolN, pinN, react: reactions(si, R), nLoad: loadNodes.length, auto, hot, th, ext };
 }
+// 정적 해석을 시작할 수 없는 까닭 (없으면 '') — [해석 실행]과 격자 수렴 검사가 같이 씀
+function simProblem(list) {
+  if (!simHeld()) return '고정면·롤러면·핀 지지를 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다';
+  if (!simLoaded()) return '하중이 없습니다 — 하중면이나 압력면을 고르거나, 자중 또는 열팽창을 켜세요';
+  if (sim.load.length && !(+sim.force > 0)) return '힘은 0보다 커야 합니다';
+  if (sim.th === 'dt' && !(isFinite(+sim.dT) && +sim.dT !== 0)) return '온도 변화 ΔT는 0이 아닌 수여야 합니다';
+  if (sim.th === 'field' && !thermFor(list)) return '열 해석 결과가 없습니다 — 같은 바디로 "열" 해석을 먼저 실행하세요 (결과는 바디 형상이 바뀌면 지워집니다)';
+  return '';
+}
 async function runSim() {
   if (goal.run && GOAL_FEA.has(goal.k)) { flash('목표 찾기가 계산하는 중입니다 — 끝나거나 멈춘 뒤 실행하세요'); return; }
   if (sim.kind === 'modal') return runModal();
@@ -13834,13 +13862,8 @@ async function runSim() {
   if (sim.kind === 'thermal') return runThermal();
   if (sim.kind === 'topo') return runTopo();
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
-  sim.err = '';
-  if (!simHeld()) { sim.err = '고정면·롤러면·핀 지지를 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다'; renderPanel(); return; }
-  if (!simLoaded()) { sim.err = '하중이 없습니다 — 하중면이나 압력면을 고르거나, 자중 또는 열팽창을 켜세요'; renderPanel(); return; }
-  if (sim.load.length && !(+sim.force > 0)) { sim.err = '힘은 0보다 커야 합니다'; renderPanel(); return; }
-  if (sim.th === 'dt' && !(isFinite(+sim.dT) && +sim.dT !== 0)) { sim.err = '온도 변화 ΔT는 0이 아닌 수여야 합니다'; renderPanel(); return; }
+  sim.err = simProblem(list); if (sim.err) { renderPanel(); return; }
   const field = sim.th === 'field' ? thermFor(list) : null;
-  if (sim.th === 'field' && !field) { sim.err = '열 해석 결과가 없습니다 — 같은 바디로 "열" 해석을 먼저 실행하세요 (결과는 바디 형상이 바뀌면 지워집니다)'; renderPanel(); return; }
   sim.running = true; sim.prog = '격자를 만드는 중…'; simInvalidate(); renderPanel(); rebuildScene();
   await new Promise(r => setTimeout(r, 30));
   const t0 = performance.now();
@@ -13901,7 +13924,7 @@ function lcNow() {
   return o;
 }
 const lcSig = c => JSON.stringify([c.load, c.prs, c.load.length ? [c.force, c.dir] : 0, c.sw ? [c.sw.dir, c.sw.g] : 0, c.th || '', c.th === 'dt' ? c.dT : c.th === 'field' ? c.tRef : 0]);
-const lcKey = (c, list) => lcSig(c) + JSON.stringify([sim.fix.map(lcPack), sim.rol.map(lcPack), sim.pin.map(lcPack), sim.pin.length ? !!sim.pinAx : 0, sim.density, list.map(b => [b.id, simMatKey(b), simRho(b)])]);
+const lcKey = (c, list, den = sim.density) => lcSig(c) + JSON.stringify([sim.fix.map(lcPack), sim.rol.map(lcPack), sim.pin.map(lcPack), sim.pin.length ? !!sim.pinAx : 0, den, list.map(b => [b.id, simMatKey(b), simRho(b)])]);
 const lcSup = () => ({ body: sim.body, with: [...sim.with], fix: sim.fix.map(lcPack), rol: sim.rol.map(lcPack), pin: sim.pin.map(lcPack), pinAx: !!sim.pinAx });
 // 그 케이스의 결과 — 받침·격자·재질·바디 형상(열 하중이면 열 결과도)이 풀 때와 같을 때만
 function lcGet(c, list) {
@@ -13915,7 +13938,7 @@ function lcPut(c, list, q) {
 // 지금 조건과 같은 케이스 번호 (마지막에 고른 케이스가 먼저), 없으면 −1
 function lcActive() { const L = lcCases(), g = lcSig(lcNow()); return L[lcI] && lcSig(L[lcI]) === g ? lcI : L.findIndex(c => lcSig(c) === g); }
 function lcRemember(si, R, time) { const i = lcActive(); if (i >= 0) lcPut(lcCases()[i], simBodies(), { si, R, time }); } // [해석 실행]으로 푼 것도 표에
-const lcOwnResult = () => sim.result && simKindOf(sim.result) === 'static' && !sim.result.combo; // 화면의 결과가 지금 하중으로 푼 것인지 (조합 결과가 아니라)
+const lcOwnResult = () => sim.result && simKindOf(sim.result) === 'static' && !sim.result.combo && sim.result.cv == null; // 화면의 결과가 지금 하중으로 푼 것인지 (조합·격자 수렴 검사 결과가 아니라)
 const lcNewName = () => { let i = 1; while (lcCases().some(c => c.name === 'LC' + i)) i++; return 'LC' + i; };
 function lcSet(fn) { checkpoint(); const o = state.lcase ||= { cases: [] }; fn(o.cases); if (simHeld()) o.sup = lcSup(); if (!o.cases.length) delete state.lcase; persist(); }
 function lcAdd() {
@@ -14105,6 +14128,163 @@ function lcFactor(i, j, s) {
     if (shown) return lcComShow(i);
   }
   renderPanel();
+}
+// ---------------------------------------------------------------- 격자 수렴 검사 (정적 응력)
+// 같은 조건을 성긴 격자부터 촘촘한 격자까지 풀어 최대 변위·최대 응력이 한 값으로 모이는지 봄.
+// 받침 가장자리·뾰족한 안쪽 모서리의 응력은 선형 탄성 이론에서 무한대라 격자를 줄일수록 끝없이 커짐 → 그 둘레(거리 d)를 뺀 최대 응력을 따로 구해 같이 판정
+const CV_FIN = { normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'], max: [100000, '매우 정밀 (약 10만 요소)'] };
+const CV_CAP = 160000, CV_FEW = '비교할 수 있는 격자가 세 가지보다 적습니다 — 가장 촘촘한 격자를 올려 보세요';
+const cvTolOk = v => isFinite(v) && v >= 0.5 && v <= 50;
+// 격자 한 변 목록(성긴 것부터): 가장 얇은 방향이 2·3·4·6… 층처럼 정수 층이 되게 — 층수가 같은 두 격자를 비교하면 모인 것처럼 보이므로.
+// 단계마다 가까운 층수 가운데 바디의 평평한 면이 칸 경계와 가장 잘 맞는 것을 고름 (치수가 칸에 맞지 않으면 모양이 달라져 결과가 흔들림)
+function cvPlan(list, fin) {
+  const gs = list.map(b => b.geom), { vol, thin, size, bb } = gridBase(gs), top = Math.max(4, Math.round(thin / Math.cbrt(vol / fin))), m = [];
+  if (vol / (thin / top) ** 3 > CV_CAP) throw new Error(`바디가 크기에 비해 얇아 격자를 바꿔 비교하려면 요소가 ${CV_CAP.toLocaleString()}개를 넘습니다 — 얇은 바디를 빼거나 부분만 잘라 검사하세요`);
+  // 어긋난 부피의 비율: 바디·축마다 그 축에 수직인 면이 가장 가까운 칸 경계로 옮겨지며 늘거나 준 부피. 축끼리는 지워지지 않게 절댓값으로 더하고, 모양은 그대로 자리만 밀린 것은 조금만 셈
+  const pl = [], o0 = bb.min.toArray(), sz = size.toArray();
+  for (const g of gs) { const a = g.attributes.position.array, A = V3(), B = V3(), C = V3(), M = [new Map(), new Map(), new Map()]; pl.push(...M.map((m, x) => [x, m])); for (let i = 0; i < a.length; i += 9) { A.fromArray(a, i); B.fromArray(a, i + 3).sub(A); C.fromArray(a, i + 6).sub(A); B.cross(C); const L = B.length(), n = B.toArray(), x = n.findIndex(v => Math.abs(v) > 0.99999 * L); if (x < 0 || !L) continue; const t = Math.round((a[i + x] - o0[x]) * 1e5) / 1e5, q = M[x].get(t) || [0, 0]; q[0] += n[x] / 2; q[1] += L / 2; M[x].set(t, q); } }
+  const off = h => { let s = 0, w = 0; for (const [x, m] of pl) { const c = sz[x] / Math.max(1, Math.round(sz[x] / h)); let net = 0; for (const [t, [sg, ar]] of m) { const e = c * Math.round(t / c + 1e-7) - t; net += sg * e; w += ar * Math.abs(e); } s += Math.abs(net); } return { shape: s / vol, all: (s + 0.1 * w) / vol }; };
+  for (let k = 0; k < 4; k++) {
+    const t = k ? m[0] / 1.4 : top, hi = Math.max(2, k ? Math.min(m[0] - 1, Math.floor(m[0] / 1.2), Math.round(t * 1.12)) : top), lo = Math.max(2, Math.min(hi, Math.round(t * 0.88))); if (k && m[0] <= 2) break;
+    let best = null; for (let q = hi; q >= lo; q--) { const e = off(thin / q).all + 0.05 * Math.abs(q / t - 1); if (!best || e < best[0] - 1e-9) best = [e, q]; }
+    m.unshift(best[1]);
+  }
+  const hs = m.map(q => thin / q); return { hs, vol, off, d: 1.999 * hs[0] };
+}
+// 응력이 이론상 무한대가 될 수 있는 자리: 고정면·핀 면·안쪽으로 꺾인 뾰족한 모서리(바디끼리 맞닿아 생긴 것도). 재질 경계는 격자마다 cvRow가 찾음 → {d, fix, pin, seg}
+function cvZone(list, fix, pin, d) {
+  const box = list.map(b => new THREE.Box3().setFromBufferAttribute(b.geom.attributes.position)), rc = new THREE.Raycaster(), seg = [], sc = Math.max(...list.map(b => geomScale(b.geom)));
+  const inside = p => list.some((b, i) => { if (!box[i].containsPoint(p)) return false; rc.set(p, CV_RAY); const t = []; for (const h of bvhOf(b.geom).raycast(rc.ray, THREE.DoubleSide).map(h => h.distance).sort((x, y) => x - y)) if (!t.length || h - t[t.length - 1] > 1e-6 * sc) t.push(h); return t.length % 2 === 1; });
+  for (const b of list) for (const [A, B] of edgeSegs(b.geom)) {
+    const e = V3().subVectors(B, A), L = e.length(); if (L < 1e-6 * sc) continue; e.multiplyScalar(1 / L);
+    // 모서리 둘레 작은 원에서 재료가 차지하는 비율이 반보다 크면 안쪽 모서리 (180° + 약 20° 넘게)
+    const u = V3(Math.abs(e.x) < 0.8 ? 1 : 0, Math.abs(e.x) < 0.8 ? 0 : 1, 0).cross(e).normalize(), v = V3().crossVectors(e, u), c = A.clone().addScaledVector(e, L * 0.5), r = Math.min(L * 0.25, sc * 1e-3); let n = 0;
+    for (let k = 0; k < 24; k++) { const t = (k + 0.37) * TAU / 24; if (inside(c.clone().addScaledVector(u, r * Math.cos(t)).addScaledVector(v, r * Math.sin(t)))) n++; }
+    if (n >= 14 && n < 24) seg.push(new THREE.Line3(A.clone(), B.clone()));
+  }
+  const tris = fix.map(fc => { const pos = facePatch(fcBody(fc).geom, fc, geomScale(fcBody(fc).geom)), out = []; for (let i = 0; i < pos.length; i += 9) out.push(new THREE.Triangle(V3(...pos.slice(i, i + 3)), V3(...pos.slice(i + 3, i + 6)), V3(...pos.slice(i + 6, i + 9)))); return out; }).flat();
+  return { d, keys: list.map(simMatKey), seg, fix: tris, pin: pin.map(pinCyl).filter(c => typeof c !== 'string') };
+}
+const CV_RAY = new THREE.Vector3(0.5377, 0.2391, 0.8085).normalize();
+// 점에서 가장 가까운 그런 자리와 거리
+function cvNear(Z, p, mat = []) {
+  const q = V3(); let d = Infinity, why = 'free'; const put = (x, w) => { if (x < d) { d = x; why = w; } };
+  for (const t of Z.fix) { t.closestPointToPoint(p, q); put(q.distanceTo(p), 'fix'); }
+  for (const c of Z.pin) { const w = V3().subVectors(p, c.o), z = w.dot(c.d), r = w.addScaledVector(c.d, -z).length(), a = z < c.z0 ? c.z0 - z : z > c.z1 ? z - c.z1 : 0; put(Math.hypot(a, r - c.r), 'pin'); }
+  for (const s of Z.seg) { s.closestPointToPoint(p, true, q); put(q.distanceTo(p) * 0.999, 'edge'); }
+  for (const m of mat) put(m.distanceTo(p), 'mat');
+  return { d, why };
+}
+// 한 격자의 결과: s = 항복강도에 가장 가까운 절점, o = 그런 자리 둘레를 뺀 가운데 가장 가까운 절점, u = 최대 변위, dv = 격자 모양의 어긋남(부피 비율)
+function cvRow(si, R, Z) {
+  const { G, fixed, pinN } = si, skip = new Set([...fixed, ...pinN]), nm = R.nm, c = [];
+  for (let g = 0; g < R.map.length; g++) { const m = R.map[g]; if (m < 0 || skip.has(g)) continue; for (let k = 0; k < nm; k++) { const i = m * nm + k; if (R.cntk[i]) c.push([R.NVk[i] / R.sys[k], g, R.NVk[i], k]); } }
+  // 재질이 다른 바디가 맞닿은 경계의 절점 (경계 가장자리도 이론상 무한대)
+  const mat = []; if (new Set(Z.keys).size > 1) for (let g = 0; g < R.map.length; g++) { const m = R.map[g]; if (m < 0) continue; const t = new Set(); for (let k = 0; k < nm; k++) if (R.cntk[m * nm + k]) t.add(Z.keys[k]); if (t.size > 1) mat.push(nodePos(G, g)); }
+  c.sort((a, b) => b[0] - a[0]); const mk = q => q && { r: q[0], g: q[1], vm: q[2], k: q[3], p: nodePos(G, q[1]) };
+  const s = mk(c[0]), o = mk(c.find(q => cvNear(Z, nodePos(G, q[1]), mat).d >= Z.d)), h = Math.cbrt(G.hx * G.hy * G.hz), n = cvNear(Z, s.p, mat);
+  return { h, ne: R.ne, dims: [G.nx, G.ny, G.nz].join(), u: R.maxU, s, o: o || null, why: n.d <= 1.75 * h ? n.why : 'free', dv: Math.max(Math.abs(G.count * h ** 3 / Z.vol - 1), Z.off(h).shape) };
+}
+const cvSame = (rows, q) => rows.some(r => r.dims === q.dims);
+// 마지막 세 격자로 모이는 차수 p를 구하고(값 = 극한 + C·hᵖ) 남은 오차를 어림 (Roache의 격자 수렴 지수, 안전 계수 1.25)
+// → {v 가장 촘촘한 값, err 상대 오차, est 극한 어림값 또는 null, st: 'ok' | 'grow'(격자를 줄일수록 커지기만 함) | 'more'}
+function cvFit(h, v, tol) {
+  const [h1, h2, h3] = h.slice(-3), [v1, v2, v3] = v.slice(-3), a = v2 - v1, b = v3 - v2, r = h2 / h3, top = Math.abs(v3) || 1e-300;
+  if (Math.max(Math.abs(a), Math.abs(b)) < 1e-6 * top) return { v: v3, err: 0, est: v3, st: 'ok', p: null };
+  if (!(a * b > 0)) { const err = 1.25 * (Math.max(v1, v2, v3) - Math.min(v1, v2, v3)) / top; return { v: v3, err, est: null, st: err <= tol ? 'ok' : 'more', p: null }; }
+  const f = p => Math.abs(p) < 1e-6 ? Math.log(h1 / h2) / Math.log(h2 / h3) : (h1 ** p - h2 ** p) / (h2 ** p - h3 ** p); let lo = -4, hi = 6;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (f(m) < a / b) lo = m; else hi = m; }
+  const p = (lo + hi) / 2, q = Math.min(2, Math.max(0.5, p)), e = b / (r ** q - 1), err = 1.25 * Math.abs(e) / top;
+  return { v: v3, err, est: p >= 0.5 ? v3 + e : null, st: err <= tol ? 'ok' : p < 0.5 && b > 0 ? 'grow' : 'more', p };
+}
+// 판정: ok(변위·응력 모두) | sing(응력이 이론상 무한대인 자리에 있음) | more(더 촘촘하게) | disp(변위도 아직)
+function cvSum(rows, tol) {
+  const L = rows.filter(q => !q.err); if (L.length < 3) return null;
+  const h = L.map(q => q.h), Z = L[L.length - 1], u = cvFit(h, L.map(q => q.u), tol), s = cvFit(h, L.map(q => q.s.vm), tol), o = L.every(q => q.o) ? cvFit(h, L.map(q => q.o.vm), tol) : null;
+  for (const [q, k] of [[s, 's'], [o, 'o']]) if (q && L.every(x => x[k].r < 1e-6)) Object.assign(q, { err: 0, est: q.v, st: 'ok' }); // 항복의 백만분의 1도 안 되는 응력은 계산 잡음
+  const verdict = u.st !== 'ok' ? 'disp' : s.st === 'ok' ? 'ok' : Z.why !== 'free' ? 'sing' : 'more';
+  return { L, u, s, o, at: Z.s.p, oAt: Z.o && Z.o.p, why: Z.why, last: Z, verdict };
+}
+// ---- 화면: 결과는 조건(하중·받침·재질·형상)이 그대로인 동안만 (저장 안 함)
+const CV_WHY = { fix: '고정면 가장자리', pin: '핀 지지 면', edge: '안쪽으로 꺾인 뾰족한 모서리', mat: '재질이 다른 바디가 맞닿은 경계', free: '' };
+let cvR = null, cvMsg = ''; // {key, geoms, therm, plan, rows:[{…cvRow, si, R, time} | {h, err}]}
+const cvKey = list => lcKey(lcNow(), list, 'cv');
+function cvGet(list) { return cvR && cvR.key === cvKey(list) && cvR.geoms.length === list.length && cvR.geoms.every((g, i) => g === list[i].geom) && (sim.th !== 'field' || cvR.therm === thermFor(list)) ? cvR : null; }
+async function runCv() {
+  const list = simBodies(), b = list[0]; if (!b || sim.running) return;
+  if (goal.run && GOAL_FEA.has(goal.k)) { flash('목표 찾기가 계산하는 중입니다 — 끝나거나 멈춘 뒤 실행하세요'); return; }
+  cvMsg = ''; sim.err = simProblem(list); if (sim.err) { cvMsg = sim.err; sim.err = ''; renderPanel(); return; }
+  const key = cvKey(list), geoms = list.map(x => x.geom), field = sim.th === 'field' ? thermFor(list) : null, same = () => sim.open && sim.kind === 'static' && simBody() === b && cvKey(simBodies()) === key && simBodies().every((x, i) => x.geom === geoms[i]);
+  const run = cvRun = {}, rows = []; let plan;
+  sim.pick = null; sim.running = true; sim.prog = '격자를 만드는 중…'; renderPanel(); await new Promise(r => setTimeout(r, 30));
+  const stop = m => { sim.running = false; if (m) cvMsg = m; renderPanel(); };
+  try { plan = cvPlan(list, CV_FIN[sim.cvFin][0]); const Z = { ...cvZone(list, sim.fix, sim.pin, plan.d), vol: plan.vol, off: plan.off };
+    for (let k = 0; k < plan.hs.length; k++) {
+      const h = plan.hs[k], head = `격자 ${k + 1} / ${plan.hs.length}`, t0 = performance.now();
+      sim.prog = `${head} · 격자를 만드는 중…`; updSimProg(); await new Promise(r => setTimeout(r, 30));
+      if (!sim.running || cvRun !== run) return; if (!same()) return stop();
+      try {
+        const si = staticInput(list, sim.fix, sim.load, { force: +sim.force, dir: sim.dir, th: sim.th, dT: sim.dT, tRef: sim.tRef, field, ...simExtra() }, plan.vol / h ** 3), n = si.G.count.toLocaleString();
+        const R = await solve(si.inp, (it, res) => { sim.prog = `${head} · 요소 ${n}개 · 반복 ${it} · 잔차 ${res.toExponential(1)}`; updSimProg(); });
+        if (cvRun !== run) return; if (!same()) return stop();
+        checkSpin(si, R); const q = cvRow(si, R, Z); if (!cvSame(rows, q)) rows.push({ ...q, si, R, time: performance.now() - t0 });
+      } catch (err) { if (!same()) return stop(); rows.push({ h, err: String(err && err.message || err) }); }
+    }
+  } catch (err) { return stop('해석하지 못했습니다: ' + (err && err.message || err)); }
+  sim.running = false; cvR = { key, geoms, therm: field, plan, rows };
+  const S = cvSum(rows, sim.cvTol / 100), good = rows.map((q, i) => q.err ? -1 : i).filter(i => i >= 0);
+  if (!good.length) { cvR = null; return stop('해석하지 못했습니다: ' + rows[rows.length - 1].err); }
+  cvShow(good[good.length - 1]); if (S) flash('격자 수렴 검사 완료 — ' + CV_SAY[S.verdict]);
+}
+let cvRun = null;
+const CV_SAY = { ok: '최대 응력과 변위가 한 값으로 모였습니다', sing: '최대 응력이 끝없이 커지는 자리에 있습니다', more: '최대 응력이 아직 모이지 않았습니다', disp: '변위도 아직 모이지 않았습니다' };
+// 그 격자의 결과를 화면에
+function cvShow(i) {
+  const list = simBodies(), c = cvGet(list), q = c && c.rows[i]; if (!q || q.err || sim.running) return;
+  simInvalidate(); sim.result = staticResult(list, q.si, q.R, q.time); sim.result.cv = i; sim.scale = sim.result.auto; buildSimGeom(); rebuildScene(); renderPanel();
+}
+// 응력이 가장 큰 자리(which 's') 또는 둘레를 뺀 가운데 가장 큰 자리('o')로 화면을 옮김
+function cvGo(which) {
+  const c = cvGet(simBodies()); if (!c) return; let i = c.rows.length - 1; while (i >= 0 && c.rows[i].err) i--; const x = i >= 0 && c.rows[i][which]; if (!x) return;
+  if (!sim.result || sim.result.cv !== i) cvShow(i);
+  focusSim(x.p, x.g); flash(`${fmt(x.vm)} MPa`);
+}
+const cvNum = v => v === 0 ? '0' : Math.abs(v) >= 1e-3 && Math.abs(v) < 1e5 ? String(+v.toPrecision(4)) : v.toExponential(3); // 격자끼리 비교하므로 유효 숫자 4자리
+const cvPct = e => e < 5e-4 ? '< 0.1%' : `± ${+(100 * e).toPrecision(2)}%`;
+function cvHTML(list) {
+  const dis = sim.running ? ' disabled' : '', c = cvGet(list), S = c && cvSum(c.rows, sim.cvTol / 100);
+  let h = `<section id="cvSec"><h2>격자 수렴 검사</h2>`;
+  if (!c) h += `<p class="hint">같은 조건을 성긴 격자부터 촘촘한 격자까지 네 번 풀어, 최대 응력과 변위가 한 값으로 모이는지 확인합니다. 모이면 믿을 수 있는 값이고, 계속 커지기만 하면 격자가 만든 값입니다.</p>`;
+  if (cvR && !c && !sim.running) h += `<p class="hint">조건이나 형상이 바뀌어 지난 검사 결과를 숨겼습니다.</p>`;
+  if (S) {
+    const col = { ok: 'var(--c3)', sing: 'var(--c2)', more: 'var(--c1)', disp: 'var(--c1)' }[S.verdict], st = q => `<span style="color:${q.st === 'ok' ? 'var(--c3)' : q.st === 'grow' ? 'var(--c1)' : 'var(--c2)'}">${q.st === 'ok' ? '모임' : q.st === 'grow' ? '계속 커짐' : '덜 모임'}</span>`;
+    const line = (l, q, unit, f, go) => `<dt>${l}</dt><dd class="cvd"><span translate="no">${f(q.v)} ${unit}</span>${go ? ` <button class="btn cvgo" data-cvgo="${go}" title="이 자리 보기" aria-label="이 자리 보기">◎</button>` : ''}<br><span>${q.st === 'grow' ? '' : `<span translate="no">${cvPct(q.err)}</span> `}${st(q)}</span></dd>`;
+    h += `<p id="cvSay" style="font-weight:600;color:${col}">${CV_SAY[S.verdict]}</p><dl class="info">${line('최대 변위', S.u, 'mm', cvNum)}${line('최대 응력', S.s, 'MPa', cvNum, 's')}${S.o && S.verdict !== 'ok' && S.why !== 'free' ? line('그 둘레를 뺀 최대 응력', S.o, 'MPa', cvNum, 'o') + `<dt>그 둘레를 뺀 안전율</dt><dd>${lcSf(1 / Math.max(1e-12, S.last.o.r))}</dd>` : ''}</dl>`;
+    if (S.verdict === 'sing' || (S.verdict === 'disp' && S.why !== 'free' && S.s.st !== 'ok')) h += `<p class="hint" style="margin-top:6px"><span>최대 응력 자리:</span> <b>${CV_WHY[S.why]}</b>. <span>이런 자리의 응력은 이론상 무한대라 격자를 줄일수록 커집니다. 숫자를 그대로 쓰지 말고, 둘레 ${fmt(c.plan.d)} mm를 뺀 최대 응력을 보세요.</span>${S.why === 'edge' ? ` <span>실제 모서리 반지름을 모깎기로 넣고 다시 풀면 그 자리의 응력도 구할 수 있습니다.</span>` : ''}</p>`;
+    else if (S.verdict === 'more') h += `<p class="hint" style="margin-top:6px">가장 촘촘한 격자를 올려 다시 검사하세요. 구멍·모깎기 같은 곡면은 계단 모양 격자라 천천히 모입니다.</p>`;
+    if (S.verdict === 'disp') h += `<p class="hint" style="margin-top:6px">변위가 모이지 않으면 응력도 믿기 어렵습니다. 가장 촘촘한 격자를 올려 다시 검사하세요.</p>`;
+    if (S.verdict !== 'ok' && S.o && S.why !== 'free' && S.o.st !== 'ok') h += `<p class="hint">둘레를 뺀 응력도 아직 허용 오차 안으로 모이지 않았습니다.</p>`;
+    const dv = Math.max(...S.L.slice(-3).map(q => Math.abs(q.dv))); if (dv > 0.03) h += `<p class="hint">격자 부피가 실제 바디와 최대 ${fmt(100 * dv)}% 다릅니다 — 치수가 칸에 맞지 않거나 얇은 부분이 있어 값이 흔들릴 수 있습니다.</p>`;
+    h += cvSVG(S);
+  } else if (c) h += `<p class="dlg-err">${CV_FEW}</p>`;
+  if (c) {
+    const on = sim.result && sim.result.cv, z = S && S.o && S.why !== 'free';
+    h += `<div class="cfgwrap"><table class="cfgt lct cvt"><thead><tr><th>요소</th><th>최대 응력<br><span translate="no">MPa</span></th>${z ? `<th>둘레 뺀 응력<br><span translate="no">MPa</span></th>` : ''}<th>최대 변위<br><span translate="no">mm</span></th></tr></thead><tbody>${c.rows.map((q, i) => q.err ? `<tr><td>✕</td><td colspan="${z ? 3 : 2}"><span class="dlg-err">${esc(q.err)}</span></td></tr>`
+      : `<tr${on === i ? ' class="on"' : ''}><td><button class="btn${on === i ? ' primary' : ''}" data-cvuse="${i}" aria-pressed="${on === i}" title="이 격자의 결과 보기"${dis}>${q.ne.toLocaleString()}</button></td><td class="n">${cvNum(q.s.vm)}</td>${z ? `<td class="n">${cvNum(q.o.vm)}</td>` : ''}<td class="n">${cvNum(q.u)}</td></tr>`).join('')}</tbody></table></div><p class="hint" style="margin-top:4px">요소 수를 누르면 그 격자의 결과를 화면에 보여 줍니다. ±는 남은 격자 오차의 어림값이고, 하중·재질·받침이 실제와 다른 오차는 들어 있지 않습니다.</p>`;
+  }
+  h += `<div class="fields" style="margin-top:8px"><label for="cvFin">가장 촘촘한 격자</label><select id="cvFin"${dis}>${Object.entries(CV_FIN).map(([k, v]) => `<option value="${k}"${k === sim.cvFin ? ' selected' : ''}>${v[1]}</option>`).join('')}</select><label for="cvTol">허용 오차 (%)</label><input id="cvTol" inputmode="decimal" value="${esc(sim.cvTol)}" autocomplete="off"${dis}></div>`;
+  if (cvMsg) h += `<p class="dlg-err">${esc(cvMsg)}</p>`;
+  return h + `<div class="row" style="margin-top:8px"><button class="btn${c ? '' : ' primary'}" id="cvGo"${dis}>${c ? '다시 검사' : '격자를 바꿔 검사'}</button></div></section>`;
+}
+// 격자마다 값을 가장 촘촘한 격자의 값에 대한 %로 (가로 = 요소 수, 로그)
+function cvSVG(S) {
+  const W = 300, H = 110, L = S.L, z = S.o && S.why !== 'free' && S.verdict !== 'ok', C = [['최대 변위', 'var(--c4)', q => q.u, ''], ['최대 응력', 'var(--c1)', q => q.s.vm, '5 3'], ...(z ? [['둘레 뺀 응력', 'var(--c5)', q => q.o.vm, '1.5 3']] : [])];
+  const Y = C.map(c => L.map(q => 100 * c[2](q) / (c[2](L[L.length - 1]) || 1e-300))), all = Y.flat(); let lo = Math.min(...all), hi = Math.max(...all); const pad = Math.max(1, (hi - lo) * 0.1); lo -= pad; hi += pad;
+  const l0 = Math.log(L[0].ne), l1 = Math.log(L[L.length - 1].ne), x = q => 38 + (W - 56) * (Math.log(q.ne) - l0) / Math.max(1e-9, l1 - l0), y = v => 8 + (H - 28) * (hi - v) / (hi - lo), n1 = v => +v.toFixed(1);
+  const tick = [Math.min(...all), 100, Math.max(...all)].filter((v, i, a) => i === 1 || Math.abs(y(v) - y(100)) > 11), t = (a, b, s, k) => `<text x="${n1(a)}" y="${n1(b)}" text-anchor="${k}" fill="var(--muted)" font-size="9">${s}</text>`;
+  return `<svg id="cvSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="격자 수에 따른 결과 그래프" style="width:100%;height:auto;display:block;margin-top:8px">${tick.map(v => `<path d="M38 ${n1(y(v))}H${W - 14}" stroke="var(--line)"/>` + t(34, y(v) + 3, Math.round(v) + '%', 'end')).join('')}${L.map((q, i) => t(x(q), H - 6, q.ne >= 1e4 ? Math.round(q.ne / 1e3) + 'k' : q.ne >= 1e3 ? (q.ne / 1e3).toFixed(1) + 'k' : q.ne, i ? i === L.length - 1 ? 'end' : 'middle' : 'start')).join('')}
+    ${C.map((c, j) => `<polyline points="${L.map((q, i) => n1(x(q)) + ',' + n1(y(Y[j][i]))).join(' ')}" fill="none" stroke="${c[1]}" stroke-width="1.8" stroke-dasharray="${c[3]}"/>` + L.map((q, i) => `<circle cx="${n1(x(q))}" cy="${n1(y(Y[j][i]))}" r="2.4" fill="${c[1]}"/>`).join('')).join('')}</svg>
+    <div class="cvl">${C.map(c => `<span><svg viewBox="0 0 18 6" aria-hidden="true"><path d="M0 3H18" stroke="${c[1]}" stroke-width="2" stroke-dasharray="${c[3]}"/></svg>${c[0]}</span>`).join('')}</div><p class="hint">세로는 가장 촘촘한 격자의 값을 100%로 본 비율, 가로는 요소 수입니다. 선이 오른쪽에서 평평해지면 모인 것입니다.</p>`;
 }
 // ---------------------------------------------------------------- 고유 진동수 (모드) 해석
 const MODE_MAX = 8;
@@ -15063,10 +15243,14 @@ function hotList(r) {
 }
 function focusHot(i) {
   const r = sim.result, x = r && r.hot && r.hot[i]; if (!x) return;
-  const u = V3(r.R.U[3 * x.id], r.R.U[3 * x.id + 1], r.R.U[3 * x.id + 2]), p = x.p.clone().addScaledVector(u, sim.scale);
+  focusSim(x.p, x.id);
+  flash(`${i + 1}번: ${x.why} — ${fmt(x.vm)} MPa`);
+}
+// 격자 절점 id(자리 at)를 변형된 위치로 화면 가운데에
+function focusSim(at, id) {
+  const r = sim.result, u = V3(r.R.U[3 * id], r.R.U[3 * id + 1], r.R.U[3 * id + 2]), p = at.clone().addScaledVector(u, sim.scale);
   const size = r.size, dir = camera.position.clone().sub(controls.target).normalize();
   controls.target.copy(p); camera.position.copy(p).addScaledVector(dir, size * 0.9); camera.near = size / 200; camera.far = size * 100; camera.updateProjectionMatrix(); controls.update(); draw();
-  flash(`${i + 1}번: ${x.why} — ${fmt(x.vm)} MPa`);
 }
 function updSimProg() { const el = document.getElementById('simProg'); if (el) el.textContent = sim.prog; }
 const mechLine = M => `${M.n} · E ${M.E.toLocaleString()} MPa · ν ${M.nu} · 항복강도 ${M.sy} MPa`;
@@ -15159,7 +15343,7 @@ function renderSimPanel() {
     ${PIN_HINT}
     ${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
     <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">해석 실행</button>`}<button class="btn" id="smClose">닫기</button></div></section>`;
-  if (!modal && !buck && !freq) h += lcHTML(list);
+  if (!modal && !buck && !freq) h += cvHTML(list) + lcHTML(list);
   const r = sim.result;
   if (r && r.buckle) h += buckleResultHTML(r);
   else if (r && r.harm) h += freqResultHTML(r);
@@ -15207,6 +15391,9 @@ panel.addEventListener('click', ev => {
   else if (t.dataset.simclear) { sim[t.dataset.simclear].length = 0; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smRun') { sim.pick = null; runSim(); }
   else if (t.dataset.lcuse || t.dataset.lcdel || t.dataset.lkuse || t.dataset.lkdel || ['lcAdd', 'lcRun', 'lcSave', 'lkAdd'].includes(t.id)) lcClick(t);
+  else if (t.id === 'cvGo') runCv();
+  else if (t.dataset.cvuse) cvShow(+t.dataset.cvuse);
+  else if (t.dataset.cvgo) cvGo(t.dataset.cvgo);
   else if (t.id === 'reactBolt') openBolt(true);
   else if (t.id === 'smCancel') { cancelSolve(); sim.running = false; sim.prog = ''; renderPanel(); }
   else if (t.id === 'smClose') closeSim();
@@ -15234,6 +15421,8 @@ panel.addEventListener('change', ev => {
   else if (t.dataset.smwith) { const id = t.dataset.smwith; simSetBodies(sim.body, t.checked ? [...sim.with, id] : sim.with.filter(x => x !== id)); rebuildScene(); renderPanel(); }
   else if (t.id === 'smF') { const v = +t.value; if (v > 0) { sim.force = v; simInvalidate(); rebuildScene(); } renderPanel(); }
   else if (t.id === 'smDir') { sim.dir = t.value; simInvalidate(); rebuildScene(); renderPanel(); }
+  else if (t.id === 'cvFin') { if (CV_FIN[t.value]) sim.cvFin = t.value; renderPanel(); }
+  else if (t.id === 'cvTol') { const v = exprValue(t.value); if (cvTolOk(v)) sim.cvTol = v; else flash('허용 오차는 0.5 ~ 50%여야 합니다'); renderPanel(); }
   else if (t.id === 'smDen') { sim.density = t.value; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smTh') { sim.th = t.value; sim.err = ''; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smDT') { let v; try { v = exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v !== 0 && Math.abs(v) < 1e4) { sim.dT = v; simInvalidate(); rebuildScene(); } else flash('온도 변화 ΔT는 0이 아닌 수여야 합니다'); renderPanel(); }
