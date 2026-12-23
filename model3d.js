@@ -11561,7 +11561,7 @@ function beamRead(ids) {
 }
 function beamToSketch(k) {
   if (propLocked()) throw new Error(PROP_LOCK_MSG);
-  const { L } = beamLoops(k), S = beamSection(k), bb = entBox(D.getEnts()), rd = beamSizeKey(k) === 'D' ? exprValue(k.D) / 2 : 0, x0 = rd ? S.cx - rd : Math.min(...L[0].map(p => p.x)), y0 = rd ? S.cy - rd : Math.min(...L[0].map(p => p.y)), dx = (isFinite(bb.x1) ? bb.x1 + 20 : 0) - x0, dy = (isFinite(bb.y0) ? bb.y0 : 0) - y0, P = p => ({ x: +(p.x + dx).toFixed(4), y: +(p.y + dy).toFixed(4) });
+  const { L } = beamLoops(k), S = beamSection(k), bb = entBox(D.getEnts()), rd = beamSizeKey(k) === 'D' ? exprValue(k.D) / 2 : 0, x0 = rd ? S.cx - rd : Math.min(...L[0].map(p => p.x)), y0 = rd ? S.cy - rd : Math.min(...L[0].map(p => p.y)), dx = (bb ? bb.x1 + 20 : 0) - x0, dy = (bb ? bb.y0 : 0) - y0, P = p => ({ x: +(p.x + dx).toFixed(4), y: +(p.y + dy).toFixed(4) });
   const E = k.shape === 'round' || k.shape === 'pipe' ? [k.D, ...(k.shape === 'pipe' ? [exprValue(k.D) - 2 * exprValue(k.t)] : [])].map(d => ({ type: 'circle', c: P(V2(S.cx, S.cy)), r: exprValue(d) / 2 })) : L.map(q => fitLoop(q.map(p => V2(p.x + dx, p.y + dy)), true, S.H * 1e-4)).filter(Boolean);
   return D.addEnts(E);
 }
@@ -11617,6 +11617,151 @@ CALC.beam.fix = (q, bad, o) => {
 function beamCalcScript(o) {
   const { k, c } = calcScript(CALC.beam, 'beamCalc', o), S = c.S;
   return { name: k.name, ok: c.ok, checks: cChecks(c), section: { area: cRd(S.A), Ix: cRd(S.Ix), Iy: cRd(S.Iy), Ixy: cRd(S.Ixy), I1: cRd(S.I1), I2: cRd(S.I2), angle: cRd(S.th), Wtop: cRd(S.Wt), Wbottom: cRd(S.Wb), Wy: cRd(S.Wy), Zx: cRd(S.Zp), rx: cRd(S.rx), ry: cRd(S.ry), J: cRd(S.J), shearArea: cRd(S.As), top: cRd(S.top), bottom: cRd(S.bot) }, reactions: c.sup.map(s => ({ x: cRd(s.x), force: cRd(s.R), ...(s.fix ? { moment: cRd((s.x ? -1 : 1) * s.M / 1000) } : {}) })), maxMoment: cRd(c.pM.M / 1000), momentAt: cRd(c.pM.x), maxShear: cRd(c.pV.V), maxDeflection: cRd(c.dm), deflectionAt: cRd(c.pY.x), mass: cRd(c.mass), uplift: c.lift, lateralRisk: c.ltb, varies: k.shape === 'body' && k.vary, smallest: beamSmallest(k) };
+}
+// ---------------------------------------------------------------- 압력 용기·관 두께 계산 (계산 창 틀 CALC을 같이 씀)
+// state.vessels = [{name, shape, D, t, L, head, th, hh, cr, kr, p, pt, po, ca, tol, z, ov, mat, E, nu, fy, fu, rho, ns, nt, ne}] — 숫자 칸은 변수 수식 가능
+// 안쪽 압력과 바깥 압력(안이 비었을 때)은 따로 검사. 압력·응력 MPa, 길이 mm. 유효 두께 = 두께 × (1 − 얇아짐 %) − 부식 여유, 바깥지름은 그대로
+const VS_SHAPES = [['cyl', '원통·관'], ['sphere', '공 모양 용기']];
+const VS_HEADS = [['ellip', '타원형 뚜껑 (2:1)'], ['toris', '접시형 뚜껑'], ['hemi', '반구형 뚜껑'], ['flat', '평평한 뚜껑'], ['none', '뚜껑 없음 (이어지는 관)']];
+// [이름, 탄성 계수, 푸아송 비, 항복, 인장, 밀도 g/cm³] — 상온 대표값
+const VS_MATS = { p265: ['압력 용기용 강 (P265GH)', 210000, 0.3, 265, 410, 7.85], a516: ['압력 용기용 강 (SA-516 Gr.70)', 200000, 0.3, 260, 485, 7.85], ...Object.fromEntries(['steel', 'ss', 'al', 'ti'].map(m => [m, PF_MATS[m].slice(0, 6)])), cu: ['구리관 (풀림)', 117000, 0.34, 62, 205, 8.94], custom: ['재질 값 직접 입력', 205000, 0.29, 345, 570, 7.85] };
+const VS_DEF = { shape: 'cyl', D: 500, t: 6, L: 1000, head: 'ellip', th: '', hh: '', cr: '', kr: '', p: 1, pt: '', po: '', ca: 1, tol: 0, z: 0.85, ov: 1, mat: 'p265', E: 205000, nu: 0.29, fy: 345, fu: 570, rho: 7.85, ns: 1.5, nt: 2.4, ne: 3 };
+// 칸 → 숫자
+function vesselIn(k) {
+  const pos = (p, w, hi) => cNum(k, p, w, 0, hi, true), num = (p, w, lo, hi) => cNum(k, p, w, lo, hi), opt = (p, f) => k[p] === '' || k[p] == null ? null : f(), sph = k.shape === 'sphere', M = VS_MATS[k.mat], cu = k.mat === 'custom';
+  const q = { sph, head: sph ? 'none' : k.head, D: pos('D', '바깥지름 (mm)', 1e5), t: pos('t', '벽 두께 (mm)', 5e4), L: sph ? 0 : pos('L', '곧은 부분 길이 (mm)', 1e7), p: num('p', '안쪽 압력 (MPa)', 0, 2000), pt: opt('pt', () => num('pt', '시험 압력 (MPa)', 0, 3000)) || 0, po: opt('po', () => num('po', '바깥 압력 (MPa)', 0, 2000)) || 0, ca: num('ca', '부식 여유 (mm)', 0, 100), tol: num('tol', '두께가 얇아지는 양 (%)', 0, 50) / 100, z: cNum(k, 'z', '용접 이음 효율', 0, 1, true), ov: num('ov', '찌그러짐 (%)', 0, 10) / 100, ns: pos('ns', '항복 목표 안전율', 100), nt: pos('nt', '인장 목표 안전율', 100), ne: pos('ne', '찌그러짐 목표 안전율', 100),
+    E: cu ? pos('E', '탄성 계수 (MPa)', 1e6) : M[1], nu: cu ? num('nu', '푸아송 비', 0, 0.499) : M[2], fy: cu ? pos('fy', '항복 강도 (MPa)', 1e4) : M[3], fu: cu ? pos('fu', '인장 강도 (MPa)', 1e4) : M[4], rho: cu ? pos('rho', '밀도 (g/cm³)', 30) : M[5] };
+  if (q.fu < q.fy) throw new Error('인장 강도는 항복 강도 이상이어야 합니다');
+  if (!(q.p > 0 || q.po > 0)) throw new Error('안쪽 압력이나 바깥 압력을 넣으세요');
+  q.th = q.head === 'none' ? null : opt('th', () => pos('th', '뚜껑 두께 (mm)', 5e4)); q.hh = q.head === 'ellip' ? opt('hh', () => pos('hh', '뚜껑 안쪽 깊이 (mm)', 5e4)) : null;
+  if (q.head === 'toris') { q.cr = opt('cr', () => pos('cr', '가운데 둥근 반지름 (mm)', 1e5)) ?? q.D; q.kr = opt('kr', () => pos('kr', '모서리 둥근 반지름 (mm)', 5e4)) ?? 0.1 * q.D; if (q.cr > q.D * (1 + 1e-9)) throw new Error('접시형 뚜껑의 가운데 반지름은 바깥지름보다 클 수 없습니다'); if (q.kr < 0.06 * q.D * (1 - 1e-9)) throw new Error('접시형 뚜껑의 모서리 반지름은 바깥지름의 6% 이상이어야 합니다'); }
+  return q;
+}
+const vsEff = (q, t) => t * (1 - q.tol) - q.ca;
+const vsRow = (id, val, lim, need) => { const s = val > 0 ? lim / val : Infinity; return { id, val, lim, s, need, ok: s >= need * (1 - 1e-9) }; };
+// 몸통: 평균 막응력 pDm/2t (공은 /4t), 안쪽 면은 두꺼운 벽의 라메 식
+function vesselShell(q, t) {
+  const e = vsEff(q, t), ro = q.D / 2, ri = ro - e; if (!(e > 0)) throw new Error('부식 여유와 얇아짐을 빼면 벽이 남지 않습니다'); if (!(q.D / 2 - t > 0)) throw new Error('벽 두께가 반지름보다 큽니다');
+  const m = (ro + ri) / e / (q.sph ? 4 : 2) / q.z, c3 = ro ** 3 - ri ** 3, c2 = ro * ro - ri * ri, a2 = ri * ri / c2;
+  // 안쪽 면 합친 응력: 끝이 막힌 관은 √3·ro²/(ro²−ri²), 이어지는 관은 길이 방향 힘이 없을 때(더 큼)
+  const st = (ro * ro + ri * ri) / c2, vm = q.sph ? 1.5 * ro ** 3 / c3 : q.head === 'none' ? Math.sqrt(st * st + st + 1) : Math.sqrt(3) * ro * ro / c2, rows = [];
+  if (q.p > 0) rows.push(vsRow('wall', m * q.p, q.fy, q.ns), vsRow('wallu', m * q.p, q.fu, q.nt), vsRow('inner', vm * q.p, q.fy, q.ns));
+  if (q.pt > 0) rows.push(vsRow('test', m * q.pt, q.fy, 1.05));
+  let pc = null, n = 0; const R = (ro + ri) / 2;
+  if (q.po > 0) {
+    if (q.sph) pc = Math.min(0.25 * q.E * (e / ro) ** 2, 2 * q.fy * e / R);
+    else {
+      const len = q.L + (q.head === 'none' || q.head === 'flat' ? 0 : 2 * vesselDepth(q, q.th ?? t) / 3), Z = (Math.PI * R / len) ** 2; let el = Infinity; // 폰 미제스: 고리 모양 수 n마다 가장 작은 값
+      for (let i = 2; i <= 200; i++) { const N = i * i, v = q.E * e / R / (N - 1 + Z / 2) * (1 / (N / Z + 1) ** 2 + e * e / (12 * R * R * (1 - q.nu ** 2)) * (N - 1 + Z) ** 2); if (v < el) { el = v; n = i; } }
+      const g = R / e, b = q.fy / g + (1 + 3 * g * q.ov) * el; pc = 2 * q.fy * el / g / (b + Math.sqrt(Math.max(0, b * b - 4 * q.fy * el / g))); // 티모셴코: 찌그러진 관이 항복하기 시작하는 압력 (처음 어긋남 = 반지름 × 찌그러짐 / 2)
+    }
+    rows.push(vsRow('ext', q.po, pc, q.ne));
+  }
+  return { rows, e, ri, m, st, a2, pc, n, R };
+}
+const vesselDepth = (q, th) => { const a = q.D / 2 - th; return q.head === 'hemi' ? a : q.head === 'ellip' ? q.hh ?? a / 2 : q.head === 'toris' ? q.cr - Math.sqrt(Math.max(0, (q.cr - q.kr) ** 2 - (a - q.kr) ** 2)) : 0; };
+// 뚜껑: 타원·접시는 ASME VIII-1 부록 1-4의 식, 반구는 막응력, 평판은 가장자리가 얹힌 둥근 판
+function vesselHead(q, t, th) {
+  if (q.head === 'none') return { rows: [] }; const e = vsEff(q, th), a = q.D / 2 - e; if (!(e > 0)) throw new Error('부식 여유와 얇아짐을 빼면 뚜껑 두께가 남지 않습니다'); if (q.head !== 'flat' && !(q.D / 2 - th > 0)) throw new Error('뚜껑 두께가 반지름보다 큽니다');
+  let m, Rs = null, K = null; const rows = [];
+  if (q.head === 'hemi') { m = (a + e / 2) / (2 * e) / q.z; Rs = q.D / 2; }
+  else if (q.head === 'ellip') { const h = q.hh ?? a / 2, r = a / h; if (r < 1 - 1e-6 || r > 3 + 1e-6) throw new Error('타원형 뚜껑의 깊이는 안지름의 1/6 ~ 1/2이어야 합니다'); K = (2 + r * r) / 6; m = (2 * a * K + 0.2 * e) / (2 * e) / q.z; Rs = q.D * Math.max(0.5, 0.45 * r); }
+  else if (q.head === 'toris') { if (q.cr < q.D / 2 - th || q.kr > Math.min(q.cr, q.D / 2 - th)) throw new Error('접시형 뚜껑의 두 반지름이 바깥지름과 맞지 않습니다'); K = (3 + Math.sqrt(q.cr / q.kr)) / 4; m = (q.cr * K + 0.2 * e) / (2 * e) / q.z; Rs = q.cr + e; }
+  else { const b = q.D / 2 - vsEff(q, t); m = 3 * (3 + q.nu) / 8 * (b / e) ** 2; }
+  if (q.p > 0) rows.push(vsRow('head', m * q.p, q.fy, q.ns), vsRow('headu', m * q.p, q.fu, q.nt));
+  if (q.pt > 0) rows.push(vsRow('testh', m * q.pt, q.fy, 1.05));
+  if (q.po > 0) rows.push(vsRow('exth', q.po, Rs ? Math.min(0.25 * q.E * (e / Rs) ** 2, 2 * q.fy * e / Rs) : q.fy / m, q.ne));
+  const b = q.D / 2 - vsEff(q, t); return { rows, e, m, K, Rs, sag: q.head === 'flat' && q.p > 0 ? q.p * b ** 4 * (5 + q.nu) * 12 * (1 - q.nu ** 2) / (64 * (1 + q.nu) * q.E * e ** 3) : null };
+}
+// 세로로 자른 윤곽 [길이 방향, 반지름] — 바깥과 안쪽을 왼쪽 끝에서 오른쪽 끝까지 (적힌 두께 그대로)
+function vesselOutline(q, L, t, th) {
+  const N = 48, R = q.D / 2, arc = f => Array.from({ length: N + 1 }, (_, i) => f(i / N * Math.PI / 2)); // 오른쪽 뚜껑: 이음(각 0) → 꼭대기
+  if (q.sph) { const f = r => Array.from({ length: 2 * N + 1 }, (_, i) => [i === N ? 0 : -r * Math.cos(i / N * Math.PI / 2), i % (2 * N) ? r * Math.sin(i / N * Math.PI / 2) : 0]); return { out: f(R), inn: f(R - t) }; }
+  if (q.head === 'none') return { out: [[0, R], [L, R]], inn: [[0, R - t], [L, R - t]] };
+  if (q.head === 'flat') return { out: [[-th, 0], [-th, R], [L + th, R], [L + th, 0]], inn: [[0, 0], [0, R - t], [L, R - t], [L, 0]] };
+  const a = R - th, h = vesselDepth(q, th), cap = d => {
+    if (q.head !== 'toris') return arc(s => [(h + d) * Math.sin(s), Math.cos(s) < 1e-9 ? 0 : (a + d) * Math.cos(s)]);
+    const zc = h - q.cr, w = Math.atan2(-zc, a - q.kr), P = []; for (let i = 0; i <= 16; i++) { const s = w * i / 16; P.push([(q.kr + d) * Math.sin(s), a - q.kr + (q.kr + d) * Math.cos(s)]); } for (let i = 1; i <= 32; i++) { const s = w + (Math.PI / 2 - w) * i / 32; P.push([zc + (q.cr + d) * Math.sin(s), i === 32 ? 0 : (q.cr + d) * Math.cos(s)]); } return P;
+  };
+  const side = (d, r) => { const C = cap(d), J = Math.abs(C[0][1] - r) > 1e-9 ? [[0, r]] : []; return [...C.slice().reverse().map(p => [-p[0], p[1]]), ...J, ...J.map(p => [L, p[1]]), ...C.map(p => [L + p[0], p[1]])]; };
+  return { out: side(th, R), inn: side(0, R - t) };
+}
+const vsVol = P => { let v = 0; for (let i = 1; i < P.length; i++) { const [x, r] = P[i - 1], [y, s] = P[i]; v += Math.PI / 3 * (r * r + r * s + s * s) * (y - x); } return v; };
+function vesselCalc(k) {
+  const q = vesselIn(k), th = q.th ?? q.t, S = vesselShell(q, q.t), H = vesselHead(q, q.t, th), rows = [...S.rows, ...H.rows], ids = ['wall', 'wallu', 'inner', 'head', 'headu'], o = vesselOutline(q, q.L, q.t, th), ro = q.D / 2;
+  const pr = rows.filter(r => ids.includes(r.id)).map(r => [q.p * r.s / r.need, r.id]).sort((a, b) => a[0] - b[0])[0], hoop = q.sph ? (S.ri ** 3 * 1.5) / (ro ** 3 - S.ri ** 3) : 2 * S.a2, ax = q.sph ? hoop : q.head === 'none' ? 0 : S.a2;
+  const vi = vsVol(o.inn), vm = vsVol(o.out) - vi, dome = q.head === 'ellip' ? q.D * Math.max(0.5, 0.45 * ((ro - H.e) / (q.hh ?? (ro - H.e) / 2))) : q.head === 'toris' ? q.cr : 0;
+  return { q, th, S, H, rows, ok: rows.every(r => r.ok), pmax: pr ? pr[0] : null, weak: pr ? pr[1] : null, burst: q.sph || !(q.p > 0) ? null : 2 / Math.sqrt(3) * q.fy * Math.log(ro / S.ri) * (2 - q.fy / q.fu), grow: q.p > 0 ? q.p * q.D * (q.sph ? hoop * (1 - q.nu) : hoop - q.nu * ax) / q.E : null, axial: q.sph || q.head === 'none' || !(q.p > 0) ? null : q.p * ((ro + S.ri) / 2) / (2 * S.e), vol: vi / 1e6, mass: vm * q.rho * 1e-6, thin: q.p > 0 && dome > 0 && H.e / dome < 0.002, sharp: q.head === 'toris' && q.kr < 3 * th };
+}
+// 모두 통과하는 가장 얇은 벽과 뚜껑 (0.1 mm 걸음)
+function vesselBest(k) {
+  const q = vesselIn(k), find = f => { const top = Math.floor(q.D * 4) / 10, ok = t => { try { return f(t).rows.every(r => r.ok); } catch (_) { return false; } }; let lo = 0, hi = Math.floor(top * 10); if (!ok(hi / 10)) { while (hi > 0 && !ok(hi / 10)) hi = Math.floor(hi * 0.8); if (!hi) return null; } while (hi - lo > 1) { const m = Math.floor((lo + hi) / 2); if (ok(m / 10)) hi = m; else lo = m; } return hi / 10; };
+  const t = find(x => vesselShell(q, x)); if (t == null) return null; if (q.head === 'none') return { t, th: null }; const th = find(x => vesselHead(q, t, x)); return th == null ? null : { t, th };
+}
+// 속이 빈 둥근 바디 → 바깥지름·두께·곧은 길이 (축은 X·Y·Z 방향), 속 빈 공도
+function vesselRead(ids) {
+  const B = ids.map(findBody).filter(b => b && !isHole(b)); if (B.length !== 1) throw new Error('관이나 용기 바디를 하나 고르세요');
+  const g = healedGeom(B[0].geom), bb = new THREE.Box3().setFromBufferAttribute(g.attributes.position), sz = bb.getSize(V3()), sc = Math.max(...sz.toArray()), c = bb.getCenter(V3()), U = [V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)], r3 = v => +v.toFixed(3); let best = null, ball = [];
+  const ring = (ax, z) => { // 가운데를 두르는 둥근 바깥·안쪽 고리 하나씩
+    const base = new THREE.Matrix4().makeBasis(U[(ax + 1) % 3], U[(ax + 2) % 3], U[ax]), o = [0, 0], L = sectionLoops(g, base.setPosition(c.clone().setComponent(ax, z)).invert(), sc).filter(l => l.closed && l.P.length > 7);
+    for (const { P } of L) { const R = P.map(p => p.length()), mx = Math.max(...R), mn = Math.min(...R), i = THREE.ShapeUtils.area(P) > 0 ? 0 : 1; if (mn < 0.99 * mx) continue; o[i] = Math.max(o[i], mx); }
+    return o[0] && o[1] ? o : null;
+  };
+  for (let ax = 0; ax < 3; ax++) {
+    const lo = bb.min.getComponent(ax), hi = bb.max.getComponent(ax), a = g.attributes.position.array; let zs = [lo, hi]; for (let i = ax; i < a.length; i += 3) zs.push(a[i]);
+    zs = zs.sort((p, q) => p - q).filter((z, i, A) => !i || z - A[i - 1] > 1e-4); if (zs.length > 240) zs = Array.from({ length: 201 }, (_, i) => lo + (hi - lo) * i / 200);
+    let cur = null; const done = () => { if (cur && (!best || cur.L > best.L)) best = cur; cur = null; };
+    for (let i = 0; i < zs.length - 1; i++) { const h = zs[i + 1] - zs[i], r1 = ring(ax, zs[i] + 0.3017 * h), r2 = r1 && ring(ax, zs[i] + 0.7013 * h), same = r2 && Math.abs(r1[0] - r2[0]) + Math.abs(r1[1] - r2[1]) < 1e-4 * sc; if (!same || cur && Math.abs(cur.r[0] - r1[0]) + Math.abs(cur.r[1] - r1[1]) > 1e-3 * sc) done(); if (same) { cur ||= { r: r1, L: 0, ax }; cur.L += h; } }
+    done(); ball.push(ring(ax, c.getComponent(ax) + 1.7e-5 * sc));
+  }
+  const m = matOf(B[0])[0], mt = m !== 'custom' && Object.hasOwn(VS_MATS, m) ? { mat: m } : {}, isBall = ball.every(r => r && Math.abs(r[0] - ball[0][0]) < 0.01 * sc && Math.abs(r[1] - ball[0][1]) < 0.01 * sc) && Math.min(...sz.toArray()) > 0.99 * sc;
+  if (isBall && !(best && best.L > 0.1 * sc)) return { shape: 'sphere', D: r3(2 * ball[0][0]), t: r3(ball[0][0] - ball[0][1]), ...mt };
+  if (!best || best.L < 0.02 * sc) throw new Error('속이 빈 둥근 관을 찾지 못했습니다 — 두께가 고른 관이나 용기 바디를 고르세요 (축은 X·Y·Z 방향)');
+  const open = best.L > 0.995 * sz.getComponent(best.ax); return { shape: 'cyl', D: r3(2 * best.r[0]), t: r3(best.r[0] - best.r[1]), L: r3(best.L), ...(open ? { head: 'none' } : {}), ...mt };
+}
+// 회전 피처로 돌리면 바디가 되는 반쪽 단면을 스케치 X축 위에
+function vesselToSketch(k) {
+  if (propLocked()) throw new Error(PROP_LOCK_MSG);
+  const q = vesselIn(k), th = q.th ?? q.t; vesselShell(q, q.t); vesselHead(q, q.t, th); const o = vesselOutline(q, q.L, q.t, th), bb = entBox(D.getEnts()), dx = (bb ? bb.x1 + 20 : 0) - Math.min(...o.out.map(p => p[0]));
+  return D.addEnts([{ type: 'pline', closed: true, pts: [...o.out, ...o.inn.slice().reverse()].map(p => ({ x: +(p[0] + dx).toFixed(4), y: +p[1].toFixed(4) })) }]);
+}
+function vesselSVG(c) {
+  const { q } = c, L = Math.min(q.L, 3 * q.D), o = vesselOutline(q, L, q.t, c.th), xs = o.out.map(p => p[0]), x0 = Math.min(...xs), w = Math.max(...xs) - x0, ks = Math.min(480 / w, 140 / q.D), n = v => +v.toFixed(2), ox = 320 - w * ks / 2 - x0 * ks, oy = 12 + q.D * ks / 2, h = q.D * ks + 24, P = (A, s) => A.map(p => `${n(ox + p[0] * ks)} ${n(oy - s * p[1] * ks)}`), ring = A => 'M' + [...P(A, 1), ...P(A, -1).reverse()].join('L') + 'z', t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, x1 = ox + (x0 + w) * ks;
+  return `<div class="shg"><figure><figcaption><span>길이 방향으로 자른 모양</span></figcaption><svg viewBox="0 0 640 ${n(h + 16)}" translate="no" aria-hidden="true" id="vsFig"><path class="shS" fill-rule="evenodd" d="${ring(o.out)}${ring(o.inn)}"/><path class="shB" d="M${n(ox + x0 * ks - 10)} ${n(oy)}H${n(x1 + 10)}"/>${t(x1 + 14, oy + 4, `Ø${fmt(q.D)}`, 'start')}${t(320, oy - 5, `t ${fmt(q.t)}${c.H.e && c.th !== q.t ? ` / ${fmt(c.th)}` : ''} mm`)}${q.sph ? '' : t(320, h + 10, `L ${fmt(q.L)} mm`)}</svg></figure></div>`;
+}
+CALC.vessel = {
+  key: 'vessels', pre: 'PV', def: VS_DEF, blank: new Set(['th', 'hh', 'cr', 'kr', 'pt', 'po']), sel: { shape: VS_SHAPES, head: VS_HEADS, mat: Object.entries(VS_MATS).map(([a, b]) => [a, b[0]]) }, calc: vesselCalc, title: '압력 용기·관 계산', csv: 'draftline-vessel.csv', i: 0, msg: '',
+  words: ['계산할 용기', '용기·관 추가', '용기 이름', '이 용기 지우기', '바깥지름·두께·뚜껑 모양과 압력을 넣으면 벽과 뚜껑의 응력·안전율, 견디는 압력, 필요한 두께를 계산합니다. [용기·관 추가]를 누르세요.', '고른 관·용기에서 읽기'], read: vesselRead,
+  checks: { wall: ['벽의 평균 응력 (항복)', 'MPa'], wallu: ['벽의 평균 응력 (인장 강도)', 'MPa'], inner: ['벽 안쪽 면의 합친 응력', 'MPa'], head: ['뚜껑 응력 (항복)', 'MPa'], headu: ['뚜껑 응력 (인장 강도)', 'MPa'], test: ['시험 압력에서 벽 응력', 'MPa'], testh: ['시험 압력에서 뚜껑 응력', 'MPa'], ext: ['바깥 압력에 벽이 찌그러짐', 'MPa'], exth: ['바깥 압력에 뚜껑이 찌그러짐', 'MPa'] },
+  acts: [['반쪽 단면을 스케치로', k => { const n = vesselToSketch(k).length; closeSheet(); regen(); flash(n ? '반쪽 단면을 스케치에 넣었습니다 — 회전 피처에서 X축으로 돌리면 용기 바디가 됩니다' : '스케치에 넣을 도형이 없습니다'); }]],
+  form(k) {
+    const cyl = k.shape !== 'sphere', num = p => { try { return exprValue(k[p]); } catch (_) { return NaN; } }, f = v => isFinite(v) ? bjF(v) : '', D = num('D'), t = num('t'), th = k.th === '' ? t : num('th'), ext = k.po !== '';
+    return [['용기 모양과 두께', [['shape', '용기 모양', VS_SHAPES], ['D', '바깥지름 (mm)'], ['t', '벽 두께 (mm)'], ...(cyl ? [['L', '곧은 부분 길이 (mm)'], ['head', '양 끝 뚜껑', VS_HEADS], ...(k.head === 'none' ? [] : [['th', '뚜껑 두께 (mm)', f(t)]]), ...(k.head === 'ellip' ? [['hh', '뚜껑 안쪽 깊이 (mm)', f((D / 2 - th) / 2)]] : k.head === 'toris' ? [['cr', '가운데 둥근 반지름 (mm)', f(D)], ['kr', '모서리 둥근 반지름 (mm)', f(D / 10)]] : [])] : []), ['ca', '부식 여유 (mm)'], ['tol', '두께가 얇아지는 양 (%)']]],
+      ['받는 압력', [['p', '안쪽 압력 (MPa)'], ['pt', '시험 압력 (MPa)', '–'], ['po', '바깥 압력 — 안이 비었을 때 (MPa)', '–'], ...(ext && cyl ? [['ov', '처음 찌그러짐 (지름 차이, %)']] : [])]],
+      ['용기 재질과 목표', [['mat', '용기 재질', this.sel.mat], ...(k.mat === 'custom' ? [['E', '탄성 계수 (MPa)'], ['nu', '푸아송 비'], ['fy', '항복 강도 (MPa)'], ['fu', '인장 강도 (MPa)'], ['rho', '밀도 (g/cm³)']] : []), ['z', '용접 이음 효율 (0 ~ 1)'], ['ns', '항복 목표 안전율'], ['nt', '인장 목표 안전율'], ...(ext ? [['ne', '찌그러짐 목표 안전율']] : [])]]];
+  },
+  info(k, c) {
+    const { q, S, H } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`];
+    return [...(c.pmax == null ? [] : [['견디는 안쪽 압력', `${bjF(c.pmax)} MPa (${bjF(c.pmax * 10)} bar)`]]), ...(c.burst == null ? [] : [u('터지는 압력 (어림)', c.burst, 'MPa')]), ...(S.pc == null ? [] : [u('벽이 찌그러지는 바깥 압력', S.pc, 'MPa')]), ...(S.n ? [['찌그러질 때 물결 수', String(S.n)]] : []), u('부식 여유 등을 뺀 벽 두께', S.e, 'mm'), ...(H.e && c.th !== q.t ? [u('부식 여유 등을 뺀 뚜껑 두께', H.e, 'mm')] : []), u('용기 안지름', q.D - 2 * q.t, 'mm'), ...(c.axial == null ? [] : [u('벽의 길이 방향 응력', c.axial, 'MPa')]), ...(c.grow == null ? [] : [u('압력으로 늘어나는 바깥지름', c.grow, 'mm')]), ...(H.sag == null ? [] : [u('평평한 뚜껑 가운데가 부푸는 양', H.sag, 'mm')]), u('담기는 부피', c.vol, 'L'), u('용기 질량', c.mass, 'kg')];
+  },
+  extra(k, c) {
+    const e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, b = vesselBest(k), { q } = c, same = b && Math.abs(b.t - q.t) < 1e-9 && (b.th == null || Math.abs(b.th - c.th) < 1e-9);
+    return (c.thin ? e('vsThin', '뚜껑이 지름에 비해 매우 얇아 안쪽 압력에도 모서리가 주름질 수 있습니다 — 이 계산은 그것을 검사하지 않습니다.') : '') + (c.sharp ? e('vsKnuckle', '접시형 뚜껑의 모서리 반지름이 뚜껑 두께의 3배보다 작습니다 — 규격(ASME)이 허용하지 않는 모양입니다.') : '')
+      + (b ? `<p class="hint" id="cBest">${cIt('모두 통과하는 가장 얇은 벽', `${b.t} mm`)}${b.th == null ? '' : ' · ' + cIt('모두 통과하는 가장 얇은 뚜껑', `${b.th} mm`)}${same ? '' : ' <button class="btn" id="cUse">이 두께로</button>'}</p>` : `<p class="hint err" id="cBest">벽만 두껍게 해서는 모두 통과하지 못합니다 — 지름이나 압력을 줄이거나 강한 재질로 바꾸세요.</p>`) + vesselSVG(c);
+  },
+  use: k => { const b = vesselBest(k); if (b) { k.t = b.t; if (b.th != null) k.th = b.th === b.t ? '' : b.th; } },
+  hint: `<p class="hint">압력은 대기압보다 얼마나 높은지(게이지 압력)로 넣습니다. 1 MPa = 10 bar입니다. 벽 응력은 두께로 고르게 나눈 값을 용접 이음 효율로 나눈 것이고, 두꺼운 벽은 안쪽 면의 응력(라메 식)도 봅니다. 이음매 없는 관의 효율은 1, 방사선 검사를 하지 않은 용접은 0.7 ~ 0.85를 흔히 씁니다.</p><p class="hint">부식 여유와 두께가 얇아지는 양은 두께에서 먼저 뺍니다. 이음매 없는 강관은 흔히 12.5%까지 얇을 수 있습니다. 시험 압력 칸은 물을 채워 시험할 때의 압력으로, 항복의 95%까지 허용합니다.</p><p class="hint">바깥 압력은 안이 비었을 때(진공이면 0.1 MPa) 따로 검사합니다. 벽은 처음부터 조금 찌그러진 관이 항복하기 시작하는 압력, 둥근 뚜껑과 공은 이론값의 1/5쯤으로 낮춘 어림값입니다. 이어지는 관은 곧은 부분 길이에 보강 고리 사이 거리를 넣으세요.</p><p class="hint">타원형·접시형 뚜껑은 ASME VIII-1의 식, 평평한 뚜껑은 가장자리가 얹힌 둥근 판의 식입니다. 구멍과 노즐, 받침과 자체 무게, 온도로 약해지는 강도, 되풀이되는 압력(피로)은 보지 않습니다. 재질 값은 상온의 대표값입니다. 바디에서 읽을 때 뚜껑 모양은 읽지 않으니 직접 고르세요.</p><p class="hint err">압력 용기는 터지면 사람이 다칠 수 있고 법으로 검사를 받아야 하는 것이 많습니다. 이 계산은 어림이니 실제로 만들 때는 규격과 전문가의 확인을 받으세요.</p>`,
+};
+CALC.vessel.args = { shape: 'shape', d: 'D', t: 't', length: 'L', head: 'head', headT: 'th', depth: 'hh', crown: 'cr', knuckle: 'kr', p: 'p', test: 'pt', external: 'po', corrosion: 'ca', thinning: 'tol', joint: 'z', ovality: 'ov', material: 'mat', E: 'E', nu: 'nu', yield: 'fy', tensile: 'fu', density: 'rho', target: 'ns', targetTensile: 'nt', targetExternal: 'ne' };
+CALC.vessel.fix = (q, bad, o) => {
+  const s = q.shape || VS_DEF.shape, h = q.head || VS_DEF.head; if (s === 'sphere') for (const a of ['length', 'head', 'headT', 'depth', 'crown', 'knuckle', 'ovality']) if (o[a] != null) bad(`${a} — shape:'sphere'에서는 쓰지 않는 항목입니다`);
+  for (const [a, w] of [['depth', ['ellip']], ['crown', ['toris']], ['knuckle', ['toris']], ['headT', ['ellip', 'toris', 'hemi', 'flat']]]) if (o[a] != null && !w.includes(h)) bad(`${a} — head:'${h}'에서는 쓰지 않는 항목입니다`);
+  if (['E', 'nu', 'fy', 'fu', 'rho'].some(p => p in q)) { if (o.material != null && o.material !== 'custom') bad('material — 재질 값을 직접 넣을 때는 함께 쓸 수 없습니다'); q.mat = 'custom'; }
+  if (o.external != null && o.p == null) q.p = 0;
+};
+function vesselCalcScript(o) {
+  const { k, c } = calcScript(CALC.vessel, 'vesselCalc', o), b = vesselBest(k);
+  return { name: k.name, ok: c.ok, checks: cChecks(c), maxPressure: cRd(c.pmax), weakest: c.weak, burst: cRd(c.burst), collapse: cRd(c.S.pc), waves: c.S.n || null, wall: cRd(c.S.e), headWall: cRd(c.H.e), inner: cRd(c.q.D - 2 * c.q.t), axial: cRd(c.axial), growth: cRd(c.grow), headSag: cRd(c.H.sag), volume: cRd(c.vol), mass: cRd(c.mass), thinHead: c.thin, required: b && { t: b.t, head: b.th } };
 }
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
@@ -12840,6 +12985,7 @@ cad.springCalc({wire, coil, turns, free, L1, L2, ends:'cg'|'c'|'og'|'o' 또는 b
 cad.weldCalc({type:'fillet'|'butt', shape:'two'|'flat'|'box'|'round'|'c'|'one', leg, thick, b, h, d, craters, N, Vx, Vy, Mx, My, Mz, x, y, z(힘 자리), material:'S235'|'S275'|'S355'|'S420'|'S460'|'ss304' 또는 yield, tensile, betaW, gammaM2, target, repeat, cycles, ratio, detail, detailShear, gammaMf, save}) → {checks, throat, length, sigmaPerp, tauPerp, tauPar, at, moments, smallestLeg, warnings, ok}  용접 강도 (힘 N, 모멘트 N·m)   cad.weldCalcs() → 저장한 계산
 cad.pressFit({d, length, hub(허브 바깥지름), bore(축 안지름), fit:'H7/s6' 등 또는 min, max(죔새 µm), torque, force, rpm, tempShaft, tempHub, mu, muPress, rzShaft, rzHub, tempFit, shaftMat·hubMat:'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'fc250'|'fcd450'|'brass'|'bronze' 또는 E1, nu1, yield1, alpha1, density1 (허브는 2), target, targetYield, bodies:[축, 허브], save}) → {checks, interference, effective, pressure, holdForce, holdTorque, pressForce, heatTo, hubGrowth, window, weakestFit, ok}  억지 끼움 (힘 N, 토크 N·m)   cad.pressFits() → 저장한 계산
 cad.beamCalc({shape:'rect'|'round'|'box'|'pipe'|'ibeam'|'channel'|'angle'|'tee', b, h, t, tf, tw, d, rot 또는 bodies:바디 id, length, support:'ss'|'cant'|'prop'|'fix', left, right, extra(받침 자리), P1, x1, P2, x2, P3, x3, w, wEnd, from, to(퍼진 하중), M, xM, gravity, braced, material:'S235'|'S275'|'S355'|'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'brass' 또는 E, nu, yield, density, target, deflection(길이 ÷ 이 값), save}) → {section:{area, Ix, Iy, Wtop, Zx, J, …}, reactions, maxMoment, maxShear, maxDeflection, checks, smallest, ok}  단면 성질·보 (힘 N, 퍼진 하중 N/mm, 모멘트 N·m)   cad.beamCalcs() → 저장한 계산
+cad.vesselCalc({shape:'cyl'|'sphere', d(바깥지름), t, length, head:'ellip'|'toris'|'hemi'|'flat'|'none', headT, depth, crown, knuckle 또는 bodies:바디 id, p(안쪽 압력), test(시험 압력), external(바깥 압력), corrosion, thinning(%), joint(용접 효율), ovality(%), material:'p265'|'a516'|'steel'|'ss'|'al'|'ti'|'cu' 또는 E, nu, yield, tensile, density, target, targetTensile, targetExternal, save}) → {checks, maxPressure, weakest, burst, collapse, required:{t, head}, volume(L), mass(kg), growth, ok}  압력 용기·관 두께 (압력·응력 MPa)   cad.vesselCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -13734,6 +13880,8 @@ function scriptAPI(logf) {
     pressFits(list) { return calcList('press', 'pressFits', list); },
     beamCalc(o) { sync(); const r = beamCalcScript(o); if (o.save) stale = true; return r; }, // 단면 성질·보: 반력·모멘트·처짐·응력
     beamCalcs(list) { return calcList('beam', 'beamCalcs', list); },
+    vesselCalc(o) { sync(); const r = vesselCalcScript(o); if (o.save) stale = true; return r; }, // 압력 용기·관: 응력·견디는 압력·찌그러짐·필요한 두께
+    vesselCalcs(list) { return calcList('vessel', 'vesselCalcs', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
@@ -17480,6 +17628,7 @@ function command(c) {
     case 'weldcalc': CALC.weld.imp = null; return openCalc(CALC.weld);
     case 'pressfit': return openCalc(CALC.press);
     case 'beamcalc': return openCalc(CALC.beam);
+    case 'vesselcalc': return openCalc(CALC.vessel);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
