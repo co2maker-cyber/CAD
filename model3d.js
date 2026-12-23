@@ -6,6 +6,7 @@ import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camSurf, camDrill, camGcode, camGcodeAll, camTools, camToolKey, camToolOf, camCheck, CAM_TAPS, camTapFit, camIsTap, camHasArcs, CAM_DEF, CAM_RAPID, camSim, nestPack, NEST_ROTS, NEST_MAX } from './extras3d.js';
+import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, thermalMain, topoMain, heat } from './sim3d.js';
@@ -10219,11 +10220,11 @@ const CALC = {
 function calcClean(C, v) {
   return (Array.isArray(v) ? v : []).filter(k => k && typeof k === 'object').slice(0, CALC_MAX).map((k, i) => {
     const o = { ...C.def, name: String(k.name ?? '').trim().slice(0, 40) || C.pre + (i + 1) };
-    for (const p in C.def) { if (!(p in k)) continue; if (C.sel[p]) { if (bjHas(C.sel[p], k[p])) o[p] = k[p]; } else if (typeof C.def[p] === 'boolean') o[p] = !!k[p]; else { const x = stkStr(k[p]); if (x !== '' || C.blank.has(p)) o[p] = x; } }
+    for (const p in C.def) { if (!(p in k)) continue; if (C.ids && C.ids.has(p)) o[p] = /^b\d+c?$/.test(k[p]) ? k[p] : ''; else if (C.sel[p]) { if (bjHas(C.sel[p], k[p])) o[p] = k[p]; } else if (typeof C.def[p] === 'boolean') o[p] = !!k[p]; else { const x = stkStr(k[p]); if (x !== '' || C.blank.has(p)) o[p] = x; } }
     return o;
   });
 }
-function calcRename(sub) { for (const C of Object.values(CALC)) for (const k of state[C.key] || []) for (const p in C.def) if (!C.sel[p] && typeof C.def[p] !== 'boolean' && isExpr(k[p])) k[p] = sub(k[p]); }
+function calcRename(sub) { for (const C of Object.values(CALC)) for (const k of state[C.key] || []) for (const p in C.def) if (!C.sel[p] && !(C.ids && C.ids.has(p)) && typeof C.def[p] !== 'boolean' && isExpr(k[p])) k[p] = sub(k[p]); }
 const calcName = C => { let i = 1; while ((state[C.key] || []).some(k => k.name === C.pre + i)) i++; return C.pre + i; };
 function calcSet(C, fn) { checkpoint(); const L = state[C.key] ||= []; fn(L); if (!L.length) delete state[C.key]; persist(); }
 const cLim = (v, u) => v == null ? '–' : v === Infinity ? '∞' : `${bjF(v)} ${u}`, cVd = o => o == null ? '–' : o ? '<b class="stok">합격</b>' : '<b class="stke">불합격</b>';
@@ -10237,20 +10238,22 @@ function calcHTML(C) {
     if (!i) h += `<div class="row stkh"><button class="btn" id="cRead">${W[5]}</button></div>`;
   });
   h += msg; if (err) return h + `<p class="hint err" id="cErr">${esc(err)}</p>` + C.hint;
+  if (C.out) return h + C.out(k, c) + cP('cInfo', C.info(k, c)) + C.hint;
   h += `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>강도 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${C.checks[r.id][0]}</td><td class="n">${cLim(r.val, C.checks[r.id][1])}</td><td class="n">${cLim(r.lim, C.checks[r.id][1])}</td><td class="n">${r.s == null ? '–' : bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`;
   return h + cP('cInfo', C.info(k, c)) + C.extra(k, c) + C.hint;
 }
 function calcCSV(C, k) {
+  if (C.csvOf) return C.csvOf(k, C.calc(k));
   const c = C.calc(k), q = s => `"${String(s).replace(/"/g, '""')}"`, F = v => v == null ? '' : v === Infinity ? '∞' : bjF(v);
   return '\ufeff강도 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [C.checks[r.id][0], F(r.val), F(r.lim), C.checks[r.id][1], F(r.s), r.need, r.ok == null ? '' : r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[C.words[2], k.name], ...C.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n');
 }
 function openCalc(C) {
   if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
   const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) ? (act.id ? '#' + act.id : act.dataset.c ? `[data-c="${act.dataset.c}"]` : '') : '', top = xsheet.hidden ? 0 : body.scrollTop, cur = () => state[C.key][C.i], fail = e => { C.msg = String(e && e.message || e); };
-  openSheet(C.title, calcHTML(C), (state[C.key] || []).length ? [['CSV 복사·저장', () => { let s; try { s = calcCSV(C, cur()); } catch (e) { fail(e); openCalc(C); return; } closeSheet(); D.openText(C.title + ' CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', s, C.csv); }]] : []);
+  openSheet(C.title, calcHTML(C), (state[C.key] || []).length ? [['CSV 복사·저장', () => { let s; try { s = calcCSV(C, cur()); } catch (e) { fail(e); openCalc(C); return; } closeSheet(); D.openText(C.title + ' CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', s, C.csv); }], ...(C.acts || []).map(([l, fn]) => [l, () => { C.msg = ''; try { fn(cur()); } catch (e) { fail(e); openCalc(C); } }, true])] : []);
   body.scrollTop = top; if (key) { const el = body.querySelector(key); if (el) { el.focus(); if (el.select) el.select(); } }
   const again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('#cNew')) openCalc(C); }, 0), on = (id, fn) => { const el = body.querySelector(id); if (el) el.onclick = () => { C.msg = ''; try { fn(); } catch (e) { fail(e); } if (!xsheet.hidden) openCalc(C); }; };
-  on('#cNew', () => { if ((state[C.key] || []).length >= CALC_MAX) throw new Error(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); calcSet(C, L => { L.push(calcClean(C, [{ name: calcName(C) }])[0]); C.i = L.length - 1; }); });
+  on('#cNew', () => { if ((state[C.key] || []).length >= CALC_MAX) throw new Error(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); calcSet(C, L => { L.push(calcClean(C, [{ ...(C.init ? C.init() : {}), name: calcName(C) }])[0]); C.i = L.length - 1; }); });
   on('#cDel', () => calcSet(C, L => L.splice(C.i, 1)));
   on('#cRead', () => { const v = C.read([...selSet]); calcSet(C, () => Object.assign(cur(), v)); });
   on('#cUse', () => calcSet(C, () => C.use(cur())));
@@ -10260,7 +10263,7 @@ function openCalc(C) {
     el.onchange = () => {
       const f = el.dataset.c, k = cur(); C.msg = '';
       if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) C.msg = '계산 이름이 비어 있습니다'; else if (state[C.key].some(q => q !== k && q.name === n)) C.msg = '같은 이름의 계산이 이미 있습니다'; else calcSet(C, () => { k.name = n; }); }
-      else calcSet(C, () => { if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f]) k[f] = el.value; else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } });
+      else calcSet(C, () => { if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f] || C.ids && C.ids.has(f)) k[f] = el.value; else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } });
       again();
     };
     el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT' && el.type !== 'checkbox') { e.preventDefault(); el.blur(); } };
@@ -10272,8 +10275,8 @@ function calcScript(C, fn, o) { // → {k, c}: 이름 검사, 바디에서 읽�
   const bad = m => { throw new Error(`cad.${fn}: ` + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {이름: 값, …} 형식이어야 합니다');
   const q = { name: o.name || calcName(C) };
   if (o.bodies != null) { try { Object.assign(q, C.read([].concat(o.bodies).map(String))); } catch (e) { bad(e.message); } }
-  for (const a of Object.keys(o)) if (!['name', 'save', 'bodies', 'make'].includes(a)) { if (!Object.hasOwn(C.args, a)) bad(`모르는 항목: ${a}`); const p = C.args[a]; if (o[a] == null) continue; if (C.sel[p] && !bjHas(C.sel[p], o[a])) bad(`${a} — ${C.sel[p].map(x => x[0]).join(', ')}`); q[p] = o[a]; }
-  if (C === CALC.gear) { for (const i of [1, 2]) if (['sF', 'sH', 'E', 'nu'].some(p => p + i in q)) { if ('HB' + i in q) bad(`hb${i} — 허용 응력·탄성 계수와 함께 쓸 수 없습니다`); q['m' + i] = 'custom'; } } else if (!('mat' in q) && ['G', 'E', 'rho', 'su', 'ta'].some(p => p in q)) q.mat = 'custom';
+  for (const a of Object.keys(o)) if (!['name', 'save', 'bodies', 'make'].includes(a) || C.ids && a === 'make') { if (!Object.hasOwn(C.args, a)) bad(`모르는 항목: ${a}`); const p = C.args[a]; if (o[a] == null) continue; if (C.sel[p] && !bjHas(C.sel[p], o[a])) bad(`${a} — ${C.sel[p].map(x => x[0]).join(', ')}`); q[p] = o[a]; }
+  if (C === CALC.gear) { for (const i of [1, 2]) if (['sF', 'sH', 'E', 'nu'].some(p => p + i in q)) { if ('HB' + i in q) bad(`hb${i} — 허용 응력·탄성 계수와 함께 쓸 수 없습니다`); q['m' + i] = 'custom'; } } else if (C === CALC.spring && !('mat' in q) && ['G', 'E', 'rho', 'su', 'ta'].some(p => p in q)) q.mat = 'custom';
   const k = calcClean(C, [q])[0]; let c; try { c = C.calc(k); } catch (e) { bad(e.message); }
   if (o.save) { const L = state[C.key] || [], i = L.findIndex(x => x.name === k.name); if (i < 0 && L.length >= CALC_MAX) bad(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); state[C.key] = L; if (i >= 0) L[i] = k; else L.push(k); }
   return { k, c };
@@ -10286,6 +10289,131 @@ function gearCalcScript(o) {
 function springCalcScript(o, put) {
   const { k, c } = calcScript(CALC.spring, 'springCalc', o); let id = null; if (o.make) { try { id = springMake(k, put); } catch (e) { throw new Error('cad.springCalc: ' + e.message); } }
   return { name: k.name, ok: c.ok, checks: cChecks(c), rate: cRd(c.rate), F1: cRd(c.F1), F2: cRd(c.F2), solidLength: cRd(c.Hs), solidForce: cRd(c.Fs), active: cRd(c.Na), index: cRd(c.C), wahl: cRd(c.KW), frequency: cRd(c.fn), energy: cRd(c.energy / 1000), wire: cRd(c.wire), mass: cRd(c.mass * 1000), tensile: cRd(c.su), turnsForRate: c.turns, ...(id ? { body: id } : {}) };
+}
+// ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
+// state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
+const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
+const TN_DEF = { body: '', axis: 'auto', flip: false, stop: '', D: '', Di: 0, zf: 1, ins: '55', rn1: 0.8, rn2: 0.4, ap: 1.5, ax: 0.25, az: 0.1, f1: 0.2, f2: 0.08, v1: 120, v2: 160, smax: 2500, bore: true, dd: '', dq: 5, fd: 0.1, nd: 800, bar: '', rb: 0.4, ab: 0.8, fb: 0.08, vb: 100, gw: 3, fg: 0.05, vg: 80, part: true, ctl: 'fanuc', tx: 150, tz: 100 };
+const TN_OPS = { face: '앞면 깎기', drill: '가운데 드릴', rough: '바깥 황삭', finish: '바깥 다듬질', bore: '안쪽 황삭', borefin: '안쪽 다듬질', groove: '홈 깎기', part: '잘라 내기' };
+// 점들을 모두 품는 가장 작은 원 (한쪽이 깎인 D자 축도 축 가운데를 찾게)
+function minCircle(P) {
+  const A = P.slice(); let sd = 7; for (let i = A.length - 1; i > 0; i--) { sd = (sd * 1103515245 + 12345) & 0x7fffffff; const j = sd % (i + 1); [A[i], A[j]] = [A[j], A[i]]; }
+  const two = (a, b) => ({ x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, r: Math.hypot(a[0] - b[0], a[1] - b[1]) / 2 }), out = (c, p) => Math.hypot(p[0] - c.x, p[1] - c.y) > c.r * (1 + 1e-9) + 1e-9;
+  const three = (a, b, c) => { const bx = b[0] - a[0], by = b[1] - a[1], cx = c[0] - a[0], cy = c[1] - a[1], d = 2 * (bx * cy - by * cx); if (Math.abs(d) < 1e-12) return [two(a, b), two(a, c), two(b, c)].sort((p, q) => q.r - p.r)[0]; const x = (cy * (bx * bx + by * by) - by * (cx * cx + cy * cy)) / d, y = (bx * (cx * cx + cy * cy) - cx * (bx * bx + by * by)) / d; return { x: a[0] + x, y: a[1] + y, r: Math.hypot(x, y) }; };
+  let c = { x: A[0][0], y: A[0][1], r: 0 }; for (let i = 1; i < A.length; i++) if (out(c, A[i])) { c = { x: A[i][0], y: A[i][1], r: 0 }; for (let j = 0; j < i; j++) if (out(c, A[j])) { c = two(A[i], A[j]); for (let k = 0; k < j; k++) if (out(c, A[k])) c = three(A[i], A[j], A[k]); } }
+  return c;
+}
+// 바디 → 축 단면: 모서리마다 (z, 반지름) 선분을 만들어 바깥은 가장 큰 값, 앞면에서 열린 구멍은 가장 작은 값의 포락선 — 둥글지 않은 곳은 소재가 남는 쪽
+const tnProf = new WeakMap();
+function turnProfile(b, axis, flip) {
+  const ck = axis + flip, hit = tnProf.get(b.geom); if (hit && hit[ck]) return hit[ck];
+  if (axis === 'auto') { // 세 축을 모두 재서 돌린 모양과 가장 가까운 축 (비슷하면 긴 쪽)
+    let best = null, err = null; const D = new THREE.Box3().setFromBufferAttribute(b.geom.attributes.position).getSize(V3()).toArray(), rd = i => Math.abs(D[(i + 1) % 3] / D[(i + 2) % 3] - 1); for (const x of [0, 1, 2].sort((i, j) => rd(i) - rd(j)).map(i => 'xyz'[i])) { let q; if (best && best.e < 0.003) break; try { q = turnProfile(b, x, flip); } catch (e) { err = e; continue; } const e = q.extra / q.V; if (!best || e < best.e - 0.005 || e < best.e + 0.005 && q.L > best.q.L * 1.001) best = { e, q }; }
+    if (!best) throw err; (tnProf.get(b.geom))[ck] = best.q; return best.q;
+  }
+  const g = healedGeom(b.geom), a = g.attributes.position.array, bb = new THREE.Box3().setFromBufferAttribute(g.attributes.position), D3 = bb.getSize(V3()).toArray(), sc = Math.max(...D3), nv = a.length / 3;
+  const ax = 'xyz'.indexOf(axis), iu = (ax + 1) % 3, iv = (ax + 2) % 3, L = D3[ax], end = flip ? bb.min.getComponent(ax) : bb.max.getComponent(ax), sg = flip ? -1 : 1;
+  const seen = new Map(); for (let i = 0; i < nv; i++) { const u = a[3 * i + iu], v = a[3 * i + iv]; seen.set(Math.round(u * 1e4) + ',' + Math.round(v * 1e4), [u, v]); }
+  let c = minCircle([...seen.values()]); const bc = bb.getCenter(V3()); if (Math.hypot(c.x - bc.getComponent(iu), c.y - bc.getComponent(iv)) < 1e-3 * sc) c = { x: bc.getComponent(iu), y: bc.getComponent(iv), r: c.r };
+  const Z = new Float64Array(nv), R = new Float64Array(nv); for (let i = 0; i < nv; i++) { Z[i] = (a[3 * i + ax] - end) * sg; R[i] = Math.hypot(a[3 * i + iu] - c.x, a[3 * i + iv] - c.y); }
+  let zs, tol = 1e-4; const all = [...new Set(Z)].sort((p, q) => q - p); do { zs = [0]; for (const z of all) if (zs[zs.length - 1] - z > tol) zs.push(z); tol *= 3; } while (zs.length > 3000); // 앞에서 뒤로 (0 → −L)
+  if (L - -zs[zs.length - 1] > 1e-9) zs[zs.length - 1] = -L; const N = zs.length - 1, near = z => { let l = 0, h = N; while (h - l > 1) { const m = (l + h) >> 1; zs[m] >= z ? l = m : h = m; } return zs[l] - z <= z - zs[h] ? l : h; };
+  const O0 = new Float64Array(N).fill(0), O1 = new Float64Array(N).fill(0), I0 = new Float64Array(N).fill(Infinity), I1 = new Float64Array(N).fill(Infinity), id = Int32Array.from(Z, near);
+  // 단면마다 고리: 축을 두르는 안쪽 고리(구멍)와, 모깎기·모따기 뒤 원래 모서리에 남은 아주 얇은 조각의 반지름 띠(소재로 세지 않음)
+  const U = [V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)], base = new THREE.Matrix4().makeBasis(U[iu], U[iv], U[ax]), tris = Array.from({ length: N }, () => []), sec = []; let sum = 0;
+  for (let t = 0; t < nv; t += 3) { const l = Math.min(id[t], id[t + 1], id[t + 2]), h = Math.max(id[t], id[t + 1], id[t + 2]); sum += h - l; if (sum > 4e6) throw new Error('이 바디는 삼각형이 너무 많아 선반 윤곽을 읽을 수 없습니다'); for (let i = l; i < h; i++) tris[i].push(t); }
+  for (let i = 0; i < N; i++) {
+    if (zs[i] - zs[i + 1] < 1e-3) { sec.push(null); continue; }
+    const q = new Float32Array(tris[i].length * 9), o = V3(); tris[i].forEach((t, j) => q.set(a.subarray(3 * t, 3 * t + 9), 9 * j)); o.setComponent(iu, c.x); o.setComponent(iv, c.y); o.setComponent(ax, end + sg * (zs[i] * 0.47 + zs[i + 1] * 0.53));
+    const r = { hole: false, lo: Infinity, hi: 0, A: 0, band: [] }, near = new Float64Array(64).fill(Infinity), dir = new Int8Array(64); // 축에서 64방향 광선: 처음 만나는 벽까지 거리와 방향(−1 = 빈 곳에서 소재로)
+    for (const { P, closed } of sectionLoops({ attributes: { position: { array: q } } }, base.clone().setPosition(o).invert(), sc)) {
+      if (!closed) r.open = true;
+      for (let j = 0; j < P.length - (closed ? 0 : 1); j++) { const p = P[j], n = P[(j + 1) % P.length], cr = p.cross(n), t0 = Math.atan2(p.y, p.x), dt = Math.atan2(cr, p.dot(n)); if (Math.abs(dt) < 1e-12) continue; const u = 64 / (2 * Math.PI), a = (Math.min(t0, t0 + dt)) * u - 0.37, z = a + Math.abs(dt) * u; for (let k = Math.ceil(a); k <= z; k++) { const th = (k + 0.37) / u, ex = n.x - p.x, ey = n.y - p.y, den = Math.cos(th) * ey - Math.sin(th) * ex, d = Math.abs(den) < 1e-15 ? Infinity : cr / den, i = ((k % 64) + 64) % 64; if (d > 0 && d < near[i]) { near[i] = d; dir[i] = Math.sign(dt); } } }
+      if (P.length < 3) continue; let w = 0, A = 0, per = 0, lo = Infinity, hi = 0; for (let j = 0; j < P.length; j++) { const p = P[j], n = P[(j + 1) % P.length]; w += Math.atan2(p.cross(n), p.dot(n)); A += p.cross(n) / 2; per += p.distanceTo(n); hi = Math.max(hi, p.length()); lo = Math.min(lo, p.length()); }
+      if (closed && Math.abs(w) < 1 && 2 * Math.abs(A) < 0.02 * per && hi - lo < 0.05) { r.band.push([lo - 0.002, hi + 0.002]); continue; }
+      r.A += A; if (closed && w < -1) r.lo = Math.min(r.lo, lo); else if (closed || w > -1) r.hi = Math.max(r.hi, hi);
+    }
+    r.hole = dir.reduce((m, d) => m + (d < 0), 0) >= 63; // 틈이 있는 메시에서도 구멍을 알아봄 (가로 구멍·홈은 뚫린 방향이 있어 아님)
+    r.top = r.band.filter(b => b[0] > r.hi).reduce((m, b) => Math.min(m, b[0]), Infinity); r.bot = r.hole && r.lo < Infinity ? r.band.filter(b => b[1] < r.lo).reduce((m, b) => Math.max(m, b[1]), 0) : 0; sec.push(r);
+  }
+  for (let i = 1; i < N; i++) sec[i] ||= sec[i - 1]; for (let i = N - 2; i >= 0; i--) sec[i] ||= sec[i + 1];
+  for (let t = 0; t < nv; t += 3) for (let k = 0; k < 3; k++) {
+    let p = t + k, q = t + (k + 1) % 3; if (id[p] === id[q]) continue; if (id[p] > id[q]) [p, q] = [q, p]; const i0 = id[p], i1 = id[q], z0 = zs[i0], m = (R[q] - R[p]) / (zs[i1] - z0);
+    for (let i = i0; i < i1; i++) { const r0 = R[p] + m * (zs[i] - z0), r1 = R[p] + m * (zs[i + 1] - z0), g = sec[i], rm = r0 * 0.53 + r1 * 0.47; if (g && (rm >= g.top || rm <= g.bot)) continue; if (r0 > O0[i]) O0[i] = r0; if (r1 > O1[i]) O1[i] = r1; if (r0 < I0[i]) I0[i] = r0; if (r1 < I1[i]) I1[i] = r1; }
+  }
+  for (let i = 0; i < N; i++) if (!(O0[i] > 0 || O1[i] > 0)) throw new Error('이 바디는 축을 따라 끊겨 있어 선반으로 깎을 수 없습니다');
+  // 앞면에서 이어지는 구멍: 단면마다 축을 두르는 안쪽 고리가 있는 데까지
+  let n = 0; for (let i = 0; i < N; i++) if (sec[i] && sec[i].hole) n = i + 1; else if (zs[n] - zs[i + 1] > 0.05) break; // 0.05 mm보다 얇은 막힘은 메시 틈으로 봄
+  const lv = Array.from({ length: N + 1 }, () => []); for (let i = 0; i < nv; i++) lv[id[i]].push(R[i]); const onV = (i, r) => lv[i].some(q => Math.abs(q - r) < 1e-4);
+  const line = (A, B, m) => { // 선분끼리 엇갈려 생긴 점(꼭짓점이 아닌 점)은 이웃 현에서 0.01 mm 안이면 뺌 — 구처럼 꼭짓점 높이가 들쭉날쭉한 곡면이 원호로 이어지게
+    const P = []; for (let i = 0; i < m; i++) P.push([zs[i], A[i], onV(i, A[i])], [zs[i + 1], B[i], onV(i + 1, B[i])]);
+    const Q = []; for (let i = 0; i < P.length; i++) { const p = P[i], a = Q[Q.length - 1]; let n = i + 1; while (n < P.length - 1 && !P[n][2]) n++; const c = P[n]; if (a && c && !p[2] && a[0] - c[0] > 1e-9 && Math.abs(p[1] - (a[1] + (c[1] - a[1]) * (a[0] - p[0]) / (a[0] - c[0]))) < 0.01) continue; Q.push(p); }
+    return Q.map(p => [p[0], p[1]]);
+  }, out = line(O0, O1, N), prof = { L, out, in: null, ax, r: c.r };
+  if (n > 0) { const P = line(I0, I1, n), thru = n === N; if (!thru && P[P.length - 1][1] > 1e-6) P.push([zs[n], 0]); prof.in = { P, thru, depth: -zs[n] }; }
+  let v = 0, vb = 0, cov = 0; for (let i = 0; i < N; i++) if (sec[i]) { const dz = zs[i] - zs[i + 1], ro = O0[i] * 0.53 + O1[i] * 0.47, ri = i < n ? I0[i] * 0.53 + I1[i] * 0.47 : 0; const q = Math.PI * (ro * ro - ri * ri) * dz; v += q; if (!sec[i].open) { vb += q - sec[i].A * dz; cov += q; } } prof.V = v; prof.tol = cov > 0.999 * v ? 0.004 : 0.01; prof.extra = cov > 0.2 * v ? vb * v / cov : v - Math.abs(volMoments(g, bb.getCenter(V3())).V); // 돌린 모양 − 실제 단면 = 선반으로 못 깎는 부피 (틈이 있는 메시에서도 맞게 단면 넓이로)
+  const o = hit || {}; o[ck] = prof; tnProf.set(b.geom, o); return prof;
+}
+const turnBodies = () => bodies.filter(b => !isHole(b));
+let tnLast = null;
+function turnCalc(k) {
+  const b = findBody(k.body); if (!b || isHole(b)) throw new Error('깎을 바디를 고르세요'); const P = turnProfile(b, k.axis, k.flip), rmax = Math.max(...P.out.map(p => p[1])), opt = (p, w, lo, hi) => k[p] === '' ? null : cNum(k, p, w, lo, hi, true);
+  const o = { ins: k.ins, ctl: k.ctl, bore: k.bore, part: k.part, clr: 2 }; o.D = opt('D', '소재 지름 (mm)', 0, 2000) ?? Math.ceil(2 * rmax + 0.99); if (o.D < 2 * rmax - 1e-3) throw new Error(`소재 지름이 부품의 가장 큰 지름 ${bjF(2 * rmax)} mm보다 작습니다`);
+  o.Di = cNum(k, 'Di', '소재 안지름 (관이면, mm)', 0, 2000); if (o.Di >= o.D) throw new Error('소재 안지름은 소재 지름보다 작아야 합니다'); if (o.Di > 0 && !(P.in && P.in.thru)) throw new Error('관 소재는 끝까지 뚫린 부품만 깎을 수 있습니다'); if (o.Di > 0 && !k.bore && o.Di > 2 * Math.min(...P.in.P.map(p => p[1])) + 1e-3) throw new Error(`소재 안지름이 부품의 구멍 지름 ${bjF(2 * Math.min(...P.in.P.map(p => p[1])))} mm보다 큽니다`);
+  o.stop = opt('stop', '앞면에서 깎을 길이 (mm)', 0, 1e5); if (o.stop != null && o.stop > P.L + 1e-6) throw new Error(`깎을 길이가 부품 길이 ${bjF(P.L)} mm보다 깁니다`);
+  for (const [p, w, lo, hi, op] of [['zf', '앞면 여유 (mm)', 0, 50], ['rn1', '황삭 날끝 반지름 (mm)', 0, 5, 1], ['rn2', '다듬질 날끝 반지름 (mm)', 0, 5, 1], ['ap', '한 번에 깎는 깊이 (반지름, mm)', 0.02, 20], ['ax', '다듬질 여유 X (반지름, mm)', 0, 5], ['az', '다듬질 여유 Z (mm)', 0, 5], ['f1', '황삭 이송 (mm/회전)', 0, 3, 1], ['f2', '다듬질 이송 (mm/회전)', 0, 3, 1], ['v1', '황삭 절삭 속도 (m/분)', 0, 2000, 1], ['v2', '다듬질 절삭 속도 (m/분)', 0, 2000, 1], ['smax', '최고 회전수 (rpm)', 0, 50000, 1], ['gw', '홈·절단 날 폭 (mm, 없으면 0)', 0, 20], ['fg', '홈·절단 이송 (mm/회전)', 0, 3, 1], ['vg', '홈·절단 절삭 속도 (m/분)', 0, 2000, 1], ['tx', '공구 바꾸는 자리 X (지름, mm)', 0, 5000], ['tz', '공구 바꾸는 자리 Z (mm)', 0, 5000], ...(k.bore && P.in ? [['dq', '드릴을 뺐다 넣는 깊이 (mm, 0 = 한 번에)', 0, 1000], ['fd', '드릴 이송 (mm/회전)', 0, 3, 1], ['nd', '드릴 회전수 (rpm)', 0, 50000, 1], ['rb', '보링 날끝 반지름 (mm)', 0, 5, 1], ['ab', '안쪽 한 번에 깎는 깊이 (반지름, mm)', 0.02, 20], ['fb', '안쪽 이송 (mm/회전)', 0, 3, 1], ['vb', '안쪽 절삭 속도 (m/분)', 0, 2000, 1]] : [])]) o[p] = cNum(k, p, w, lo, hi, !!op);
+  if (o.D / 2 / Math.min(o.ap, 1e9) > 400) throw new Error('한 번에 깎는 깊이가 너무 작아 경로가 지나치게 길어집니다'); if (o.zf / o.ap > 400) throw new Error('한 번에 깎는 깊이가 너무 작아 경로가 지나치게 길어집니다');
+  o.dd = k.bore && P.in ? opt('dd', '드릴 지름 (mm)', 0, 500) : null; o.bar = k.bore && P.in ? opt('bar', '보링 바 지름 (mm)', 0, 200) : null;
+  if (k.part && o.stop == null && !(o.gw > 0)) throw new Error('잘라 내려면 홈·절단 날 폭을 넣으세요'); if (o.tx < o.D + 4) throw new Error(`공구 바꾸는 자리 X는 소재보다 커야 합니다 (${bjF(o.D + 4)} mm 이상)`); if (o.tz < o.zf + 2) throw new Error(`공구 바꾸는 자리 Z는 소재 앞이어야 합니다 (${bjF(o.zf + 2)} mm 이상)`);
+  const key = JSON.stringify([k.body, k.axis, k.flip, o]); if (tnLast && tnLast.key === key && tnLast.g === b.geom) return tnLast.r;
+  const r = turnPlan(P, o); if (r.err) throw new Error({ drill: `드릴 지름이 부품의 가장 좁은 구멍 ${bjF(r.b)} mm보다 큽니다`, tube: `소재 안지름이 부품의 구멍 지름 ${bjF(r.b)} mm보다 큽니다`, bar: `보링 바가 드릴 구멍 ${bjF(r.b)} mm에 들어가지 않습니다`, barfloor: `막힌 구멍의 바닥까지 깎으려면 보링 바 지름이 드릴 반지름 ${bjF(r.b)} mm 이하여야 합니다` }[r.err]);
+  if (r.hit > 0.03 || r.over > 0.05) throw new Error('이 모양의 경로를 검사하다 부품이나 소재에 닿는 곳이 나와 만들지 않았습니다 — 날 모양이나 깎을 쪽을 바꿔 보세요');
+  Object.assign(r, { prof: P, b, dia: 2 * rmax }); tnLast = { key, g: b.geom, r }; return r;
+}
+const tnT = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`, tnTool = t => t.kind === 'turn' ? `${t.ins}° R${fmt(t.rn)}` : t.kind === 'drill' ? `Ø${fmt(+t.d.toFixed(3))}` : t.kind === 'bore' ? `Ø${fmt(t.bar)} R${fmt(t.rn)}` : `${fmt(t.w)} mm`, tnTK = { turn: '선삭 날', drill: '드릴', bore: '보링 바', groove: '홈·절단 날' };
+function turnWarn(c) { // → [[id, 문구]]
+  const W = [], P = c.prof, o = c.opt, at = z => bjF(-z);
+  if (P.extra > (P.tol || 0.004) * P.V) W.push(['round', `둥글지 않은 곳(키홈·평면·가로 구멍 등)은 깎지 않습니다 — 선반 뒤에 밀링으로 더 깎을 부피 ${bjF(P.extra / 1000)} cm³`]);
+  if (c.left.outMax > 0.05) W.push(['left', `바깥에 덜 깎인 곳이 있습니다 — 앞면에서 ${at(c.left.outAt)} mm 부근에 ${bjF(c.left.outMax)} mm. 날 모양·홈 날 폭을 바꾸거나 뒤집어 깎으세요`]);
+  if (P.in && !o.bore) W.push(['nobore', '부품의 구멍은 깎지 않습니다']); else if (P.in && c.left.inMax > 0.05) W.push(['leftin', `안쪽에 덜 깎인 곳이 있습니다 — 앞면에서 ${at(c.left.inAt)} mm 부근에 ${bjF(c.left.inMax)} mm`]);
+  for (const [w, v] of c.warn) W.push(w === 'nobar' ? ['nobar', `드릴 구멍 ${bjF(v)} mm에 들어가는 보링 바가 없어 안쪽을 넓히지 못합니다`] : ['slender', `보링 바가 지름의 ${bjF(v)}배로 길게 나와 떨릴 수 있습니다`]);
+  if (c.stop == null && P.L > 4 * c.dia) W.push(['long', `부품 길이가 지름의 ${bjF(P.L / c.dia)}배입니다 — 심압대나 방진구로 받치지 않으면 휘어집니다 (경로는 심압대를 피하지 않음)`]);
+  return W;
+}
+function turnSVG(c) {
+  const o = c.opt, z0 = c.So.z0 + o.gw + 1, z1 = o.zf + 4, top = o.D / 2 + 3, W = 640, s = Math.min((W - 20) / (z1 - z0), 260 / top), w = (z1 - z0) * s, X = z => 10 + (W - 20 - w) / 2 + (z - z0) * s, H = top * s + 8, Y = r => H - 4 - r * s, q = v => +v.toFixed(1), pt = (z, r) => `${q(X(z))} ${q(Y(r))}`;
+  const S = c.So, st = Math.max(1, Math.floor(S.n / 900)), A = [], B = []; for (let i = 0; i <= S.n; i += st) { const z = S.z0 + i * S.dz; if (z < z0 || z > 0.001 && S.S[i] <= 0.03) continue; const r = Math.max(0, S.S[i]), ri = Math.min(r, Math.max(0, -c.Si.S[i])); A.push(pt(z, r)); B.push(pt(z, ri)); }
+  const line = P => P.map((p, i) => (i ? 'L' : 'M') + pt(...p)).join('');
+  let feed = '', fin = '', rap = ''; for (const op of c.ops) { let p = null; for (const m of op.moves) { if (p) { const d = `M${pt(p.z, Math.abs(p.x))}L${pt(m.z, Math.abs(m.x))}`; if (m.t === 'rapid') rap += d; else if (/fin/.test(op.id)) fin += d; else feed += d; } p = m; } }
+  return `<div class="shg"><figure><figcaption><span>축 단면 (위쪽 절반) — 깎고 남은 모양과 공구 날끝이 지나는 길</span></figcaption><svg viewBox="0 0 ${W} ${q(H)}" translate="no" aria-hidden="true" id="tnFig"><path class="shB" d="M${pt(z0, o.D / 2)}H${q(X(o.zf))}V${q(Y(0))}"/><path class="shS" d="M${A.join('L')}L${B.reverse().join('L')}Z"/><path class="tnR" d="${rap}"/><path class="tnC" d="${feed}"/><path class="tnF" d="${fin}"/><path class="tnP" d="${line(c.prof.out)}${c.prof.in ? line(c.prof.in.P) : ''}"/><path class="shB" d="M${q(X(z0))} ${q(Y(0))}H${q(X(z1))}"/></svg></figure></div>`;
+}
+const turnCode = c => turnGcode(c, c.b.name || '');
+CALC.turn = {
+  key: 'turns', pre: 'TN', def: TN_DEF, ids: new Set(['body']), blank: new Set(['stop', 'D', 'dd', 'bar']), sel: { axis: TN_AX, ins: TN_INS, ctl: TN_CTL }, calc: turnCalc, title: 'CNC 선반', csv: 'draftline-turning.csv', i: 0, msg: '',
+  words: ['선반 가공 고르기', '선반 가공 추가', '선반 가공 이름', '이 선반 가공 지우기', '축·부시·풀리처럼 둥근 바디를 봉이나 관 소재에서 깎는 경로를 만듭니다. 바디를 고르고 [선반 가공 추가]를 누르세요.', '고른 바디로 바꾸기'],
+  init() { const S = [...selSet].filter(i => findBody(i) && !isHole(findBody(i))), L = S.length === 1 ? S : turnBodies().length === 1 ? [turnBodies()[0].id] : []; return { body: L[0] || '' }; },
+  read(ids) { const L = ids.filter(i => findBody(i) && !isHole(findBody(i))); if (L.length !== 1) throw new Error('깎을 바디를 하나 고르세요'); return { body: L[0] }; },
+  form(k) {
+    const b = findBody(k.body); let P = null; try { P = b && turnProfile(b, k.axis, k.flip); } catch (_) {} let c = null; try { c = turnCalc(k); } catch (_) {}
+    const r = P ? Math.max(...P.out.map(p => p[1])) : 0, hasIn = !!(P && P.in), bt = c && c.ops.find(q => q.tool.kind === 'bore');
+    return [['부품과 소재', [['body', '깎을 바디', [...(b ? [] : [['', '바디를 고르세요']]), ...turnBodies().map(q => [q.id, q.name])]], ['axis', '회전축', TN_AX], ['D', '소재 지름 (mm)', P ? String(Math.ceil(2 * r + 0.99)) : ''], ['Di', '소재 안지름 (관이면, mm)'], ['zf', '앞면 여유 (mm)'], ['stop', '앞면에서 깎을 길이 (mm)', P ? fmt(P.L) : ''], ['flip', '뒤집어서 반대쪽 끝을 앞으로', true], ['part', '끝나면 잘라 내기', true]]],
+      ['바깥 깎기', [['ins', '날 모양', TN_INS], ['rn1', '황삭 날끝 반지름 (mm)'], ['rn2', '다듬질 날끝 반지름 (mm)'], ['ap', '한 번에 깎는 깊이 (반지름, mm)'], ['ax', '다듬질 여유 X (반지름, mm)'], ['az', '다듬질 여유 Z (mm)'], ['f1', '황삭 이송 (mm/회전)'], ['f2', '다듬질 이송 (mm/회전)'], ['v1', '황삭 절삭 속도 (m/분)'], ['v2', '다듬질 절삭 속도 (m/분)'], ['smax', '최고 회전수 (rpm)']]],
+      ...(hasIn ? [['구멍 깎기', [['bore', '부품의 구멍도 깎기', true], ...(k.bore ? [['dd', '드릴 지름 (mm)', c && c.drill ? fmt(c.drill) : '–'], ['dq', '드릴을 뺐다 넣는 깊이 (mm, 0 = 한 번에)'], ['fd', '드릴 이송 (mm/회전)'], ['nd', '드릴 회전수 (rpm)'], ['bar', '보링 바 지름 (mm)', bt ? fmt(bt.tool.bar) : '–'], ['rb', '보링 날끝 반지름 (mm)'], ['ab', '안쪽 한 번에 깎는 깊이 (반지름, mm)'], ['fb', '안쪽 이송 (mm/회전)'], ['vb', '안쪽 절삭 속도 (m/분)']] : [])]]] : []),
+      ['홈·절단과 기계', [['gw', '홈·절단 날 폭 (mm, 없으면 0)'], ['fg', '홈·절단 이송 (mm/회전)'], ['vg', '홈·절단 절삭 속도 (m/분)'], ['ctl', '기계 제어기', TN_CTL], ['tx', '공구 바꾸는 자리 X (지름, mm)'], ['tz', '공구 바꾸는 자리 Z (mm)']]]];
+  },
+  out(k, c) {
+    return turnWarn(c).map(([id, m]) => `<p class="hint err" data-tw="${id}">${m}</p>`).join('') + turnSVG(c) + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>공정</th><th>공구</th>${['단계 수', '걸리는 시간', '깎는 길이 (mm)'].map(t => `<th style="text-align:right">${t}</th>`).join('')}</tr></thead><tbody>${c.ops.map(q => `<tr data-row="${q.id}"><td>${TN_OPS[q.id]}</td><td><span>${tnTK[q.tool.kind]}</span> <b translate="no">T${q.tool.n} · ${tnTool(q.tool)}</b></td><td class="n">${q.levels || '–'}</td><td class="n">${tnT(q.time)}</td><td class="n">${Math.round(q.cut)}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+  info(k, c) { return [['깎는 시간 합계', tnT(c.time)], ['소재 크기', `Ø${fmt(c.opt.D)}${c.opt.Di ? ` / Ø${fmt(c.opt.Di)}` : ''} mm`], ['척에서 나와야 하는 길이', `${bjF(Math.ceil(-c.zMin + c.opt.zf + 3))} mm`], ...(c.drill ? [['드릴 지름', `${bjF(c.drill)} mm`]] : []), ['G-code 줄 수', String(turnCode(c).split('\n').length - 1)]]; },
+  csvOf(k, c) { return '\ufeff공정,공구,공구 번호,단계 수,깎는 길이 (mm),시간 (초)\n' + c.ops.map(q => [TN_OPS[q.id], `"${tnTK[q.tool.kind]} ${tnTool(q.tool)}"`, 'T' + q.tool.n, q.levels || '', Math.round(q.cut), Math.round(q.time)].join(',')).join('\n') + '\n\n' + [['선반 가공 이름', k.name], ...this.info(k, c)].map(([a, b]) => `${a},"${String(b).replace(/"/g, '""')}"`).join('\n'); },
+  acts: [['G-code 저장', k => { if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = turnCalc(k), s = turnCode(c); closeSheet(); D.openText('선반 G-code', '지름 지령(X), 앞면이 Z0입니다. 기계에 넣기 전에 시뮬레이터와 공회전으로 꼭 확인하세요.', s, 'draftline-turning.nc'); }]],
+  hint: `<p class="hint">앞면(Z0)에서 척 쪽으로 깎습니다. 날끝 반지름은 경로에 이미 들어 있으니 G41·G42를 더하지 말고, 공구는 가상 날끝 기준으로 길이를 맞추세요. 안쪽 모서리에는 날끝 반지름만큼 둥근 자국이 남습니다. 가운데가 굵고 양쪽이 가는 축은 깎을 길이를 정해 한쪽을 깎고, 가공을 하나 더 만들어 뒤집어 깎으세요.</p><p class="hint">속도·이송·깊이의 처음 값은 연강과 초경 날의 시작값일 뿐입니다 — 재료·기계·공구 제조사 자료에 맞춰 바꾸세요. 나사 깎기, 앞면 홈, 안쪽 홈, 척·심압대와의 부딪힘은 다루지 않습니다. 시간에는 공구 교환이 빠져 있습니다.</p>`,
+};
+CALC.turn.args = { axis: 'axis', flip: 'flip', length: 'stop', stock: 'D', stockBore: 'Di', face: 'zf', insert: 'ins', noseRough: 'rn1', noseFinish: 'rn2', ap: 'ap', allowX: 'ax', allowZ: 'az', feedRough: 'f1', feedFinish: 'f2', vcRough: 'v1', vcFinish: 'v2', maxRpm: 'smax', bore: 'bore', drill: 'dd', peck: 'dq', drillFeed: 'fd', drillRpm: 'nd', bar: 'bar', noseBore: 'rb', apBore: 'ab', feedBore: 'fb', vcBore: 'vb', blade: 'gw', feedGroove: 'fg', vcGroove: 'vg', partOff: 'part', control: 'ctl', toolX: 'tx', toolZ: 'tz' };
+function turnScript(id, o) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) throw new Error('cad.turn: 인자는 {이름: 값, …} 형식이어야 합니다'); if (id == null || !findBody(String(id))) throw new Error(`cad.turn: 바디가 없습니다 — ${id}`); if (o.insert != null) o = { ...o, insert: String(o.insert) }; if (propLocked()) throw new Error('cad.turn: ' + PROP_LOCK_MSG);
+  const { k, c } = calcScript(CALC.turn, 'turn', { ...o, bodies: String(id) }), g = turnCode(c);
+  return { name: k.name, ops: c.ops.map(q => ({ op: q.id, tool: q.tool.n, time: cRd(q.time), length: cRd(q.cut), levels: q.levels || 1, moves: q.moves.length })), time: cRd(c.time), stock: c.opt.D, length: cRd(c.prof.L), drill: c.drill, deepest: cRd(c.zMin), left: { outside: cRd(c.left.outMax), inside: cRd(c.left.inMax) }, notRound: cRd(Math.max(0, c.prof.extra)), warnings: turnWarn(c).map(w => w[1]), gcode: g, lines: g.split('\n').length - 1 };
 }
 // ---------------------------------------------------------------- 판재 네스팅 (판 부품·판금 전개도를 판재에 배치)
 // state.nest = {W, H, gap, margin, rot, inHoles, label, qty:{바디 id: 개수}} — 숫자 칸은 변수 수식 가능. 배치 결과(nst.res)는 저장하지 않음
@@ -11167,6 +11295,7 @@ cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', 
 cad.shaft({segs:[{L, d, di, kf}] 또는 body:id, loads:[{x, T, F, ang, axial, mass} | {x, T, gear:피치원 지름, pa, helix, ang}], supports:[{x, type:'ball'|'roller'|'plain', C, C0}], locate, rpm, material, surface, gravity, life, reliability, target, maxDeflection, maxSlope, save}) → {checks, supports, maxDeflection, criticalSpeed, twist, ok}  축·베어링 (T N·m, C kN, ang 0 = 위)   cad.shafts() → 저장한 축
 cad.gearCalc({m, z1, z2, width, pa, helix, herringbone 또는 bodies:[기어 id, 짝 id], torque, rpm, KA, KHb, Qv 또는 Kv, life, hb1, hb2 또는 bendLimit1, contactLimit1, E1, nu1, …2, target, targetContact, save}) → {checks, tangential, radial, axial, contactRatio, YF, YS, smallestModule, ok}  기어 강도 (torque N·m)   cad.gearCalcs() → 저장한 계산
 cad.springCalc({wire, coil, turns, free, L1, L2, ends:'cg'|'c'|'og'|'o' 또는 bodies:스프링 id, seat:'flat'|'one'|'pin'|'free', guided, material, repeat, peened, freq, rate, target, save, make}) → {checks, rate, F1, F2, solidLength, solidForce, frequency, turnsForRate, body, ok}  압축 스프링 (make = 바디 만들기)   cad.springCalcs() → 저장한 계산
+cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, save}) → {ops:[{op, tool, time, levels, moves}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
 sketch.import(DXF 또는 SVG 글자, {unit:'auto'|'mm'|'cm'|'m'|'in'|'ft'|'px'|'pt', scale, at:'origin'|'center'|'right'|'file'|[x,y], join, gap, text, dims, layers:[이름]}) → {ids, width, height, layers, joined, skipped, …}  도면 파일 내용을 스케치 도형으로
@@ -11968,6 +12097,8 @@ function scriptAPI(logf) {
     springCalc(o) { sync(); const r = springCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 압축 스프링: 상수·응력·휨·피로
     gearCalcs(list) { return calcList('gear', 'gearCalcs', list); }, // 저장한 계산 목록 (null = 모두 지우기)
     springCalcs(list) { return calcList('spring', 'springCalcs', list); },
+    turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
+    turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
       return clone(state.shafts || []);
@@ -15189,6 +15320,7 @@ function command(c) {
     case 'shaftcalc': return openShaft();
     case 'gearcalc': return openCalc(CALC.gear);
     case 'springcalc': return openCalc(CALC.spring);
+    case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
     case 'fbox': return openBox();
