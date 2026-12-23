@@ -9,6 +9,7 @@ import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone
 import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
 import { brepBest, writeStep, cleanMesh, STEP_MAX } from './step.js';
+import { stepText, stepScan, stepMesh, stepPlace, STEP_DETAIL } from './stepin.js';
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
@@ -5911,7 +5912,7 @@ function meshInfoText(f) {
 }
 async function importMeshFile(file, at) {
   const ext = (/\.(stl|obj|3mf)$/i.exec(file.name || '') || [])[1];
-  if (!ext) { flash('STL·OBJ·3MF·DXF·SVG 파일만 불러올 수 있습니다'); return; }
+  if (!ext) { flash('STL·OBJ·3MF·STEP·DXF·SVG 파일만 불러올 수 있습니다'); return; }
   try {
     const buf = await file.arrayBuffer(), fext = ext.toLowerCase(), name = String(file.name).replace(/\.(stl|obj|3mf)$/i, '').slice(0, 60);
     const tri = fext === 'obj' ? parseOBJ(buf) : fext === '3mf' ? await parse3MF(buf) : parseSTL(buf);
@@ -5921,9 +5922,93 @@ async function importMeshFile(file, at) {
     if (m.dropped) flash(`넓이가 0인 삼각형 ${m.dropped}개를 뺐습니다`);
   } catch (err) { flash(err.message || String(err)); }
 }
+// ---- STEP 불러오기 (읽기·삼각형 나누기는 stepin.js): 파일의 솔리드마다 바디 하나. 결과는 불러온 메시 피처와 같음
+const SI_DETAIL = [['coarse', '성기게'], ['normal', '보통'], ['fine', '촘촘하게']], SI_MAX = 1500000, SI_BODIES = 500; // 삼각형 합계·바디 수 상한
+const SI_EXT = /\.(stp|step|p21)$/i;
+let stepIn = null, siOpt = { detail: 'normal', at: 'file' }; // {name, scan, rows:[{it, name, on, m}], done, tok}
+function siHex(c) { return c ? '#' + c.map(x => Math.round(Math.min(1, Math.max(0, +x || 0)) * 255).toString(16).padStart(2, '0')).join('') : null; }
+function siScan(buf, name) {
+  const scan = stepScan(stepText(buf)); if (!scan.items.length) throw new Error(scan.ext ? '부품이 다른 파일에 나뉘어 있는 조립 파일입니다 — 부품 파일을 불러오거나 한 파일로 다시 저장하세요' : 'STEP 파일에 솔리드나 곡면이 없습니다');
+  const seen = new Map(); return { name, scan, rows: scan.items.map(it => { const b = (it.name || name || 'STEP').slice(0, 54), n = (seen.get(b) || 0) + 1; seen.set(b, n); return { it, name: n > 1 ? `${b} (${n})` : b, on: true, faces: scan.faces(it.solid) }; }) };
+}
+// 솔리드 하나 → 놓을 메시. 같은 솔리드가 여러 번 쓰이면(조립품) 한 번만 계산
+function siMesh(S, row, detail) {
+  S.cache ||= new Map(); const k = row.it.solid + '|' + detail; let c = S.cache.get(k);
+  if (!c) { try { c = stepMesh(S.scan, row.it, detail); } catch (e) { c = { err: e.message || String(e) }; } if (!c.err && !c.I.length) c = { err: '읽을 수 있는 면이 없습니다' }; S.cache.set(k, c); }
+  if (c.err) return { err: c.err };
+  const M = row.it.M, rk = k + '|' + [0, 1, 2, 4, 5, 6, 8, 9, 10].map(i => M[i].toFixed(9)).join(); S.turn ||= new Map(); let r = S.turn.get(rk); const T = [M[3], M[7], M[11]];
+  if (!r) { // 옮기기 전(돌리기만 한) 좌표에서 가운데·바닥을 0으로 → 같은 부품은 메시 하나를 같이 씀
+    const P = stepPlace(c, { M: M.map((x, i) => i % 4 === 3 ? 0 : x), len: row.it.len }); let V = P, I = Uint32Array.from(c.I), open = c.open;
+    if (open && I.length <= 180000) { // 파일 자체에 남은 아주 작은 틈은 정리해 봄
+      const flat = new Float64Array(I.length * 3); for (let i = 0; i < I.length; i++) for (let j = 0; j < 3; j++) flat[i * 3 + j] = P[I[i] * 3 + j];
+      for (const tau of [0.002, 0.006, 0.012]) { let q; try { q = cleanMesh(flat, tau).pos; } catch { continue; } const w = siWeld(q); if (!w.open && Math.abs(siVol(w.V, w.I) - siVol(P, I)) <= 2e-3 * Math.abs(siVol(P, I))) { ({ V, I } = w); open = 0; break; } }
+    }
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const i of I) for (let j = 0; j < 3; j++) { const x = V[i * 3 + j]; if (x < lo[j]) lo[j] = x; if (x > hi[j]) hi[j] = x; }
+    const o = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]], v = new Float32Array(V.length); for (let i = 0; i < V.length; i++) v[i] = Math.round((V[i] - o[i % 3]) * 1e6) / 1e6;
+    r = { v, i: I, o, open, size: [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]], vol: siVol(V, I), bad: c.bad, off: c.off * row.it.len, faces: c.faces }; S.turn.set(rk, r);
+  }
+  return { ...r, at: [r.o[0] + T[0], r.o[1] + T[1], r.o[2] + T[2]] };
+}
+function siVol(V, I) { let s = 0; const o = I.length ? I[0] * 3 : 0, x = V[o], y = V[o + 1], z = V[o + 2]; for (let t = 0; t < I.length; t += 3) { const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, ax = V[a] - x, ay = V[a + 1] - y, az = V[a + 2] - z, bx = V[b] - x, by = V[b + 1] - y, bz = V[b + 2] - z, cx = V[c] - x, cy = V[c + 1] - y, cz = V[c + 2] - z; s += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx); } return s / 6; }
+function siWeld(p) { const m = new Map(), V = [], I = new Uint32Array(p.length / 3); for (let i = 0; i < I.length; i++) { const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2], k = x.toFixed(7) + ',' + y.toFixed(7) + ',' + z.toFixed(7); let n = m.get(k); if (n === undefined) { n = V.length / 3; m.set(k, n); V.push(x, y, z); } I[i] = n; } return { V, I, open: openEdgeCount(I) }; }
+// 고른 솔리드를 바디로 (실행 취소 한 번). 반환 [{id, name, volume, open, missing}]
+function siInsert(S, rows, o, inScript) {
+  const got = rows.map(r => ({ r, m: siMesh(S, r, o.detail) })).filter(q => !q.m.err); if (!got.length) throw new Error('불러올 수 있는 솔리드가 없습니다');
+  if (got.length > SI_BODIES) throw new Error(`바디가 너무 많습니다 (${SI_BODIES}개까지) — 필요한 것만 고르세요`); const nt = got.reduce((n, q) => n + q.m.i.length / 3, 0); if (nt > SI_MAX) throw new Error(`삼각형이 너무 많습니다 (모두 합쳐 ${SI_MAX}개까지) — 성기게 나누거나 필요한 것만 고르세요`);
+  let d = [0, 0, 0]; if (o.at === 'center') { const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity]; for (const { m } of got) for (let k = 0; k < 3; k++) { const h = k < 2 ? m.size[k] / 2 : 0; lo[k] = Math.min(lo[k], m.at[k] - h); if (k < 2) hi[k] = Math.max(hi[k], m.at[k] + h); } d = [-(lo[0] + hi[0]) / 2, -(lo[1] + hi[1]) / 2, -lo[2]]; }
+  if (!inScript) { if (editing) cancelEdit(false); checkpoint(); } const out = [], keys = new Map();
+  for (const { r, m } of got) {
+    let key = keys.get(m.v); if (!key) { key = 'm' + hashStr(b64Of(m.v) + '|' + b64Of(m.i)); keys.set(m.v, key); if (!meshStore.has(key)) meshStore.set(key, { v: m.v, i: m.i, name: r.name, open: openEdgeCount(m.i) }); }
+    const f = { id: state.nextFid++, type: 'mesh', ...clone(DEFAULTS.mesh), src: key, fname: r.name.slice(0, 60), fext: 'stp', x: +(m.at[0] + d[0]).toFixed(6), y: +(m.at[1] + d[1]).toFixed(6), z: +(m.at[2] + d[2]).toFixed(6), op: 'new' };
+    insertFeat(f); const p = state.props['b' + f.id] ||= {}; p.name = r.name.slice(0, 60); const c = siHex(r.it.color); if (c) p.color = c;
+    out.push({ id: 'b' + f.id, name: p.name, volume: m.vol, size: m.size.map(x => +x.toFixed(6)), triangles: m.i.length / 3, open: m.open, missing: m.bad.length, faces: m.faces });
+  }
+  return out;
+}
+async function importStepFile(file) {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; } if (placing) endPlace(); measureOff();
+  const name = String(file.name || '').replace(/\.(stp|step|p21)$/i, '').slice(0, 60); openSheet('STEP 불러오기', '<p class="hint" id="siMsg">파일을 읽는 중…</p>'); stepIn = null; const tok = importStepFile.n = (importStepFile.n || 0) + 1;
+  try { if (file.size > 1e8) throw new Error('파일이 너무 큽니다 (100 MB까지)'); const buf = await file.arrayBuffer(); await new Promise(r => setTimeout(r, 30)); if (tok !== importStepFile.n || !$('#siMsg')) return; stepIn = siScan(buf, name); siRun(); }
+  catch (e) { if (tok === importStepFile.n && $('#siMsg')) $('#siMsg').outerHTML = `<p class="hint err" role="alert" id="siMsg">${esc(e.message || e)}</p>`; }
+}
+function pickStepFile() { const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stp,.step,.p21,model/step'; inp.onchange = () => { if (inp.files[0]) importStepFile(inp.files[0]); }; inp.click(); }
+async function siRun() { // 솔리드마다 삼각형으로 나누며 표를 채움 (화면이 멈추지 않게 나눠서)
+  const S = stepIn; if (!S) return; const run = S.run = (S.run || 0) + 1, live = () => stepIn === S && S.run === run && !xsheet.hidden && $('#siTable'); S.busy = true; for (const r of S.rows) r.m = null; siShow(); let last = performance.now();
+  for (let k = 0; k < S.rows.length; k++) { if (performance.now() - last > 60 || !k) { const g = $('#siProg'); if (g) g.textContent = `솔리드 ${k + 1} / ${S.rows.length} 읽는 중…`; await new Promise(r => setTimeout(r, 0)); if (!live()) return; last = performance.now(); } S.rows[k].m = siMesh(S, S.rows[k], siOpt.detail); if (S.rows[k].m.err) S.rows[k].on = false; }
+  S.busy = false; if (live()) siShow();
+}
+function siShow() {
+  const S = stepIn, sel = S.rows.filter(r => r.on && !(r.m && r.m.err)), tri = sel.reduce((n, r) => n + (r.m && r.m.i ? r.m.i.length / 3 : 0), 0), bad = S.rows.reduce((n, r) => n + (r.m && r.m.bad ? r.m.bad.length : 0), 0), top = $('#siTable') ? $('#siTable').scrollTop : 0;
+  const st = m => !m ? '…' : m.err ? `<b class="err">읽지 못함</b>` : m.bad.length ? `<b class="err">못 읽은 면 ${m.bad.length}개</b>` : m.open ? `<b class="err">열린 모서리 ${m.open}개</b>` : '닫힘 ✓';
+  let h = `<div class="fields"><label for="siDet">곡면 나누기</label><select id="siDet">${SI_DETAIL.map(([k, n]) => `<option value="${k}" ${k === siOpt.detail ? 'selected' : ''}>${n}</option>`).join('')}</select><label for="siAt">놓을 자리</label><select id="siAt"><option value="file" ${siOpt.at === 'file' ? 'selected' : ''}>파일에 적힌 자리</option><option value="center" ${siOpt.at === 'center' ? 'selected' : ''}>원점 가운데, 바닥에 붙여</option></select></div>`;
+  h += `<div id="siTable" class="sitab"><table class="xtable"><thead><tr><th><input type="checkbox" id="siAll" aria-label="모두 고르기" ${sel.length && sel.length === S.rows.filter(r => !(r.m && r.m.err)).length ? 'checked' : ''}></th><th>부품명</th><th>크기 (mm)</th><th>면 수</th><th>삼각형</th><th>메시 상태</th></tr></thead><tbody>`;
+  S.rows.forEach((r, i) => { const m = r.m, ok = m && !m.err; h += `<tr><td><input type="checkbox" data-si="${i}" aria-label="불러오기" ${r.on ? 'checked' : ''} ${m && m.err ? 'disabled' : ''}></td><td translate="no">${esc(r.name)}</td><td class="n">${ok ? m.size.map(fmtMM).join(' × ') : '–'}</td><td class="n">${r.faces}</td><td class="n">${ok ? m.i.length / 3 : '–'}</td><td${m && m.err ? ` title="${esc(m.err)}"` : ''}>${st(m)}</td></tr>`; });
+  h += `</tbody></table></div><p class="hint" id="siProg" aria-live="polite">${S.busy ? '' : `<span>고른 솔리드 ${sel.length}개</span> · <span>삼각형 ${tri}개</span>`}</p>`;
+  if (!S.busy) {
+    const er = [...new Set(S.rows.flatMap(r => r.m.err ? [r.m.err] : r.m.bad.map(b => b.msg)))]; if (bad) h += '<p class="hint err" role="alert">읽지 못한 면은 비어 있는 채로 들어옵니다 — 부피·불리언·해석이 정확하지 않습니다</p>'; if (er.length) h += `<p class="hint">${er.slice(0, 4).map(x => `<span>${esc(x)}</span>`).join(' · ')}</p>`;
+    if (S.rows.some(r => r.it.unit === false)) h += '<p class="hint">파일에 길이 단위가 없어 mm로 보았습니다</p>'; if (tri > SI_MAX) h += `<p class="hint err" role="alert">${`삼각형이 너무 많습니다 (모두 합쳐 ${SI_MAX}개까지) — 성기게 나누거나 필요한 것만 고르세요`}</p>`; else if (tri > 200000) h += '<p class="hint">삼각형이 많아 화면이 느려지거나 브라우저에 저장되지 않을 수 있습니다 — 성기게 나누면 줄어듭니다</p>';
+    if (S.scan.other) h += '<p class="hint">삼각형 메시로만 든 형상은 건너뛰었습니다</p>';
+  }
+  h += '<p class="hint">곡면은 삼각형으로 나눠 들어옵니다. 원래 CAD의 작업 순서와 치수는 STEP 파일에 없어 고칠 수 없고, 구멍·모깎기·결합 같은 피처는 이어서 더할 수 있습니다</p>';
+  openSheet('STEP 불러오기', h, S.busy ? [] : [['바디로 불러오기', siGo, true]]); $('#siTable').scrollTop = top;
+  $('#siDet').onchange = e => { siOpt.detail = e.target.value; for (const r of S.rows) if (r.m && r.m.err) r.on = true; siRun(); }; $('#siAt').onchange = e => { siOpt.at = e.target.value; };
+  $('#siAll').onchange = e => { for (const r of S.rows) r.on = e.target.checked && !(r.m && r.m.err); siAfter('#siAll'); };
+  $('#siTable').onchange = e => { const i = e.target.dataset.si; if (i === undefined) return; S.rows[+i].on = e.target.checked; siAfter(`[data-si="${i}"]`); };
+}
+function siAfter(focus) { if (stepIn.busy) return; siShow(); const el = $(focus); if (el) el.focus(); }
+function siGo() {
+  const S = stepIn, rows = S.rows.filter(r => r.on); if (!rows.length) { flash('불러올 솔리드를 고르세요'); return; }
+  let out; try { out = siInsert(S, rows, siOpt); } catch (e) { flash(e.message || String(e)); return; }
+  closeSheet(); stepIn = null; selectOnly(null); persist(); regen(); setView(); flash(`STEP에서 바디 ${out.length}개를 불러왔습니다`);
+}
+function stepInScript(text, o = {}) {
+  if (typeof text !== 'string') throw new Error('cad.importStep: 첫 인자는 STEP 파일의 글입니다'); for (const k of Object.keys(o)) if (!['detail', 'at', 'only', 'name'].includes(k)) throw new Error(`cad.importStep: 모르는 이름 ${k}`);
+  const detail = o.detail || 'normal', at = o.at || 'file'; if (!STEP_DETAIL[detail]) throw new Error('cad.importStep: detail은 coarse·normal·fine입니다'); if (!['file', 'center'].includes(at)) throw new Error('cad.importStep: at은 file·center입니다');
+  const S = siScan(text, String(o.name || 'STEP')); let rows = S.rows; if (o.only !== undefined) { const w = [].concat(o.only).map(String); rows = rows.filter(r => w.includes(r.name) || w.includes(r.it.name)); if (!rows.length) throw new Error('cad.importStep: 그 이름의 솔리드가 없습니다'); } return siInsert(S, rows, { detail, at }, true);
+}
 function pickMeshFile() {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf,.dxf,.svg,model/stl,application/sla,model/obj,model/3mf';
-  inp.onchange = () => { const file = inp.files[0]; if (!file) return; if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else importMeshFile(file); };
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf,.stp,.step,.dxf,.svg,model/stl,application/sla,model/obj,model/3mf';
+  inp.onchange = () => { const file = inp.files[0]; if (!file) return; if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else if (SI_EXT.test(file.name || '')) importStepFile(file); else importMeshFile(file); };
   inp.click();
 }
 let bodyCounter = 0;
@@ -12152,6 +12237,7 @@ cad.cnc({op:'drill', body: id, face:[x,y,z] 또는 regions:[원 키], hd(이 지
 cad.cnc({op:'surf', body: id, strat:'lines'|'water'|'both', zs(높이 간격), steep(이 각도°보다 가파른 곳만, 0 = 모두), climb, arcs, …}) → 등고선(워터라인) 다듬질 {water:{levels, runs, length, scallop(수직 벽), scallopSteep}, …} ('both' = 완만한 곳은 평행한 줄로)
 cad.cnc({op:'drill', cyc:'tap', tool(나사 지름), tp(피치), lh(왼나사), rpm, brk, …}) → 탭 가공 G84/G74 {pitch, tapFeed(피치 × 회전수), engage:[최소, 최대](나사산 걸림 %), tooBig, tooSmall, gcode} (tool을 빼면 구멍에 맞는 보통 나사)
 cad.readGcode(글, {kind:'auto'|'mill'|'lathe'|'print', unit:'auto'|'mm'|'inch', rapid(mm/분), change(공구 교환 초), tools:{번호:{d, type:'flat'|'ball'|'drill'|'tap'}}, top(소재 윗면 Z), sim, show}) → G-code 읽기 {time(초), cutTime, rapidTime, cut, rapid, box, tools, unread(못 읽은 코드), notes, lowRapids, complete, sim:{removed, remaining}}
+cad.importStep(STEP 파일의 글, {detail:'coarse'|'normal'|'fine', at:'file'|'center', only: 이름 또는 [이름], name}) → [{id, name, volume, size, triangles, faces, open(열린 모서리), missing(못 읽은 면)}]
 cad.step(id|[id]|생략, {curved(false = 모두 작은 평면으로), name}) → STEP 파일 글 {text, bodies:[{id, name, solids, open(틈이 남음), faces, plane, cylinder, cone, sphere, torus, facets(잘게 남은 면), deviation}]}
 cad.cncList([{op, tool, …}, …], {g43, sim, save}) → 가공 여러 개를 공구 교환(M6)이 든 G-code 하나로 {tools:[{no, type, d}], ops:[{tool, time(초), rest:{spots, before, after(mm²)}, check:''|'none'|'over'|'drill'}], time, sim, gcode} (save:true면 공구 목록에 저장, 인자 없이 = 저장된 목록, null = 지우기)
 cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
@@ -12817,6 +12903,7 @@ function scriptAPI(logf) {
         last: res.info.last ? res.info.last.map(rd) : null, rings: res.info.rings || null, ringLen: rd(res.info.ringLen), minZ: rd(Math.min(...res.moves.map(m => m.p[2]))), gcode: g, lines: g.split('\n').length - 1 };
     },
     readGcode(text, o) { return gvScript(text, o || {}); },
+    importStep(text, o) { const r = stepInScript(text, o || {}); stale = true; return r; },
     step(ids, o) { sync(); if (ids && typeof ids === 'object' && !Array.isArray(ids)) { o = ids; ids = null; } return stepScript(ids, o || {}); },
     cncList(list, o) {
       o = o || {}; sync();
@@ -16305,7 +16392,7 @@ host.addEventListener('drop', ev => {
   ev.preventDefault();
   const r = renderer.domElement.getBoundingClientRect(); ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera);
   const p = ray.ray.intersectPlane(new THREE.Plane(V3(0, 0, 1), 0), V3());
-  const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else if (GV_EXT.test(file.name || '')) gvFile(file); else importMeshFile(file, p || controls.target.clone()); return; }
+  const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else if (GV_EXT.test(file.name || '')) gvFile(file); else if (SI_EXT.test(file.name || '')) importStepFile(file); else importMeshFile(file, p || controls.target.clone()); return; }
   const d = ev.dataTransfer.getData('text/plain'); if (!d.startsWith('shape:')) return;
   const type = d.slice(6); if (!DEFAULTS[type] || type === 'mesh') return;
   if (type === 'text3d') { askDims(type); return; }   // 면을 골라 붙이려면 화면을 클릭해 놓기
@@ -16650,6 +16737,7 @@ function command(c) {
     case 'propgen': return openPropGen();
     case 'stdpart': return openStdPart();
     case 'importstl': return pickMeshFile();
+    case 'importstep': return pickStepFile();
     case 'range': return openRange();
     case 'sim': return sim.open ? closeSim() : openSim();
     case 'wire': return wireUI.open ? closeWires() : openWires();
