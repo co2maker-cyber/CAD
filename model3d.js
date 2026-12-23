@@ -6,6 +6,7 @@ import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh-csg';
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camSurf, camDrill, camGcode, camGcodeAll, camTools, camToolKey, camToolOf, camCheck, CAM_TAPS, camTapFit, camIsTap, camHasArcs, CAM_DEF, CAM_RAPID, camSim, nestPack, NEST_ROTS, NEST_MAX } from './extras3d.js';
+import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
@@ -1672,6 +1673,18 @@ function jointHits(base) {
   const c = clashCompute(pool), hits = c.pairs.filter(p => !(base && base.has(jointPairKey(p))) && p.V > 0.01);
   return { c, hits };
 }
+// 관절 하나의 움직임 길: 지금 값 → 최대 → 최소 → 지금 값 (범위가 잘못되면 null)
+function jointTrack(f) {
+  const R = jointRange(f); if (!R) return null;
+  const from = jointNow(f), v0 = isFinite(from) ? Math.min(R[1], Math.max(R[0], from)) : R[0], segs = [R[1] - v0, R[1] - R[0], v0 - R[0]];
+  return { f, v0, spin: f.joint === 'rev' && Math.abs(R[1] - R[0] - 360) < 1e-6 && jointList().some(g => g.jmech && String(g.jlink) === String(f.id)), seq: [v0, R[1], R[0], v0], segs, tot: segs.reduce((x, y) => x + y, 0) || 1 };
+}
+function jointAt(q, t0) { // t0바퀴째의 관절 값
+  if (q.spin) return q.v0 + 360 * t0; // 캠·제네바·래칫 구동 축은 한 방향으로 계속 돌림
+  let t = (t0 % 1) * q.tot, v = q.v0;
+  for (let i = 0; i < 3; i++) { if (t <= q.segs[i] || i === 2) { const u = q.segs[i] ? Math.min(1, t / q.segs[i]) : 1, e = u * u * (3 - 2 * u); v = q.seq[i] + (q.seq[i + 1] - q.seq[i]) * e; break; } t -= q.segs[i]; }
+  return v;
+}
 // 재생: 지금 값 → 최대 → 최소 → 지금 값 (한 바퀴 3초, 4바퀴). fid = 'all'이면 연동되지 않은 관절을 모두 함께 (연동된 관절은 따라 움직임)
 function jointPlay(fid) {
   if (joint.play) { const same = joint.play.fid === fid; jointStop(); if (same) return; }
@@ -1681,8 +1694,7 @@ function jointPlay(fid) {
   for (const f of list) {
     if (f.jlink) { flash('연동된 관절은 앞 관절을 움직이면 따라 움직입니다'); return; }
     const R = jointRange(f); if (!R) { flash('관절 범위가 잘못되었습니다 — 최소가 최대보다 작아야 합니다'); return; }
-    const from = jointNow(f), v0 = isFinite(from) ? Math.min(R[1], Math.max(R[0], from)) : R[0], segs = [R[1] - v0, R[1] - R[0], v0 - R[0]];
-    tr.push({ f, v0, spin: f.joint === 'rev' && Math.abs(R[1] - R[0] - 360) < 1e-6 && jointList().some(g => g.jmech && String(g.jlink) === String(f.id)), seq: [v0, R[1], R[0], v0], segs, tot: segs.reduce((x, y) => x + y, 0) || 1 });
+    tr.push(jointTrack(f));
   }
   joint.msg = ''; joint.scan = null;
   if (clash) { clash.pairs.forEach(p => p.geom.dispose()); clash = null; }
@@ -1694,12 +1706,7 @@ function jointPlay(fid) {
     const P = joint.play; if (!P || P.fid !== fid) return;
     if (editing || tr.some(t => !state.features.includes(t.f))) { joint.play = null; renderPanel(); return; }
     const t0 = (now - P.t0) / dur; if (t0 >= laps) { jointStop(); return; }
-    for (const q of tr) {
-      if (q.spin) { jointSet(q.f, q.v0 + 360 * t0); continue; } // 캠·제네바·래칫 구동 축은 한 방향으로 계속 돌림
-      let t = (t0 % 1) * q.tot, v = q.v0;
-      for (let i = 0; i < 3; i++) { if (t <= q.segs[i] || i === 2) { const u = q.segs[i] ? Math.min(1, t / q.segs[i]) : 1, e = u * u * (3 - 2 * u); v = q.seq[i] + (q.seq[i + 1] - q.seq[i]) * e; break; } t -= q.segs[i]; }
-      jointSet(q.f, v);
-    }
+    for (const q of tr) jointSet(q.f, jointAt(q, t0));
     jointFrame();
     if (P.base) { const h = jointHits(P.base); if (h.hits.length) { jointHalt(h); return; } if (h.c) h.c.pairs.forEach(p => p.geom.dispose()); }
     P.raf = requestAnimationFrame(step);
@@ -9496,9 +9503,9 @@ function openSheet(title, body, acts = []) {
   $('#xsTitle').textContent = title; $('#xsBody').innerHTML = body;
   const box = $('#xsActs'); box.innerHTML = '';
   for (const [label, fn, primary] of acts) { const b = document.createElement('button'); b.className = 'btn' + (primary ? ' primary' : ''); b.textContent = label; b.onclick = fn; box.appendChild(b); }
-  xsheet.hidden = false;
+  xsheet.hidden = false; xsheet.querySelector('.sheet').classList.remove('vd');
 }
-function closeSheet() { xsheet.hidden = true; $('#xsBody').innerHTML = ''; $('#xsBody').onkeydown = null; xsheet.querySelector('.sheet').classList.remove('sm'); }
+function closeSheet() { xsheet.hidden = true; $('#xsBody').innerHTML = ''; $('#xsBody').onkeydown = null; xsheet.querySelector('.sheet').classList.remove('sm', 'vd'); }
 $('#xsClose').onclick = closeSheet;
 xsheet.addEventListener('pointerdown', ev => { if (ev.target === xsheet) closeSheet(); });
 function download(name, data, type) {
@@ -11173,6 +11180,139 @@ function exportPNG() {
   renderer.setPixelRatio(old); gGizmo.visible = true; resize();
   openSheet('화면 이미지', `<img src="${url}" alt="모델 화면 이미지"><p class="hint">표시 방식을 <b>사실적 렌더링</b>으로 바꾸면 재질과 그림자가 들어간 이미지를 얻을 수 있습니다. 이미지를 오른쪽 클릭해 저장할 수도 있습니다.</p>`,
     [['PNG 저장', () => { fetch(url).then(r => r.blob()).then(b => download('draftline.png', b)); }, true]]);
+}
+
+// ---------------------------------------------------------------- 영상 저장
+// 돌려 보기·분해·관절·해석 재생을 프레임마다 그 순간의 자세로 계산해 영상 파일(MP4·WebM)로. 화면 상태(카메라·관절 값·시각)는 끝나면 그대로 되돌림
+const VID_SIZES = [['1280x720', '가로 1280 × 720'], ['1920x1080', '가로 1920 × 1080'], ['1080x1080', '정사각형 1080 × 1080'], ['1080x1920', '세로형 1080 × 1920']];
+const VID_MAX = 60; // 초
+const vid = { src: '', sec: 6, laps: 1, size: '1280x720', fps: 30, turn: 360, spin: false, fit: true, grid: false, run: null, out: null, msg: '' };
+function vidSources() {
+  const L = [['spin', '모델 돌려 보기']], J = jointList().filter(f => !f.jlink && jointRange(f) && !errors[f.id]);
+  if (exVisible().length > 1) L.push(['explode', '분해했다가 다시 모으기']);
+  if (J.length > 1) L.push(['j:all', '모든 관절 함께']);
+  for (const f of J) L.push(['j:' + f.id, `${featChip(f)} · ${f.joint === 'rev' ? '회전 관절' : '직선 관절'}`]);
+  const r = sim.open && sim.show && sim.result;
+  if (r && r.modal) L.push(['mode', '흔들리는 모양']); if (r && r.tr) L.push(['heat', '시간에 따른 온도']);
+  if (cam.on && cam.res && !cam.err) L.push(['cam', 'CNC 재료 제거']);
+  return L;
+}
+// 영상 한 편의 움직임: pose(u) = 진행 u(0~1)의 자세로 장면을 바꿈, boxes() = 움직이는 동안 바디가 차지하는 상자들, loop = 끝과 처음이 이어짐
+function vidMotion(src, laps) {
+  const shown = () => bodies.filter(b => !(state.props[b.id] && state.props[b.id].hidden)).map(b => { b.geom.computeBoundingBox(); return b; });
+  const now = () => { const exo = explodeOffsets(); return shown().map(b => b.geom.boundingBox.clone().translate(exo.get(b.id) || V3())); };
+  const lap = u => u >= 1 ? 1 : u * laps % 1;
+  if (src === 'explode') {
+    const amt = view.explode > 0 ? view.explode : 1, pose = u => { // 벌어지고(40%) 잠깐 멈췄다가(20%) 다시 모임
+      const t = lap(u), k = t < 0.4 ? t / 0.4 : t < 0.6 ? 1 : (1 - t) / 0.4; view.explode = amt * (view.exSeq ? k : k * k * (3 - 2 * k)); rebuildScene(); };
+    return { pose, loop: true, boxes: () => [0, 0.2, 0.3, 0.5].flatMap(t => { pose(t / laps); return now(); }) };
+  }
+  if (src.startsWith('j:')) {
+    const id = src.slice(2), tr = jointList().filter(f => !f.jlink && (id === 'all' || String(f.id) === id)).map(jointTrack).filter(Boolean);
+    const pose = u => { for (const q of tr) jointSet(q.f, jointAt(q, u * laps)); buildModel(); rebuildScene(); };
+    return { pose, loop: true, boxes: () => { const B = []; for (let i = 0; i < 12; i++) { pose(i / 12 / laps); B.push(...now()); } return B; } };
+  }
+  if (src === 'mode') {
+    const pose = u => { sim.phase = TAU * laps * u; modeFrame(false); };
+    return { pose, loop: true, boxes: () => { const B = now(); for (let i = 0; i < 8; i++) { pose(i / 8 / laps); for (const g of sim.disp.values()) B.push(new THREE.Box3().setFromBufferAttribute(g.attributes.position)); } return B; } }; // 휜 모양까지 화면에 들어오게
+  }
+  if (src === 'heat') { const N = sim.result.R.ts.length - 1; return { boxes: now, pose: u => trShow(Math.round(lap(u) * N)) }; }
+  if (src === 'cam') return { boxes: () => { cam.sim = true; cam.simAt = 0; cam.simSt = null; camSimRun(); const s = cam.simSt; gBodies.visible = false; return [new THREE.Box3(V3(s.x0, s.y0, s.zBot), V3(s.x0 + s.W, s.y0 + s.H, s.zTop + cam.res.opt.tool * 3))]; }, pose: u => { const t = lap(u); /* 바디는 숨김: 깎인 자리를 가리므로 */ if (t < cam.simAt) cam.simSt = null; cam.simAt = t; camSimUpdate(); } };
+  return { boxes: now, loop: true, pose: () => {} };
+}
+// 상자들이 모두 화면에 들어오는 가장 가까운 거리: 꼭짓점 p마다 거리 ≥ |p·옆|/tan(반각) + p·앞
+function vidDistance(boxes, C, dirs, tH, tV) {
+  let d = 1; const P = V3(), X = V3(), Y = V3(), Z = V3(0, 0, 1);
+  for (const v of dirs) {
+    X.crossVectors(Z, v); if (X.lengthSq() < 1e-9) X.set(1, 0, 0); X.normalize(); Y.crossVectors(v, X);
+    for (const b of boxes) for (let i = 0; i < 8; i++) { P.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).sub(C); const f = P.dot(v); d = Math.max(d, Math.abs(P.dot(X)) / tH + f, Math.abs(P.dot(Y)) / tV + f); }
+  }
+  return d * 1.08;
+}
+function vidOpts(o) { // 검사 → 오류 문구 또는 정리한 값
+  const S = vidSources(); if (!S.some(s => s[0] === o.src)) return '영상으로 만들 움직임을 고르세요';
+  if (!(o.sec >= 1 && o.sec <= VID_MAX)) return `영상 길이는 1 ~ ${VID_MAX}초여야 합니다`;
+  if (!(Number.isInteger(o.laps) && o.laps >= 1 && o.laps <= 50)) return '되풀이 횟수는 1 ~ 50 정수여야 합니다';
+  if (!(Math.abs(o.turn) <= 3600)) return '돌리는 각도는 -3600 ~ 3600°여야 합니다';
+  if (!o.turn && (o.src === 'spin' || o.spin)) return '돌리는 각도는 0이 아니어야 합니다';
+  const [w, h] = o.size.split('x').map(Number); return { ...o, w, h, n: Math.round(o.sec * o.fps) };
+}
+// 화면에서 만들기: 끝나면 {blob, ext}, 그만두면 null. onFrame(캔버스, 끝난 수, 모두)가 false면 그만둠
+async function vidRecord(o, onFrame) {
+  jointStop(); camStop(); sim.trPlay = false; const wasAnim = !!sim.anim; stopModeAnim(); exAnim++;
+  const keep = { st: state, pos: camera.position.clone(), tg: controls.target.clone(), near: camera.near, far: camera.far, fov: camera.fov, pr: renderer.getPixelRatio(), explode: view.explode, sel: [selBody, selSet], J: jointKeepOf(jointList()), play: sim.play, phase: sim.phase, res: sim.result, fi: sim.result && sim.result.fi, cs: cam.sim, ca: cam.simAt, grid: gHelpers.visible, sk: gSketch.visible, giz: gGizmo.visible, clash };
+  const spin = o.src === 'spin' || o.spin, dir = keep.pos.clone().sub(keep.tg), size0 = renderer.getSize(V2());
+  try {
+    clash = null; selBody = null; selSet = new Set(); if (o.src === 'mode') sim.play = true; rebuildScene();
+    const M = vidMotion(o.src, o.laps), boxes = M.boxes(), all = new THREE.Box3(); for (const b of boxes) all.union(b); if (all.isEmpty()) throw new Error('보이는 바디가 없습니다');
+    const C = all.getCenter(V3()), asp = o.w / o.h, Z = V3(0, 0, 1);
+    const turnAt = u => spin ? o.turn * DEG * u : 0, at = u => dir.clone().applyAxisAngle(Z, turnAt(u));
+    let piv = keep.tg;
+    if (o.fit) {
+      const tV = Math.tan(keep.fov * DEG / 2), dirs = spin ? Array.from({ length: 49 }, (_, i) => at(i / 48).normalize()) : [dir.clone().normalize()];
+      piv = C; dir.setLength(vidDistance(boxes, C, dirs, tV * asp, tV));
+    } else { // 지금 화면에 보이는 만큼은 다 들어오게: 좁아지면 세로 시야각을 넓힘
+      const a0 = size0.x / size0.y; if (asp < a0) camera.fov = 2 * Math.atan(Math.tan(keep.fov * DEG / 2) * a0 / asp) / DEG;
+      if (spin) { piv = V3(C.x, C.y, keep.tg.z); dir.copy(keep.pos).sub(piv); }
+    }
+    const dist = dir.length(), R = all.getSize(V3()).length(); camera.near = Math.max(dist / 1000, Math.min(dist / 200, 1)); camera.far = Math.max(dist * 50, R * 10);
+    const draw1 = i => {
+      const u = M.loop ? i / o.n : o.n > 1 ? i / (o.n - 1) : 0; // 이어지는 움직임은 마지막 = 처음 바로 앞이라 되풀이해 틀어도 매끄러움
+      M.pose(u); gGizmo.visible = false; if (!o.grid) gHelpers.visible = gSketch.visible = false;
+      camera.position.copy(piv).add(at(spin && !M.loop ? i / Math.max(1, o.n - 1) : u)); camera.lookAt(piv);
+      const c = renderer.domElement; if (renderer.getPixelRatio() !== 1 || c.width !== o.w || c.height !== o.h) { renderer.setPixelRatio(1); renderer.setSize(o.w, o.h, false); }
+      camera.aspect = asp; camera.updateProjectionMatrix(); renderer.render(scene, camera); return c;
+    };
+    const formats = await videoFormats(o.w, o.h, o.fps);
+    return await encodeVideo({ w: o.w, h: o.h, fps: o.fps, n: o.n, draw: draw1, formats, on: k => state !== keep.st || document.body.dataset.workspace !== '3d' ? false : onFrame(renderer.domElement, k, o.n) });
+  } finally {
+    camera.position.copy(keep.pos); controls.target.copy(keep.tg); camera.near = keep.near; camera.far = keep.far; camera.fov = keep.fov; camera.lookAt(keep.tg);
+    renderer.setPixelRatio(keep.pr); renderer.setSize(size0.x, size0.y); view.explode = keep.explode; gGizmo.visible = keep.giz; gHelpers.visible = keep.grid; gSketch.visible = keep.sk; gBodies.visible = true; sim.play = keep.play; sim.phase = keep.phase;
+    if (state === keep.st) { selBody = keep.sel[0]; selSet = keep.sel[1]; clash = keep.clash; if (o.src.startsWith('j:')) { jointRestore(keep.J); buildModel(); } }
+    if (o.src === 'heat' && sim.result && sim.result === keep.res) trShow(keep.fi);
+    if (o.src === 'cam') { cam.sim = keep.cs; cam.simAt = keep.ca; cam.simSt = null; if (cam.sim) camSimRun(); }
+    if (o.src === 'mode' && sim.result === keep.res) modeFrame(false);
+    controls.update(); rebuildScene(); resize(); if (wasAnim && sim.play) startModeAnim();
+  }
+}
+const vidSize = b => b >= 1e6 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
+function vidDrop() { if (vid.out) URL.revokeObjectURL(vid.out.url); vid.out = null; }
+function openVideo() {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  if (!exVisible().length) { flash('영상으로 만들 바디가 없습니다'); return; }
+  const S = vidSources(); if (!S.some(s => s[0] === vid.src)) vid.src = sim.open || cam.on ? S[S.length - 1][0] : 'spin';
+  const spin = vid.src === 'spin', N = (k, l) => `<label for="vd_${k}">${l}</label><input id="vd_${k}" data-vd="${k}" inputmode="decimal" autocomplete="off" value="${esc(String(vid[k]))}">`, chk = (k, l) => `<label class="chk" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-vd="${k}" ${vid[k] ? 'checked' : ''}> ${l}</label>`;
+  let h = `<div class="fields"><label for="vd_src">움직임</label><select id="vd_src" data-vd="src">${opts(S, vid.src)}</select>${N('sec', '영상 길이 (초)')}${spin ? '' : N('laps', '되풀이 횟수')}${spin || vid.spin ? N('turn', '돌리는 각도 (°)') : ''}
+    <label for="vd_size">화면 크기</label><select id="vd_size" data-vd="size">${opts(VID_SIZES, vid.size)}</select><label for="vd_fps">초당 프레임</label><select id="vd_fps" data-vd="fps">${opts([[24, '24'], [30, '30'], [60, '60']], vid.fps)}</select></div>
+    ${spin ? '' : chk('spin', '함께 돌려 보기')}${chk('fit', '모델이 화면에 꽉 차게 맞추기')}${chk('grid', '격자·축·스케치도 넣기')}`;
+  if (vid.msg) h += `<p class="hint err" id="vdMsg">${esc(vid.msg)}</p>`;
+  if (vid.out) h += `<video id="vdOut" class="vdv" src="${vid.out.url}" controls loop muted autoplay playsinline></video><p class="hint" id="vdInfo">${vid.out.ext.toUpperCase()} · ${vid.out.w} × ${vid.out.h} · ${vid.out.live ? '' : `<span>${fmt(vid.out.sec)}초</span> · `}${vidSize(vid.out.blob.size)}</p>${vid.out.live ? '<p class="hint">이 브라우저에서는 실시간으로 녹화해서 영상 길이와 빠르기가 조금 다를 수 있습니다.</p>' : ''}`;
+  h += `<p class="hint">지금 화면의 방향과 표시 방식(사실적 렌더링·단면 등) 그대로 찍습니다. 만드는 동안 이 창을 열어 두세요.${D.canDownload ? '' : ' 이 화면에서는 파일 저장이 막혀 있습니다 — GitHub Pages 주소에서 열어 저장하세요.'}</p>`;
+  const acts = [[vid.out ? '다시 만들기' : '영상 만들기', vidMake, !vid.out]];
+  if (vid.out) acts.push(['영상 저장', () => download('draftline.' + vid.out.ext, vid.out.blob), true]);
+  openSheet('움직임 영상', h, acts); xsheet.querySelector('.sheet').classList.add('vd');
+  const ov = $('#vdOut'); if (ov) ov.onerror = () => { const i = $('#vdInfo'); if (i && !i.dataset.e) { i.dataset.e = 1; i.insertAdjacentHTML('afterend', '<p class="hint err">이 화면에서는 만든 영상을 바로 틀 수 없습니다</p>'); } };
+  $('#xsBody').querySelectorAll('[data-vd]').forEach(el => {
+    el.onchange = () => { vidRead(); vidDrop(); vid.msg = ''; openVideo(); };
+    if (el.tagName === 'INPUT') el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } };
+  });
+}
+function vidRead() {
+  for (const el of $('#xsBody').querySelectorAll('[data-vd]')) { const k = el.dataset.vd; if (el.type === 'checkbox') vid[k] = el.checked; else if (k === 'src' || k === 'size') vid[k] = el.value; else { let v; try { v = +exprValue(el.value.trim()); } catch (_) { v = NaN; } vid[k] = el.value.trim() !== '' && isFinite(v) ? v : NaN; } }
+}
+async function vidMake() {
+  vidRead(); vidDrop(); const o = vidOpts(vid); vid.msg = typeof o === 'string' ? o : ''; if (vid.msg) { for (const k of ['sec', 'laps', 'turn']) if (Number.isNaN(vid[k])) vid[k] = ''; openVideo(); return; }
+  const run = vid.run = {}, live = () => vid.run === run && !xsheet.hidden && !!$('#vdCv');
+  openSheet('움직임 영상', `<canvas id="vdCv" class="vdv" width="${Math.round(o.w / 2)}" height="${Math.round(o.h / 2)}" aria-label="만드는 중인 화면"></canvas><progress id="vdPr" max="${o.n}" value="0"></progress><p class="hint" id="vdTx" role="status">영상 만드는 중…</p>`, [['그만두기', () => { vid.run = null; }]]);
+  xsheet.querySelector('.sheet').classList.add('vd'); await new Promise(r => setTimeout(r, 30));
+  let r = null, msg = '';
+  try {
+    r = await vidRecord(o, (c, k, n) => {
+      if (!live()) return false; const cv = $('#vdCv'); cv.getContext('2d').drawImage(c, 0, 0, cv.width, cv.height); $('#vdPr').value = k; $('#vdTx').textContent = `영상 만드는 중… ${Math.round(100 * k / n)}%`; return true;
+    });
+  } catch (e) { msg = String(e && e.message || e); }
+  const open = !xsheet.hidden && !!$('#vdCv'); if (vid.run === run) vid.run = null; if (!open) return; // 창을 닫았으면 그만둔 것
+  vid.msg = msg; if (r) vid.out = { ...r, url: URL.createObjectURL(r.blob), w: o.w, h: o.h, sec: o.n / o.fps }; openVideo();
 }
 
 // ---------------------------------------------------------------- 스크립트 (매크로)
@@ -15313,6 +15453,7 @@ function command(c) {
     case 'stl': case 'obj': return exportMesh(c);
     case '3mf': return export3MF();
     case 'png': return exportPNG();
+    case 'video': vidDrop(); vid.msg = ''; return openVideo();
     case 'drawing': return openDrawing();
     case 'clash': return runClash();
     case 'tolstack': return openStack();

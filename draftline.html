@@ -161,6 +161,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 .sheet.xs.sm{width:min(380px,100%)}
 .frinfo .frt{margin-top:6px;font-size:12px;width:100%}.frinfo{max-height:260px;overflow:auto}
 .sheet.sm #xsClose{display:none}
+.sheet.xs.vd{width:min(620px,100%)}.vdv{position:static;box-sizing:border-box;display:block;flex:none;max-width:100%;max-height:46vh;margin:0 auto;border:1px solid var(--line);border-radius:4px;background:#000}#vdPr{width:100%;flex:none;accent-color:var(--accent)}.vd .fields{flex:none}
 .dimf input:not([type=checkbox]){font-size:15px;padding:6px 8px}
 #xsBody{overflow:auto;min-height:0;flex:1;display:flex;flex-direction:column;gap:10px}
 .drawing{background:#fff;border:1px solid var(--line);border-radius:4px}
@@ -372,6 +373,7 @@ body.rb-pin .ribbon{position:static;order:99;flex:1 0 100%;padding:0;border:0;bo
       <button class="tb only3d" data-cmd3d="obj" title="OBJ 내보내기">OBJ</button>
       <button class="tb only3d" data-cmd3d="3mf" title="3MF 내보내기 (색상 포함, 3D 프린팅)">3MF</button>
       <button class="tb only3d" data-cmd3d="png" title="지금 화면을 이미지(PNG)로 저장">PNG</button>
+      <button class="tb only3d" data-cmd3d="video" title="움직임 영상 — 모델 돌려 보기·분해·관절·해석 재생을 영상 파일(MP4·WebM)로 저장">영상</button>
       <button class="tb only2d" id="bImp" title="DXF·SVG 불러오기 — 다른 CAD·일러스트 도면을 스케치 도형으로 (파일을 화면에 끌어다 놓아도 됨)">도면 넣기</button>
       <button class="tb only2d" id="bDxf" title="DXF 내보내기">DXF</button>
       <button class="tb" id="bJson" title="JSON으로 저장">저장</button>
