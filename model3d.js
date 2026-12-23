@@ -8,6 +8,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camSurf, camDrill, camGcode, camGcodeAll, camTools, camToolKey, camToolOf, camCheck, CAM_TAPS, camTapFit, camIsTap, camHasArcs, CAM_DEF, CAM_RAPID, camSim, nestPack, NEST_ROTS, NEST_MAX } from './extras3d.js';
 import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
+import { brepBest, writeStep, STEP_MAX } from './step.js';
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
@@ -6720,7 +6721,7 @@ function resolveEdge(g, segs, m, scale) {
   for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) { const d = fs[i].n.dot(fs[j].n); if (d < md) { md = d; f1 = fs[i]; f2 = fs[j]; } }
   const convex = f2.t.dot(f1.n) < 0, q = v => Math.round(v * 100) / 100;
   const circ = circleFromVotes(segs, M, e, [f1, f2], scale);
-  if (circ) return { type: 'circle', ...circ, M, t1: f1.t, t2: f2.t, convex, key: `c${q(circ.c.x)},${q(circ.c.y)},${q(circ.c.z)},${q(circ.R)}` };
+  if (circ) return { type: 'circle', ...circ, poly: circlePoly(segs, circ), M, t1: f1.t, t2: f2.t, convex, key: `c${q(circ.c.x)},${q(circ.c.y)},${q(circ.c.z)},${q(circ.R)}` };
   const { P0, P1 } = expandStraight(segs, S, e, tol * 5);
   const k = [P0, P1].map(p => `${q(p.x)},${q(p.y)},${q(p.z)}`).sort().join('|');
   return { type: 'line', P0, P1, e, t1: f1.t, t2: f2.t, convex, key: 'l' + k };
@@ -6755,6 +6756,21 @@ function edgeProfile(al, kind, val, eps, noTan) {
   }
   return pts;
 }
+// 원형 모서리를 이루는 정다각형 (변 개수 n과 꼭짓점 하나 p) — 회전 도구를 같은 다각형으로 만들어 바디와 도구가 어긋난 얇은 조각이 남지 않게
+function circlePoly(segs, c) {
+  const u = Math.abs(c.ax.x) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0); u.addScaledVector(c.ax, -u.dot(c.ax)).normalize(); const v = V3().crossVectors(c.ax, u), A = [], w = V3(), tol = Math.max(1e-3, c.R * 5e-5);
+  for (const s of segs) for (const P of s.slice(0, 2)) { w.subVectors(P, c.c); const h = w.dot(c.ax); if (Math.abs(h) > tol) continue; const x = w.dot(u), y = w.dot(v); if (Math.abs(Math.hypot(x, y) - c.R) < tol) A.push([Math.atan2(y, x), P]); }
+  if (A.length < 12) return null; const B = A.map(q => q[0]).sort((x, y) => x - y), e = Math.max(0.012, tol) / c.R; // 불리언을 거친 원에는 0.01 mm쯤 떨어진 쌍둥이 점과 변 위의 이음 점이 섞임
+  const cnt = new Map(); for (let i = 0; i < B.length; i++) for (let j = i + 1; j < B.length && B[j] - B[i] < TAU / 11.5; j++) { const g = B[j] - B[i], n = Math.round(TAU / g); if (n <= 720 && Math.abs(g - TAU / n) < e) { cnt.set(n, (cnt.get(n) || 0) + 1); break; } }
+  let best = null;
+  for (const [n] of [...cnt].sort((x, y) => y[1] - x[1]).slice(0, 4)) {
+    const st = TAU / n; if (st * c.R < 4 * e * c.R) continue; const F = B.map(q => ((q % st) + st) % st).sort((x, y) => x - y), G = [...F, ...F.map(q => q + st)]; let k = 0, m = 0, at = 0;
+    for (let i = 0; i < G.length; i++) { while (G[i] - G[k] > e) k++; if (i - k + 1 > m) { m = i - k + 1; at = G.slice(k, i + 1).reduce((x, y) => x + y, 0) / m; } }
+    const hit = new Set(); for (const q of B) { const z = (q - at) / st; if (Math.abs(z - Math.round(z)) * st < e) hit.add(((Math.round(z) % n) + n) % n); }
+    if (hit.size >= n * 0.8 && (!best || hit.size > best.hit)) best = { n, at, hit: hit.size };
+  }
+  return best && { n: best.n, p: c.c.clone().addScaledVector(u, c.R * Math.cos(best.at)).addScaledVector(v, c.R * Math.sin(best.at)) };
+}
 function edgeTool(ed, kind, val, scale) {
   const { t1, w, al } = edgeFrame(ed), eps = Math.max(0.01, scale * 1e-4);
   const pts = edgeProfile(al, kind, val, eps);
@@ -6765,10 +6781,11 @@ function edgeTool(ed, kind, val, scale) {
     g.applyMatrix4(new THREE.Matrix4().makeBasis(t1, w, z).setPosition(start));
     return prep(g);
   }
-  const prof = pts.map(p => { const P = ed.M.clone().addScaledVector(t1, p.x).addScaledVector(w, p.y).sub(ed.c); const h = P.dot(ed.ax); return V2(P.addScaledVector(ed.ax, -h).length(), h); });
+  const M = ed.poly ? ed.M.clone().sub(ed.c).setLength(ed.R).add(ed.c) : ed.M; // 고른 점은 변 가운데일 수 있음 → 다각형 꼭짓점 반지름으로
+  const prof = pts.map(p => { const P = M.clone().addScaledVector(t1, p.x).addScaledVector(w, p.y).sub(ed.c); const h = P.dot(ed.ax); return V2(P.addScaledVector(ed.ax, -h).length(), h); });
   prof.push(prof[0].clone());
-  const g = new THREE.LatheGeometry(prof, 128);
-  const u = Math.abs(ed.ax.x) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0); u.addScaledVector(ed.ax, -u.dot(ed.ax)).normalize();
+  const g = new THREE.LatheGeometry(prof, ed.poly ? ed.poly.n : 128);
+  const u = ed.poly ? ed.poly.p.clone().sub(ed.c) : Math.abs(ed.ax.x) < 0.9 ? V3(1, 0, 0) : V3(0, 1, 0); u.addScaledVector(ed.ax, -u.dot(ed.ax)).normalize();
   g.applyMatrix4(new THREE.Matrix4().makeBasis(u, ed.ax, V3().crossVectors(u, ed.ax)).setPosition(ed.c));
   const out = prep(g); if (massProps(out).V < 0) flipWinding(out);
   return out;
@@ -9203,7 +9220,7 @@ function flash(msg) { const el = $('#flash3d'); if (!el) return; el.textContent 
 function syncToolButtons() { document.querySelectorAll('[data-cmd3d="measure"]').forEach(b => b.setAttribute('aria-pressed', measure.on)); document.querySelectorAll('[data-cmd3d="project"]').forEach(b => b.setAttribute('aria-pressed', proj.on)); document.querySelectorAll('[data-cmd3d="cnc"]').forEach(b => b.setAttribute('aria-pressed', cam.on)); document.querySelectorAll('[data-cmd3d="ncview"]').forEach(b => b.setAttribute('aria-pressed', gv.on)); document.querySelectorAll('[data-cmd3d="explode"]').forEach(b => b.setAttribute('aria-pressed', view.explode > 0)); }
 
 function propLocked() { if (!state.features.length) return false; return !!state.propLock || bodies.some(b => /^prop/.test((state.props[b.id] || {}).tag || '')); }
-const PROP_LOCK_MSG = '소품 생성기로 만든 총기 모델은 STL·OBJ·3MF로 내보낼 수 없습니다 — PNG 이미지와 사격장은 쓸 수 있어요';
+const PROP_LOCK_MSG = '소품 생성기로 만든 총기 모델은 STL·OBJ·3MF·STEP으로 내보낼 수 없습니다 — PNG 이미지와 사격장은 쓸 수 있어요';
 function exportMesh(kind) {
   if (propLocked()) { flash(PROP_LOCK_MSG); return; }
   const list = bodies.filter(b => selBody ? b.id === selBody : !(state.props[b.id] && state.props[b.id].hidden));
@@ -11697,6 +11714,51 @@ function export3MF() {
   const data = make3MF(list.map(b => ({ name: b.name, geom: b.geom, color: bodyColor(b, bodies.indexOf(b)) })));
   if (download('draftline.3mf', new Blob([data], { type: 'model/3mf' }))) flash(`3MF로 바디 ${list.length}개를 저장했습니다 (색상 포함)`);
 }
+// ---- STEP 내보내기 (면 찾기·글 쓰기는 step.js)
+const STEP_KINDS = [['plane', '평면'], ['cyl', '원통'], ['cone', '원뿔'], ['sph', '구'], ['tor', '토러스']];
+const stepCache = new WeakMap(); // 바디 형상 → {정확한 곡면: 면 목록, 삼각형 그대로: 면 목록}
+let stepOpt = { curved: true };
+function stepBrep(b, curved) {
+  const c = stepCache.get(b.geom) || {}, k = curved ? 'c' : 'f'; if (c[k]) return c[k];
+  let g = null; try { g = infillBase(b.geom); } catch { /* 틈이 남은 메시 — brepBest가 정리 */ }
+  const r = brepBest(b.geom.attributes.position.array, g && g.attributes.position.array, { curved, weld: Math.max(1e-5, Math.min(2e-4, geomScale(b.geom) * 2e-7)) });
+  if (r.faces.length > STEP_MAX) throw new Error(`${b.name}: 면이 ${r.faces.length}개로 너무 많습니다 (${STEP_MAX}개까지)`);
+  c[k] = r; stepCache.set(b.geom, c); return r;
+}
+function stepList(ids) { return ids ? ids.map(id => { const b = findBody(String(id)); if (!b) throw new Error(`cad.step: 바디가 없습니다 — ${id}`); return b; }) : bodies.filter(b => !isHole(b) && (selBody ? selSet.has(b.id) : !(state.props[b.id] && state.props[b.id].hidden))); }
+function stepOf(list, curved = true, name = 'Draftline') {
+  if (propLocked()) throw new Error(PROP_LOCK_MSG);
+  const rows = list.map(b => ({ b, r: stepBrep(b, curved) }));
+  if (rows.reduce((n, q) => n + q.r.faces.length, 0) > STEP_MAX) throw new Error(`면이 너무 많습니다 (모두 합쳐 ${STEP_MAX}개까지) — 바디를 나눠 저장하세요`);
+  return { rows, text: writeStep(rows.map(q => ({ name: q.b.name, color: bodyColor(q.b, bodies.indexOf(q.b)), brep: q.r })), { name }) };
+}
+function exportSTEP() {
+  if (propLocked()) { flash(PROP_LOCK_MSG); return; }
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  const list = stepList(); if (!list.length) { flash('내보낼 바디가 없습니다'); return; }
+  const opt = `<label class="chk"><input type="checkbox" id="stpCurved" ${stepOpt.curved ? 'checked' : ''}> 원통·원뿔·구·토러스를 정확한 곡면으로</label>`;
+  const again = () => { const c = $('#stpCurved'); if (c) c.onchange = () => { stepOpt.curved = c.checked; exportSTEP(); }; };
+  openSheet('STEP 내보내기', `${opt}<p class="hint">STEP 파일을 만드는 중…</p>`); again();
+  const tok = exportSTEP.n = (exportSTEP.n || 0) + 1;
+  setTimeout(() => {
+    if (tok !== exportSTEP.n || xsheet.hidden || !$('#stpCurved')) return;
+    let o; try { o = stepOf(list, stepOpt.curved); } catch (e) { openSheet('STEP 내보내기', `${opt}<p class="hint err" role="alert">${esc(e.message || e)}</p>`); again(); return; }
+    const kb = o.text.length / 1024, bad = o.rows.filter(q => q.r.sheets.length), rough = o.rows.filter(q => q.r.cnt.facet > 0);
+    let h = `${opt}<div style="overflow-x:auto"><table class="xtable"><thead><tr><th>부품명</th>${STEP_KINDS.map(k => `<th>${k[1]}</th>`).join('')}<th>잘게 남은 면</th><th>종류</th></tr></thead><tbody>`;
+    for (const { b, r } of o.rows) h += `<tr><td>${esc(b.name)}</td>${STEP_KINDS.map(k => `<td>${r.cnt[k[0]] - (k[0] === 'plane' ? r.cnt.facet : 0) || '–'}</td>`).join('')}<td>${r.cnt.facet || '–'}</td><td>${r.sheets.length ? '<b class="err">열린 곡면</b>' : r.solids.length > 1 ? `솔리드 ${r.solids.length}개` : '솔리드'}</td></tr>`;
+    h += `</tbody></table></div><p class="hint">바디 ${o.rows.length}개 · 파일 크기 ${kb < 1000 ? `${Math.ceil(kb)} KB` : `${fmt(kb / 1024)} MB`} · 단위 mm · 이름과 색 포함</p>`;
+    if (bad.length) h += '<p class="hint err" role="alert">메시에 틈이 남은 바디는 솔리드가 아니라 열린 곡면으로 저장됩니다 — 받는 CAD에서 꿰매야 할 수 있습니다</p>';
+    if (rough.length) h += '<p class="hint">잘게 남은 면은 나사산·스플라인·비틀린 곡면처럼 정확한 곡면으로 바꾸지 못한 곳입니다 — 작은 평면으로 저장됩니다</p>';
+    h += '<p class="hint">SolidWorks·Fusion 360·FreeCAD 등에서 열 수 있는 형식(AP214)입니다. 모양만 담기며 타임라인과 스케치는 들어가지 않습니다</p>';
+    openSheet('STEP 내보내기', h, [['STEP 저장', () => { if (!D.canDownload) { closeSheet(); D.openText('STEP 내보내기', '글을 복사해 .stp 파일로 저장하세요.', o.text, 'draftline.stp'); return; } if (download('draftline.stp', o.text, 'model/step')) { closeSheet(); flash(`STEP으로 바디 ${o.rows.length}개를 저장했습니다`); } }, true]]); again();
+  }, 30);
+}
+function stepScript(ids, o = {}) {
+  for (const k of Object.keys(o)) if (!['curved', 'name'].includes(k)) throw new Error(`cad.step: 모르는 이름 ${k}`);
+  const list = stepList(ids == null ? null : [].concat(ids)); if (!list.length) throw new Error('cad.step: 내보낼 바디가 없습니다');
+  const r = stepOf(list, o.curved !== false, o.name);
+  return { text: r.text, bodies: r.rows.map(({ b, r: q }) => ({ id: b.id, name: b.name, solids: q.solids.length, open: q.sheets.length > 0, faces: q.faces.length, plane: q.cnt.plane - q.cnt.facet, cylinder: q.cnt.cyl, cone: q.cnt.cone, sphere: q.cnt.sph, torus: q.cnt.tor, facets: q.cnt.facet, deviation: +q.off.toPrecision(3) })) };
+}
 function exportPNG() {
   const k = Math.min(3, 2 * (window.devicePixelRatio || 1)) / renderer.getPixelRatio();
   const old = renderer.getPixelRatio(); gGizmo.visible = false;
@@ -11928,6 +11990,7 @@ cad.cnc({op:'drill', body: id, face:[x,y,z] 또는 regions:[원 키], hd(이 지
 cad.cnc({op:'surf', body: id, strat:'lines'|'water'|'both', zs(높이 간격), steep(이 각도°보다 가파른 곳만, 0 = 모두), climb, arcs, …}) → 등고선(워터라인) 다듬질 {water:{levels, runs, length, scallop(수직 벽), scallopSteep}, …} ('both' = 완만한 곳은 평행한 줄로)
 cad.cnc({op:'drill', cyc:'tap', tool(나사 지름), tp(피치), lh(왼나사), rpm, brk, …}) → 탭 가공 G84/G74 {pitch, tapFeed(피치 × 회전수), engage:[최소, 최대](나사산 걸림 %), tooBig, tooSmall, gcode} (tool을 빼면 구멍에 맞는 보통 나사)
 cad.readGcode(글, {kind:'auto'|'mill'|'lathe'|'print', unit:'auto'|'mm'|'inch', rapid(mm/분), change(공구 교환 초), tools:{번호:{d, type:'flat'|'ball'|'drill'|'tap'}}, top(소재 윗면 Z), sim, show}) → G-code 읽기 {time(초), cutTime, rapidTime, cut, rapid, box, tools, unread(못 읽은 코드), notes, lowRapids, complete, sim:{removed, remaining}}
+cad.step(id|[id]|생략, {curved(false = 모두 작은 평면으로), name}) → STEP 파일 글 {text, bodies:[{id, name, solids, open(틈이 남음), faces, plane, cylinder, cone, sphere, torus, facets(잘게 남은 면), deviation}]}
 cad.cncList([{op, tool, …}, …], {g43, sim, save}) → 가공 여러 개를 공구 교환(M6)이 든 G-code 하나로 {tools:[{no, type, d}], ops:[{tool, time(초), rest:{spots, before, after(mm²)}, check:''|'none'|'over'|'drill'}], time, sim, gcode} (save:true면 공구 목록에 저장, 인자 없이 = 저장된 목록, null = 지우기)
 cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
 cad.curvature(id, {edge: 모서리로 볼 각도°}) → {convexR, concaveR: 가장 작은 볼록·오목 반지름 mm, convexAt, concaveAt, flatPct, convexPct, concavePct, saddlePct, seam: 곡률이 바뀌는 이음매 mm, kink: 살짝 각진 이음매 mm, kinkMax°, rough: 이웃과 값이 어긋난 넓이 % (크면 메시가 고르지 않음)}   cad.curvature(id, {at:[x,y,z]}) → {k1, k2, r1, r2: 휨 반지름 mm (볼록 +, 오목 −, null = 곧음)}
@@ -12559,6 +12622,7 @@ function scriptAPI(logf) {
         last: res.info.last ? res.info.last.map(rd) : null, rings: res.info.rings || null, ringLen: rd(res.info.ringLen), minZ: rd(Math.min(...res.moves.map(m => m.p[2]))), gcode: g, lines: g.split('\n').length - 1 };
     },
     readGcode(text, o) { return gvScript(text, o || {}); },
+    step(ids, o) { sync(); if (ids && typeof ids === 'object' && !Array.isArray(ids)) { o = ids; ids = null; } return stepScript(ids, o || {}); },
     cncList(list, o) {
       o = o || {}; sync();
       if (list === null) { delete state.cams; stale = true; return null; }
@@ -16213,6 +16277,7 @@ function command(c) {
     case 'project': if (editing) { flash('피처 편집을 끝낸 뒤 투영하세요'); return; } proj.on = !proj.on; proj.hl = []; if (proj.on) { p3Pick = null; rebuildP3(); measureOff(); camOff(); if (!bodies.length) flash('투영할 바디가 없습니다 — 먼저 바디를 만드세요'); } syncToolButtons(); rebuildMeasure(); draw(); renderPanel(); return;
     case 'stl': case 'obj': return exportMesh(c);
     case '3mf': return export3MF();
+    case 'step': return exportSTEP();
     case 'png': return exportPNG();
     case 'video': vidDrop(); vid.msg = ''; return openVideo();
     case 'drawing': return openDrawing();
