@@ -128,6 +128,21 @@ export function readGcode(text, opt = {}) {
     if (g === 94) { go([s[0], 0, q[2] + r], 0); go([q[0], 0, q[2]], 1); go([q[0], 0, s[2]], 1); go(s.slice(), 0); }
     else { go([q[0] + r, 0, s[2]], 0); go([q[0], 0, q[2]], 1, { thread: g === 92 }); go([s[0], 0, q[2]], g === 92 ? 0 : 1); go(s.slice(), 0); }
   }
+  // 나사 복합 사이클 G76: Fanuc 두 줄(P·Q는 점이 없으면 1/1000 mm) 또는 LinuxCNC 한 줄(I·J·K는 지름 방식이면 지름 값)
+  let g76 = { m: 1, r: 0, a: 60, q: 0, d: 0 }; function threadCycle() {
+    const mic = k => V(k) * u * (dot[k.charCodeAt(0) - A] ? 1 : u === 1 ? 0.001 : 0.0001), s = p.slice(); let x1, ze, k, j, tan, out, D = [], lead, deg = 2;
+    if (linux) {
+      if (!(V('P') > 0 && H('Z') && V('J') > 0 && V('K') > 0 && H('I'))) return false; know(p); const h = dia ? 0.5 : 1; ze = target()[2]; k = V('K') * u * h; j = V('J') * u * h; lead = V('P') * u; const I = V('I') * u * h, sg = I < 0 ? 1 : -1; if (H('R')) deg = V('R'); else deg = 1; if (!(deg >= 1)) return false;
+      x1 = s[0] + I - sg * k; tan = H('Q') ? Math.tan(V('Q') * Math.PI / 180) : 0; out = H('E') && V('L') >= 2 ? V('E') * u : 0; for (let n = 1; n < 2000; n++) { const d = j * n ** (1 / deg); if (d >= k - 1e-6) break; D.push(d); } D.push(k); for (let n = 0; n < (V('H') || 0) && n < 100; n++) D.push(k);
+    } else {
+      if (!H('X') && !H('Z') && !H('U') && !H('W')) { if (H('P')) { const v = Math.round(V('P')); g76.m = Math.max(1, Math.floor(v / 10000)); g76.r = Math.floor(v / 100) % 100; g76.a = v % 100; } if (H('Q')) g76.q = mic('Q'); if (H('R')) g76.d = V('R') * u; return true; }
+      if (!(V('P') > 0 && V('Q') > 0 && F > 0) || (H('R') && Math.abs(V('R')) > 1e-9)) return false; know(p); const q = target(); x1 = q[0]; ze = q[2]; k = mic('P'); j = mic('Q'); lead = F * u; tan = Math.tan(g76.a * Math.PI / 360); out = g76.r * 0.1 * lead;
+      let d = 0; for (let n = 1; d < k - g76.d - 1e-6 && n < 2000; n++) { d = Math.min(k - g76.d, Math.max(d + g76.q, j * Math.sqrt(n))); D.push(d); } for (let n = 0; n < g76.m; n++) D.push(k);
+    }
+    const up = s[0] >= x1 ? 1 : -1, dir = ze <= s[2] ? 1 : -1, f = F; F = lead / u;
+    for (const d of D) { const z = (k - d) * tan * dir, x = x1 + up * (k - d), e = Math.min(out, Math.abs(s[0] - x)); go([s[0], 0, s[2] + z], 0); go([x, 0, s[2] + z], 0); go([x, 0, ze + z + out * dir], 1, { thread: true }); if (out) go([x + up * e, 0, ze + z], 1, { thread: true }); go([s[0], 0, ze + z], 0); go([s[0], 0, s[2] + z], 0); }
+    go(s, 0); F = f; return true;
+  }
   const RX = /([A-Z])\s*([-+]?)\s*(\d+\.?\d*|\.\d+)|(\S)/g, G = [], M = [], stack = []; let i = 0, steps = 0;
   const ret = () => { const t = stack[stack.length - 1]; if (--t.rep > 0) i = t.from; else { stack.pop(); i = t.back; if (t.home) go(t.home, 0); } };
   while (!full && !ended) {
@@ -173,7 +188,8 @@ export function readGcode(text, opt = {}) {
     else if (one === 530) { if (word) { p = p.slice(); for (let k = 0; k < 3; k++) if (H('XYZ'[k])) p[k] = NaN; hit(note, 'home', L); if (mv >= 0) motion = mv; } }
     else if (one === 920) { if (print && H('E')) E = V('E'); if (word) { p = p.slice(); for (let k = 0; k < 3; k++) if (H('XYZ'[k])) { const v = V('XYZ'[k]) * u * (lathe && !k && dia ? 0.5 : 1); if (Number.isNaN(p[k])) { p[k] = v; off[k] = 0; } else off[k] = p[k] - v; } } }
     else if (one === 520) { for (let k = 0; k < 3; k++) if (H('XYZ'[k])) off[k] = V('XYZ'[k]) * u * (lathe && !k && dia ? 0.5 : 1); }
-    else if (lathe && one >= 700 && one <= 760) { // 복합 사이클은 못 만듦 — 다듬질(G70)만 윤곽 줄을 따라감
+    else if (lathe && one === 760) { if (!threadCycle()) hit(bad, 'G76', L); motion = -1; }
+    else if (lathe && one >= 700 && one < 760) { // 복합 사이클은 못 만듦 — 다듬질(G70)만 윤곽 줄을 따라감
       const a = Nmap.get(V('P')), b = Nmap.get(V('Q'));
       if (one === 700 && a != null && b != null && b >= a && stack.length < 8) { stack.push({ from: a, to: b, back: i, rep: 1, home: p.slice() }); i = a; motion = -1; }
       else { if (one !== 700 && a === undefined && !H('X') && !H('Z') && !H('P')) { /* 두 줄로 쓰는 사이클의 첫 줄 */ } else hit(bad, 'G' + one / 10, L); if (one !== 700 && b != null && b >= i) i = b + 1; }
