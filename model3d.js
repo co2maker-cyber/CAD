@@ -5196,7 +5196,7 @@ function meshInfoText(f) {
 }
 async function importMeshFile(file, at) {
   const ext = (/\.(stl|obj|3mf)$/i.exec(file.name || '') || [])[1];
-  if (!ext) { flash('STL·OBJ·3MF 파일만 불러올 수 있습니다'); return; }
+  if (!ext) { flash('STL·OBJ·3MF·DXF·SVG 파일만 불러올 수 있습니다'); return; }
   try {
     const buf = await file.arrayBuffer(), fext = ext.toLowerCase(), name = String(file.name).replace(/\.(stl|obj|3mf)$/i, '').slice(0, 60);
     const tri = fext === 'obj' ? parseOBJ(buf) : fext === '3mf' ? await parse3MF(buf) : parseSTL(buf);
@@ -5207,8 +5207,8 @@ async function importMeshFile(file, at) {
   } catch (err) { flash(err.message || String(err)); }
 }
 function pickMeshFile() {
-  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf,model/stl,application/sla,model/obj,model/3mf';
-  inp.onchange = () => { const file = inp.files[0]; if (file) importMeshFile(file); };
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.stl,.obj,.3mf,.dxf,.svg,model/stl,application/sla,model/obj,model/3mf';
+  inp.onchange = () => { const file = inp.files[0]; if (!file) return; if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else importMeshFile(file); };
   inp.click();
 }
 let bodyCounter = 0;
@@ -10312,6 +10312,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
 cad.nest({W, H, gap, margin, kerf(절단 폭), rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
 cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', washer, n, torque, mu, alpha, muJoint, grip, hole, mat, embed, axial, shear, bend, twist, circle, repeat, target, save}) → {torque, preloadMax, preloadMin, checks, ok, smallest}  볼트 체결 (torque N·m 생략 = 항복의 90%, axial·shear N, bend·twist N·m은 이음 전체 값)   cad.boltJoints() → 저장한 볼트 이음
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
+sketch.import(DXF 또는 SVG 글자, {unit:'auto'|'mm'|'cm'|'m'|'in'|'ft'|'px'|'pt', scale, at:'origin'|'center'|'right'|'file'|[x,y], join, gap, text, dims, layers:[이름]}) → {ids, width, height, layers, joined, skipped, …}  도면 파일 내용을 스케치 도형으로
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
 sketch.fromDrawing('all'|'front'|'top'|'right'|'section', {hidden, section, sy}) → {ids, lines, hatches, dx, dy}  투상을 1:1 스케치 도형으로 (3각법 배치, 기존 스케치 오른쪽)
 cad.bodies() → [{id,name,volume,area,min,max,size}]   cad.clear()   cad.feature({type, ...})
@@ -11158,6 +11159,10 @@ function scriptAPI(logf) {
     flat: fid => { sync(); const f = state.features.find(x => String(x.id) === String(fid).replace(/^b/, '') && x.type === 'sheet'); if (!f) throw new Error('sketch.flat: 판금 피처 id가 없습니다 — ' + fid); try { const r = sheetFlat(f); stale = true; return r; } catch (e) { throw new Error('sketch.flat: ' + e.message); } },
     fromDrawing: (which = 'all', o = {}) => { sync(); try { const r = drawingToSketch(which, o || {}); stale = true; return r; } catch (e) { throw new Error('sketch.fromDrawing: ' + e.message); } },
     clear: () => { D.clearEnts(); stale = true; },
+    import: (text, o = {}) => {
+      o = o || {}; const at = o.at ?? 'origin'; if (!(['origin', 'center', 'right', 'file'].includes(at) || Array.isArray(at) && at.length === 2 && at.every(v => isFinite(v)))) throw new Error("sketch.import: at은 'origin'·'center'·'right'·'file' 또는 [x, y]여야 합니다");
+      let r; try { r = D.importText(text, { ...o, at: Array.isArray(at) ? at.map(Number) : at }); } catch (e) { throw new Error('sketch.import: ' + e.message); } stale = true; return r;
+    },
     drive: (id, v) => { const r = D.driveDim(+id, typeof v === 'number' ? v : String(v)); if (typeof r === 'string') throw new Error(`sketch.drive: ${r}`); stale = true; return r; },
     project: (id, p = {}, plane) => {
       sync(); const b = findBody(id); if (!b) throw new Error(`sketch.project: 바디 ${id}이(가) 없습니다`);
@@ -13968,7 +13973,7 @@ host.addEventListener('drop', ev => {
   ev.preventDefault();
   const r = renderer.domElement.getBoundingClientRect(); ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera);
   const p = ray.ray.intersectPlane(new THREE.Plane(V3(0, 0, 1), 0), V3());
-  const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { importMeshFile(file, p || controls.target.clone()); return; }
+  const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else importMeshFile(file, p || controls.target.clone()); return; }
   const d = ev.dataTransfer.getData('text/plain'); if (!d.startsWith('shape:')) return;
   const type = d.slice(6); if (!DEFAULTS[type] || type === 'mesh') return;
   if (type === 'text3d') { askDims(type); return; }   // 면을 골라 붙이려면 화면을 클릭해 놓기

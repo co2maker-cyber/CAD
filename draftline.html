@@ -129,6 +129,12 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 .segs button[aria-pressed="true"]{background:var(--panel);color:var(--fg);box-shadow:0 0 0 1px var(--line)}
 .aligns{display:grid;grid-template-columns:auto repeat(3,minmax(0,1fr));gap:4px;align-items:center;font-size:12px;color:var(--muted)}
 .aligns .btn{height:28px;padding:0 4px;font-size:12px}
+.sheet.imp{width:min(860px,100%);max-height:94%;overflow:auto}.sheet.imp .row{flex-wrap:wrap}#impName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px}
+.impbody{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:12px}#impCv{position:static;display:block;width:100%;height:380px;background:var(--canvas);border:1px solid var(--line);border-radius:4px;box-sizing:border-box}
+.impopts{display:flex;flex-direction:column;gap:8px;font-size:13px}.impopts label{display:grid;grid-template-columns:minmax(0,1fr) 165px;gap:8px;align-items:center}.impopts label.ck{display:flex;gap:6px}
+.impopts select,.impopts input:not([type=checkbox]){width:100%;box-sizing:border-box;height:28px;background:var(--canvas);color:var(--fg);border:1px solid var(--line);border-radius:4px;padding:0 6px;font:inherit}
+#impLay{max-height:130px;overflow:auto;border-top:1px solid var(--line);padding-top:6px}#impLay label{display:flex;gap:6px;padding:2px 0}#impLay label span:first-of-type{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#impInfo p{margin:0 0 4px}
+@media(max-width:700px){.impbody{grid-template-columns:minmax(0,1fr)}#impCv{height:220px}}
 .sheet.xs{width:min(1180px,100%);max-height:94%}
 .lsel{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 .lsel select{font:inherit;font-size:12px;color:var(--fg);background:var(--canvas);border:1px solid var(--line);border-radius:4px;padding:2px 4px;max-width:140px}
@@ -358,6 +364,7 @@ body.rb-pin .ribbon{position:static;order:99;flex:1 0 100%;padding:0;border:0;bo
       <button class="tb only3d" data-cmd3d="obj" title="OBJ 내보내기">OBJ</button>
       <button class="tb only3d" data-cmd3d="3mf" title="3MF 내보내기 (색상 포함, 3D 프린팅)">3MF</button>
       <button class="tb only3d" data-cmd3d="png" title="지금 화면을 이미지(PNG)로 저장">PNG</button>
+      <button class="tb only2d" id="bImp" title="DXF·SVG 불러오기 — 다른 CAD·일러스트 도면을 스케치 도형으로 (파일을 화면에 끌어다 놓아도 됨)">도면 넣기</button>
       <button class="tb only2d" id="bDxf" title="DXF 내보내기">DXF</button>
       <button class="tb" id="bJson" title="JSON으로 저장">저장</button>
       <button class="tb" id="bOpen" title="JSON 불러오기">열기</button>
@@ -393,6 +400,27 @@ body.rb-pin .ribbon{position:static;order:99;flex:1 0 100%;padding:0;border:0;bo
     <div id="xsBody"></div>
   </div>
 </div>
+<div class="modal" id="impModal" hidden>
+  <div class="sheet imp" role="dialog" aria-modal="true" aria-labelledby="impTitle">
+    <div class="row"><h3 id="impTitle">DXF·SVG 불러오기</h3><span class="hint" id="impName" translate="no"></span><div class="spacer"></div><button class="btn" id="impPick">다른 파일…</button><button class="btn" id="impClose">닫기</button><button class="btn primary" id="impGo">스케치에 넣기</button></div>
+    <input type="file" id="impFile" accept=".dxf,.svg,image/svg+xml,application/dxf,image/vnd.dxf" hidden>
+    <div class="impbody">
+      <canvas id="impCv" aria-label="불러올 도형 미리보기"></canvas>
+      <div class="impopts">
+        <label>도면 단위<select id="impUnit"><option value="auto">파일에 적힌 단위</option><option value="mm" translate="no">mm</option><option value="cm" translate="no">cm</option><option value="m" translate="no">m</option><option value="in" translate="no">inch</option><option value="ft" translate="no">ft</option><option value="px" translate="no">px (96 dpi)</option><option value="pt" translate="no">pt (72 dpi)</option></select></label>
+        <label>크기 배율<input id="impScale" inputmode="text" value="1"></label>
+        <label>전체 폭 (mm)<input id="impW" inputmode="text"></label>
+        <label>넣을 자리<select id="impAt"><option value="right">지금 스케치 오른쪽</option><option value="origin">왼쪽 아래를 원점에</option><option value="center">가운데를 원점에</option><option value="file">파일 좌표 그대로</option></select></label>
+        <label class="ck"><input type="checkbox" id="impJoin" checked>맞닿은 끝점 잇기</label>
+        <label>이을 간격 (mm)<input id="impGap" inputmode="text" value="0.01"></label>
+        <label class="ck"><input type="checkbox" id="impText" checked>문자도 넣기</label>
+        <label class="ck"><input type="checkbox" id="impDims" checked>치수선도 넣기</label>
+        <div id="impLay"></div>
+      </div>
+    </div>
+    <div id="impInfo" role="status"></div>
+  </div>
+</div>
 <div class="modal" id="modal" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="mTitle">
     <h3 id="mTitle"></h3>
@@ -412,6 +440,7 @@ body.rb-pin .ribbon{position:static;order:99;flex:1 0 100%;padding:0;border:0;bo
 
 <script src="i18n-data.js"></script>
 <script src="i18n.js"></script>
+<script src="import2d.js"></script>
 <script type="importmap">
 {"imports":{
   "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -2573,6 +2602,69 @@ function toDXF(){
   }
   g(0,'ENDSEC');g(0,'EOF');return o.join('\n');
 }
+// ---------- DXF·SVG 불러오기 (읽기는 import2d.js, 여기는 창과 넣기) ----------
+let imp=null; // {name,data,layers:Set|null,R,err}
+const impTextW=(s,h)=>textW({s,h}),impNum=v=>{v=String(v).trim();if(!v)return NaN;return isFinite(+v)?+v:dimExpr(v);};
+// 읽은 도형을 옮겨서 넣음 → 새 id 목록
+function impPut(R,at){
+  const b=R.box;if(!b)return {ids:[],dx:0,dy:0};let dx=0,dy=0;
+  if(Array.isArray(at)){dx=at[0]-b.x0;dy=at[1]-b.y0;}else if(at==='origin'){dx=-b.x0;dy=-b.y0;}else if(at==='center'){dx=-(b.x0+b.x1)/2;dy=-(b.y0+b.y1)/2;}
+  else if(at==='right'){const B=ents.map(bboxOf).filter(q=>isFinite(q.x0+q.x1+q.y0+q.y1));if(B.length){let x=-Infinity,y=Infinity;for(const q of B){x=Math.max(x,q.x1);y=Math.min(y,q.y0);}dx=x+Math.max(10,b.w*.1)-b.x0;dy=y-b.y0;}else{dx=-b.x0;dy=-b.y0;}}
+  const mv=p=>Object.assign({},p,{x:p.x+dx,y:p.y+dy}),ids=new Map(),cur=curLayer;
+  const list=R.ents.map(({lay,color,dim,...e})=>{const n={...e,color};for(const k of ['a','b','c','p'])if(n[k])n[k]=mv(n[k]);if(n.pts)n.pts=n.pts.map(mv);
+    if(!ids.has(lay))ids.set(lay,lay.name===''?cur:window.Draftline.ensureLayer(lay.name,lay.lt,lay.color));n.layer=ids.get(lay);return n;});
+  return {ids:window.Draftline.addEnts(list),dx,dy};
+}
+function impOpts(){return {unit:$('#impUnit').value,scale:impNum($('#impScale').value),join:$('#impJoin').checked,gap:impNum($('#impGap').value),text:$('#impText').checked,dims:$('#impDims').checked,layers:imp.layers,textW:impTextW};}
+function impRead(keepLayers){
+  imp.err='';if(!keepLayers)imp.layers=null;
+  try{imp.R=window.DLImport.read(imp.data,impOpts());if(!imp.layers)imp.layers=new Set(imp.R.layers.filter(l=>l.show).map(l=>l.name));}
+  catch(err){imp.R=null;imp.err=String(err&&err.message||err);}
+  impShow(keepLayers);
+}
+function impShow(keepLayers){
+  const R=imp.R,b=R&&R.box,I=$('#impInfo');$('#impName').textContent=imp.name;$('#impGo').disabled=!b;
+  if(document.activeElement!==$('#impW')||!imp.err)$('#impW').value=b?+b.w.toFixed(3):'';
+  if(!keepLayers){const box=$('#impLay');box.textContent='';if(R&&R.layers.length)for(const l of R.layers.slice(0,300)){const e=document.createElement('label'),c=document.createElement('input'),s=document.createElement('span'),n=document.createElement('span');
+    c.type='checkbox';c.checked=imp.layers.has(l.name);c.onchange=()=>{c.checked?imp.layers.add(l.name):imp.layers.delete(l.name);impRead(true);};
+    if(l.name){s.setAttribute('translate','no');s.textContent=l.name;}else s.textContent='현재 레이어로';n.className='hint';n.textContent=`${l.count}개`+(l.show?'':' · 숨긴 레이어');e.append(c,s,n);box.append(e);}}
+  I.textContent='';const add=(parts,err)=>{const p=document.createElement('p');p.className='hint'+(err?' err':'');for(const [t,raw] of parts){const s=document.createElement('span');if(raw)s.setAttribute('translate','no');s.textContent=t;p.append(s);}I.append(p);};
+  if(imp.err)add([[imp.err]],true);
+  if(R){const f=v=>String(+v.toFixed(2));
+    if(b)add([[`도형 ${R.ents.length}개`],[' · ',1],['전체 크기'],[` ${f(b.w)} × ${f(b.h)} mm`,1],...(R.joined?[[' · ',1],[`${R.joined}개를 이음`]]:[]),...(R.dup?[[' · ',1],[`겹친 도형 ${R.dup}개를 뺌`]]:[])]);
+    else add([[R.layers.length?'넣을 도형이 없습니다 — 레이어를 고르세요':'읽을 수 있는 도형이 없습니다']],true);
+    if($('#impUnit').value==='auto'&&!R.known)add([[R.fmt==='svg'?'파일에 실제 단위가 없어 1 px = 1/96 inch로 봤습니다 — 크기를 확인하세요':R.unit==='in'?'파일에 단위가 없어 inch로 봤습니다 — 크기를 확인하세요':'파일에 단위가 없어 mm로 봤습니다 — 크기를 확인하세요']],true);
+    const sk=Object.entries(R.skipped);if(sk.length)add([['넣지 못하는 것'],[': '+sk.slice(0,8).map(([k,n])=>`${k} ${n}`).join(', ')+(sk.length>8?' …':''),1]]);
+    if(R.full)add([['도형이 너무 많아 앞에서부터 일부만 읽었습니다']],true);}
+  impDraw();
+}
+function impDraw(){
+  const c=$('#impCv'),r=c.getBoundingClientRect(),k=devicePixelRatio||1;c.width=Math.max(1,r.width*k);c.height=Math.max(1,r.height*k);const g=c.getContext('2d'),b=imp&&imp.R&&imp.R.box;g.setTransform(k,0,0,k,0,0);g.clearRect(0,0,r.width,r.height);if(!b)return;
+  const s=Math.min((r.width-24)/Math.max(b.w,1e-9),(r.height-24)/Math.max(b.h,1e-9)),X=x=>r.width/2+(x-(b.x0+b.x1)/2)*s,Y=y=>r.height/2-(y-(b.y0+b.y1)/2)*s;g.lineWidth=1;g.lineJoin='round';
+  for(const e of imp.R.ents){const col=T[COLORS[e.color<0?e.lay.color:e.color].k]||T.ink;g.strokeStyle=g.fillStyle=col;g.beginPath();
+    if(e.type==='circle')g.arc(X(e.c.x),Y(e.c.y),e.r*s,0,TAU);else if(e.type==='arc')g.arc(X(e.c.x),Y(e.c.y),e.r*s,-e.a0,-e.a1,true);
+    else if(e.type==='line'){g.moveTo(X(e.a.x),Y(e.a.y));g.lineTo(X(e.b.x),Y(e.b.y));}
+    else if(e.type==='rect')g.rect(X(e.a.x),Y(e.a.y),(e.b.x-e.a.x)*s,(e.a.y-e.b.y)*s);
+    else if(e.type==='text'){g.save();g.translate(X(e.p.x),Y(e.p.y));g.rotate(-e.rot*Math.PI/180);g.font=`500 ${Math.max(1,e.h*s*FS)}px ${T.mono||'monospace'}`;rawT(()=>e.s.split('\n').forEach((t,i)=>g.fillText(t,0,i*TLS*e.h*s)));g.restore();continue;}
+    else{const q=e.type==='spline'?splinePts(e):plinePts(e);q.forEach((p,i)=>i?g.lineTo(X(p.x),Y(p.y)):g.moveTo(X(p.x),Y(p.y)));if(e.closed)g.closePath();}
+    g.stroke();}
+}
+async function importDrawing(file){
+  if(!/\.(dxf|svg)$/i.test(file.name||'')){updatePrompt('DXF·SVG 파일만 스케치로 불러올 수 있습니다',true);return;}
+  if(file.size>5e7){updatePrompt('파일이 너무 큽니다 (50 MB까지)',true);return;}
+  let data;try{data=await file.arrayBuffer();}catch(_){updatePrompt('파일을 읽지 못했습니다',true);return;}
+  imp={name:String(file.name).slice(0,80),data,layers:null,R:null,err:''};$('#impUnit').value='auto';$('#impScale').value='1';$('#impAt').value=ents.length?'right':'origin';$('#impModal').hidden=false;impRead();setTimeout(()=>$(imp&&imp.R&&imp.R.box?'#impGo':'#impPick').focus(),0);
+}
+function impClose(){$('#impModal').hidden=true;imp=null;}
+$('#bImp').onclick=$('#impPick').onclick=()=>$('#impFile').click();
+$('#impFile').onchange=()=>{const f=$('#impFile').files[0];$('#impFile').value='';if(f)importDrawing(f);};
+$('#impClose').onclick=impClose;$('#impModal').addEventListener('pointerdown',ev=>{if(ev.target.id==='impModal')impClose();});
+$('#impModal').addEventListener('keydown',ev=>{ev.stopPropagation();if(ev.key==='Escape')impClose();else if(ev.key==='Enter'&&ev.target.matches('input:not([type=checkbox])')){ev.preventDefault();ev.target.blur();}});
+for(const k of ['Unit','Scale','Join','Gap','Text','Dims'])$('#imp'+k).onchange=()=>imp&&impRead(true);
+$('#impW').onchange=()=>{if(!imp||!imp.R||!imp.R.box)return;let v;try{v=impNum($('#impW').value);}catch(err){v=NaN;}const w=imp.R.box.w,s=impNum($('#impScale').value);if(!(v>0)||!(w>0)){imp.err='폭은 0보다 큰 숫자로 넣으세요';impShow(true);return;}$('#impScale').value=+(s*v/w).toPrecision(9);impRead(true);};
+$('#impGo').onclick=()=>{if(!imp||!imp.R||!imp.R.box)return;const R=imp.R,r=impPut(R,$('#impAt').value);impClose();if(!r.ids.length)return;
+  if(document.body.dataset.workspace!=='3d'){setTool('select');window.Draftline.select(r.ids);fit();}updatePrompt(`도형 ${r.ids.length}개를 스케치에 넣었습니다 — Ctrl+Z로 되돌리기`);};
+for(const n of ['dragover','drop'])$('#cv').addEventListener(n,ev=>{ev.preventDefault();if(n==='drop'){const f=ev.dataTransfer.files&&ev.dataTransfer.files[0];if(f)importDrawing(f);}});
 let modalAct=null;
 const canDownload=(()=>{try{return window.top===window.self;}catch(_){return false;}})();
 let dlName='';
@@ -2628,6 +2720,10 @@ window.Draftline={getEnts:()=>ents,onChange:f=>listeners.push(f),arcSweep,
   canDownload,
   // 스크립트용: 스케치에 도형 추가 / 비우기
   addEnts(list){const s=sanitize(list);if(!s.length)return [];checkpoint();const ids=[],map=new Map();s.forEach(e=>map.set(e.id,0));s.forEach((e,i)=>{const old=e.id;e.id=nextId++;map.set(old,e.id);if(!Number.isInteger(list[i]&&list[i].layer))e.layer=curLayer;if(!Number.isInteger(list[i]&&list[i].color))e.color=-1;ents.push(e);ids.push(e.id);});s.forEach(e=>{fixRefs(e,id=>map.get(id)||null);fixCons(e,id=>map.get(id)||null);});changed();return ids;},
+  // DXF·SVG: 파일이면 창을 열고, 글자면 바로 넣음 (스크립트용)
+  importDrawing,
+  importText(text,o={}){const R=window.DLImport.read(String(text),{...o,layers:Array.isArray(o.layers)?new Set(o.layers.map(String)):null,textW:impTextW}),r=impPut(R,o.at||'origin');
+    return {ids:r.ids,format:R.fmt,unit:R.unit,unitKnown:R.known,scale:R.scale,width:R.box?R.box.w:0,height:R.box?R.box.h:0,dx:r.dx,dy:r.dy,layers:R.layers.map(l=>({name:l.name,count:l.count,hidden:!l.show})),joined:R.joined,duplicates:R.dup,skipped:R.skipped,truncated:R.full};},
   splinePts,plinePts,offsetEnt,layerVisible:e=>visibleE(e),
   select(ids){const want=new Set(ids);sel=new Set(ents.filter(e=>want.has(e.id)&&editableE(e)).map(e=>e.id));updatePanel();updateButtons();render();return [...sel];},
   clearEnts(){if(!ents.length)return;checkpoint();ents=[];sel.clear();draft=null;changed();},

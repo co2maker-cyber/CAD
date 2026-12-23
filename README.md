@@ -3,7 +3,7 @@
 브라우저에서 동작하는 2D 스케치 + 3D 솔리드 모델링 CAD입니다. 설치 없이 실행되며 단위는 mm입니다.
 
 - 바로 쓰기: https://co2maker-cyber.github.io/CAD/
-- 파일 구성: `draftline.html`(앱·2D 스케치), `model3d.js`(3D 모델 작업공간), `extras3d.js`(2D 도면 투상·3MF), `sim3d.js`(구조 해석·열팽창 응력·고유 진동수·주파수 응답·좌굴·피로 수명·열 해석·위상 최적화), `wires3d.js`(전선 배치·오실로스코프·신호 발생기), `i18n.js`·`i18n-data.js`(언어 전환), `index.html`(GitHub Pages 진입점)
+- 파일 구성: `draftline.html`(앱·2D 스케치), `import2d.js`(DXF·SVG 읽기), `model3d.js`(3D 모델 작업공간), `extras3d.js`(2D 도면 투상·3MF), `sim3d.js`(구조 해석·열팽창 응력·고유 진동수·주파수 응답·좌굴·피로 수명·열 해석·위상 최적화), `wires3d.js`(전선 배치·오실로스코프·신호 발생기), `i18n.js`·`i18n-data.js`(언어 전환), `index.html`(GitHub Pages 진입점)
 
 오른쪽 위 🌐 메뉴에서 화면 언어를 **한국어 · English · 日本語 · 简体中文** 중에서 고를 수 있습니다(처음에는 브라우저 언어를 따름). 내보내는 SVG·DXF·CSV의 표 머리글도 고른 언어로 나갑니다.
 
@@ -180,6 +180,12 @@ Fusion 360처럼 **스케치 프로파일 → 피처 → 솔리드 바디** 순�
 
 ## 파일
 
+- **DXF·SVG 불러오기**(스케치): 오른쪽 위 **도면 넣기** 버튼, 또는 파일을 스케치·3D 화면에 끌어다 놓기 → 미리보기 창에서 단위·배율(또는 전체 폭 mm)·놓을 자리·레이어를 정하고 [스케치에 넣기] (Ctrl+Z로 되돌리기). 컴퓨터 안에서만 읽고 어디에도 보내지 않습니다.
+  - DXF(ASCII, R12 이후): LINE·CIRCLE·ARC·ELLIPSE·LWPOLYLINE·POLYLINE(볼록값)·SPLINE(NURBS)·SOLID·TEXT·MTEXT·LEADER·DIMENSION(그려진 선 그대로), 블록 INSERT(배율·회전·배열·겹친 블록), 레이어 이름·색·선 종류, 단위 `$INSUNITS`. 옛 한글·일본어·중국어 문자 코드도 읽음. 숨기거나 얼린 레이어는 꺼진 채로 목록에 나옴. HATCH·이미지·3D 객체·종이 공간은 넣지 않고 종류와 수를 알려 줌
+  - SVG: path(베지어·원호)·rect(둥근 모서리)·circle·ellipse·line·polyline·polygon·text·use, transform, 실제 크기(width·height의 mm·inch 등 + viewBox), 잉크스케이프 레이어, `<style>`의 간단한 규칙. 실제 단위가 없으면 1 px = 1/96 inch로 보고 알려 줌
+  - 원·원호는 그대로, 타원·베지어·NURBS는 0.005 mm 안에서 원호 구간 폴리선으로. **맞닿은 끝점 잇기**(기본 0.01 mm)가 따로 그려진 선·원호를 닫힌 윤곽으로 이어 바로 돌출할 수 있음(세 개 이상 만나는 갈래에서는 끊음), 똑같이 겹친 도형은 하나만
+  - 스크립트: `sketch.import(글자, {unit, scale, at, join, gap, text, dims, layers})`
+  - 한계: DWG·이진 DXF는 못 읽음, 도형 2만 개까지, 색은 가장 가까운 도면 색 5가지로, 치수는 연동되지 않는 선과 문자로, SVG의 클리핑·마스크·글꼴 모양은 무시
 - **DXF 내보내기**(스케치): AutoCAD R12 형식 (LINE, CIRCLE, ARC, POLYLINE, TEXT). 폴리선의 원호 구간은 VERTEX의 볼록값(코드 42)으로 나갑니다. 레이어 표(이름·색·선 종류 CONTINUOUS/DASHED/CENTER·숨김·잠금)가 들어가고, 레이어 색 따름 객체는 BYLAYER로 저장됩니다. 스플라인은 R12에 없으므로 촘촘한 폴리선으로 나갑니다. 반지름·지름·각도 치수는 선·호·화살표와 TEXT(Ø는 %%c, °는 %%d)로, 문자는 TEXT(높이·각도 포함)로 나갑니다. 해치는 R12에 HATCH가 없으므로 LINE으로 풀어서 나갑니다(채우기는 촘촘한 45° 선).
 - **저장 / 열기**: JSON 하나에 스케치·레이어와 3D 모델(피처·바디 설정)을 함께 보관
 - GitHub Pages에서는 내보내기 창의 **파일로 저장** 버튼으로 바로 내려받을 수 있습니다.
