@@ -240,7 +240,7 @@ function renameVar(a, b) {
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
   for (const w of state.wplanes || []) { for (const k of ['off', 'ang']) if (isExpr(w[k])) w[k] = sub(w[k]); w.pts = w.pts.map(x => isExpr(x) ? sub(x) : x); }
   for (const w of state.paths3 || []) { if (isExpr(w.br)) w.br = sub(w.br); w.pts = w.pts.map(q => q.map(x => isExpr(x) ? sub(x) : x)); }
-  stkRename(sub); nestRename(sub); boltRename(sub); // 공차 누적 · 판재 네스팅 · 볼트 체결
+  stkRename(sub); nestRename(sub); boltRename(sub); quoteRename(sub); // 공차 누적 · 판재 네스팅 · 볼트 체결 · 제작 견적
   if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
@@ -800,6 +800,7 @@ function sanitizeState(d) {
   const stacks = cleanStacks(d.stacks); if (stacks.length) out.stacks = stacks;
   const bolts = cleanBolts(d.bolts); if (bolts.length) out.bolts = bolts;
   const nest = cleanNest(d.nest); if (nest) out.nest = nest;
+  const quote = cleanQuote(d.quote); if (quote) out.quote = quote;
   const lcase = cleanLcase(d.lcase); if (lcase) out.lcase = lcase;
   const cams = cleanCams(d.cams); if (cams.length) out.cams = cams;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
@@ -9502,9 +9503,9 @@ function download(name, data, type) {
   const u = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type })); const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 1500); return true;
 }
 const matOf = b => matOfP(state.props[b.id]);
-function bomRows() {
+function bomRows(list = bodies) {
   const groups = new Map();
-  for (const b of bodies) {
+  for (const b of list) {
     if (isHole(b)) continue;
     const mp = massProps(b.geom), sz = mp.bb.getSize(V3()), mat = matOf(b);
     const k = [mat[0], mat[2], Math.round(Math.abs(mp.V) * 10), ...[sz.x, sz.y, sz.z].map(v => Math.round(v * 100))].join('|');
@@ -10036,6 +10037,166 @@ function nestScript(o = {}) {
   return { sheets: res.groups.flatMap(g => g.pack.sheets.map(s => ({ thick: g.thick, material: g.mat, util: rd(s.util), used: [rd(s.ux), rd(s.uy)], parts: s.items.map(name(g)) }))), parts: res.parts, util: rd(res.util), unplaced: res.unplaced.map(u => ({ id: u.row.id, name: u.row.name, n: u.n })), skipped: R.skip,
     ...(o.sketch ? { sketch: nestToSketch(res, n.label) } : {}), ...(o.dxf ? { dxf: nestDXF(nestEnts(res, n.label)) } : {}) };
 }
+// ---------------------------------------------------------------- 제작 견적 (3D 프린팅 · 판재 절단 · CNC 시간과 재료비를 한 표로)
+// state.quote = {n 벌, cur 화폐, margin·vat %, pr·cn·sh 방법별 단가, it:{바디 id:{how, min(개당 시간 직접), extra(개당 추가·구입값)}}} — 값은 모두 사용자가 넣음, 빈 단가는 0으로 세고 알려 줌
+const QT_HOW = [['print', '3D 프린팅'], ['sheet', '판재 절단'], ['cnc', 'CNC 가공'], ['buy', '사 오는 부품'], ['none', '견적에서 뺌']], QT_L = Object.fromEntries(QT_HOW);
+const QT_BY = [['sheet', '쓴 판재 통째로'], ['area', '부품을 감싼 사각형만큼']];
+const QT_BUY = new Set(['bolt', 'nut', 'washer', 'bearing', 'belt', 'chain', 'cring', 'pkey', 'coil']), QT_PLASTIC = new Set(['pla', 'abs', 'petg', 'nylon', 'rubber']);
+const QT_DEF = { n: 1, cur: '', margin: 0, vat: 0, pr: { rate: '', setup: '', kg: {} }, cn: { rate: '', setup: '', kg: {}, stock: 2, mrr: 5, chg: 1 }, sh: { rate: '', setup: '', by: 'sheet', bend: '', price: '', speed: 3000, pierce: 1, g: {} }, it: {} };
+const QT_LOCK = '소품 생성기로 만든 총기 모델은 제작 견적을 낼 수 없습니다';
+let qt = { msg: '' }; const qtNests = new Map();
+function cleanQuote(d) {
+  if (!d || typeof d !== 'object') return null; const o = clone(QT_DEF), num = (v, z) => { const s = stkStr(v); return s === '' ? z : s; };
+  const map = (m, fn) => { const r = {}; if (m && typeof m === 'object') for (const k of Object.keys(m).slice(0, 500)) if (k.length <= 80 && k !== '__proto__') { const v = fn(m[k]); if (v !== null) r[k] = v; } return r; }, price = v => { const s = stkStr(v); return s === '' ? null : s; };
+  for (const k of ['n', 'margin', 'vat']) o[k] = num(d[k], o[k]); o.cur = String(d.cur ?? '').trim().slice(0, 8);
+  for (const s of ['pr', 'cn', 'sh']) { const q = d[s] && typeof d[s] === 'object' ? d[s] : {}; for (const k in o[s]) if (k === 'kg') o[s].kg = map(q.kg, price); else if (k === 'by') o.sh.by = q.by === 'area' ? 'area' : 'sheet'; else if (k !== 'g') o[s][k] = num(q[k], o[s][k]); }
+  o.sh.g = map(d.sh && d.sh.g, v => { if (!v || typeof v !== 'object') return null; const r = {}; for (const k of ['price', 'speed', 'pierce']) { const s = stkStr(v[k]); if (s !== '') r[k] = s; } return Object.keys(r).length ? r : null; });
+  o.it = map(d.it, v => { if (!v || typeof v !== 'object') return null; const r = {}; if (typeof v.how === 'string' && Object.hasOwn(QT_L, v.how)) r.how = v.how; for (const k of ['min', 'extra']) { const s = stkStr(v[k]); if (s !== '') r[k] = s; } return Object.keys(r).length ? r : null; });
+  return o;
+}
+function quoteRename(sub) { const go = o => { for (const k in o) if (k === 'cur' || k === 'how' || k === 'by') continue; else if (o[k] && typeof o[k] === 'object') go(o[k]); else if (isExpr(o[k])) o[k] = sub(o[k]); }; if (state.quote) go(state.quote); }
+function quoteNow() { // 이 모델에 저장한 견적, 없으면 마지막에 쓴 단가
+  if (state.quote) return cleanQuote(state.quote); let q = null; try { q = cleanQuote(JSON.parse(localStorage.getItem('draftline.quote.v1') || 'null')); } catch (_) {}
+  return q ? { ...q, n: 1, it: {} } : { ...clone(QT_DEF), cur: { ko: '원', ja: '円', zh: '元' }[window.DLi18n ? DLi18n.lang : 'ko'] || '' };
+}
+function quoteSet(fn) {
+  checkpoint(); const q = quoteNow(); fn(q); state.quote = cleanQuote(q); persist();
+  try { const plain = o => { for (const k in o) if (o[k] && typeof o[k] === 'object') plain(o[k]); else if (k !== 'cur' && k !== 'by' && isExpr(o[k])) delete o[k]; return o; }; localStorage.setItem('draftline.quote.v1', JSON.stringify(plain({ ...clone(state.quote), n: 1, it: {} }))); } catch (_) {} // 다른 모델에는 없는 변수일 수 있어 수식은 뺌
+}
+const qtMatKey = b => { const m = matOf(b); return m[0] === 'custom' ? 'custom:' + fmt(m[2]) : m[0]; };
+function quoteAuto(r) { // 처음 고를 방법: 규격품 = 사 옴, 판·판금 = 판재 절단, 플라스틱 = 3D 프린팅, 나머지 = CNC
+  const b = findBody(r.ids[0]), f = state.features.find(x => 'b' + x.id === b.id); if (f && QT_BUY.has(f.type)) return 'buy';
+  if (QT_PLASTIC.has(matOf(b)[0])) return 'print'; let p = null; try { p = nestPart(b); } catch (_) {} return p && p.thick <= 12 ? 'sheet' : 'cnc'; // 두꺼운 덩어리는 판재 절단으로 보지 않음
+}
+const qtLen = e => e.type === 'circle' ? TAU * e.r : nestPts(e).reduce((s, p, i, P) => { const q = P[(i + 1) % P.length]; return s + Math.hypot(q.x - p.x, q.y - p.y); }, 0);
+const qtArea = r => r.ents.reduce((s, e, i) => s + (i ? -1 : 1) * (e.type === 'circle' ? Math.PI * e.r ** 2 : Math.abs(THREE.ShapeUtils.area(nestPts(e)))), 0);
+function quoteNest(rows) { // 판재 배치 (같은 부품·같은 네스팅 설정이면 다시 계산하지 않음)
+  const o = nestNow(), k = JSON.stringify([rows.map(r => [r.gk, r.q, r.w, r.h, r.ents]), nestCheck(o)]); let v = qtNests.get(k);
+  if (v) qtNests.delete(k); else { try { v = { res: nestRun(rows, o) }; } catch (err) { v = { err: String(err && err.message || err) }; } }
+  qtNests.set(k, v); if (qtNests.size > 6) qtNests.delete(qtNests.keys().next().value); if (v.err) throw new Error(v.err); return v.res;
+}
+// 견적 계산 → {n, lines, groups(판재 묶음), sum(방법별), sub, margin, vat, total, each, miss(빈 단가), bad(계산 못 한 줄 수), kg(쓴 재료)}
+function quoteCalc(q) {
+  const num = (v, what, lo, hi) => { const x = stkNum(v, what); if (!(x >= lo && x <= hi)) throw new Error(`${what} 칸은 ${lo} ~ ${hi} 사이여야 합니다`); return x; };
+  const n = num(q.n, '만들 벌 수', 1, 1e5); if (!Number.isInteger(n)) throw new Error('만들 벌 수는 정수여야 합니다');
+  const margin = num(q.margin, '이윤', 0, 1000), vat = num(q.vat, '부가세', 0, 100), miss = new Map(), price = (v, what, m = '') => { if (v === '' || v == null) { miss.set(what + '|' + m, { what, m }); return 0; } return num(v, what, 0, 1e12); };
+  const lines = bomRows(drawBodies()).map(r => { const key = r.ids.find(i => q.it[i]), it = q.it[key] || {}; return { no: r.no, name: r.name, ids: r.ids, qty: r.qty * n, how: it.how || quoteAuto(r), auto: !it.how, it, matName: r.mat, dens: r.density, V: r.V, size: r.size, mins: 0, mat: 0, work: 0, setup: 0, extra: 0, note: [], err: '' }; });
+  const kg = { pr: new Map(), cn: new Map() }, use = (s, k, name) => { kg[s].set(k, name); return price(q[s].kg[k] ?? q[s].kg['*'], 'kg당 재료값', name); }, own = L => L.it.min == null ? null : num(L.it.min, '개당 시간', 0, 1e6);
+  // 판재: 모두 모아 한 번에 배치
+  const SL = lines.filter(l => l.how === 'sheet'), groups = []; let of = new Map();
+  if (SL.length) {
+    const R = nestRows(SL.flatMap(l => l.ids.map(findBody))); for (const s of R.skip) { const l = SL.find(l => l.ids.includes(s.id)); l.err = s.why; }
+    const bad = new Set(SL.filter(l => l.err).flatMap(l => l.ids)), rows = R.rows.map(r => ({ ...r, ids: r.ids.filter(i => !bad.has(i)) })).filter(r => r.ids.length).map(r => ({ ...r, q: r.ids.length * n }));
+    if (rows.length) try {
+      const res = quoteNest(rows); for (const u of res.unplaced) for (const l of SL) if (l.ids.some(i => u.row.ids.includes(i))) l.err = '판재보다 커서 놓지 못합니다 — 네스팅에서 판재 크기를 바꾸세요';
+      for (const g of res.groups) {
+        const k = g.rows[0].gk, o = q.sh.g[k] || {}, cnt = g.pack.sheets.length; if (!cnt) continue;
+        const G = { k, thick: g.thick, mat: g.mat, sheets: cnt, util: g.pack.sheets.reduce((s, x) => s + x.util, 0) / cnt, speed: num(o.speed ?? q.sh.speed, '절단 속도', 0.001, 1e6), pierce: num(o.pierce ?? q.sh.pierce, '뚫기 시간', 0, 3600), price: price(o.price ?? q.sh.price, '판재 한 장 값', `${g.mat} T${fmt(g.thick)}`), area: 0 }; groups.push(G);
+        for (const r of g.rows) { const a = qtArea(r); for (const i of r.ids) of.set(i, { r, G, a }); if (!SL.some(l => l.err && l.ids.some(i => r.ids.includes(i)))) G.area += a * r.ids.length; }
+      }
+      const W = res.opt.W * res.opt.H; for (const G of groups) G.W = W;
+    } catch (err) { for (const l of SL) l.err = l.err || String(err && err.message || err); }
+  }
+  const nc = lines.filter(l => l.how === 'cnc').length, jobs = camJobs(), sk = jobs.filter(j => j.op !== 'surf' && j.src !== 'face'), po = viewPrOpts(), used = new Set(); let lost = 0;
+  const s0 = nc ? num(q.cn.stock, '소재 여유', 0, 1000) : 0, mrr = nc ? num(q.cn.mrr, '어림 깎는 속도', 1e-6, 1e6) : 1, chg = nc ? num(q.cn.chg, '공구 교환', 0, 1000) : 0;
+  for (const l of lines) {
+    if (l.err) continue; const t = l.how === 'print' || l.how === 'cnc' || l.how === 'sheet' ? own(l) : null; l.per = t;
+    try {
+      if (l.how === 'print') {
+        const mk = matOf(findBody(l.ids[0]))[0], M = PR_MATS.find(m => m[0] === mk) || po.mat, o = { ...po, mat: M }; let g = 0, m = 0; for (const i of l.ids) { const s = printStats(findBody(i).geom, o); g += s.grams; m += s.min; }
+        l.autoMin = m / l.ids.length; l.mins = (t ?? l.autoMin) * l.qty; l.grams = g * n; l.mat = l.grams / 1000 * use('pr', M[0], M[1]); l.note.push(`${M[1]} 약 ${fmtS(g / l.ids.length)} g`);
+      } else if (l.how === 'cnc') {
+        const S = [l.size.x, l.size.y, l.size.z].map(v => v + 2 * s0), sv = S[0] * S[1] * S[2], cut = Math.max(0, sv - l.V);
+        const mine = jobs.filter(j => l.ids.includes(j.op === 'surf' ? j.sbody : j.src === 'face' ? j.fbody : null)), J = nc === 1 ? jobs.filter(j => mine.includes(j) || sk.includes(j)) : mine;
+        if (J.length) { let T = 0; for (const j of J) { used.add(j); const r = camJobRes(j); if (r.err) throw new Error(`공구 목록의 가공에 오류가 있습니다: ${r.err}`); T += r.res.time / 60; } T += camTools(J).length * chg; l.autoMin = T / Math.max(1, new Set(mine.map(j => j.op === 'surf' ? j.sbody : j.fbody)).size); }
+        else l.autoMin = cut / 1000 / mrr;
+        l.mins = (t ?? l.autoMin) * l.qty; l.grams = sv / 1000 * l.dens * l.qty; const b = findBody(l.ids[0]); l.mat = l.grams / 1000 * use('cn', qtMatKey(b), l.matName);
+        l.note.push(`소재 ${S.map(fmt).join(' × ')} mm`, `깎을 부피 ${fmtS(cut / 1000)} cm³`, t != null ? '시간 직접 넣음' : J.length ? `공구 목록의 가공 ${J.length}개로 시간 계산` : '시간은 깎을 부피로 어림');
+      } else if (l.how === 'sheet') {
+        let len = 0, prc = 0, bend = 0, m = 0, sh = 0, st = 0; const fee = price(q.sh.setup === '' ? 0 : q.sh.setup, '준비비'); const seen = new Set();
+        for (const i of l.ids) {
+          const { r, G, a } = of.get(i), e = r.ents.reduce((s, x) => s + qtLen(x), 0); len += e; prc += r.ents.length; bend += r.extra.filter(x => x.type === 'line' && x.layer === '굽힘 중심').length; m += e / G.speed + r.ents.length * G.pierce / 60;
+          const part = a / G.area; l.setup += part * G.sheets * fee; l.mat += q.sh.by === 'area' ? r.w * r.h / G.W * G.price * n : part * G.sheets * G.price; if (!seen.has(r)) { seen.add(r); l.T = r.thick; if (r.note) l.note.push(r.note); }
+        }
+        const k = l.ids.length; l.autoMin = m / k; l.mins = (t ?? l.autoMin) * l.qty; if (bend) l.work += bend * n * price(q.sh.bend, '굽힘 한 번 값');
+        l.note.unshift(`두께 ${fmt(l.T)} mm`, `자르는 길이 ${fmt(len / k)} mm`, `뚫기 ${fmt(prc / k)}번`, ...(bend ? [`굽힘 ${fmt(bend / k)}번`] : []));
+      }
+      const s = { print: 'pr', cnc: 'cn', sheet: 'sh' }[l.how]; if (s) { l.work += l.mins / 60 * price(q[s].rate, '시간당 기계값', QT_L[l.how]); if (s !== 'sh') l.setup = price(q[s].setup === '' ? 0 : q[s].setup, '준비비'); }
+      if (l.how !== 'none') l.extra = l.qty * (l.how === 'buy' ? price(l.it.extra, '구입값', l.name) : l.it.extra == null ? 0 : price(l.it.extra, '개당 추가 비용'));
+    } catch (err) { l.err = String(err && err.message || err); l.mins = l.mat = l.work = l.setup = l.extra = 0; }
+    l.total = l.mat + l.work + l.setup + l.extra;
+  }
+  lost = nc ? jobs.filter(j => !used.has(j)).length : 0;
+  const sum = QT_HOW.filter(h => h[0] !== 'none').map(([k]) => { const L = lines.filter(l => l.how === k && !l.err), a = f => L.reduce((s, l) => s + l[f], 0); return { how: k, kinds: L.length, mins: a('mins'), mat: a('mat'), work: a('work'), setup: a('setup'), extra: a('extra'), total: a('total') }; }).filter(s => s.kinds);
+  const sub = sum.reduce((s, x) => s + x.total, 0), mg = sub * margin / 100, vt = (sub + mg) * vat / 100;
+  return { n, lines, groups, sum, sub, margin: mg, vat: vt, total: sub + mg + vt, each: (sub + mg + vt) / n, miss: [...miss.values()], bad: lines.filter(l => l.err).length, kg, lost, po };
+}
+const qtInt = c => /^(원|₩|円|¥|KRW|JPY)$/i.test(c), qtMin = m => m <= 0 ? '0 min' : m < 60 ? `${m < 10 ? +m.toPrecision(2) : Math.round(m)} min` : `${Math.floor(Math.round(m) / 60)} h ${String(Math.round(m) % 60).padStart(2, '0')} min`;
+const qtMoney = (v, c) => { const s = (qtInt(c) ? Math.round(v).toFixed(0) : v.toFixed(2)).split('.'); return s[0].replace(/\B(?=(\d{3})+$)/g, ',') + (s[1] ? '.' + s[1] : ''); };
+function quoteHTML(q, c, err) {
+  const ex = ' autocomplete="off" spellcheck="false"', inp = (p, l, v, ph = '') => `<label><span>${l}</span> <input data-qt="${esc(p)}" value="${esc(v ?? '')}"${ph !== '' ? ` placeholder="${esc(ph)}"` : ''}${ex}></label>`, M = v => `<span translate="no">${qtMoney(v, q.cur)}</span>`;
+  let h = `<div class="row stkh">${inp('n', '만들 벌 수', q.n)}${inp('cur', '화폐 단위', q.cur)}${inp('margin', '이윤 (%)', q.margin)}${inp('vat', '부가세 (%)', q.vat)}</div>`;
+  if (qt.msg) h += `<p class="hint err">${esc(qt.msg)}</p>`; if (err) return h + `<p class="hint err" id="qtErr">${esc(err)}</p>`;
+  h += `<div class="cfgwrap"><table class="cfgt stkt nst" id="qtT"><thead><tr><th>번호</th><th>부품명</th><th>개수</th><th>만드는 방법</th><th>개당 시간 (분)</th><th>재료비</th><th>가공비</th><th>준비비</th><th>개당 추가·구입값</th><th>합계</th></tr></thead><tbody>`;
+  for (const l of c.lines) {
+    const id = l.ids[0], t = l.how !== 'buy' && l.how !== 'none', cell = v => l.err || l.how === 'none' ? '–' : M(v);
+    h += `<tr class="${l.how === 'none' ? 'muted' : ''}"><td class="n">${l.no}</td><td title="${esc(l.ids.map(i => (findBody(i) || {}).name).join(', '))}">${esc(l.name)}</td><td class="n">${l.qty}</td><td><select data-qt="it/${id}/how" aria-label="만드는 방법">${opts(QT_HOW, l.how)}</select></td><td>${t ? `<input data-qt="it/${id}/min" value="${esc(l.it.min ?? '')}" placeholder="${l.autoMin == null ? '' : +l.autoMin.toPrecision(3)}" aria-label="개당 시간 (분)"${ex}>` : '–'}</td><td class="n">${cell(l.mat)}</td><td class="n">${cell(l.work)}</td><td class="n">${cell(l.setup)}</td><td>${l.how === 'none' ? '–' : `<input data-qt="it/${id}/extra" value="${esc(l.it.extra ?? '')}" aria-label="개당 추가·구입값"${ex}>`}</td><td class="n">${cell(l.total)}</td></tr>`;
+    if (l.err) h += `<tr><td></td><td colspan="9" class="stke">${esc(l.err)}</td></tr>`; else if (l.note.length) h += `<tr class="qtn"><td></td><td colspan="9">${l.note.map(s => `<span>${esc(s)}</span>`).join(' · ')}</td></tr>`;
+  }
+  h += '</tbody></table></div>';
+  const has = k => c.lines.some(l => l.how === k), kgs = s => [...c.kg[s]].map(([k, name]) => `<label><span>${esc(name)}</span> <span>kg당 값</span> <input data-qt="${s}/kg/${esc(k)}" value="${esc(q[s].kg[k] ?? '')}" placeholder="${esc(q[s].kg['*'] ?? '')}"${ex}></label>`).join('');
+  if (has('print')) h += `<div class="qtb"><h3>3D 프린팅</h3><div class="row stkh">${inp('pr/rate', '시간당 기계값', q.pr.rate)}${kgs('pr')}${inp('pr/setup', '준비비 (부품 종류마다)', q.pr.setup)}</div><p class="hint"><span>층 높이 ${fmt(c.po.layer)} mm</span> · <span>채움 비율 ${fmt(c.po.inf)}%</span> · <span>출력 속도 ${fmt(c.po.spd)} mm/s</span> — <span>보기 패널의 3D 프린팅 준비에서 바꿉니다. 슬라이서가 알려 준 시간이 있으면 개당 시간 칸에 넣으세요.</span></p></div>`;
+  if (has('sheet')) {
+    h += `<div class="qtb"><h3>판재 절단</h3><div class="row stkh">${inp('sh/rate', '시간당 기계값', q.sh.rate)}${inp('sh/setup', '준비비 (판재 한 장마다)', q.sh.setup)}${inp('sh/bend', '굽힘 한 번 값', q.sh.bend)}<label><span>판재값 계산</span> <select data-qt="sh/by">${opts(QT_BY, q.sh.by)}</select></label></div>`;
+    for (const g of c.groups) { const o = q.sh.g[g.k] || {}, p = 'sh/g/' + g.k + '/'; h += `<div class="row stkh"><b>${esc(g.mat)}</b><span>두께 ${fmt(g.thick)} mm</span><span>판재 ${g.sheets}장</span><span>이용률 ${pct1(g.util)}%</span>${inp(p + 'price', '한 장 값', o.price, q.sh.price)}${inp(p + 'speed', '절단 속도 (mm/분)', o.speed, q.sh.speed)}${inp(p + 'pierce', '뚫기 시간 (초)', o.pierce, q.sh.pierce)}</div>`; }
+    h += `<p class="hint">판재 크기·간격은 네스팅 창의 값을 씁니다 (개수는 이 견적의 개수). 절단 속도와 뚫기 시간은 기계마다 다르니 쓰는 기계의 값으로 바꾸세요.</p></div>`;
+  }
+  if (has('cnc')) h += `<div class="qtb"><h3>CNC 가공</h3><div class="row stkh">${inp('cn/rate', '시간당 기계값', q.cn.rate)}${kgs('cn')}${inp('cn/setup', '준비비 (부품 종류마다)', q.cn.setup)}${inp('cn/stock', '소재 여유 (mm)', q.cn.stock)}${inp('cn/mrr', '어림 깎는 속도 (cm³/분)', q.cn.mrr)}${inp('cn/chg', '공구 교환 (분)', q.cn.chg)}</div><p class="hint">CNC 공구 목록에 이 바디의 가공이 있으면 그 시간을 쓰고, 없으면 깎을 부피 ÷ 어림 깎는 속도로 어림합니다. 소재는 바디를 감싼 상자에 여유를 더한 크기입니다.</p>${c.lost ? `<p class="hint err" id="qtLost">공구 목록의 가공 ${c.lost}개는 어느 부품 것인지 알 수 없어 뺐습니다 — 개당 시간을 직접 넣으세요</p>` : ''}</div>`;
+  if (!c.sum.length) return h + (c.bad ? '' : '<p class="hint">견적에 넣은 부품이 없습니다.</p>');
+  h += `<div class="cfgwrap"><table class="xtable" id="qtRes"><thead><tr><th>만드는 방법</th><th>기계 시간</th><th>재료비</th><th>가공비</th><th>준비비</th><th>추가·구입</th><th>합계</th></tr></thead><tbody>${c.sum.map(s => `<tr><td>${QT_L[s.how]}</td><td class="n" translate="no">${s.how === 'buy' ? '–' : qtMin(s.mins)}</td><td class="n">${M(s.mat)}</td><td class="n">${M(s.work)}</td><td class="n">${M(s.setup)}</td><td class="n">${M(s.extra)}</td><td class="n">${M(s.total)}</td></tr>`).join('')}</tbody></table></div><table class="xtable" id="qtSum"><tbody>`;
+  const foot = (l, v, id = '') => `<tr${id ? ` id="${id}"` : ''}><td>${l}</td><td class="n" translate="no">${qtMoney(v, q.cur)}</td></tr>`;
+  h += foot('제작비 합계', c.sub) + (c.margin ? foot('이윤', c.margin) : '') + (c.vat ? foot('부가세', c.vat) : '') + `</tbody></table><p id="qtTotal"><span>견적 금액</span> <b translate="no">${qtMoney(c.total, q.cur)} ${esc(q.cur)}</b>${c.n > 1 ? ` · <span>한 벌에</span> <b translate="no">${qtMoney(c.each, q.cur)} ${esc(q.cur)}</b>` : ''}</p>`;
+  if (c.miss.length) h += `<p class="hint err" id="qtMiss"><span>빈 단가는 0으로 셌습니다:</span> ${c.miss.slice(0, 12).map(m => `<span>${m.what}</span>${m.m ? ` (<span>${esc(m.m)}</span>)` : ''}`).join(', ')}${c.miss.length > 12 ? ' …' : ''}</p>`;
+  if (c.bad) h += `<p class="hint err" id="qtBad">계산하지 못한 부품 ${c.bad}줄은 금액에서 빠졌습니다</p>`;
+  return h + '<p class="hint">시간과 무게는 어림 값이고 단가는 직접 넣은 값입니다. 자리 잡기·검사·포장·운송은 준비비나 개당 추가에 넣으세요. 숫자 칸에는 변수 수식도 됩니다.</p>';
+}
+function quoteCSV(q, c) {
+  const s = v => `"${String(v).replace(/"/g, '""')}"`, m = v => qtInt(q.cur) ? Math.round(v) : v.toFixed(2);
+  return '\ufeff번호,부품명,재질,개수,만드는 방법,기계 시간 (분),재료비,가공비,준비비,추가·구입,합계\n' + c.lines.filter(l => l.how !== 'none').map(l => [l.no, s(l.name), l.matName, l.qty, QT_L[l.how], ...(l.err ? ['', '', '', '', '', ''] : [l.mins.toFixed(1), m(l.mat), m(l.work), m(l.setup), m(l.extra), m(l.total)])].join(',')).join('\n')
+    + `\n\n제작비 합계,${m(c.sub)}\n이윤,${m(c.margin)}\n부가세,${m(c.vat)}\n견적 금액,${m(c.total)},${s(q.cur)}\n한 벌에,${m(c.each)}\n만들 벌 수,${c.n}` + (c.miss.length ? `\n빈 단가 (0으로 셈),${c.miss.length}` : '') + (c.bad ? `\n계산하지 못한 부품,${c.bad}` : '');
+}
+function openQuote(ready) {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  if (propLocked()) { flash(QT_LOCK); return; }
+  if (!drawBodies().length) { flash('견적을 낼 바디가 없습니다'); return; }
+  if (!ready) { flash('견적을 계산하는 중…'); setTimeout(() => { openQuote(true); $('#flash3d').hidden = true; }, 30); return; }
+  const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) && act.dataset.qt ? `[data-qt="${CSS.escape(act.dataset.qt)}"]` : '', top = xsheet.hidden ? 0 : body.scrollTop; if (xsheet.hidden) qt.msg = '';
+  const q = quoteNow(); let c = null, err = ''; try { c = quoteCalc(q); } catch (e) { err = String(e && e.message || e); }
+  openSheet('제작 견적', quoteHTML(q, c, err), c && c.sum.length ? [['CSV 복사·저장', () => { closeSheet(); D.openText('제작 견적 CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', quoteCSV(q, c), 'draftline-quote.csv'); }]] : []);
+  body.scrollTop = top; if (key) { const el = body.querySelector(key); if (el) { el.focus(); if (el.select) el.select(); } }
+  for (const el of body.querySelectorAll('[data-qt]')) {
+    el.onchange = () => {
+      const P = el.dataset.qt.split('/'), v = el.tagName === 'SELECT' ? el.value : P[0] === 'cur' ? el.value.trim() : stkStr(el.value); qt.msg = '';
+      quoteSet(q => { let o = q; if (P[0] === 'it') { const l = c && c.lines.find(l => l.ids[0] === P[1]); if (l) { const old = { ...l.it }; for (const i of l.ids) delete q.it[i]; q.it[P[1]] = old; } } for (const k of P.slice(0, -1)) o = o[k] ??= {}; o[P[P.length - 1]] = v; });
+      setTimeout(() => { if (!xsheet.hidden && body.querySelector('[data-qt]')) openQuote(true); }, 0);
+    };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); el.blur(); } };
+  }
+}
+// 스크립트: cad.quote({sets, currency, margin, vat, print, sheet, cnc, parts, save}) → 견적
+function quoteScript(o) {
+  const bad = m => { throw new Error('cad.quote: ' + m); }; if (o === null) { delete state.quote; return null; } o = o ?? {}; if (typeof o !== 'object' || Array.isArray(o)) bad('인자는 {sets, print, sheet, cnc, parts} 형식이어야 합니다');
+  if (propLocked()) bad(QT_LOCK); const only = (x, ks, at) => { if (!x || typeof x !== 'object') bad(`${at}은(는) 객체여야 합니다`); for (const k of Object.keys(x)) if (!ks.includes(k)) bad(`모르는 이름 ${at ? at + '.' : ''}${k} — ${ks.join(' · ')}`); };
+  only(o, ['sets', 'currency', 'margin', 'vat', 'print', 'sheet', 'cnc', 'parts', 'save'], ''); const q = quoteNow();
+  if (o.sets != null) q.n = o.sets; if (o.currency != null) q.cur = o.currency; for (const k of ['margin', 'vat']) if (o[k] != null) q[k] = o[k];
+  for (const [a, s, m] of [['print', 'pr', { rate: 'rate', setup: 'setup', kg: 'kg' }], ['cnc', 'cn', { rate: 'rate', setup: 'setup', kg: 'kg', stock: 'stock', mrr: 'mrr', change: 'chg' }], ['sheet', 'sh', { rate: 'rate', setup: 'setup', by: 'by', bend: 'bend', price: 'price', speed: 'speed', pierce: 'pierce' }]]) {
+    if (o[a] == null) continue; only(o[a], Object.keys(m), a);
+    for (const [k, v] of Object.entries(o[a])) { if (k === 'by' && v !== 'sheet' && v !== 'area') bad("sheet.by는 'sheet'·'area' 가운데 하나입니다"); if (k === 'kg') q[s].kg = v && typeof v === 'object' ? { ...q[s].kg, ...v } : { '*': v }; else { q[s][m[k]] = v; if (s === 'sh' && ['price', 'speed', 'pierce'].includes(k)) for (const g of Object.values(q.sh.g)) delete g[k]; } }
+  }
+  if (o.parts != null) { if (typeof o.parts !== 'object') bad('parts는 객체여야 합니다'); for (const [id, p] of Object.entries(o.parts)) { if (!drawBodies().some(b => b.id === id)) bad(`바디 ${id}이(가) 없습니다`); only(p, ['how', 'minutes', 'extra'], 'parts.' + id); if (p.how != null && !Object.hasOwn(QT_L, p.how)) bad("how는 'print'·'sheet'·'cnc'·'buy'·'none' 가운데 하나입니다"); const g = bomRows(drawBodies()).find(r => r.ids.includes(id)), old = Object.assign({}, ...g.ids.map(i => q.it[i])); for (const i of g.ids) delete q.it[i]; q.it[id] = { ...old, ...(p.how != null ? { how: p.how } : {}), ...(p.minutes != null ? { min: p.minutes } : {}), ...(p.extra != null ? { extra: p.extra } : {}) }; } }
+  const Q = cleanQuote(q); let c; try { c = quoteCalc(Q); } catch (e) { bad(e.message); } if (o.save) state.quote = Q; const rd = v => +(+v).toFixed(6);
+  return { sets: c.n, currency: Q.cur, parts: c.lines.map(l => ({ id: l.ids[0], ids: l.ids, name: l.name, qty: l.qty, how: l.how, ...(l.err ? { error: l.err } : { minutes: rd(l.mins), grams: l.grams == null ? undefined : rd(l.grams), material: rd(l.mat), work: rd(l.work), setup: rd(l.setup), extra: rd(l.extra), total: rd(l.total) }) })), sheets: c.groups.map(g => ({ thick: g.thick, material: g.mat, count: g.sheets, util: rd(g.util) })), subtotal: rd(c.sub), margin: rd(c.margin), vat: rd(c.vat), total: rd(c.total), perSet: rd(c.each), missing: c.miss.map(m => m.what + (m.m ? ` (${m.m})` : '')) };
+}
 let lastDrawing = null;
 // 도면 위 치수 추가 중: null 또는 {a, b} (고른 점 {view, x, y, px, py})
 let dwPick = null;
@@ -10534,6 +10695,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
 cad.nest({W, H, gap, margin, kerf(절단 폭), rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
 cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', washer, n, torque, mu, alpha, muJoint, grip, hole, mat, embed, axial, shear, bend, twist, circle, repeat, target, save}) → {torque, preloadMax, preloadMin, checks, ok, smallest}  볼트 체결 (torque N·m 생략 = 항복의 90%, axial·shear N, bend·twist N·m은 이음 전체 값)   cad.boltJoints() → 저장한 볼트 이음
+cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
 sketch.import(DXF 또는 SVG 글자, {unit:'auto'|'mm'|'cm'|'m'|'in'|'ft'|'px'|'pt', scale, at:'origin'|'center'|'right'|'file'|[x,y], join, gap, text, dims, layers:[이름]}) → {ids, width, height, layers, joined, skipped, …}  도면 파일 내용을 스케치 도형으로
 sketch.flat(판금 바디 id) → {ids, length, width, bends}  전개도(외곽 + 굽힘선·굽힘 중심선)를 기존 스케치 오른쪽에
@@ -11325,6 +11487,7 @@ function scriptAPI(logf) {
       return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), syms: d.syms.map(q => ({ n: q.n, k: q.k, view: q.view, label: q.label, paper: q.tip })), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
     },
     nest(o) { sync(); const r = nestScript(o); if (o && o.sketch) stale = true; return r; }, // 판재 네스팅
+    quote(o) { sync(); const r = quoteScript(o); if (o === null || (o && o.save)) stale = true; return r; }, // 제작 견적
     tolStack(o) { const r = stackScript(o); if (o.save) stale = true; return r; }, // 공차 누적: 이어진 치수의 최악·통계 합
     boltJoint(o) { const r = boltScript(o); if (o.save) stale = true; return r; }, // 볼트 체결: 토크·체결력·안전율
     boltJoints(list) { // 저장한 볼트 이음 목록 (null = 모두 지우기)
@@ -14542,6 +14705,7 @@ function command(c) {
     case 'tolstack': return openStack();
     case 'boltcalc': return openBolt();
     case 'nest': return openNest();
+    case 'quote': return openQuote();
     case 'fbox': return openBox();
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
     case 'bom': return openBOM();
