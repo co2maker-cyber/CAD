@@ -13,7 +13,7 @@ import { stepText, stepScan, stepMesh, stepPlace, STEP_DETAIL } from './stepin.j
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
-import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, gridBase, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, shockTimes, shockModal, shockSpectrum, dropPulse, shockCoef, shockCurve, shockStress, shockBasis, shockStressCurve, thermalMain, topoMain, heat } from './sim3d.js';
+import { MECH, FAT_MAX, FAT_ROWS, fatCurve, fatEval, fatSpectrum, rainflow, groupCycles, voxelize, gridBase, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, shockTimes, shockModal, shockSpectrum, dropPulse, shockCoef, shockCurve, shockStress, shockBasis, shockStressCurve, thermalMain, topoMain, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -819,6 +819,7 @@ function sanitizeState(d) {
   const nest = cleanNest(d.nest); if (nest) out.nest = nest;
   const quote = cleanQuote(d.quote); if (quote) out.quote = quote;
   const lcase = cleanLcase(d.lcase); if (lcase) out.lcase = lcase;
+  const fatspec = cleanFatSpec(d.fatspec); if (fatspec) out.fatspec = fatspec;
   const cams = cleanCams(d.cams); if (cams.length) out.cams = cams;
   if (d.propLock) out.propLock = true; if (d.propSeq) out.propSeq = d.propSeq | 0; if (d.propLast && typeof d.propLast === 'object') out.propLast = d.propLast;
   return out;
@@ -12645,6 +12646,8 @@ cad.meshCheck(id, {fix, load, force, … cad.stress와 같은 조건, finest:'no
 cad.loadCases(id, {fix, roller, pin, density, with} 같이 쓰는 받침, {이름: {load, force, dir, pressure, gravity, dT, thermal, ref}, ...}) → {cases:[{name, maxStress, maxDisp, safety, reactions, ...} 또는 {name, error}], worst: 안전율이 가장 낮은 케이스, maxStress, maxDisp, safety}  하중 케이스 비교
 cad.loadCases(id, 받침, 케이스, {조합 이름: {케이스 이름: 계수, ...}, ...}) → 위의 값 + {combos:[{name, factors, maxStress, maxDisp, safety, reactions, probe, ...}], worstCombo}  하중 조합 (계수를 곱해 더함)
 cad.fatigue(id, {cad.stress와 같은 조건, R: 하중비 최소/최대 (기본 -1 = 양진, 0 = 편진), target: 목표 반복 수 (기본 1e6), surface: 'polish'|'mach'|'hot'|'forge' 또는 계수 0.1~1, mean:'goodman'|'gerber'|'none'}) → {life: 반복 수 또는 'infinite', safety, amp, meanStress, eq, maxStress, yieldSafety, bodies, probe}  피로 수명 추정
+cad.fatigue(id, {..., blocks:[[최대 %, 최소 %, 횟수]...] (지금 하중 = 100 %) 또는 history:[하중 값...], unit: 지금 하중에 해당하는 값 (기본 100), target: 목표 바퀴 수 (기본 1000), below:'haibach'|'line'|'none', damage: 손상 한계 (기본 1)}) → {life: 견디는 바퀴 수, safety, damage: 한 바퀴의 손상, cycles, blocks:[{amp, meanStress, eq, life, damage}], bodies, probe}  변동 하중 피로
+cad.rainflow([하중 값...], {unit}) → [[최대 %, 최소 %, 횟수]...]  하중 이력 세기
 cad.thermal(id, {temp:[[x,y,z,nx,ny,nz,°C]...] 고정 온도면, heat:[[x,y,z,nx,ny,nz,W]...] 열 입력면, h: 대류 계수 W/m²·K (0 = 대류 없음, 기본 10), ambient: 주위 온도 °C, density, with, probe:[[x,y,z]...]}) → {tmax, tmin, at, atMin, faces:[W], heatIn, convection, probe:[°C], elements}  정상 상태 열 (+ W = 빠져나감)
 cad.thermal(id, {..., transient:{time: 초 (생략 = 알아서), steps: 간격 수, init: 시작 온도 °C, heatOff: 열 끄는 시각 초, goal: 목표 온도 °C}}) → {times, max, avg, min, stored:[J], probe:[[°C]...], total, tau, steady, goal:{max, avg, min, probe}}  시간에 따른 열 (닿는 시각은 초, null = 안 닿음)
 cad.topo(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면, force: N, dir:'press'|'pull'|'-z'…, volume: 남길 부피 % (기본 40), iterations (기본 40), density:'fast'|'normal'|'fine', threshold: 보일 밀도 기준 0.5, smooth, with, body:true → 새 바디}) → {volume, ratio: 꽉 찬 바디 대비 컴플라이언스, compliance, compliance0, disp, disp0, history, kept, keptVolume, body}  위상 최적화 (SIMP, 계산하는 동안 화면이 멈춤)
@@ -13449,17 +13452,24 @@ function scriptAPI(logf) {
     fatigue(id, o) {
       o = o || {};
       const R = o.R == null ? -1 : +exprValue(o.R); if (!(R >= -1 && R < 1)) throw new Error('cad.fatigue: R은 −1 이상 1 미만이어야 합니다');
-      const N = o.target == null ? 1e6 : +exprValue(o.target); if (!(N >= 1e3 && N <= 1e9)) throw new Error('cad.fatigue: target은 1000 ~ 1000000000이어야 합니다');
+      const sp = o.blocks != null || o.history != null ? fatScriptSpec(o) : null;
+      const N = sp ? 1e6 : o.target == null ? 1e6 : +exprValue(o.target); if (!(N >= 1e3 && N <= 1e9)) throw new Error('cad.fatigue: target은 1000 ~ 1000000000이어야 합니다');
       const mean = o.mean == null ? 'goodman' : String(o.mean); if (!FAT_MEAN.some(m => m[0] === mean)) throw new Error("cad.fatigue: mean은 'goodman'·'gerber'·'none' 가운데 하나입니다");
       const sf = o.surface == null ? 'mach' : o.surface, sd = FAT_SURF.find(x => x[2] && x[0] === sf), ks = sd ? sd[2] : +sf; if (!(ks >= 0.1 && ks <= 1)) throw new Error("cad.fatigue: surface는 'polish'·'mach'·'hot'·'forge' 또는 0.1 ~ 1이어야 합니다");
       let r; try { r = cad.stress(id, o); } catch (e) { throw new Error(String(e.message).replace(/cad\.stress/g, 'cad.fatigue')); }
       const rd = v => +(+v).toPrecision(6), lf = v => v === Infinity ? 'infinite' : rd(v), C = r.bodies.map(b => fatCurve(simMatKey(findBody(b.id)), ks));
-      const ev = (c, S) => c && fatEval(c, S, R, mean, N), fs = r.bodies.map((b, i) => ev(C[i], b.maxStress)); let w = -1; fs.forEach((f, i) => { if (f && (w < 0 || f.n < fs[w].n)) w = i; });
+      const ev = (c, S) => c && (sp ? fatSpectrum(c, S, fatRows(sp), { mean, below: sp.below, crit: sp.crit, pass: sp.pass }) : fatEval(c, S, R, mean, N)), fs = r.bodies.map((b, i) => ev(C[i], b.maxStress)); let w = -1; fs.forEach((f, i) => { if (f && (w < 0 || f.n < fs[w].n)) w = i; });
       if (w < 0) throw new Error('cad.fatigue: 이 재질(유리·고무)은 S-N 곡선으로 수명을 어림할 수 없습니다');
       const f = fs[w];
+      if (sp) return { life: lf(f.life), safety: rd(f.n), damage: lf(f.D), cycles: rd(f.cyc), blocks: f.rows.map((x, i) => ({ max: sp.rows[i][0], min: sp.rows[i][1], count: sp.rows[i][2], amp: rd(x.sa), meanStress: rd(x.sm), eq: lf(x.sar), life: lf(x.N), damage: lf(x.d) })),
+        maxStress: r.bodies[w].maxStress, yieldSafety: r.safety, body: r.bodies[w].id, bodies: r.bodies.map((b, i) => ({ id: b.id, maxStress: b.maxStress, life: fs[i] ? lf(fs[i].life) : null, safety: fs[i] ? rd(fs[i].n) : null })), probe: r.probe.map(q => q && { stress: q.stress, life: C[0] ? lf(ev(C[0], q.stress).life) : null }), elements: r.elements };
       return { life: lf(f.life), safety: rd(f.n), amp: rd(f.sa), meanStress: rd(f.sm), eq: rd(f.sar), maxStress: r.bodies[w].maxStress, yieldSafety: r.safety, body: r.bodies[w].id,
         bodies: r.bodies.map((b, i) => ({ id: b.id, maxStress: b.maxStress, life: fs[i] ? lf(fs[i].life) : null, safety: fs[i] ? rd(fs[i].n) : null })),
         curve: { sf: rd(C[w].sf), b: rd(C[w].b), su: C[w].su, limit: C[w].lim ? rd(C[w].se) : null }, probe: r.probe.map(q => q && { stress: q.stress, life: C[0] ? lf(ev(C[0], q.stress).life) : null }), elements: r.elements };
+    },
+    rainflow(v, o) { // 하중 이력 → [[최대 %, 최소 %, 횟수]…]
+      if (!Array.isArray(v)) throw new Error('cad.rainflow: 하중 값 목록이 필요합니다'); const a = v.map(Number); if (a.some(x => !isFinite(x))) throw new Error('cad.rainflow: 하중 값은 모두 숫자여야 합니다');
+      try { return fsCount(a, o && o.unit != null ? +o.unit : 100).rows; } catch (e) { throw new Error('cad.rainflow: ' + e.message); }
     },
     thermal(id, o) {
       o = o || {}; sync();
@@ -13607,7 +13617,7 @@ function scriptAPI(logf) {
       dwSetDims(C); return clone(state.dwdims || []);
     },
     bodies() { sync(); return bodies.map(b => { const mp = massProps(b.geom), bb = mp.bb; return { id: b.id, name: b.name, volume: Math.abs(mp.V), area: mp.A, min: bb.min.toArray(), max: bb.max.toArray(), size: bb.getSize(V3()).toArray(), hole: isHole(b) }; }); },
-    clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; state.wplanes = []; state.paths3 = []; delete state.lcase; delete state.cams; delete state.propLock; delete state.propLast; stale = true; },
+    clear() { state.features = []; delete state.roll; state.props = {}; state.wires = []; state.wplanes = []; state.paths3 = []; delete state.lcase; delete state.fatspec; delete state.cams; delete state.propLock; delete state.propLast; stale = true; },
     wire(p = {}) {
       const pts = (p.pts || []).map(q => [+q[0], +q[1], +q[2] || 0]); if (pts.length < 2 || pts.flat().some(v => !isFinite(v))) throw new Error('wire: pts에 [x,y,z] 점이 두 개 이상 있어야 합니다');
       const sq = GAUGES.some(g => g[0] === +p.sq) ? +p.sq : 0.5, color = WIRE_COLORS.some(c => c[0] === p.color) ? p.color : 'red';
@@ -14503,46 +14513,142 @@ function reactOverlays() {
     const s = labelSprite(q.name, col, r.size * 0.032); s.position.copy(tip); gBodies.add(s);
   }
 }
+// ---- 변동 하중: state.fatspec = {on, rows: [[최대 %, 최소 %, 횟수]…] (지금 건 하중 = 100 %), below, crit, pass 목표 바퀴 수}
+const FAT_BELOW = [['haibach', '기울기를 눕혀 셈 (하이바흐)'], ['line', '직선 그대로 셈 (안전 쪽)'], ['none', '세지 않음']];
+const FS_DEF = { on: true, rows: [[100, 0, 10], [60, 0, 100], [30, 0, 1000]], below: 'haibach', crit: 1, pass: 1000 };
+const FS_LOAD = v => typeof v === 'number' && isFinite(v) && Math.abs(v) <= 1e4, FS_N = v => typeof v === 'number' && v > 0 && v <= 1e12, FS_CRIT = v => v >= 0.1 && v <= 3, FS_PASS = v => v > 0 && v <= 1e9;
+const fsRowOk = q => Array.isArray(q) && FS_LOAD(q[0]) && FS_LOAD(q[1]) && q[0] > q[1] && FS_N(q[2]);
+function cleanFatSpec(v) {
+  if (!v || typeof v !== 'object' || !Array.isArray(v.rows)) return null;
+  const rows = v.rows.filter(fsRowOk).slice(0, FAT_ROWS).map(q => q.slice(0, 3)); if (!rows.length) return null;
+  return { on: v.on !== false, rows, below: FAT_BELOW.some(x => x[0] === v.below) ? v.below : 'haibach', crit: FS_CRIT(v.crit) ? +v.crit : 1, pass: FS_PASS(v.pass) ? +v.pass : 1000 };
+}
+const fatSpec = () => state.fatspec && state.fatspec.on ? state.fatspec : null;
+const fatRows = q => q.rows.map(([a, b, n]) => ({ hi: a / 100, lo: b / 100, n })), fatSpecOpt = q => ({ mean: sim.fMean, below: q.below, crit: q.crit, pass: q.pass });
+let fsMsg = '', fsRef = 100, fsHist = '', fsOpen = false; // 안내 글, 이력에서 지금 하중에 해당하는 값, 붙여 넣은 이력
+function fsSet(fn) { checkpoint(); fn(state.fatspec ||= clone(FS_DEF)); persist(); fsMsg = ''; fatChanged(); }
+// 하중 이력 글 → 숫자들 (쉼표·공백·줄바꿈·세미콜론으로 나눔)
+function fsParse(txt) {
+  const L = String(txt).trim().split(/[\s,;]+/).filter(Boolean), v = L.map(Number), i = v.findIndex(x => !isFinite(x));
+  if (i >= 0) throw new Error(`하중 이력에 숫자가 아닌 것이 있습니다: ${L[i].slice(0, 20)}`);
+  return v;
+}
+function fsCount(v, ref) {
+  if (!(isFinite(ref) && ref !== 0)) throw new Error('지금 하중에 해당하는 값은 0이 아닌 수여야 합니다');
+  if (v.length > 3e5) throw new Error('하중 이력은 30만 개까지 셀 수 있습니다');
+  const rd = x => +x.toPrecision(12), all = rainflow(v.map(x => rd(100 * x / ref))); if (!all.length) throw new Error('하중 이력에는 서로 다른 값이 두 개 이상 있어야 합니다');
+  const rows = groupCycles(all).map(q => [rd(q[0]), rd(q[1]), q[2]]); if (!rows.every(fsRowOk)) throw new Error('하중 이력이 지금 하중의 100배를 넘습니다 — 지금 하중에 해당하는 값을 확인하세요');
+  return { rows, kinds: all.length };
+}
+const fatPass = (v, cyc) => v === Infinity ? '∞' : v * cyc > FAT_MAX ? '> ' + fmtSci(FAT_MAX / cyc) : fmtSci(v);
+const fsPct = v => v === Infinity ? '—' : v > 0 && v < 0.001 ? '< 0.1 %' : `${+(100 * v).toPrecision(3)} %`;
+function fatSpecHTML(q, f) {
+  let h = `<div id="fsTab" class="cfgwrap" style="margin-top:10px"><table class="cfgt lct"><thead><tr><th>최대 하중 %</th><th>최소 하중 %</th><th>되풀이 횟수</th><th></th></tr></thead>`;
+  q.rows.forEach((r, i) => { const x = f && f.rows[i], top = f && x.d > 0 && x.d === Math.max(...f.rows.map(y => y.d)) && f.rows.length > 1;
+    h += `<tbody><tr>${['최대 하중 %', '최소 하중 %', '되풀이 횟수'].map((l, j) => `<td><input data-fs="${i}:${j}" value="${r[j]}" aria-label="${l}" autocomplete="off" style="width:100%;box-sizing:border-box;text-align:right"></td>`).join('')}<td><button class="btn" data-fsdel="${i}" title="이 줄 지우기" aria-label="이 줄 지우기"${q.rows.length < 2 ? ' disabled' : ''}>✕</button></td></tr>
+      <tr class="lcd"><td colspan="4">${x ? `<span>진폭</span> <span translate="no">${fmt(x.sa)} MPa</span> · <span>견디는 횟수</span> <span translate="no">${x.N === 0 ? '0' : fmtLife(x.N)}</span> · <span${top ? ' style="color:var(--ink);font-weight:600"' : ''}>손상 몫</span> <span translate="no"${top ? ' style="color:var(--ink);font-weight:600"' : ''}>${f.D === Infinity ? (x.d === Infinity ? '100 %' : '—') : fsPct(f.D ? x.d / f.D : 0)}</span>` : ''}</td></tr></tbody>`; });
+  h += `</table></div><div class="row" style="margin-top:6px"><button class="btn" id="fsAdd">줄 추가</button>${f ? '<button class="btn" id="fsCsv">표 저장 (CSV)</button>' : ''}</div>
+    <p class="hint" style="margin-top:6px"><span>지금 건 하중이 100 %입니다.</span> <span>음수는 반대 방향으로 거는 하중입니다.</span> <span>표에 적은 순서는 결과에 영향이 없습니다.</span></p>
+    <details id="fsDet" style="margin-top:8px"${fsOpen ? ' open' : ''}><summary>하중 이력에서 표 만들기</summary>
+      <label class="hint" for="fsHist" style="display:block;margin-top:6px">시간 순서대로 잰 하중 값 (쉼표·공백·줄바꿈으로 나눔)</label><textarea id="fsHist" rows="4" spellcheck="false" style="width:100%;box-sizing:border-box;font-family:var(--mono);font-size:12px">${esc(fsHist)}</textarea>
+      <div class="fields" style="margin-top:6px"><label for="fsRef">지금 하중의 값</label><input id="fsRef" value="${esc(String(fsRef))}"></div>
+      <div class="row" style="margin-top:6px"><button class="btn" id="fsGo">세어서 표로 바꾸기</button></div>
+      <p class="hint" style="margin-top:6px"><span>오르내림을 레인플로 방법으로 셉니다. 이력 전체가 표 한 바퀴가 됩니다.</span> <span>종류가 ${FAT_ROWS}가지를 넘으면 큰 쪽으로 묶어서 손상이 실제보다 크게 나올 수 있습니다.</span></p></details>`;
+  if (fsMsg) h += `<p class="hint" id="fsMsg" role="status" style="margin-top:6px">${fsMsg}</p>`;
+  return h;
+}
+function fsClick(t) {
+  if (t.dataset.fsdel) fsSet(q => q.rows.splice(+t.dataset.fsdel, 1));
+  else if (t.id === 'fsAdd') { const q = state.fatspec; if (q.rows.length >= FAT_ROWS) { flash(`하중 표는 ${FAT_ROWS}줄까지입니다`); return; } fsSet(o => o.rows.push([...o.rows[o.rows.length - 1]])); }
+  else if (t.id === 'fsCsv') fsCSV();
+  else { fsHist = $('#fsHist').value; fsOpen = true;
+    try { let ref; try { ref = +exprValue($('#fsRef').value); } catch (_) { ref = NaN; } const v = fsParse(fsHist), r = fsCount(v, ref); fsRef = ref; fsSet(q => { q.rows = r.rows; });
+      fsMsg = `<span>값 ${v.length}개에서 하중 ${r.kinds}가지를 셌습니다.</span>${r.kinds > r.rows.length ? ` <span>표에는 ${r.rows.length}줄로 묶었습니다.</span>` : ''}`; renderPanel(); }
+    catch (e) { flash(e.message); } }
+}
+function fsChange(t) {
+  let v; try { v = +exprValue(t.value); } catch (_) { v = NaN; }
+  if (t.dataset.fs) { const [i, j] = t.dataset.fs.split(':').map(Number), r = [...state.fatspec.rows[i]]; r[j] = v;
+    if (fsRowOk(r)) return fsSet(q => { q.rows[i] = r; });
+    flash(j === 2 ? '되풀이 횟수는 0보다 커야 합니다' : FS_LOAD(v) ? '최대 하중은 최소 하중보다 커야 합니다' : '하중은 −10000 ~ 10000 %여야 합니다'); }
+  else if (t.id === 'fsBelow') return fsSet(q => { q.below = t.value; });
+  else if (t.id === 'fsCrit') { if (FS_CRIT(v)) return fsSet(q => { q.crit = v; }); flash('손상 한계는 0.1 ~ 3이어야 합니다'); }
+  else if (t.id === 'fsPass') { if (FS_PASS(v)) return fsSet(q => { q.pass = v; }); flash('목표 바퀴 수는 0보다 크고 1000000000 이하여야 합니다'); }
+  renderPanel();
+}
+function fsCSV() {
+  const q = fatSpec(), r = sim.result; if (!q || !r) return; const w = fatWorst(r); if (!w) return; const f = w.f, n = v => v === Infinity ? '∞' : +v.toPrecision(6), s = x => `"${String(x).replace(/"/g, '""')}"`;
+  const out = '\ufeff' + ['최대 하중 %', '최소 하중 %', '되풀이 횟수', '진폭 (MPa)', '평균 응력 (MPa)', '보정한 진폭 (MPa)', '견디는 횟수', '손상 (한 바퀴)'].map(x => DLi18n.tr(x)).join(',') + '\n' + q.rows.map((a, i) => { const x = f.rows[i]; return [...a, n(x.sa), n(x.sm), n(x.sar), n(x.N), n(x.d)].join(','); }).join('\n')
+    + `\n\n${DLi18n.tr('바디')},${s(w.p.name)}\n${DLi18n.tr('한 바퀴의 손상')},${n(f.D)}\n${DLi18n.tr('견디는 바퀴 수')},${n(f.life)}\n${DLi18n.tr('피로 안전율')},${n(f.n)}\n`;
+  if (D.canDownload) download('fatigue-spectrum.csv', out, 'text/csv'); else D.openText('변동 하중 피로 CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', out, 'fatigue-spectrum.csv');
+}
+// cad.fatigue의 blocks·history·unit·below·damage·target → 하중 표
+function fatScriptSpec(o) {
+  const bad = m => { throw new Error('cad.fatigue: ' + m); };
+  if (o.blocks != null && o.history != null) bad('blocks와 history는 하나만 쓰세요');
+  if (o.R != null) bad('R은 blocks·history와 함께 쓸 수 없습니다');
+  let rows;
+  if (o.history != null) { if (!Array.isArray(o.history) || o.history.some(x => !isFinite(+x))) bad('history는 숫자 목록이어야 합니다'); try { rows = fsCount(o.history.map(Number), o.unit != null ? +o.unit : 100).rows; } catch (e) { bad(e.message); } }
+  else { if (!Array.isArray(o.blocks) || !o.blocks.length || o.blocks.length > FAT_ROWS) bad(`blocks는 1 ~ ${FAT_ROWS}줄이어야 합니다`); rows = o.blocks.map((q, i) => { const r = Array.isArray(q) ? q.slice(0, 3).map(x => +exprValue(x)) : null; if (!fsRowOk(r)) bad(`blocks ${i + 1}번째 줄은 [최대 %, 최소 %, 횟수]여야 하고 최대가 최소보다 커야 합니다`); return r; }); }
+  const below = o.below == null ? 'haibach' : o.below, crit = o.damage == null ? 1 : +exprValue(o.damage), pass = o.target == null ? 1000 : +exprValue(o.target);
+  if (!FAT_BELOW.some(x => x[0] === below)) bad("below는 'haibach'·'line'·'none' 가운데 하나입니다");
+  if (!FS_CRIT(crit)) bad('손상 한계는 0.1 ~ 3이어야 합니다'); if (!FS_PASS(pass)) bad('목표 바퀴 수는 0보다 크고 1000000000 이하여야 합니다');
+  return { rows, below, crit, pass };
+}
+const fatWorst = r => r.parts.map(p => ({ p, f: fatOf(p.mat, p.maxVm) })).filter(x => x.f).reduce((a, x) => !a || x.f.n < a.f.n ? x : a, null);
 // ---- 피로 수명 (정적 결과의 후처리 — 다시 풀지 않음)
-const FAT_R = [['rev', '양쪽으로 똑같이 (R = −1)'], ['zero', '0 ↔ 최대 (R = 0)'], ['custom', '하중비 직접 입력']];
+const FAT_R = [['rev', '양쪽으로 똑같이 (R = −1)'], ['zero', '0 ↔ 최대 (R = 0)'], ['custom', '하중비 직접 입력'], ['spec', '크기가 다른 하중 여러 개 (표)']];
 const FAT_SURF = [['polish', '연마', 1], ['mach', '기계 가공', 0.9], ['hot', '열간 압연', 0.75], ['forge', '단조·주조 그대로', 0.65], ['custom', '계수 직접 입력', 0]];
 const FAT_MEAN = [['goodman', '굿맨 (Goodman)'], ['gerber', '거버 (Gerber)'], ['none', '보정 안 함']];
 const fatR = () => sim.fR === 'rev' ? -1 : sim.fR === 'zero' ? 0 : sim.fRv;
 const fatKs = () => sim.fSurf === 'custom' ? sim.fKs : FAT_SURF.find(x => x[0] === sim.fSurf)[2];
-const fatOf = (key, S) => { const C = fatCurve(key, fatKs()); return C && Object.assign(fatEval(C, S, fatR(), sim.fMean, sim.fN), { C }); };
+const fatOf = (key, S) => { const C = fatCurve(key, fatKs()), q = fatSpec(); return C && q ? { ...fatSpectrum(C, S, fatRows(q), fatSpecOpt(q)), C } : C && Object.assign(fatEval(C, S, fatR(), sim.fMean, sim.fN), { C }); };
+const fatKey = () => JSON.stringify([fatSpec(), sim.fR, sim.fRv, sim.fSurf, sim.fKs, sim.fMean, sim.fN]);
 const SUPS = '⁰¹²³⁴⁵⁶⁷⁸⁹', sup = e => String(e).split('').map(c => c === '-' ? '⁻' : SUPS[+c]).join('');
 // 반복 수: 언어와 상관없는 꼴 (∞ · < 10³ · 2.35×10⁵ · > 10¹⁰)
 function fmtLife(N) {
   if (N === Infinity) return '∞'; if (N < 1e3) return '< 10³'; if (N > FAT_MAX) return `> 10${sup(Math.log10(FAT_MAX))}`;
-  if (N < 1e4) return String(Math.round(N));
+  return N < 1e4 ? String(Math.round(N)) : fmtSci(N);
+}
+function fmtSci(N) {
+  if (N === 0) return '0'; if (N >= 0.01 && N < 1e4) return String(+N.toPrecision(3));
   let e = Math.floor(Math.log10(N)), m = +(N / 10 ** e).toPrecision(3); if (m >= 10) { m /= 10; e++; }
   return `${m === 1 ? '' : m + '×'}10${sup(e)}`;
 }
 // 수명 색: 10³ 이하 빨강 → 10⁷ 이상 파랑, 피로 한도 아래(무한)는 회색
 const lifeT = N => Math.max(0, Math.min(1, (7 - Math.log10(Math.max(1, N))) / 4));
 function fatHTML(r) {
-  const rows = r.parts.map(p => ({ p, f: fatOf(p.mat, p.maxVm) })), ok = rows.filter(x => x.f), w = ok.reduce((a, x) => !a || x.f.n < a.f.n ? x : a, null), multi = rows.length > 1;
+  const q = fatSpec(), rows = r.parts.map(p => ({ p, f: fatOf(p.mat, p.maxVm) })), ok = rows.filter(x => x.f), w = ok.reduce((a, x) => !a || x.f.n < a.f.n ? x : a, null), multi = rows.length > 1, lifeS = f => q ? fatPass(f.life, f.cyc) : fmtLife(f.life);
   let h = `<section><h2>피로 수명 (추정)</h2><div class="fields">
-    <label for="ftR">하중 되풀이</label><select id="ftR">${opts(FAT_R, sim.fR)}</select>
-    ${sim.fR === 'custom' ? `<label for="ftRv">하중비 R</label><input id="ftRv" value="${esc(String(sim.fRv))}">` : ''}
+    <label for="ftR">하중 되풀이</label><select id="ftR">${opts(FAT_R, q ? 'spec' : sim.fR)}</select>
+    ${!q && sim.fR === 'custom' ? `<label for="ftRv">하중비 R</label><input id="ftRv" value="${esc(String(sim.fRv))}">` : ''}
     <label for="ftS">표면 상태</label><select id="ftS">${opts(FAT_SURF.map(x => [x[0], x[2] ? `${x[1]} (×${x[2]})` : x[1]]), sim.fSurf)}</select>
     ${sim.fSurf === 'custom' ? `<label for="ftKs">표면 계수</label><input id="ftKs" value="${esc(String(sim.fKs))}">` : ''}
     <label for="ftM">평균 응력</label><select id="ftM">${opts(FAT_MEAN, sim.fMean)}</select>
-    <label for="ftN">목표 반복 수</label><input id="ftN" value="${esc(String(sim.fN))}"></div>`;
+    ${q ? `<label for="fsBelow">작은 하중</label><select id="fsBelow" title="피로 한도보다 작은 하중을 세는 방법">${opts(FAT_BELOW, q.below)}</select><label for="fsCrit">손상 한계</label><input id="fsCrit" value="${q.crit}"><label for="fsPass">목표 바퀴 수</label><input id="fsPass" value="${q.pass}">`
+      : `<label for="ftN">목표 반복 수</label><input id="ftN" value="${esc(String(sim.fN))}">`}</div>`;
+  if (q) h += fatSpecHTML(q, w && w.f);
   if (!w) return h + `<p class="hint" style="margin-top:8px">이 재질(유리·고무)은 S-N 곡선으로 수명을 어림할 수 없습니다.</p></section>`;
   const f = w.f, C = f.C, col = v => v < 1 ? 'var(--c1)' : v < 1.5 ? 'var(--c2)' : 'var(--c3)', nTxt = v => v >= 100 ? '100 이상' : fmt(v);
-  const verdict = f.life < 1e3 ? '아주 짧음' : f.n < 1 ? '목표보다 짧음' : f.n < 1.5 ? '목표는 넘지만 여유가 적음' : f.life === Infinity ? '피로 한도 아래' : '목표보다 김';
-  h += `<dl class="info" style="margin-top:10px"><dt>예상 수명 (반복 수)</dt><dd style="color:${col(f.n)};font-weight:600"><span id="ftLife">${fmtLife(f.life)}</span> · ${verdict}</dd>
+  const low = q ? f.rows.some(x => x.low && x.d > 0) : f.life < 1e3;
+  const verdict = (q ? f.life < 1 : f.life < 1e3) ? (q ? '한 바퀴도 못 견딤' : '아주 짧음') : f.n < 1 ? '목표보다 짧음' : f.n < 1.5 ? '목표는 넘지만 여유가 적음' : f.life === Infinity ? '피로 한도 아래' : '목표보다 김';
+  if (q) h += `<dl class="info" style="margin-top:10px"><dt>견디는 바퀴 수</dt><dd style="color:${col(f.n)};font-weight:600"><span id="ftLife" translate="no">${lifeS(f)}</span> · <span>${verdict}</span></dd>
+    <dt>목표에서 피로 안전율</dt><dd style="color:${col(f.n)};font-weight:600">${nTxt(f.n)}</dd>
+    <dt>한 바퀴의 손상</dt><dd translate="no" id="fsD">${f.D === Infinity ? '∞' : f.D ? fmtSci(f.D) : '0'}</dd>
+    <dt>목표까지 쌓이는 손상</dt><dd translate="no">${f.D === Infinity ? '∞' : f.D ? fmtSci(f.D * q.pass) : '0'} / ${q.crit}</dd>
+    <dt>한 바퀴의 하중 횟수</dt><dd translate="no">${f.cyc < 1e4 ? +f.cyc.toPrecision(6) : fmtSci(f.cyc)}</dd></dl>`;
+  else h += `<dl class="info" style="margin-top:10px"><dt>예상 수명 (반복 수)</dt><dd style="color:${col(f.n)};font-weight:600"><span id="ftLife">${fmtLife(f.life)}</span> · ${verdict}</dd>
     <dt>목표에서 피로 안전율</dt><dd style="color:${col(f.n)};font-weight:600">${nTxt(f.n)}</dd>
     <dt>응력 진폭 / 평균</dt><dd>${fmt(f.sa)} / ${fmt(f.sm)} MPa</dd>
     <dt>보정한 진폭</dt><dd>${isFinite(f.sar) ? fmt(f.sar) + ' MPa' : '∞'}</dd>
     <dt>목표에서 견디는 진폭</dt><dd>${fmt(C.strength(sim.fN))} MPa</dd></dl>`;
-  if (multi) h += `<div class="cfgwrap" style="margin-top:10px"><table class="xtable"><thead><tr><th>바디</th><th>예상 수명</th><th>피로 안전율</th></tr></thead><tbody>${rows.map(x =>
-    `<tr${x === w ? ' style="font-weight:600"' : ''}><td translate="no">${esc(x.p.name)}</td><td class="n" style="white-space:nowrap">${x.f ? fmtLife(x.f.life) : '—'}</td><td class="n"${x.f ? ` style="color:${col(x.f.n)}"` : ''}>${x.f ? nTxt(x.f.n) : '—'}</td></tr>`).join('')}</tbody></table></div>${ok.length < rows.length ? '<p class="hint" style="margin-top:6px">— 표시한 바디의 재질(유리·고무)은 수명을 어림하지 않습니다.</p>' : ''}`;
-  if (f.life < 1e3) h += `<p class="dlg-err">수명이 10³회보다 짧은 곳은 재료가 되풀이해 소성 변형하는 영역(저주기 피로)이라 이 방식으로 숫자를 낼 수 없습니다 — 응력을 먼저 낮추세요.</p>`;
-  if (w.p.sf < 1) h += `<p class="dlg-err">최대 응력이 항복강도를 넘습니다 — 첫 하중에서 영구 변형이 생기므로 피로 수명보다 항복을 먼저 해결하세요.</p>`;
-  return h + `<p class="hint" style="margin-top:8px">지금 건 하중이 가장 큰 순간의 응력이라고 보고, 가장 약한 곳의 등가 응력을 재질 S-N 곡선(σa = ${fmt(C.sf)}·(2N)^${C.b.toFixed(4)}, 인장강도 ${C.su} MPa${C.lim ? `, 피로 한도 ${fmt(C.se)} MPa` : ''})에 맞춘 값입니다. 피로 안전율은 하중을 몇 배로 키워도 목표 반복 수를 견디는지입니다.</p>
-    <p class="hint" style="margin-top:6px">대표값으로 구한 추정입니다. 실제 수명은 같은 조건에서도 몇 배씩 흩어지고 용접부·부식·온도·크기는 반영하지 않습니다. 압축도 인장처럼 봅니다(안전 쪽). 피로에 중요한 부품은 시험으로 확인하세요.</p></section>`;
+  if (multi) h += `<div class="cfgwrap" style="margin-top:10px"><table class="xtable"><thead><tr><th>바디</th><th>${q ? '견디는 바퀴 수' : '예상 수명'}</th><th>피로 안전율</th></tr></thead><tbody>${rows.map(x =>
+    `<tr${x === w ? ' style="font-weight:600"' : ''}><td translate="no">${esc(x.p.name)}</td><td class="n" style="white-space:nowrap">${x.f ? lifeS(x.f) : '—'}</td><td class="n"${x.f ? ` style="color:${col(x.f.n)}"` : ''}>${x.f ? nTxt(x.f.n) : '—'}</td></tr>`).join('')}</tbody></table></div>${ok.length < rows.length ? '<p class="hint" style="margin-top:6px">— 표시한 바디의 재질(유리·고무)은 수명을 어림하지 않습니다.</p>' : ''}`;
+  if (low) h += `<p class="dlg-err">수명이 10³회보다 짧은 곳은 재료가 되풀이해 소성 변형하는 영역(저주기 피로)이라 이 방식으로 숫자를 낼 수 없습니다 — 응력을 먼저 낮추세요.</p>`;
+  if (w.p.sf < (q ? Math.max(...q.rows.flatMap(x => [Math.abs(x[0]), Math.abs(x[1])])) / 100 : 1)) h += `<p class="dlg-err">최대 응력이 항복강도를 넘습니다 — 첫 하중에서 영구 변형이 생기므로 피로 수명보다 항복을 먼저 해결하세요.</p>`;
+  if (q) h += `<p class="hint" style="margin-top:8px"><span>하중마다 (횟수 ÷ 견디는 횟수)를 더한 것이 손상이고, 손상 한계에 닿으면 끊어진다고 봅니다(마이너 규칙).</span> <span>하중 순서의 영향은 넣지 않으므로, 드물게 큰 하중이 섞이면 손상 한계를 0.3 ~ 0.7로 낮춰 보세요.</span>${C.lim ? ' <span>모든 하중이 피로 한도보다 작으면 끊어지지 않는다고 봅니다.</span>' : ''}</p>`;
+  else h += `<p class="hint" style="margin-top:8px">지금 건 하중이 가장 큰 순간의 응력이라고 보고, 가장 약한 곳의 등가 응력을 재질 S-N 곡선(σa = ${fmt(C.sf)}·(2N)^${C.b.toFixed(4)}, 인장강도 ${C.su} MPa${C.lim ? `, 피로 한도 ${fmt(C.se)} MPa` : ''})에 맞춘 값입니다. 피로 안전율은 하중을 몇 배로 키워도 목표 반복 수를 견디는지입니다.</p>`;
+  return h + `<p class="hint" style="margin-top:6px">대표값으로 구한 추정입니다. 실제 수명은 같은 조건에서도 몇 배씩 흩어지고 용접부·부식·온도·크기는 반영하지 않습니다. 압축도 인장처럼 봅니다(안전 쪽). 피로에 중요한 부품은 시험으로 확인하세요.</p></section>`;
 }
 // 격자·조건 → 정적 풀이 입력 (화면 해석과 cad.stress가 같이 씀). fix·load = 면 목록, o = {force, dir, th:'none'|'dt'|'field', dT, tRef, field:{G, T, map}}
 // 열팽창: 격자 절점마다 ΔT(고르게 = dT, 열 해석 결과 = 그 절점 위치의 온도 − 기준 온도)와 재질마다 선팽창 계수 α
@@ -16318,15 +16424,16 @@ function buildSimGeom() {
   if (r.modal) { buildModeGeom(); return; }
   if (r.thermal) { buildThermalGeom(); return; }
   if (r.topo) { buildTopoGeom(); return; }
+  sim.fatKey = sim.mode === 'fat' ? fatKey() : '';
   let maxD = 0; if (sim.mode === 'disp') for (const pt of r.parts) for (let i = 0; i < pt.vU.length; i += 3) maxD = Math.max(maxD, Math.hypot(pt.vU[i], pt.vU[i + 1], pt.vU[i + 2]));
   if (sim.disp) for (const g of sim.disp.values()) g.dispose();
   sim.disp = new Map();
   for (const pt of r.parts) {
-    const a = pt.surf, n = a.length / 3, pos = new Float32Array(a.length), col = new Float32Array(a.length), fc = sim.mode === 'fat' ? fatCurve(pt.mat, fatKs()) : null;
+    const a = pt.surf, n = a.length / 3, pos = new Float32Array(a.length), col = new Float32Array(a.length), fc = sim.mode === 'fat' ? fatCurve(pt.mat, fatKs()) : null, fq = fc && fatSpec(), fr = fq && fatRows(fq), fo = fq && fatSpecOpt(fq), fn = fq ? fr.reduce((x, y) => x + y.n, 0) : 0;
     for (let i = 0; i < n; i++) {
       pos[3 * i] = a[3 * i] + pt.vU[3 * i] * k; pos[3 * i + 1] = a[3 * i + 1] + pt.vU[3 * i + 1] * k; pos[3 * i + 2] = a[3 * i + 2] + pt.vU[3 * i + 2] * k;
       let c;
-      if (sim.mode === 'fat') { const N = fc ? fatEval(fc, pt.vVm[i], fatR(), sim.fMean, sim.fN).life : Infinity; c = N === Infinity ? [0.74, 0.77, 0.8] : heat(lifeT(N)); }
+      if (sim.mode === 'fat') { const N = fq ? fn * fatSpectrum(fc, pt.vVm[i], fr, fo, true) : fc ? fatEval(fc, pt.vVm[i], fatR(), sim.fMean, sim.fN).life : Infinity; c = N === Infinity ? [0.74, 0.77, 0.8] : heat(lifeT(N)); }
       else if (sim.mode === 'risk') {
         // 그 바디 재질의 항복강도 대비 비율: 기준 미만은 회색, 기준~100%는 노랑→빨강, 항복 초과는 보라
         const q = pt.vR[i], th = sim.riskPct / 100;
@@ -16411,6 +16518,7 @@ function renderSimPanel() {
   if (!b) { sim.open = false; renderPanel(); return; }
   const list = simBodies();
   if (sim.result && (simKindOf(sim.result) !== sim.kind || sim.result.parts.length !== list.length || sim.result.parts.some((p, i) => p.geom !== list[i].geom || p.mat !== simMatKey(list[i]) || (p.rho != null && p.rho !== simRho(list[i]))) || (sim.result.combo && !sim.running && lcComStale(list)))) { const c = sim.result.combo; simInvalidate(); if (c) rebuildScene(); }
+  if (sim.mode === 'fat' && sim.disp && sim.result && simKindOf(sim.result) === 'static' && sim.fatKey !== fatKey()) { buildSimGeom(); rebuildScene(); } // 실행 취소로 하중 표가 바뀌었을 때
   if (sim.kind === 'thermal') { renderThermalPanel(); return; }
   if (sim.kind === 'topo') { renderTopoPanel(); return; }
   const freq = sim.kind === 'freq', shock = sim.kind === 'shock', mk = simMatKey(b), M = MECH[mk], cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id), modal = sim.kind === 'modal', buck = sim.kind === 'buckle';
@@ -16507,6 +16615,7 @@ panel.addEventListener('click', ev => {
   else if (t.dataset.simclear) { sim[t.dataset.simclear].length = 0; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smRun') { sim.pick = null; runSim(); }
   else if (t.dataset.lcuse || t.dataset.lcdel || t.dataset.lkuse || t.dataset.lkdel || ['lcAdd', 'lcRun', 'lcSave', 'lkAdd'].includes(t.id)) lcClick(t);
+  else if (t.dataset.fsdel || ['fsAdd', 'fsCsv', 'fsGo'].includes(t.id)) fsClick(t);
   else if (t.id === 'cvGo') runCv();
   else if (t.dataset.cvuse) cvShow(+t.dataset.cvuse);
   else if (t.dataset.cvgo) cvGo(t.dataset.cvgo);
@@ -16524,6 +16633,7 @@ panel.addEventListener('click', ev => {
   else if (t.id === 'tpStl') topoExportSTL();
   else if (t.id === 'smPlay') { sim.play = !sim.play; if (sim.play) startModeAnim(); else { stopModeAnim(); modeFrame(); } renderPanel(); }
 }, true);
+panel.addEventListener('toggle', ev => { if (ev.target.id === 'fsDet') fsOpen = ev.target.open; }, true);
 // 피로 설정은 정적 결과를 그대로 두고 수명만 다시 계산
 const fatChanged = () => { if (sim.mode === 'fat' && sim.result) { buildSimGeom(); rebuildScene(); } renderPanel(); };
 const setSimMat = (id, v) => { if (!MECH[v]) return; checkpoint(); (state.props[id] ||= {}).mat = v; delete state.props[id].dens; persist(); simInvalidate(); rebuildScene(); renderPanel(); };
@@ -16544,6 +16654,10 @@ panel.addEventListener('change', ev => {
   else if (t.id === 'smTh') { sim.th = t.value; sim.err = ''; simInvalidate(); rebuildScene(); renderPanel(); }
   else if (t.id === 'smDT') { let v; try { v = exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v !== 0 && Math.abs(v) < 1e4) { sim.dT = v; simInvalidate(); rebuildScene(); } else flash('온도 변화 ΔT는 0이 아닌 수여야 합니다'); renderPanel(); }
   else if (t.id === 'smTref') { let v; try { v = exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v > -273.15 && v < 1e5) { sim.tRef = v; simInvalidate(); rebuildScene(); } else flash('기준 온도는 −273.15 °C보다 높아야 합니다'); renderPanel(); }
+  else if (t.id === 'ftR' && (t.value === 'spec' || fatSpec())) { const on = t.value === 'spec'; if (!on) sim.fR = t.value; fsSet(q => { q.on = on; }); }
+  else if (t.dataset.fs || ['fsBelow', 'fsCrit', 'fsPass'].includes(t.id)) fsChange(t);
+  else if (t.id === 'fsHist') fsHist = t.value;
+  else if (t.id === 'fsRef') { let v; try { v = +exprValue(t.value); } catch (_) { v = NaN; } if (isFinite(v) && v !== 0) fsRef = v; else flash('지금 하중에 해당하는 값은 0이 아닌 수여야 합니다'); }
   else if (t.id === 'ftR' || t.id === 'ftS' || t.id === 'ftM') { sim[{ ftR: 'fR', ftS: 'fSurf', ftM: 'fMean' }[t.id]] = t.value; fatChanged(); }
   else if (t.id === 'ftRv' || t.id === 'ftKs' || t.id === 'ftN') {
     let v; try { v = +exprValue(t.value); } catch (_) { v = NaN; }

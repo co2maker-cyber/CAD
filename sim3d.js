@@ -59,6 +59,54 @@ export function fatEval(C, S, R, mean, N) {
   return { sa, sm, sar, life: broke ? 0 : C.life(sar), n };
 }
 
+// ---- 변동 하중 (크기가 다른 하중 여러 개): 마이너 누적 손상 D = Σ n / N, 합이 한계(보통 1)에 닿으면 끝
+export const FAT_ROWS = 40; // 하중 표의 줄 수 상한
+// S = 지금 하중(비율 1)의 응력, rows = [{hi, lo, n}] (하중 비율, n = 표 한 바퀴의 횟수), o = {mean, below, crit, pass}
+// below = 피로 한도보다 작은 하중을 세는 법: 'haibach'(기울기를 눕힌 직선 2k − 1) | 'line'(직선 그대로) | 'none'(안 셈). 모든 하중이 피로 한도 아래면 어느 쪽이든 무한 수명
+// → {life 표를 몇 바퀴, n 하중을 몇 배로 키워도 pass 바퀴를 견디는지, D 한 바퀴의 손상, cyc 한 바퀴의 횟수, rows[{sa, sm, sar, N, d, low}]}
+export function fatSpectrum(C, S, rows, o, lifeOnly) {
+  const k = -1 / C.b, R = rows.map(r => ({ a: (r.hi - r.lo) / 2, m: Math.abs(r.hi + r.lo) / 2, n: r.n })), pk = R.reduce((a, r) => Math.max(a, r.a + r.m), 0), crit = o.crit || 1;
+  const eq = (r, s) => { const x = r.m * s / C.su, den = o.mean === 'goodman' ? 1 - x : o.mean === 'gerber' ? 1 - x * x : 1; return (r.a + r.m) * s >= C.su || den <= 0 ? Infinity : r.a * s / den; };
+  const count = (sar, over) => {
+    if (sar === Infinity) return 0; if (sar <= 0) return Infinity;
+    if (C.lim && sar <= C.se) return !over || o.below === 'none' ? Infinity : o.below === 'line' ? 0.5 * Math.pow(sar / C.sf, 1 / C.b) : C.nk * Math.pow(sar / C.se, 1 - 2 * k);
+    return 0.5 * Math.pow(sar / C.sf, 1 / C.b);
+  };
+  const at = s => { const q = R.map(r => eq(r, s)), over = q.some(v => v > C.se); let D = 0; const N = q.map((v, i) => { const c = count(v, over); D += c === 0 ? Infinity : R[i].n / c; return c; }); return { q, N, D }; };
+  const x = at(S), life = x.D === 0 ? Infinity : x.D === Infinity ? 0 : crit / x.D; if (lifeOnly) return life;
+  let n = Infinity;
+  if (S > 0) {
+    let lo = 0, hi = C.su / (S * pk); const ok = f => at(S * f).D * o.pass <= crit;
+    if (ok(hi * (1 - 1e-12))) lo = hi; else for (let i = 0; i < 80 && hi - lo > 1e-12 * hi; i++) { const f = (lo + hi) / 2; if (ok(f)) lo = f; else hi = f; }
+    n = lo;
+  }
+  return { life, n, D: x.D, cyc: R.reduce((a, r) => a + r.n, 0), rows: R.map((r, i) => ({ sa: r.a * S, sm: r.m * S, sar: x.q[i], N: x.N[i], d: x.N[i] === 0 ? Infinity : r.n / x.N[i], low: x.N[i] < 1e3 })) };
+}
+// 레인플로 세기 (ASTM E1049, 되풀이되는 이력): 하중 이력 → 닫힌 사이클 [[최대, 최소, 횟수]…]. 가장 큰 값에서 시작하게 돌려 놓아 반쪽 사이클이 남지 않음
+export function rainflow(v) {
+  if (v.length < 2) return [];
+  let k = 0; for (let i = 1; i < v.length; i++) if (v[i] > v[k]) k = i;
+  const t = []; // 꺾이는 점만
+  for (let i = 0; i <= v.length; i++) { const x = v[(k + i) % v.length], n = t.length; if (n && x === t[n - 1]) continue; if (n > 1 && (t[n - 1] - t[n - 2]) * (x - t[n - 1]) > 0) t[n - 1] = x; else t.push(x); }
+  const s = [], m = new Map();
+  for (const x of t) {
+    s.push(x);
+    while (s.length > 2) { const n = s.length, a = s[n - 3], b = s[n - 2]; if (Math.abs(s[n - 1] - b) < Math.abs(b - a)) break; const key = Math.max(a, b) + '|' + Math.min(a, b); m.set(key, (m.get(key) || 0) + 1); s.splice(n - 3, 2); }
+  }
+  return [...m].map(([q, n]) => [...q.split('|').map(Number), n]).sort((a, b) => (b[0] - b[1]) - (a[0] - a[1]));
+}
+// 사이클 종류가 max보다 많으면 눈금에 맞춰 합침 — 최대는 올리고 최소는 내려서 손상이 줄지 않게 (안전 쪽)
+export function groupCycles(L, max = FAT_ROWS) {
+  if (L.length <= max) return L;
+  let lo = Infinity, hi = -Infinity; for (const q of L) { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[0]); }
+  for (let k = 64; k > 1; k--) {
+    const st = (hi - lo) / k, m = new Map();
+    for (const [a, b, n] of L) { const key = Math.ceil((a - lo) / st - 1e-9) + '|' + Math.floor((b - lo) / st + 1e-9); m.set(key, (m.get(key) || 0) + n); }
+    if (m.size <= max) return [...m].map(([q, n]) => { const [a, b] = q.split('|').map(Number); return [lo + a * st, lo + b * st, n]; }).sort((a, b) => (b[0] - b[1]) - (a[0] - a[1]));
+  }
+  return [[hi, lo, L.reduce((a, q) => a + q[2], 0)]];
+}
+
 // ---------------------------------------------------------------- 복셀화
 // 바디 메시를 한 변 h인 정육면체 격자로: 각 (x,y) 기둥마다 +Z 광선 한 번으로 안쪽 구간을 채움
 export function voxelize(geom, target) { return voxelizeMulti([geom], target); }
