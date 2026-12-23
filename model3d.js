@@ -8,6 +8,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camSurf, camDrill, camGcode, camGcodeAll, camTools, camToolKey, camToolOf, camCheck, CAM_TAPS, camTapFit, camIsTap, camHasArcs, CAM_DEF, CAM_RAPID, camSim, nestPack, NEST_ROTS, NEST_MAX } from './extras3d.js';
 import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
+import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
 import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, gridBase, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, thermalMain, topoMain, heat } from './sim3d.js';
@@ -7004,7 +7005,7 @@ function disposeGroup(g) { g.traverse(o => { if (o.geometry && !o.userData.keepG
 function bodyColor(b, i) { const p = state.props[b.id]; return (p && p.color) || BODY_COLORS[i % BODY_COLORS.length]; }
 
 function rebuildScene() {
-  disposeGroup(gBodies); disposeGroup(gSketch);
+  if (gv.on && gv.tint !== T.accent) gvDraw(); disposeGroup(gBodies); disposeGroup(gSketch);
   const clip = view.section ? [clipPlane] : [];
   if (view.section) { const n = { x: V3(-1, 0, 0), y: V3(0, -1, 0), z: V3(0, 0, -1) }[view.secAxis]; clipPlane.set(n, +view.secPos); }
   const xray = view.display === 'xray', wire = view.display === 'wire', real = view.display === 'render', dra = view.display === 'draft', thk = view.display === 'thick', srf = view.display === 'surf', cmp = view.display === 'cmp' ? cmPair() : null, prt = view.display === 'print', pro = prt ? viewPrOpts() : null;
@@ -7399,7 +7400,7 @@ function sceneBox() {
   return box;
 }
 function setView(dir) {
-  const box = sceneBox(), c = box.getCenter(V3(0, 0, 0)), r = Math.max(10, box.getSize(V3(0, 0, 0)).length() / 2);
+  const gb = gvBox(), box = gb ? (bodies.length ? sceneBox().union(gb) : gb) : sceneBox(), c = box.getCenter(V3(0, 0, 0)), r = Math.max(gb ? 1 : 10, box.getSize(V3(0, 0, 0)).length() / 2);
   const dist = r / Math.sin(camera.fov * DEG / 2) * 1.1;
   const v = (dir || camera.position.clone().sub(controls.target)).clone().normalize();
   camera.position.copy(c).addScaledVector(v, dist); controls.target.copy(c); camera.near = dist / 200; camera.far = dist * 50; camera.updateProjectionMatrix(); controls.update(); draw();
@@ -7871,6 +7872,7 @@ function renderPanel() {
       ${proj.last ? `<p class="hint">마지막 투영: ${(proj.msg || []).map(t => `<b>${esc(t)}</b>`).join(' · ')}</p>` : ''}<div class="row" style="margin-top:8px"><button class="btn" id="pjUndo" ${proj.last ? '' : 'disabled'}>마지막 투영 지우기</button><button class="btn" id="pjOff">끝내기 (Esc)</button></div></section>`;
   }
   if (cam.on) h += camHTML();
+  if (gv.on) h += gvHTML();
   if (measure.on) {
     let m = '모델 표면의 두 점을 클릭하세요';
     if (measure.pts.length === 1) m = '두 번째 점을 클릭하세요';
@@ -8846,7 +8848,7 @@ function camHTML() {
   }
   if (surf && cam.res && cam.strat === 'water') h += `<p class="hint" style="margin-top:6px">등고선은 가파른 벽 둘레만 깎습니다${cam.rough ? '' : ' — 덩어리 재료를 먼저 덜어 내려면 황삭 먼저를 켜거나 앞에 포켓·황삭 가공을 넣으세요'}.</p>`;
   h += drill && cam.cyc === 'tap' ? `<p class="hint" style="margin-top:6px">탭 사이클은 주축 회전과 이송이 맞물리는 기계(리지드 탭)나 늘어나는 탭 홀더가 있어야 합니다. GRBL 등 고정 사이클을 모르는 기계에서는 쓰지 마세요. 이송은 피치 × 회전수로 자동 계산하니 기계의 이송 배율을 100%에 두세요. 기계에 넣기 전에 G-code 시뮬레이터로 확인하세요.</p>` : drill ? `<p class="hint" style="margin-top:6px">${cam.can ? '고정 사이클(G81·G82·G83·G73)을 모르는 기계(GRBL 등)에서는 고정 사이클을 끄세요.' : '고정 사이클 없이 G0·G1로 풀어 씁니다.'} 머묾 시간 P는 초 단위입니다. 내림 속도와 회전수를 재료와 드릴에 맞게 정하고, 기계에 넣기 전에 G-code 시뮬레이터로 확인하세요.</p>` : surf ? `<p class="hint" style="margin-top:6px">위에서 볼 엔드밀이 닿는 곳만 깎습니다 — 아래로 파인 곳과 공구보다 좁은 안쪽 모서리에는 재료가 남습니다. G-code의 Z는 공구 끝 높이이고, 소재 윗면이 바디 윗면과 같다고 봅니다. 공구 자루와 홀더가 부딪히는지는 검사하지 않습니다. 기계에 넣기 전에 G-code 시뮬레이터로 확인하세요.</p>` : `<p class="hint" style="margin-top:6px">화면의 진한 선이 가공 경로, 점선이 급속 이동입니다. 평엔드밀이 곧게 내려가므로 센터 커팅 공구를 쓰세요. 안쪽 모서리에는 공구 반지름만큼 남습니다. 기계에 넣기 전에 G-code 시뮬레이터로 확인하세요.</p>`;
-  h += `<div class="row" style="margin-top:8px"><button class="btn primary" id="camSave" ${cam.res ? '' : 'disabled'}>G-code 저장</button><button class="btn" id="camOff">끝내기 (Esc)</button></div></section>`;
+  h += `<div class="row" style="margin-top:8px"><button class="btn primary" id="camSave" ${cam.res ? '' : 'disabled'}>G-code 저장</button><button class="btn" id="camView" ${cam.res ? '' : 'disabled'} title="만든 G-code를 다시 읽어 줄마다 공구가 어디로 가는지 보기">G-code 보기</button><button class="btn" id="camOff">끝내기 (Esc)</button></div></section>`;
   return h + camListHTML();
 }
 function camRestHTML(R) {
@@ -8972,8 +8974,8 @@ function camSimFill(g, st) {
   g.attributes.position.needsUpdate = true; g.attributes.color.needsUpdate = true; g.computeVertexNormals();
 }
 function camSimTool(m, st) { m.visible = !!st.tool; if (st.tool) m.position.set(st.tool[0], st.tool[1], st.tool[2]); }
-function camSimObjs() { // 소재 높이 지도 메시 + 소재 테두리 + 공구
-  const st = cam.simSt, out = []; if (!st) return out;
+function camSimObjs(st = cam.simSt, res = cam.res, own = cam) { // 소재 높이 지도 메시 + 소재 테두리 + 공구
+  const out = []; if (!st) return out;
   const { nx, ny, x0, y0, cx, cy } = st, pos = new Float32Array(nx * ny * 3), idx = [];
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const k = j * nx + i; pos[k * 3] = x0 + (i + 0.5) * cx; pos[k * 3 + 1] = y0 + (j + 0.5) * cy; }
   for (let j = 0; j + 1 < ny; j++) for (let i = 0; i + 1 < nx; i++) { const a = j * nx + i, b = a + 1, c = a + nx, d = c + 1; idx.push(a, b, d, a, d, c); }
@@ -8983,11 +8985,11 @@ function camSimObjs() { // 소재 높이 지도 메시 + 소재 테두리 + 공�
   for (const z of [zt, zb]) E.push(X0, Y0, z, X1, Y0, z, X1, Y0, z, X1, Y1, z, X1, Y1, z, X0, Y1, z, X0, Y1, z, X0, Y0, z);
   for (const [x, y] of [[X0, Y0], [X1, Y0], [X1, Y1], [X0, Y1]]) E.push(x, y, zt, x, y, zb);
   const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.Float32BufferAttribute(E, 3)); out.push(new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: T.muted || '#8a94a6' })));
-  const r = cam.res.opt.tool / 2; let tg = new THREE.CylinderGeometry(r, r, r * 6, 24); tg.rotateX(Math.PI / 2); tg.translate(0, 0, r * 3);
-  if (cam.res.opt.op === 'surf') { tg.translate(0, 0, r); const bg = new THREE.SphereGeometry(r, 24, 16); bg.translate(0, 0, r); tg = mergeGeoms([tg.toNonIndexed(), bg.toNonIndexed()]); }
-  if (cam.res.opt.op === 'drill') { const cn = Math.max(1e-2, cam.res.info.cone); tg.translate(0, 0, cn); const bg = new THREE.ConeGeometry(r, cn, 24); bg.rotateX(-Math.PI / 2); bg.translate(0, 0, cn / 2); tg = mergeGeoms([tg.toNonIndexed(), bg.toNonIndexed()]); }
+  const r = res.opt.tool / 2; let tg = new THREE.CylinderGeometry(r, r, r * 6, 24); tg.rotateX(Math.PI / 2); tg.translate(0, 0, r * 3);
+  if (res.opt.op === 'surf') { tg.translate(0, 0, r); const bg = new THREE.SphereGeometry(r, 24, 16); bg.translate(0, 0, r); tg = mergeGeoms([tg.toNonIndexed(), bg.toNonIndexed()]); }
+  if (res.opt.op === 'drill') { const cn = Math.max(1e-2, res.info.cone); tg.translate(0, 0, cn); const bg = new THREE.ConeGeometry(r, cn, 24); bg.rotateX(-Math.PI / 2); bg.translate(0, 0, cn / 2); tg = mergeGeoms([tg.toNonIndexed(), bg.toNonIndexed()]); }
   const tool = new THREE.Mesh(tg, new THREE.MeshLambertMaterial({ color: '#e0a030', transparent: true, opacity: 0.85 })); camSimTool(tool, st); out.push(tool);
-  cam.simObj = { mesh, tool, n: st.h.length };
+  own.simObj = { mesh, tool, n: st.h.length };
   return out;
 }
 function camStop() { if (cam.play) { cancelAnimationFrame(cam.play.raf); cam.play = null; const b = $('#camPlay'); if (b) b.textContent = '재생 ▶'; } }
@@ -9053,9 +9055,152 @@ function camLines() { // 미리보기: 가공(진한 선)·급속(점선)·대�
   if (fast.length) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(fast, 3)); const sz = Math.max(1, cam.res.opt.tool); const l = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: T.muted || '#8a94a6', dashSize: sz * 0.6, gapSize: sz * 0.4, depthTest: false })); l.computeLineDistances(); l.renderOrder = 10; out.push(l); }
   return out;
 }
+// ---------------------------------------------------------------- G-code 보기 (읽기·시간 계산은 gcode.js, 여기는 화면·재생)
+// 파일 내용은 모델에 저장하지 않음. 경로는 gGc 그룹에 따로 두어 모델을 다시 그려도 그대로 씀.
+const GV_EXT = /\.(nc|ngc|cnc|tap|gcode|gco|g|eia|min|mpf|iso|txt)$/i, GV_SIZE = 5e7, gGc = new THREE.Group(); scene.add(gGc);
+const GV_KIND = [['auto', '알아서'], ['mill', '밀링·라우터'], ['lathe', '선반'], ['print', '3D 프린터']], GV_UNIT = [['auto', '파일대로'], ['mm', 'mm'], ['inch', '인치']], GV_COL = [['kind', '한 가지 색'], ['tool', '공구마다'], ['feed', '이송 속도'], ['z', '높이 Z']], GV_SPD = [['fit', '12초에 모두'], ['1', '실제 속도'], ['10', '10배 빠르게'], ['100', '100배 빠르게']];
+const GV_TYPE = [['flat', '평엔드밀'], ['ball', '볼 엔드밀'], ['drill', '드릴'], ['tap', '탭']], GV_KN = { mill: '밀링', lathe: '선반', print: '3D 프린터' };
+const gv = { on: false, name: '', text: '', R: null, err: '', kind: 'auto', unit: 'auto', rapid: GC_RAPID, change: 0, x: 0, y: 0, z: 0, color: 'kind', fast: true, hide: false, spd: 'fit', at: 0, top: 0, sim: false, over: {}, play: null, obj: null, S: null, st: null, simObj: null, low: null, tint: '' };
+function gvRead() { // 설정대로 다시 읽음 (파일 내용은 그대로)
+  gvStop(); gv.S = gv.st = null; const R = gv.R = readGcode(gv.text, { kind: gv.kind, unit: gv.unit, rapid: gv.rapid, change: gv.change });
+  gv.err = R.n ? '' : '공구가 움직이는 줄을 찾지 못했습니다'; for (const t of R.all) if (gv.over[t.n]) { Object.assign(t, gv.over[t.n]); t.known = true; }
+  gv.at = R.time; if (!gvCanSim()) gv.sim = false;
+}
+const gvCanSim = () => !!gv.R && gv.R.kind === 'mill' && gv.R.n > 0 && gv.R.n <= GC_SIM_MAX && !!gv.R.box;
+function gvLoad(text, name) {
+  if (/\u0000/.test(text.slice(0, 4000))) { flash('글로 된 G-code 파일이 아닙니다'); return false; }
+  gv.text = text; gv.name = String(name || 'G-code').slice(0, 80); gv.kind = gv.unit = 'auto'; gv.over = {}; gv.sim = false; gv.x = gv.y = gv.z = 0; gvRead(); gv.top = +gcodeTop(gv.R).toFixed(4); gvShow(); return true;
+}
+function gvShow() { if (editing) cancelEdit(); measureOff(); projectOff(); gv.on = true; syncToolButtons(); gvDraw(); if (gv.R && gv.R.box) setView(VIEWS[gv.R.kind === 'lathe' ? 'top' : 'iso']); renderPanel(); const el = $('#gvSec'); if (el && innerWidth > 760) el.scrollIntoView({ block: 'start' }); }
+async function gvFile(file) {
+  if (!GV_EXT.test(file.name || '')) { flash('G-code 파일(.nc .ngc .tap .gcode 등)만 볼 수 있습니다'); return; } if (file.size > GV_SIZE) { flash('파일이 너무 큽니다 (50 MB까지)'); return; }
+  try { gvLoad(await file.text(), file.name); } catch (e) { flash(e.message || String(e)); }
+}
+function gvPick() { const i = document.createElement('input'); i.type = 'file'; i.accept = '.nc,.ngc,.cnc,.tap,.gcode,.gco,.g,.eia,.min,.mpf,.iso,.txt'; i.onchange = () => i.files[0] && gvFile(i.files[0]); i.click(); }
+function gvOff() { gvStop(); if (!gv.on) return; gv.on = false; gvDraw(); syncToolButtons(); }
+function gvToggle() { if (gv.on) { gvOff(); renderPanel(); } else if (gv.text) gvShow(); else gvPick(); }
+function gvBox() { const b = gv.R && gv.R.box; if (!gv.on || !b) return null; const q = new THREE.Box3(V3(b[0], b[1], b[2]), V3(b[3], b[4], Math.max(b[5], gv.sim ? gv.top : b[5]))); return q.expandByScalar(Math.max(1, ...gv.R.all.map(t => t.d || 0)) / 2).translate(V3(gv.x, gv.y, gv.z)); }
+const gvHeat = u => new THREE.Color().setHSL(0.62 * (1 - Math.max(0, Math.min(1, u))), 0.75, 0.5);
+function gvRange() { // 색 범위 [작은 값, 큰 값]
+  const R = gv.R; let a = Infinity, b = -Infinity; for (let i = 0; i < R.n; i++) if (R.cut[i]) { const v = gv.color === 'feed' ? R.feed[i] : R.kind === 'lathe' ? R.pos[i * 6 + 3] : R.pos[i * 6 + 5]; if (gv.color === 'feed' && !v) continue; if (v < a) a = v; if (v > b) b = v; } return a > b ? [0, 0] : [a, b];
+}
+function gvDraw() {
+  disposeGroup(gGc); gv.obj = gv.simObj = null; gv.tint = T.accent; gBodies.visible = !(gv.on && gv.hide); if (!gv.on || !gv.R || !gv.R.n) { draw(); return; }
+  const R = gv.R, n = R.n; gGc.position.set(gv.x, gv.y, gv.z); gv.low = R.kind === 'mill' ? gcodeLow(R, gv.top) : null;
+  if (gv.sim) { gvSim(); for (const o of camSimObjs(gv.st, gv.sec, gv)) gGc.add(o); gvSeek(gv.at); return; }
+  let nc = 0; for (let i = 0; i < n; i++) nc += R.cut[i]; const pc = new Float32Array(nc * 6), col = new Float32Array(nc * 6), pr = new Float32Array((n - nc) * 6), pre = new Uint32Array(n + 1), acc = new THREE.Color(T.accent), rg = gv.color === 'feed' || gv.color === 'z' ? gvRange() : null, pal = R.all.map((_, i) => new THREE.Color(BODY_COLORS[i % BODY_COLORS.length])), ramp = rg && Array.from({ length: 65 }, (_, i) => gvHeat(i / 64));
+  for (let i = 0, a = 0, b = 0; i < n; i++) {
+    const s = R.pos.subarray(i * 6, i * 6 + 6); pre[i + 1] = pre[i] + R.cut[i]; if (!R.cut[i]) { pr.set(s, b); b += 6; continue; }
+    pc.set(s, a); const v = gv.color === 'feed' ? R.feed[i] : R.kind === 'lathe' ? s[3] : s[5], c = gv.color === 'tool' ? pal[R.tool[i]] : rg ? ramp[Math.round(64 * (rg[1] > rg[0] ? Math.max(0, Math.min(1, (v - rg[0]) / (rg[1] - rg[0]))) : 0.5))] : acc;
+    col[a] = col[a + 3] = c.r; col[a + 1] = col[a + 4] = c.g; col[a + 2] = col[a + 5] = c.b; a += 6;
+  }
+  const dt = R.kind === 'print', mk = (P, mat, C, ord) => { const g = new THREE.BufferGeometry(), at = new THREE.BufferAttribute(P, 3); g.setAttribute('position', at); if (C) g.setAttribute('color', new THREE.BufferAttribute(C, 3)); const l = new THREE.LineSegments(g, mat); l.renderOrder = ord; l.frustumCulled = false; gGc.add(l); return l; }, mut = T.muted || '#8a94a6';
+  mk(pc, new THREE.LineBasicMaterial({ color: mut, transparent: true, opacity: 0.22, depthTest: dt }), null, 8);
+  const cut = mk(pc, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: dt }), col, 10), fast = mk(pr, new THREE.LineBasicMaterial({ color: mut, transparent: true, opacity: 0.55, depthTest: dt }), null, 9), part = mk(new Float32Array(6), new THREE.LineBasicMaterial({ color: T.accent, depthTest: dt }), null, 11); fast.visible = gv.fast;
+  const t = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshLambertMaterial({ color: '#e0a030', transparent: true, opacity: 0.85 })); gGc.add(t);
+  gv.obj = { cut, fast, part, pre, tool: t, key: '' }; gvSeek(gv.at);
+}
+function gvToolGeom(t) { // 공구 끝이 원점
+  if (gv.R.kind !== 'mill') { const b = gv.R.box, s = b ? Math.max(0.3, Math.min(6, Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) * 0.03)) : 1; if (gv.R.kind === 'lathe') return new THREE.SphereGeometry(s * 0.4, 16, 12); const c = new THREE.ConeGeometry(s, s * 2.5, 20); c.rotateX(-Math.PI / 2); c.translate(0, 0, s * 1.25); return c; }
+  const r = (t.d > 0 ? t.d : 6) / 2, cn = t.type === 'drill' ? r / Math.tan((t.tip || 118) * Math.PI / 360) : t.type === 'ball' ? r : 0, g = new THREE.CylinderGeometry(r, r, r * 6, 24); g.rotateX(Math.PI / 2); g.translate(0, 0, r * 3 + cn); if (!cn) return g;
+  const e = cn === r && t.type === 'ball' ? new THREE.SphereGeometry(r, 24, 16) : new THREE.ConeGeometry(r, cn, 24); if (t.type === 'ball') e.translate(0, 0, r); else { e.rotateX(-Math.PI / 2); e.translate(0, 0, cn / 2); } return mergeGeoms([g.toNonIndexed(), e.toNonIndexed()]);
+}
+function gvSim() { // 지금 시각까지 깎은 모양
+  gv.S ||= gcodeSections(gv.R, gv.top); const a = gcodeAt(gv.R, gv.at), i = Math.max(0, a.i); let s = gv.S.find(q => i <= q.i1) || gv.S[gv.S.length - 1];
+  const k = i - s.i0, d = s.cum[k] + (s.cum[k + 1] - s.cum[k]) * a.f, fr = s.tot > 0 ? (gv.at >= gv.R.time ? 1 : d / s.tot) : 1; gv.sec = s; gv.st = camSim(s, fr, gv.st && gv.st.res === s ? gv.st : null); return a;
+}
+function gvSeek(t) { // 시각만 바뀜: 그릴 범위·공구·글만 고침
+  const R = gv.R; if (!gv.on || !R || !R.n) return; gv.at = Math.max(0, Math.min(R.time, t)); let a;
+  if (gv.sim) {
+    const was = gv.sec; a = gvSim(); if (gv.simObj && was === gv.sec && gv.simObj.n === gv.st.h.length) camSimFill(gv.simObj.mesh.geometry, gv.st); else { disposeGroup(gGc); for (const o of camSimObjs(gv.st, gv.sec, gv)) gGc.add(o); }
+    if (gv.simObj) { gv.simObj.tool.visible = true; gv.simObj.tool.position.set(...a.p); }
+  } else if (gv.obj) {
+    a = gcodeAt(R, gv.at); const o = gv.obj, full = a.f >= 1 ? a.i + 1 : a.i, c = o.pre[full]; o.cut.geometry.setDrawRange(0, c * 2); o.fast.geometry.setDrawRange(0, (full - c) * 2);
+    const q = o.part.geometry.attributes.position; o.part.visible = a.f > 0 && a.f < 1 && !!(R.cut[a.i] || gv.fast); if (o.part.visible) { q.setXYZ(0, R.pos[a.i * 6], R.pos[a.i * 6 + 1], R.pos[a.i * 6 + 2]); q.setXYZ(1, ...a.p); q.needsUpdate = true; }
+    const t = R.all[R.tool[a.i]], key = `${t.n}|${t.d}|${t.type}`; if (o.key !== key) { o.key = key; o.tool.geometry.dispose(); o.tool.geometry = gvToolGeom(t); } o.tool.position.set(...a.p);
+  } else return;
+  const el = $('#gvInfo'); if (el) el.innerHTML = gvInfo(a); const sl = $('#gvAt'); if (sl && document.activeElement !== sl) sl.value = R.time > 0 ? Math.round(gv.at / R.time * 1000) : 1000; const li = $('#gvSrc'); if (li) li.innerHTML = gvSrc(a); draw();
+}
+function gvInfo(a = gcodeAt(gv.R, gv.at)) {
+  const R = gv.R, i = a.i, p = a.p, t = R.all[R.tool[i]], xyz = R.kind === 'lathe' ? `X Ø${fmt(p[1] * 2)} · Z ${fmt(p[0])}` : `X ${fmt(p[0])} · Y ${fmt(p[1])} · Z ${fmt(p[2])}`;
+  let h = `<b>${fmtTime(gv.at)}</b> <span translate="no">/</span> <span>${fmtTime(R.time)}</span><br><span translate="no">${xyz}</span><br><span>${R.cut[i] ? (R.kind === 'print' ? '재료를 내보내는 중' : '깎는 중') : R.kind === 'print' ? '옮겨 가는 중' : '급속 이동'}</span>${R.feed[i] ? ` <span translate="no">${fmt(R.feed[i])} mm/min</span>` : ''}${R.all.length > 1 ? ` <span translate="no">· T${t.n}</span>` : ''}`;
+  if (gv.sim && gv.st) h += `<br><span>깎은 부피 ${fmt(gv.st.was + gv.st.removed)} mm³</span> <span translate="no">·</span> <span>남은 재료 ${fmt(gv.st.remaining)} mm³</span>`; return h;
+}
+function gvSrc(a = gcodeAt(gv.R, gv.at)) { const R = gv.R, L = R.line[Math.max(0, a.i)]; let h = ''; const s = Math.max(0, Math.min(L - 3, R.lines.length - 7)); for (let k = s; k < Math.min(R.lines.length, s + 7); k++) h += `<button type="button" data-gvl="${k}"${k === L ? ' class="on" aria-current="true"' : ''}><i>${k + 1}</i>${esc(R.lines[k].slice(0, 120)) || '&nbsp;'}</button>`; return h; }
+function gvLine(k) { // 그 줄(없으면 다음 움직이는 줄)이 끝난 때로
+  const R = gv.R; let i = -1; for (let j = 0; j < R.n; j++) if (R.line[j] === k) i = j; else if (i >= 0) break; if (i < 0) { for (let j = 0; j < R.n; j++) if (R.line[j] > k) { i = j; break; } } if (i < 0) i = R.n - 1; gvStop(); gvSeek(R.tEnd[i]);
+}
+function gvStep(d) { // 앞·뒤 줄이 끝난 때로 (지나는 중이면 이 줄의 처음·끝)
+  const R = gv.R, a = gcodeAt(R, gv.at), L = R.line[Math.max(0, a.i)]; let i = Math.max(0, a.i); gvStop();
+  if (d > 0) { while (i < R.n - 1 && R.line[i + 1] === L) i++; if (gv.at >= R.tEnd[i] - 1e-9 && i < R.n - 1) { const M = R.line[++i]; while (i < R.n - 1 && R.line[i + 1] === M) i++; } gvSeek(R.tEnd[i]); }
+  else { while (i > 0 && R.line[i - 1] === L) i--; gvSeek(i ? R.tEnd[i - 1] : 0); }
+}
+function gvStop() { if (gv.play) { cancelAnimationFrame(gv.play.raf); gv.play = null; const b = $('#gvPlay'); if (b) b.textContent = '재생 ▶'; } }
+function gvPlay() {
+  if (gv.play) { gvStop(); return; } if (!gv.R || !(gv.R.time > 0)) return; if (gv.at >= gv.R.time) gv.at = 0; gv.play = { t: performance.now(), raf: 0 }; const b = $('#gvPlay'); if (b) b.textContent = '멈춤 ■';
+  const step = now => { if (!gv.play) return; const dt = Math.max(0, now - gv.play.t) / 1000; gv.play.t = now; gvSeek(gv.at + dt * (gv.spd === 'fit' ? gv.R.time / 12 : +gv.spd)); if (gv.at >= gv.R.time) { gvStop(); return; } gv.play.raf = requestAnimationFrame(step); }; gv.play.raf = requestAnimationFrame(step);
+}
+// 못 읽은 것·짐작한 것
+const GV_NOTE = {
+  nofeed: q => `이송 속도(F)가 없는 줄 ${q.n}개는 시간에서 뺐습니다`, nospeed: q => `회전수(S)가 없는 회전당 이송 줄 ${q.n}개는 시간에서 뺐습니다`, arc: q => `원호의 중심·반지름이 끝점과 맞지 않는 줄 ${q.n}개`, ijabs: () => '원호 중심 I·J를 절대 좌표로 읽었습니다', start: () => '시작 위치가 적혀 있지 않아 0에서 시작한다고 보았습니다', home: () => '기계 원점(G28·G53)으로 가는 이동은 그리지 않고 시간에서 뺐습니다',
+  comp: () => '공구 지름 보정(G41·G42)은 계산하지 않고 적힌 선 그대로 그렸습니다', wcs: q => `작업 좌표계 ${q.n}개를 씁니다 — 서로 떨어진 거리를 알 수 없어 한자리에 겹쳐 그렸습니다`, cycle: q => `구멍 깊이(Z)가 없는 고정 사이클 ${q.n}줄은 뺐습니다`, nomode: q => `G0·G1 없이 좌표만 있는 줄 ${q.n}개는 뺐습니다`
+};
+const gvBadName = k => k === '#' ? '변수·수식·조건문' : k === '?' ? '알 수 없는 글자' : /^[ABC]$/.test(k) ? '회전축' : k === 'M98' ? '없는 하위 프로그램' : '', gvAtLine = n => `<span>처음 ${n}번째 줄</span>`;
+function gvWarn() {
+  const R = gv.R; let h = '';
+  if (R.bad.length) h += `<p class="hint err" id="gvBad" style="color:var(--c1)"><span>읽지 못한 코드가 있어 경로와 시간이 실제와 다를 수 있습니다</span></p><ul class="cfgres">${R.bad.slice(0, 12).map(b => `<li>${/^([GM]|[ABC]$)/.test(b.k) ? `<b translate="no">${esc(b.k)}</b> ` : ''}${gvBadName(b.k) ? `<span>${gvBadName(b.k)}</span> ` : ''}<span>${b.n}줄</span> <span translate="no">·</span> ${gvAtLine(b.line)}</li>`).join('')}</ul>`;
+  if (R.full) h += `<p class="hint err" style="color:var(--c1)">너무 길어 ${R.last}번째 줄까지만 읽었습니다</p>`;
+  if (gv.low) h += `<p class="hint err" id="gvLow" style="color:var(--c1)"><span>소재 윗면보다 낮은 곳을 옆으로 지나는 급속 이동 ${gv.low.n}줄</span> <span translate="no">·</span> ${gvAtLine(gv.low.line)} <span translate="no">—</span> <span>이미 파낸 자리인지 확인하세요</span></p>`;
+  for (const q of R.note) h += `<p class="hint"><span>${GV_NOTE[q.k](q)}</span>${q.line ? ` <span translate="no">·</span> ${gvAtLine(q.line)}` : ''}</p>`; return h;
+}
+function gvHTML() {
+  const more = $('#gvMore'); if (more) gv.more = more.open;
+  const R = gv.R, N = (k, l, t) => `<label for="gv_${k}">${l}</label><input id="gv_${k}" data-gv="${k}" type="text" inputmode="decimal" autocomplete="off" value="${esc(String(gv[k]))}"${t ? ` title="${esc(t)}"` : ''}>`, S = (k, l, o) => `<label for="gv_${k}">${l}</label><select id="gv_${k}" data-gv="${k}">${opts(o, gv[k])}</select>`, C = (k, l) => `<label class="prow" style="margin-top:6px"><input type="checkbox" data-gv="${k}" ${gv[k] ? 'checked' : ''}> ${l}</label>`;
+  let h = `<section id="gvSec"><h2>G-code 보기</h2><p class="hint" translate="no" style="overflow-wrap:anywhere"><b>${esc(gv.name)}</b></p>`;
+  if (gv.err) h += `<p class="hint err" id="gvErr" style="color:var(--c1)">${gv.err}</p>${R ? gvWarn() : ''}`;
+  else {
+    const b = R.box, mill = R.kind === 'mill', ax = b && (R.kind === 'lathe' ? [['Ø', Math.max(0, b[1]) * 2, b[4] * 2], ['Z', b[0], b[3]]] : [['X', b[0], b[3]], ['Y', b[1], b[4]], ['Z', b[2], b[5]]]);
+    h += `<ul class="cfgres" id="gvSum"><li><span>${GV_KN[R.kind]}</span> <span translate="no">·</span> <span>${R.lines.length}줄</span>${R.inch ? ' <span translate="no">·</span> <span>인치 파일</span>' : ''}</li><li><span>예상 시간</span> <b>${fmtTime(R.time)}</b></li><li><span>${R.kind === 'print' ? '재료 내보내기' : '절삭'}</span> <span>${fmtTime(R.t.cut)}</span> <span translate="no">·</span> <span>${R.kind === 'print' ? '옮겨 가기' : '급속'}</span> <span>${fmtTime(R.t.rapid)}</span>${R.t.wait > 0 ? ` <span translate="no">·</span> <span>기다림</span> <span>${fmtTime(R.t.wait)}</span>` : ''}</li><li><span>${R.kind === 'print' ? '출력 길이' : '가공 길이'}</span> <b translate="no">${fmt(R.len.cut)} mm</b></li><li><span>${R.kind === 'print' ? '이동 길이' : '급속 길이'}</span> <span translate="no">${fmt(R.len.rapid)} mm</span></li>${R.filament > 0 ? `<li><span>필라멘트 길이</span> <span translate="no">${fmt(R.filament)} mm</span></li>` : ''}${ax ? ax.map(q => `<li><span translate="no">${q[0]} ${fmt(q[1])} ~ ${fmt(q[2])} (${fmt(q[2] - q[1])}) mm</span></li>`).join('') : ''}${R.changes ? `<li><span>공구 교환 ${R.changes}번</span></li>` : ''}${R.stops ? `<li><span>기계가 멈추는 줄(M0·M1) ${R.stops}개</span></li>` : ''}</ul>${gvWarn()}`;
+    h += `<div class="row" style="margin-top:8px;align-items:center;gap:6px"><button class="btn" id="gvPrev" aria-label="앞 줄로">◀</button><button class="btn" id="gvPlay">${gv.play ? '멈춤 ■' : '재생 ▶'}</button><button class="btn" id="gvNext" aria-label="다음 줄로">▶</button></div><input type="range" id="gvAt" min="0" max="1000" step="1" value="${R.time > 0 ? Math.round(gv.at / R.time * 1000) : 1000}" aria-label="공구가 지나간 시각" style="width:100%;margin:6px 0 0;box-sizing:border-box"><p class="hint" id="gvInfo" style="margin-top:4px">${gvInfo()}</p><div class="gvsrc" id="gvSrc" translate="no">${gvSrc()}</div>`;
+    h += `<div class="fields" style="margin-top:8px">${S('spd', '재생 속도', GV_SPD)}${gv.sim ? '' : S('color', '경로 색', GV_COL)}</div>`;
+    if (!gv.sim && (gv.color === 'feed' || gv.color === 'z')) { const r = gvRange(); h += `<div class="gvbar"></div><p class="hint gvleg" translate="no"><span>${fmt(r[0])}</span><span>${fmt(r[1])} ${gv.color === 'feed' ? 'mm/min' : 'mm'}</span></p>`; }
+    if (!gv.sim) h += C('fast', R.kind === 'print' ? '재료 없이 옮겨 가는 길 보기' : '급속 이동 보기');
+    if (bodies.length) h += C('hide', '바디 숨기고 보기');
+    if (mill) h += gvCanSim() ? C('sim', '재료 제거 시뮬레이션') : `<p class="hint">경로가 ${GC_SIM_MAX}조각을 넘어 재료 제거 시뮬레이션은 할 수 없습니다</p>`;
+    if (mill) { h += `<div class="fields" style="margin-top:6px">${N('top', '소재 윗면 Z (mm)', '이 높이보다 낮은 곳의 급속 이동을 알리고, 시뮬레이션이 여기서부터 깎습니다')}</div><div class="gvtools">`; for (const t of R.tools) h += `<div><b translate="no">T${t.n}</b><input type="text" inputmode="decimal" data-gvd="${t.n}" value="${t.d > 0 ? fmt(t.d) : ''}" placeholder="6" aria-label="공구 지름 (mm)" title="공구 지름 (mm)"><select data-gvt="${t.n}" aria-label="공구 종류">${opts(GV_TYPE, t.type)}</select><p class="hint"><span>${fmtTime(t.time)}</span>${t.zMin != null ? ` <span translate="no">· Z ${fmt(t.zMin)}</span>` : ''}${t.f ? ` <span translate="no">· F ${fmt(t.f[0])}${t.f[1] > t.f[0] ? '~' + fmt(t.f[1]) : ''}</span>` : ''}${t.s ? ` <span translate="no">· S ${fmt(t.s[0])}${t.s[1] > t.s[0] ? '~' + fmt(t.s[1]) : ''}</span>` : ''}${t.known ? '' : ' <span translate="no">·</span> <span>지름을 몰라 6 mm로 봄</span>'}</p></div>`; h += '</div>'; }
+  }
+  h += `<details style="margin-top:8px"${gv.more ? ' open' : ''} id="gvMore"><summary>읽는 방법과 놓을 자리</summary><div class="fields" style="margin-top:6px">${S('kind', '기계 종류', GV_KIND)}${S('unit', '길이 단위', GV_UNIT)}${N('rapid', '급속 속도 (mm/min)', '기계의 급속 이동(G0) 속도 — 시간 계산에만 씀')}${N('change', '공구 교환 (초)', '공구를 한 번 바꾸는 데 걸리는 시간')}${N('x', '놓을 자리 X')}${N('y', '놓을 자리 Y')}${N('z', '놓을 자리 Z')}</div></details>`;
+  return h + `<p class="hint" style="margin-top:8px">시간은 가속·감속을 빼고 센 값이라 실제보다 짧습니다. 충돌이 없다는 확인이 아니니 기계의 시뮬레이션이나 공회전으로 다시 확인하세요.</p><div class="row" style="margin-top:8px"><button class="btn primary" id="gvOpen">다른 파일 열기</button><button class="btn" id="gvOff">끝내기 (Esc)</button></div></section>`;
+}
+function gvChange(t) {
+  const no = m => { flash(m); renderPanel(); return true; }, num = () => { try { return exprValue(t.value); } catch (_) { return NaN; } };
+  if (t.dataset.gvd != null) { const v = num(), n = +t.dataset.gvd; if (!(v > 0 && v <= 500)) return no('공구 지름은 0보다 크고 500 mm 이하여야 합니다'); gv.over[n] = { ...gv.over[n], d: v }; }
+  else if (t.dataset.gvt != null) { const n = +t.dataset.gvt, q = gv.R.all.find(x => x.n === n); gv.over[n] = { d: q.d || 6, ...gv.over[n], type: t.value }; }
+  else if (t.dataset.gv != null) {
+    const k = t.dataset.gv, v = t.type === 'checkbox' ? t.checked : t.tagName === 'SELECT' ? t.value : num();
+    if (typeof v === 'number') { if (!isFinite(v) || Math.abs(v) > 1e6) return no('숫자를 넣으세요'); if (k === 'rapid' && !(v > 0)) return no('급속 속도는 0보다 커야 합니다'); if (k === 'change' && !(v >= 0 && v <= 3600)) return no('공구 교환 시간은 0 ~ 3600초여야 합니다'); }
+    gv[k] = v; if (k === 'spd') return true; if (['kind', 'unit', 'rapid', 'change'].includes(k)) { gvRead(); if (k === 'kind' || k === 'unit') { gv.top = +gcodeTop(gv.R).toFixed(4); gvDraw(); if (gv.R.box) setView(VIEWS[gv.R.kind === 'lathe' ? 'top' : 'iso']); renderPanel(); return true; } }
+  } else return false;
+  gvStop(); if (gv.R) for (const q of gv.R.all) if (gv.over[q.n]) { Object.assign(q, gv.over[q.n]); q.known = true; } gv.S = gv.st = null; gvDraw(); renderPanel(); return true;
+}
+function gvClick(t) {
+  if (t.dataset.gvl != null) { gvLine(+t.dataset.gvl); return true; }
+  switch (t.id) { case 'gvPlay': gvPlay(); return true; case 'gvPrev': gvStep(-1); return true; case 'gvNext': gvStep(1); return true; case 'gvOpen': gvPick(); return true; case 'gvOff': gvOff(); renderPanel(); return true; case 'camView': camEnsure(); if (cam.res) { const c = cam.gcode; gvLoad(c, `draftline-${cam.op}.nc`); } return true; }
+  return false;
+}
+function gvScript(text, o = {}) {
+  if (typeof text !== 'string' || !text.trim()) throw new Error('cad.readGcode: G-code 글을 넣으세요'); if (text.length > GV_SIZE) throw new Error('cad.readGcode: 파일이 너무 큽니다 (50 MB까지)');
+  const E = (k, L) => { if (o[k] != null && !L.some(q => q[0] === o[k])) throw new Error(`cad.readGcode: ${k}은(는) ${L.map(q => q[0]).join(' · ')} 가운데 하나여야 합니다`); }, P = (k, lo) => { if (o[k] == null) return undefined; const v = +exprValue(o[k]); if (!(isFinite(v) && v >= lo)) throw new Error(`cad.readGcode: ${k} 값이 잘못되었습니다`); return v; };
+  E('kind', GV_KIND); E('unit', GV_UNIT); const rapid = P('rapid', 1e-6), change = P('change', 0), top = P('top', -1e6), R = readGcode(text, { kind: o.kind, unit: o.unit, rapid, change }), over = {};
+  for (const [n, q] of Object.entries(o.tools || {})) { if (!(q && (q.d == null || q.d > 0) && (q.type == null || GV_TYPE.some(g => g[0] === q.type)))) throw new Error(`cad.readGcode: tools ${n}은(는) {d: 지름, type: flat · ball · drill · tap}이어야 합니다`); over[n] = { ...(q.d ? { d: +q.d } : {}), ...(q.type ? { type: q.type } : {}) }; }
+  for (const t of R.all) if (over[t.n]) Object.assign(t, over[t.n]); const zt = top ?? gcodeTop(R), rd = v => +(+v).toPrecision(10), low = R.kind === 'mill' ? gcodeLow(R, zt) : null; let sim = null;
+  if (o.sim) { if (R.kind !== 'mill' || !R.box) throw new Error('cad.readGcode: sim은 밀링 G-code에만 쓸 수 있습니다'); if (R.n > GC_SIM_MAX) throw new Error(`cad.readGcode: 경로가 ${GC_SIM_MAX}조각을 넘어 시뮬레이션할 수 없습니다`); const S = gcodeSections(R, zt), s = camSim(S[S.length - 1], 1); sim = { removed: rd(s.was + s.removed), remaining: rd(s.remaining), stock: rd(s.stock) }; }
+  if (o.show) { gvLoad(text, o.name || 'script.nc'); Object.assign(gv, { kind: o.kind || 'auto', unit: o.unit || 'auto', rapid: rapid || GC_RAPID, change: change || 0, over }); gvRead(); gv.top = +zt.toFixed(4); gv.sim = !!o.sim && gvCanSim(); gvShow(); }
+  return { kind: R.kind, inch: R.inch, lines: R.lines.length, moves: R.n, time: rd(R.time), cutTime: rd(R.t.cut), rapidTime: rd(R.t.rapid), waitTime: rd(R.t.wait), cut: rd(R.len.cut), rapid: rd(R.len.rapid), ...(R.filament ? { filament: rd(R.filament) } : {}), box: R.box && R.box.map(rd), tools: R.tools.map(t => ({ no: t.n, d: t.d || null, type: t.type, time: rd(t.time), cut: rd(t.cut), minZ: t.zMin })), changes: R.changes, unread: R.bad.map(b => ({ code: b.k, count: b.n, line: b.line })), notes: R.note.map(b => ({ what: b.k, count: b.n, line: b.line })), lowRapids: low, complete: !R.bad.length && !R.full, sim };
+}
 function projectUndo() { if (!proj.last) return; D.removeEnts(proj.last); proj.last = null; proj.hl = []; proj.msg = []; rebuildMeasure(); draw(); renderPanel(); flash('마지막 투영을 지웠습니다'); }
 function flash(msg) { const el = $('#flash3d'); if (!el) return; el.textContent = msg; el.hidden = false; clearTimeout(flash.t); flash.t = setTimeout(() => el.hidden = true, 2800); }
-function syncToolButtons() { document.querySelectorAll('[data-cmd3d="measure"]').forEach(b => b.setAttribute('aria-pressed', measure.on)); document.querySelectorAll('[data-cmd3d="project"]').forEach(b => b.setAttribute('aria-pressed', proj.on)); document.querySelectorAll('[data-cmd3d="cnc"]').forEach(b => b.setAttribute('aria-pressed', cam.on)); document.querySelectorAll('[data-cmd3d="explode"]').forEach(b => b.setAttribute('aria-pressed', view.explode > 0)); }
+function syncToolButtons() { document.querySelectorAll('[data-cmd3d="measure"]').forEach(b => b.setAttribute('aria-pressed', measure.on)); document.querySelectorAll('[data-cmd3d="project"]').forEach(b => b.setAttribute('aria-pressed', proj.on)); document.querySelectorAll('[data-cmd3d="cnc"]').forEach(b => b.setAttribute('aria-pressed', cam.on)); document.querySelectorAll('[data-cmd3d="ncview"]').forEach(b => b.setAttribute('aria-pressed', gv.on)); document.querySelectorAll('[data-cmd3d="explode"]').forEach(b => b.setAttribute('aria-pressed', view.explode > 0)); }
 
 function propLocked() { if (!state.features.length) return false; return !!state.propLock || bodies.some(b => /^prop/.test((state.props[b.id] || {}).tag || '')); }
 const PROP_LOCK_MSG = '소품 생성기로 만든 총기 모델은 STL·OBJ·3MF로 내보낼 수 없습니다 — PNG 이미지와 사격장은 쓸 수 있어요';
@@ -11574,13 +11719,13 @@ function vidSources() {
   for (const f of J) L.push(['j:' + f.id, `${featChip(f)} · ${f.joint === 'rev' ? '회전 관절' : '직선 관절'}`]);
   const r = sim.open && sim.show && sim.result;
   if (r && r.modal) L.push(['mode', '흔들리는 모양']); if (r && r.tr) L.push(['heat', '시간에 따른 온도']);
-  if (cam.on && cam.res && !cam.err) L.push(['cam', 'CNC 재료 제거']);
+  if (cam.on && cam.res && !cam.err) L.push(['cam', 'CNC 재료 제거']); if (gv.on && gv.R && gv.R.time > 0) L.push(['gcode', 'G-code 공구 경로']);
   return L;
 }
 // 영상 한 편의 움직임: pose(u) = 진행 u(0~1)의 자세로 장면을 바꿈, boxes() = 움직이는 동안 바디가 차지하는 상자들, loop = 끝과 처음이 이어짐
 function vidMotion(src, laps) {
   const shown = () => bodies.filter(b => !(state.props[b.id] && state.props[b.id].hidden)).map(b => { b.geom.computeBoundingBox(); return b; });
-  const now = () => { const exo = explodeOffsets(); return shown().map(b => b.geom.boundingBox.clone().translate(exo.get(b.id) || V3())); };
+  const now = () => { const exo = explodeOffsets(); const q = shown().map(b => b.geom.boundingBox.clone().translate(exo.get(b.id) || V3())), g = gvBox(); return g ? [...q, g] : q; };
   const lap = u => u >= 1 ? 1 : u * laps % 1;
   if (src === 'explode') {
     const amt = view.explode > 0 ? view.explode : 1, pose = u => { // 벌어지고(40%) 잠깐 멈췄다가(20%) 다시 모임
@@ -11598,6 +11743,7 @@ function vidMotion(src, laps) {
   }
   if (src === 'heat') { const N = sim.result.R.ts.length - 1; return { boxes: now, pose: u => trShow(Math.round(lap(u) * N)) }; }
   if (src === 'cam') return { boxes: () => { cam.sim = true; cam.simAt = 0; cam.simSt = null; camSimRun(); const s = cam.simSt; gBodies.visible = false; return [new THREE.Box3(V3(s.x0, s.y0, s.zBot), V3(s.x0 + s.W, s.y0 + s.H, s.zTop + cam.res.opt.tool * 3))]; }, pose: u => { const t = lap(u); /* 바디는 숨김: 깎인 자리를 가리므로 */ if (t < cam.simAt) cam.simSt = null; cam.simAt = t; camSimUpdate(); } };
+  if (src === 'gcode') return { boxes: now, pose: u => gvSeek(lap(u) * gv.R.time) };
   return { boxes: now, loop: true, pose: () => {} };
 }
 // 상자들이 모두 화면에 들어오는 가장 가까운 거리: 꼭짓점 p마다 거리 ≥ |p·옆|/tan(반각) + p·앞
@@ -11619,7 +11765,7 @@ function vidOpts(o) { // 검사 → 오류 문구 또는 정리한 값
 }
 // 화면에서 만들기: 끝나면 {blob, ext}, 그만두면 null. onFrame(캔버스, 끝난 수, 모두)가 false면 그만둠
 async function vidRecord(o, onFrame) {
-  jointStop(); camStop(); sim.trPlay = false; const wasAnim = !!sim.anim; stopModeAnim(); exAnim++;
+  jointStop(); camStop(); gvStop(); const ga = gv.at; sim.trPlay = false; const wasAnim = !!sim.anim; stopModeAnim(); exAnim++;
   const keep = { st: state, pos: camera.position.clone(), tg: controls.target.clone(), near: camera.near, far: camera.far, fov: camera.fov, pr: renderer.getPixelRatio(), explode: view.explode, sel: [selBody, selSet], J: jointKeepOf(jointList()), play: sim.play, phase: sim.phase, res: sim.result, fi: sim.result && sim.result.fi, cs: cam.sim, ca: cam.simAt, grid: gHelpers.visible, sk: gSketch.visible, giz: gGizmo.visible, clash };
   const spin = o.src === 'spin' || o.spin, dir = keep.pos.clone().sub(keep.tg), size0 = renderer.getSize(V2());
   try {
@@ -11647,11 +11793,12 @@ async function vidRecord(o, onFrame) {
     return await encodeVideo({ w: o.w, h: o.h, fps: o.fps, n: o.n, draw: draw1, formats, on: k => state !== keep.st || document.body.dataset.workspace !== '3d' ? false : onFrame(renderer.domElement, k, o.n) });
   } finally {
     camera.position.copy(keep.pos); controls.target.copy(keep.tg); camera.near = keep.near; camera.far = keep.far; camera.fov = keep.fov; camera.lookAt(keep.tg);
-    renderer.setPixelRatio(keep.pr); renderer.setSize(size0.x, size0.y); view.explode = keep.explode; gGizmo.visible = keep.giz; gHelpers.visible = keep.grid; gSketch.visible = keep.sk; gBodies.visible = true; sim.play = keep.play; sim.phase = keep.phase;
+    renderer.setPixelRatio(keep.pr); renderer.setSize(size0.x, size0.y); view.explode = keep.explode; gGizmo.visible = keep.giz; gHelpers.visible = keep.grid; gSketch.visible = keep.sk; gBodies.visible = !(gv.on && gv.hide); sim.play = keep.play; sim.phase = keep.phase;
     if (state === keep.st) { selBody = keep.sel[0]; selSet = keep.sel[1]; clash = keep.clash; if (o.src.startsWith('j:')) { jointRestore(keep.J); buildModel(); } }
     if (o.src === 'heat' && sim.result && sim.result === keep.res) trShow(keep.fi);
     if (o.src === 'cam') { cam.sim = keep.cs; cam.simAt = keep.ca; cam.simSt = null; if (cam.sim) camSimRun(); }
     if (o.src === 'mode' && sim.result === keep.res) modeFrame(false);
+    if (o.src === 'gcode') gvSeek(ga);
     controls.update(); rebuildScene(); resize(); if (wasAnim && sim.play) startModeAnim();
   }
 }
@@ -11659,8 +11806,8 @@ const vidSize = b => b >= 1e6 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1
 function vidDrop() { if (vid.out) URL.revokeObjectURL(vid.out.url); vid.out = null; }
 function openVideo() {
   if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
-  if (!exVisible().length) { flash('영상으로 만들 바디가 없습니다'); return; }
-  const S = vidSources(); if (!S.some(s => s[0] === vid.src)) vid.src = sim.open || cam.on ? S[S.length - 1][0] : 'spin';
+  if (!exVisible().length && !gvBox()) { flash('영상으로 만들 바디가 없습니다'); return; }
+  const S = vidSources(); if (!S.some(s => s[0] === vid.src)) vid.src = sim.open || cam.on || gv.on ? S[S.length - 1][0] : 'spin';
   const spin = vid.src === 'spin', N = (k, l) => `<label for="vd_${k}">${l}</label><input id="vd_${k}" data-vd="${k}" inputmode="decimal" autocomplete="off" value="${esc(String(vid[k]))}">`, chk = (k, l) => `<label class="chk" style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-vd="${k}" ${vid[k] ? 'checked' : ''}> ${l}</label>`;
   let h = `<div class="fields"><label for="vd_src">움직임</label><select id="vd_src" data-vd="src">${opts(S, vid.src)}</select>${N('sec', '영상 길이 (초)')}${spin ? '' : N('laps', '되풀이 횟수')}${spin || vid.spin ? N('turn', '돌리는 각도 (°)') : ''}
     <label for="vd_size">화면 크기</label><select id="vd_size" data-vd="size">${opts(VID_SIZES, vid.size)}</select><label for="vd_fps">초당 프레임</label><select id="vd_fps" data-vd="fps">${opts([[24, '24'], [30, '30'], [60, '60']], vid.fps)}</select></div>
@@ -11780,6 +11927,7 @@ cad.cnc({op:'surf', body: id, tool(볼 지름), gap(줄 간격) 또는 scal(남�
 cad.cnc({op:'drill', body: id, face:[x,y,z] 또는 regions:[원 키], hd(이 지름 구멍만, 0 = 모두), tool(드릴 지름), cyc:'drill'|'peck'|'chip', peck, dwell(초), tip(끝 각도°), depth(생략 = 바디 구멍에서), dref:'full'|'tip', brk(관통 여유), rh(R 높이), can(false = 고정 사이클 없이), plunge, rpm, safe, sim, show}) → 드릴 가공 {cycle, holes:[{x, y, d, z(드릴 끝), thru, pecks}], count, tooBig, intoBody, time(초), sim, gcode, lines}
 cad.cnc({op:'surf', body: id, strat:'lines'|'water'|'both', zs(높이 간격), steep(이 각도°보다 가파른 곳만, 0 = 모두), climb, arcs, …}) → 등고선(워터라인) 다듬질 {water:{levels, runs, length, scallop(수직 벽), scallopSteep}, …} ('both' = 완만한 곳은 평행한 줄로)
 cad.cnc({op:'drill', cyc:'tap', tool(나사 지름), tp(피치), lh(왼나사), rpm, brk, …}) → 탭 가공 G84/G74 {pitch, tapFeed(피치 × 회전수), engage:[최소, 최대](나사산 걸림 %), tooBig, tooSmall, gcode} (tool을 빼면 구멍에 맞는 보통 나사)
+cad.readGcode(글, {kind:'auto'|'mill'|'lathe'|'print', unit:'auto'|'mm'|'inch', rapid(mm/분), change(공구 교환 초), tools:{번호:{d, type:'flat'|'ball'|'drill'|'tap'}}, top(소재 윗면 Z), sim, show}) → G-code 읽기 {time(초), cutTime, rapidTime, cut, rapid, box, tools, unread(못 읽은 코드), notes, lowRapids, complete, sim:{removed, remaining}}
 cad.cncList([{op, tool, …}, …], {g43, sim, save}) → 가공 여러 개를 공구 교환(M6)이 든 G-code 하나로 {tools:[{no, type, d}], ops:[{tool, time(초), rest:{spots, before, after(mm²)}, check:''|'none'|'over'|'drill'}], time, sim, gcode} (save:true면 공구 목록에 저장, 인자 없이 = 저장된 목록, null = 지우기)
 cad.thickness(id, {min: 얇은 기준 mm}) → {min, max, avg, thin:[x,y,z] 가장 얇은 점, normal, thinPct: 기준보다 얇은 넓이 %, nonePct}   cad.thickness(id, {at:[x,y,z,nx,ny,nz]}) → 그 점의 두께 mm
 cad.curvature(id, {edge: 모서리로 볼 각도°}) → {convexR, concaveR: 가장 작은 볼록·오목 반지름 mm, convexAt, concaveAt, flatPct, convexPct, concavePct, saddlePct, seam: 곡률이 바뀌는 이음매 mm, kink: 살짝 각진 이음매 mm, kinkMax°, rough: 이웃과 값이 어긋난 넓이 % (크면 메시가 고르지 않음)}   cad.curvature(id, {at:[x,y,z]}) → {k1, k2, r1, r2: 휨 반지름 mm (볼록 +, 오목 −, null = 곧음)}
@@ -12410,6 +12558,7 @@ function scriptAPI(logf) {
       return { ...(I.rest ? { rest: { prev: I.rest.prev, spots: I.rest.spots, before: rd(I.rest.before), after: rd(I.rest.after), air: I.rest.air } } : {}), entry: I.entry, ramps: I.ramps, helix: I.helix, plunges: I.plunges, arcs, sim: sm, feed: rd(res.len.feed), plunge: rd(res.len.plunge), rapid: rd(res.len.rapid), time: rd(res.time), passes: res.info.passes, levels: res.info.levels, loops: res.info.loops, moves: res.moves.length,
         last: res.info.last ? res.info.last.map(rd) : null, rings: res.info.rings || null, ringLen: rd(res.info.ringLen), minZ: rd(Math.min(...res.moves.map(m => m.p[2]))), gcode: g, lines: g.split('\n').length - 1 };
     },
+    readGcode(text, o) { return gvScript(text, o || {}); },
     cncList(list, o) {
       o = o || {}; sync();
       if (list === null) { delete state.cams; stale = true; return null; }
@@ -15498,6 +15647,7 @@ panel.addEventListener('input', ev => {
     if (!joint.drag) { checkpoint(); joint.drag = true; }
     jointSet(f, +t.value); joint.scan = null; joint.msg = ''; cancelAnimationFrame(joint.raf); joint.raf = requestAnimationFrame(jointFrame); return;
   }
+  if (t.id === 'gvAt') { gvStop(); gvSeek(+t.value / 1000 * gv.R.time); return; }
   if (t.id === 'camSimAt') { camStop(); cam.simAt = +t.value / 1000; camSimUpdate(); return; }
   if (t.id === 'vExp') { view.explode = +t.value; const l = t.previousElementSibling; if (l) l.textContent = `분해도 ${Math.round(view.explode * 100)}% (X)`; syncToolButtons(); rebuildScene(); return; }
   if (t.id === 'vPrSlice') { const o = viewPrOpts(), N = prLayersMax(o), k = Math.max(0, Math.min(N, Math.round(+t.value) || 0)); view.prSlice = k; const el = $('#prSliceInfo'); if (el) el.textContent = k > 0 ? `층 ${k} / ${N} · 바닥에서 ${fmtS(k * o.layer)} mm` : `끄기 — 오른쪽으로 끌면 그 층까지만 보여 줍니다 (모두 ${N}층)`; rebuildScene(); draw(); return; }
@@ -15567,6 +15717,7 @@ panel.addEventListener('change', ev => {
   if (['cmA', 'cmB', 'cmFit', 'cmTol', 'cmRange', 'cmGhost'].includes(t.id)) { cmChange(t); return; }
   if (t.id === 'vDisp') { if (t.value === 'cmp') { cmPick = null; const q = selected().filter(b => !isHole(b)); if (q.length === 2) { view.cmA = q[0].id; view.cmB = q[1].id; } } view.display = t.value; persist(); rebuildScene(); renderPanel(); return; }
   if (t.id === 'vSnap') { view.snap = +t.value || 1; persist(); return; }
+  if ((t.dataset.gv != null || t.dataset.gvd != null || t.dataset.gvt != null) && gvChange(t)) return;
   if (t.id === 'camSrc' || t.id === 'camOp' || t.id === 'camSide' || t.id === 'camDir' || t.id === 'camEntry' || t.id === 'camArcs' || t.id === 'camSim' || t.id === 'camBody' || t.id === 'camGapBy' || t.id === 'camZig' || t.id === 'camCross' || t.id === 'camRough' || t.id === 'camHd' || t.id === 'camCyc' || t.id === 'camDref' || t.id === 'camAuto' || t.id === 'camCan' || t.id === 'camStrat' || t.id === 'camTap' || t.id === 'camLh' || t.id === 'camG43' || t.dataset.camr || t.dataset.cam) { camChange(t); return; }
   if (t.id === 'pjWhat') { proj.what = ['edge', 'section'].includes(t.value) ? t.value : 'face'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'clGap') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v) && v >= 0 && v <= CL_GAP_MAX) { view.clGap = v; persist(); runClash(); } else { flash(`틈새 기준은 0 ~ ${CL_GAP_MAX} mm 숫자여야 합니다`); renderPanel(); } return; }
@@ -15659,6 +15810,7 @@ panel.addEventListener('click', ev => {
   if (t.dataset.camup) { camMove(+t.dataset.camup, -1); return; }
   if (t.dataset.camdn) { camMove(+t.dataset.camdn, 1); return; }
   if (t.dataset.camrm) { camRemove(+t.dataset.camrm); return; }
+  if ((t.dataset.gvl != null || /^gv|^camView$/.test(t.id)) && gvClick(t)) return;
   if (t.id === 'camPlay') { camPlay(); return; }
   if (t.id === 'camOff') { camOff(); renderPanel(); return; }
   if (t.dataset.clk) { const [k, i] = t.dataset.clk.split(':'); clashFocus(k, +i); return; }
@@ -15739,7 +15891,7 @@ host.addEventListener('drop', ev => {
   ev.preventDefault();
   const r = renderer.domElement.getBoundingClientRect(); ndc.set((ev.clientX - r.left) / r.width * 2 - 1, -(ev.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera);
   const p = ray.ray.intersectPlane(new THREE.Plane(V3(0, 0, 1), 0), V3());
-  const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else importMeshFile(file, p || controls.target.clone()); return; }
+  const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else if (GV_EXT.test(file.name || '')) gvFile(file); else importMeshFile(file, p || controls.target.clone()); return; }
   const d = ev.dataTransfer.getData('text/plain'); if (!d.startsWith('shape:')) return;
   const type = d.slice(6); if (!DEFAULTS[type] || type === 'mesh') return;
   if (type === 'text3d') { askDims(type); return; }   // 면을 골라 붙이려면 화면을 클릭해 놓기
@@ -16056,7 +16208,8 @@ function command(c) {
     case 'top': case 'front': case 'right': case 'iso': return setView(VIEWS[c]);
     case 'measure': measure.on = !measure.on; measure.pts = []; if (measure.on) { projectOff(); p3Pick = null; rebuildP3(); } syncToolButtons(); rebuildMeasure(); draw(); if (!editing) renderPanel(); return;
     case 'path3d': p3Pick ? p3PickOff() : p3Start(); return;
-    case 'cnc': p3Pick = null; camToggle(); return;
+    case 'cnc': p3Pick = null; gvOff(); camToggle(); return;
+    case 'ncview': if (editing) { flash('피처 편집을 끝낸 뒤 여세요'); return; } gvToggle(); return;
     case 'project': if (editing) { flash('피처 편집을 끝낸 뒤 투영하세요'); return; } proj.on = !proj.on; proj.hl = []; if (proj.on) { p3Pick = null; rebuildP3(); measureOff(); camOff(); if (!bodies.length) flash('투영할 바디가 없습니다 — 먼저 바디를 만드세요'); } syncToolButtons(); rebuildMeasure(); draw(); renderPanel(); return;
     case 'stl': case 'obj': return exportMesh(c);
     case '3mf': return export3MF();
@@ -16294,7 +16447,7 @@ renderer.domElement.addEventListener('pointerup', e => {
     return;
   }
   if (sim.open) { if (sim.pick) simPick(); return; }
-  const hits = ray.intersectObjects(gBodies.children.filter(o => o.userData.bid), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6);
+  const hits = ray.intersectObjects((gBodies.visible ? gBodies.children : []).filter(o => o.userData.bid), false).filter(h => !view.section || clipPlane.distanceToPoint(h.point) >= -1e-6);
   if (wpPick && !editing) { wpPickClick(hits[0] || null); return; }
   if (p3Pick && !editing) { p3Click(hits[0] || null); return; }
   if (cam.on && !editing) { if (hits.length) camClick(hits[0]); else if (cam.src === 'face' && cam.op !== 'surf') flash('바디의 위를 향한 평평한 면을 클릭하세요'); return; }
@@ -16342,7 +16495,7 @@ addEventListener('keydown', e => {
   if (k === 'w' && !editing) { openWires(); return; }
   if (e.key === 'Escape' && placing) { endPlace(); return; }
   if (e.key === 'Escape' && sim.open) { if (sim.pick) { sim.pick = null; renderPanel(); } else closeSim(); return; }
-  if (e.key === 'Escape') { if (wpPick && !editing) wpPickStop(); else if (p3Pick && !editing) p3PickOff(); else if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (proj.on) { projectOff(); renderPanel(); } else if (cam.on) { camOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
+  if (e.key === 'Escape') { if (wpPick && !editing) wpPickStop(); else if (p3Pick && !editing) p3PickOff(); else if (editing) cancelEdit(); else if (measure.on) { measureOff(); renderPanel(); } else if (proj.on) { projectOff(); renderPanel(); } else if (cam.on) { camOff(); renderPanel(); } else if (gv.on) { gvOff(); renderPanel(); } else if (selSet.size) { selectOnly(null); rebuildScene(); renderPanel(); } return; }
   if (e.key === 'Enter' && editing) { commitEdit(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !editing) { e.preventDefault(); deleteBody(); return; }
   if (k === 'd' && !editing) { dropToPlane(); return; }
