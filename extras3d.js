@@ -436,7 +436,7 @@ const ISO_IT = {
   10: [40, 48, 58, 70, 84, 100, 120, 140, 160, 185, 210, 230, 250],
   11: [60, 75, 90, 110, 130, 160, 190, 220, 250, 290, 320, 360, 400]
 };
-// 축 기초 편차: d~h = 위 치수 허용차 es, k~p = 아래 치수 허용차 ei
+// 축 기초 편차: d~h = 위 치수 허용차 es, k~x = 아래 치수 허용차 ei
 const ISO_ES = {
   d: [-20, -30, -40, -50, -65, -80, -100, -120, -145, -170, -190, -210, -230],
   e: [-14, -20, -25, -32, -40, -50, -60, -72, -85, -100, -110, -125, -135],
@@ -450,7 +450,16 @@ const ISO_EI = {
   n: [4, 8, 10, 12, 15, 17, 20, 23, 27, 31, 34, 37, 40],
   p: [6, 12, 15, 18, 22, 26, 32, 37, 43, 50, 56, 62, 68]
 };
-export const FIT_LETTERS = { hole: ['D', 'E', 'F', 'G', 'H', 'JS', 'K', 'M', 'N', 'P'], shaft: ['d', 'e', 'f', 'g', 'h', 'js', 'k', 'm', 'n', 'p'] };
+// 억지 끼움 축 r~x의 ei — 치수 구간이 더 잘게 나뉨 (t는 24 mm 초과부터)
+const ISO_R2 = [3, 6, 10, 14, 18, 24, 30, 40, 50, 65, 80, 100, 120, 140, 160, 180, 200, 225, 250, 280, 315, 355, 400, 450, 500];
+const ISO_EI2 = {
+  r: [10, 15, 19, 23, 23, 28, 28, 34, 34, 41, 43, 51, 54, 63, 65, 68, 77, 80, 84, 94, 98, 108, 114, 126, 132],
+  s: [14, 19, 23, 28, 28, 35, 35, 43, 43, 53, 59, 71, 79, 92, 100, 108, 122, 130, 140, 158, 170, 190, 208, 232, 252],
+  t: [null, null, null, null, null, null, 41, 48, 54, 66, 75, 91, 104, 122, 134, 146, 166, 180, 196, 218, 240, 268, 294, 330, 360],
+  u: [18, 23, 28, 33, 33, 41, 48, 60, 70, 87, 102, 124, 144, 170, 190, 210, 236, 258, 284, 315, 350, 390, 435, 490, 540],
+  x: [20, 28, 34, 40, 45, 54, 64, 80, 97, 122, 146, 178, 210, 248, 280, 310, 350, 385, 425, 475, 525, 590, 660, 740, 820]
+};
+export const FIT_LETTERS = { hole: ['D', 'E', 'F', 'G', 'H', 'JS', 'K', 'M', 'N', 'P', 'R', 'S', 'T', 'U', 'X'], shaft: ['d', 'e', 'f', 'g', 'h', 'js', 'k', 'm', 'n', 'p', 'r', 's', 't', 'u', 'x'] };
 // 공차역 하나 ("H7", "g6", "js8") → {code, hole, up, lo} (mm) 또는 오류 문구 문자열
 export function isoZone(size, code) {
   const m = /^\s*(JS|js|[A-Za-z])\s*(\d{1,2})\s*$/.exec(String(code || ''));
@@ -459,17 +468,18 @@ export function isoZone(size, code) {
   if (!(hole ? FIT_LETTERS.hole : FIT_LETTERS.shaft).includes(L)) return `끼워맞춤 기호를 알 수 없습니다: ${code} (구멍 기호 ${FIT_LETTERS.hole.join('·')}, 축 기호 ${FIT_LETTERS.shaft.join('·')})`;
   if (!(it >= 5 && it <= 11)) return `공차 등급은 IT5 ~ IT11만 됩니다: ${code}`;
   if (!(size > 0 && size <= 500)) return `끼워맞춤 표는 0 초과 500 mm 이하 치수만 됩니다 (지금 ${fmt(size)})`;
-  const r = ISO_R.findIndex(v => size <= v + 1e-9), IT = ISO_IT[it][r];
+  const r = ISO_R.findIndex(v => size <= v + 1e-9), IT = ISO_IT[it][r], E = ISO_EI2[l] ? ISO_EI2[l][ISO_R2.findIndex(v => size <= v + 1e-9)] : ISO_EI[l] && ISO_EI[l][r];
+  if (E === null) return `t 공차는 24 mm를 넘는 치수에만 있습니다 (지금 ${fmt(size)})`;
   let up, lo;
   if (l === 'js') { const h = it >= 7 && IT % 2 ? (IT - 1) / 2 : IT / 2; up = h; lo = -h; }
   else if (!hole) {
     if (ISO_ES[l]) { up = ISO_ES[l][r]; lo = up - IT; }
-    else { lo = l === 'k' && it > 7 ? 0 : ISO_EI[l][r]; up = lo + IT; }
+    else { lo = l === 'k' && it > 7 ? 0 : E; up = lo + IT; }
   } else {
-    // 구멍: D~H는 축 기호를 뒤집음, K·M·N(IT8 이하)·P(IT7 이하)는 Δ = ITn − ITn−1 보정
+    // 구멍: D~H는 축 기호를 뒤집음, K·M·N(IT8 이하)·P~X(IT7 이하)는 Δ = ITn − ITn−1 보정
     if (ISO_ES[l]) { lo = -ISO_ES[l][r]; up = lo + IT; }
     else {
-      const d = r === 0 ? 0 : IT - ISO_IT[it - 1][r], ei = ISO_EI[l][r];
+      const d = r === 0 ? 0 : IT - ISO_IT[it - 1][r], ei = E;
       up = l === 'k' ? (it <= 8 ? -ei + d : 0) : l === 'm' ? (it <= 8 ? -ei + d : -ei) : l === 'n' ? (it <= 8 ? -ei + d : 0) : (it <= 7 ? -ei + d : -ei);
       lo = up - IT;
     }

@@ -11055,6 +11055,7 @@ function calcScript(C, fn, o) { // → {k, c}: 이름 검사, 바디에서 읽�
   if (o.bodies != null) { try { Object.assign(q, C.read([].concat(o.bodies).map(String))); } catch (e) { bad(e.message); } }
   for (const a of Object.keys(o)) if (!['name', 'save', 'bodies', 'make'].includes(a) || C.ids && a === 'make') { if (!Object.hasOwn(C.args, a)) bad(`모르는 항목: ${a}`); const p = C.args[a]; if (o[a] == null) continue; if (C.sel[p] && !bjHas(C.sel[p], o[a])) bad(`${a} — ${C.sel[p].map(x => x[0]).join(', ')}`); q[p] = o[a]; }
   if (C === CALC.gear) { for (const i of [1, 2]) if (['sF', 'sH', 'E', 'nu'].some(p => p + i in q)) { if ('HB' + i in q) bad(`hb${i} — 허용 응력·탄성 계수와 함께 쓸 수 없습니다`); q['m' + i] = 'custom'; } } else if (C === CALC.spring && !('mat' in q) && ['G', 'E', 'rho', 'su', 'ta'].some(p => p in q)) q.mat = 'custom'; else if (C === CALC.weld && ['fy', 'fu', 'bw'].some(p => p in q)) { if ('mat' in q && q.mat !== 'custom') bad('material — yield·tensile·betaW와 함께 쓸 수 없습니다'); q.mat = 'custom'; }
+  if (C.fix) C.fix(q, bad, o);
   const k = calcClean(C, [q])[0]; let c; try { c = C.calc(k); } catch (e) { bad(e.message); }
   if (o.save) { const L = state[C.key] || [], i = L.findIndex(x => x.name === k.name); if (i < 0 && L.length >= CALC_MAX) bad(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); state[C.key] = L; if (i >= 0) L[i] = k; else L.push(k); }
   return { k, c };
@@ -11197,6 +11198,128 @@ function weldCalcScript(o) {
   if (o && o.bodies != null) throw new Error('cad.weldCalc: ' + '모르는 항목: bodies');
   const { k, c } = calcScript(CALC.weld, 'weldCalc', o);
   return { name: k.name, ok: c.ok, checks: cChecks(c), throat: cRd(c.a), length: cRd(c.L), sigmaPerp: cRd(c.hot.s), tauPerp: cRd(c.hot.u), tauPar: cRd(c.hot.v), at: [cRd(c.hot.x), cRd(c.hot.y)], moments: [c.Mx, c.My, c.Mz].map(v => cRd(v / 1000)), warnings: Object.keys(c.warn).filter(w => c.warn[w]), smallestLeg: weldSmallest(k) };
+}
+// ---------------------------------------------------------------- 억지 끼움 계산 (계산 창 틀 CALC을 같이 씀)
+// state.pressfits = [{name, d, L, Do, di, fit, dmin, dmax, Rz1, Rz2, F, T, rpm, T1, T2, mu, mue, Ts, ss, sf, m1, m2, E1 …}] — 숫자 칸은 변수 수식 가능
+// 두꺼운 원통(라메) 평면 응력 식. 1 = 축, 2 = 허브. 힘 N, 토크 N·m, 길이 mm, 죔새·거칠기 µm
+const PF_FITS = [...['H7/p6', 'H7/r6', 'H7/s6', 'H7/t6', 'H7/u6', 'H7/x6', 'H8/s7', 'H8/u8', 'H8/x8', 'P7/h6', 'R7/h6', 'S7/h6', 'T7/h6', 'U7/h6', 'X7/h6'].map(v => [v, v]), ['direct', '죔새 직접 입력']];
+// [이름, 탄성 계수, 푸아송 비, 항복, 인장, 밀도 g/cm³, 선팽창 10⁻⁶/K] — 항복이 null이면 깨지는 재질(인장 강도로 검사). 대표값
+const PF_MATS = {
+  ...Object.fromEntries(Object.entries({ s45c: 11.5, scm440: 11.5, steel: 12, ss: 17.3, al: 23.6, ti: 8.6 }).map(([m, a]) => { const t = SH_MATS[m]; return [m, [t[0], t[1], t[2], t[3], t[4], t[6], a]]; })),
+  fc250: ['회주철 (FC250)', 110000, 0.26, null, 250, 7.2, 10.5], fcd450: ['구상 흑연 주철 (FCD450)', 169000, 0.275, 280, 450, 7.1, 11.5], brass: ['황동', 100000, 0.34, 200, 340, 8.5, 19], bronze: ['청동 주물 (C83600)', 93000, 0.34, 117, 255, 8.83, 18], custom: ['재질 값 직접 입력', 205000, 0.29, 345, 570, 7.85, 11.5],
+};
+const PF_DEF = { d: 50, L: 50, Do: 100, di: 0, fit: 'H7/s6', dmin: 20, dmax: 60, Rz1: 4, Rz2: 6.3, F: 0, T: 200, rpm: 0, T1: 20, T2: 20, mu: 0.12, mue: 0.12, Ts: 20, ss: 1.5, sf: 1.2, m1: 's45c', m2: 's45c', E1: 205000, nu1: 0.29, sy1: 345, a1: 11.5, rho1: 7.85, E2: 205000, nu2: 0.29, sy2: 345, a2: 11.5, rho2: 7.85 };
+const PF_T0 = 20; // 치수를 잰 온도
+// 한 상태(죔새 µm, 축·허브 온도, 각속도)의 접촉 압력과 응력
+function pressState(g, u, t1, t2, w) {
+  const { r, ri, Ro, A, B } = g, q = w * w * 1e-9 / 4, rot = ((B.rho * q * ((3 + B.nu) * Ro * Ro + (1 - B.nu) * r * r)) / B.E - (A.rho * q * ((1 - A.nu) * r * r + (3 + A.nu) * ri * ri)) / A.E) * 2 * r;
+  const net = u / 1000 + 2 * r * 1e-6 * (A.a * (t1 - PF_T0) - B.a * (t2 - PF_T0)) - rot, p = Math.max(0, net / (2 * r * g.K));
+  // 반지름 x에서 [둘레, 반지름 방향] 응력
+  const hub = x => { const c = p * r * r / (Ro * Ro - r * r), m = B.rho * q / 2, s = Ro * Ro / (x * x); return [c * (1 + s) + m * ((3 + B.nu) * (Ro * Ro + r * r + r * r * s) - (1 + 3 * B.nu) * x * x), c * (1 - s) + m * (3 + B.nu) * (Ro * Ro + r * r - r * r * s - x * x)]; };
+  const shaft = x => { const c = -p * r * r / (r * r - ri * ri), m = A.rho * q / 2, s = ri > 0 ? ri * ri / (x * x) : 0; return [c * (1 + s) + m * ((3 + A.nu) * (r * r + ri * ri + r * r * s) - (1 + 3 * A.nu) * x * x), c * (1 - s) + m * (3 + A.nu) * (r * r + ri * ri - r * r * s - x * x)]; };
+  const top = (f, a, b) => { let v = 0, h = 0; for (let i = 0; i <= 40; i++) { const [t, n] = f(a + (b - a) * i / 40); v = Math.max(v, Math.sqrt(t * t - t * n + n * n)); h = Math.max(h, t, n); } return [v, h]; };
+  return { net: net * 1000, p, hub, shaft, H: top(hub, r, Ro), S: top(shaft, ri, r) };
+}
+function pressCalc(k) {
+  const pos = (p, w, hi) => cNum(k, p, w, 0, hi, true), num = (p, w, lo, hi) => cNum(k, p, w, lo, hi);
+  const d = pos('d', '맞닿는 지름 (mm)', 2000), L = pos('L', '맞닿는 길이 (mm)', 1e4), Do = pos('Do', '허브 바깥지름 (mm)', 1e4), di = num('di', '축 안지름 (mm)', 0, 2000);
+  if (Do <= d * 1.01) throw new Error('허브 바깥지름은 맞닿는 지름보다 커야 합니다'); if (di >= d * 0.99) throw new Error('축 안지름은 맞닿는 지름보다 작아야 합니다');
+  let u0, u1, zones = null;
+  if (k.fit === 'direct') { u0 = num('dmin', '가장 작은 죔새 (µm)', -1e4, 1e4); u1 = num('dmax', '가장 큰 죔새 (µm)', -1e4, 1e4); if (u1 < u0) throw new Error('가장 큰 죔새는 가장 작은 죔새 이상이어야 합니다'); }
+  else { const f = isoFit(d, k.fit); if (typeof f === 'string') throw new Error(f); u0 = -f.pair.maxC * 1000; u1 = -f.pair.minC * 1000; zones = f.zones; }
+  const mat = (i, who) => { const t = PF_MATS[k['m' + i]]; if (k['m' + i] !== 'custom') return { E: t[1], nu: t[2], sy: t[3], su: t[4], rho: t[5], a: t[6] }; return { E: pos('E' + i, who + ' 탄성 계수 (MPa)', 1e6), nu: num('nu' + i, who + ' 푸아송 비', 0, 0.5), sy: pos('sy' + i, who + ' 항복 강도 (MPa)', 1e4), su: null, rho: pos('rho' + i, who + ' 밀도 (g/cm³)', 30), a: num('a' + i, who + ' 선팽창 계수 (10⁻⁶/K)', 0, 300) }; };
+  const A = mat(1, '축'), B = mat(2, '허브'), sm = 0.8 * (num('Rz1', '축 표면 거칠기 Rz (µm)', 0, 200) + num('Rz2', '구멍 표면 거칠기 Rz (µm)', 0, 200));
+  const F = Math.abs(num('F', '축 방향 힘 (N)', -1e9, 1e9)), T = Math.abs(num('T', '전달 토크 (N·m)', -1e8, 1e8)), rpm = Math.abs(num('rpm', '도는 빠르기 (rpm)', -1e6, 1e6)), T1 = num('T1', '쓸 때 축 온도 (°C)', -270, 1000), T2 = num('T2', '쓸 때 허브 온도 (°C)', -270, 1000), Ts = num('Ts', '끼울 때 축 온도 (°C)', -270, 300);
+  const mu = pos('mu', '미끄럼 마찰 계수', 2), mue = pos('mue', '눌러 끼울 때 마찰 계수', 2), ss = pos('ss', '미끄러짐 목표 안전율', 100), sf = pos('sf', '항복 목표 안전율', 100);
+  const r = d / 2, ri = di / 2, Ro = Do / 2, sq = v => v * v, K = ((sq(Ro) + sq(r)) / (sq(Ro) - sq(r)) + B.nu) / B.E + ((sq(r) + sq(ri)) / (sq(r) - sq(ri)) - A.nu) / A.E, g = { r, ri, Ro, A, B, K }, w = rpm * Math.PI / 30;
+  const cases = [[PF_T0, PF_T0, 0], [PF_T0, PF_T0, w], [T1, T2, 0], [T1, T2, w]], run = u => cases.map(c => pressState(g, u - sm, ...c)), lo = run(u0), hi = run(u1), area = Math.PI * d * L, min = (R, f) => Math.min(...R.map(f)), max = (R, f) => Math.max(...R.map(f));
+  const pmin = min(lo, s => s.p), hold = mu * pmin * area, want = Math.hypot(F, 2000 * T / d), rows = [], row = (id, val, lim, need) => { const s = val > 0 ? lim / val : Infinity; rows.push({ id, val, lim, s, need, ok: s >= need * (1 - 1e-9) }); };
+  if (want > 0) row('slip', want, hold, ss); if (!(pmin > 0)) rows.push({ id: 'grip', val: min(lo, s => s.net), lim: 0, s: null, need: '–', ok: false });
+  if (B.sy == null) row('hubb', max(hi, s => s.H[1]), B.su, sf); else row('hub', max(hi, s => s.H[0]), B.sy, sf);
+  if (A.sy == null) { row('shaft', max(hi, s => s.S[0]), A.su, sf); rows[rows.length - 1].id = 'shaftb'; } else row('shaft', max(hi, s => s.S[0]), A.sy, sf);
+  // 데워 끼우기: 가장 큰 죔새 + 지름의 1/1000 틈이 생기는 허브 온도 (축을 식히면 그만큼 덜)
+  const heat = B.a > 0 ? Math.max(PF_T0, PF_T0 + (u1 / 1000 + d / 1000 + A.a * 1e-6 * d * (Ts - PF_T0)) / (B.a * 1e-6 * d)) : null;
+  let free = null; if (rpm > 0) { const s0 = pressState(g, u0 - sm, T1, T2, 0).net, c = (s0 - pressState(g, u0 - sm, T1, T2, 1).net); free = s0 <= 0 ? 0 : c > 0 ? Math.sqrt(s0 / c) * 30 / Math.PI : Infinity; }
+  const P1 = hi[0].p, P0 = lo[0].p;
+  return { d, L, Do, di, zones, u0, u1, sm, w0: u0 - sm, w1: u1 - sm, P0, P1, pmin, hold, holdT: hold * d / 2000, press: mue * P1 * area, pull: mu * P0 * area, heat, free, grow: 2000 * P1 * d * d * Do / (B.E * (Do * Do - d * d)), bore: di > 0 ? 2000 * P1 * d * d * di / (A.E * (d * d - di * di)) : null, top: hi[0], rows, ok: rows.every(q => q.ok) };
+}
+// 표준 끼워맞춤 가운데 모두 통과하는 가장 약한 것 (고른 것이 축 기준이면 축 기준에서)
+function pressBest(k) { const s = /\/h6$/.test(k.fit) ? ['P7/h6', 'R7/h6', 'S7/h6', 'T7/h6', 'U7/h6', 'X7/h6'] : ['H7/p6', 'H7/r6', 'H7/s6', 'H7/t6', 'H7/u6', 'H7/x6']; for (const f of s) { try { if (pressCalc({ ...k, fit: f }).ok) return f; } catch (_) { /* 이 지름에는 없는 공차 */ } } return null; }
+// 통과하는 죔새 범위 (µm): 가장 작은 죔새는 미끄러짐으로, 가장 큰 죔새는 응력으로 정해짐
+function pressWindow(k) {
+  const at = (u, ids) => { try { return pressCalc({ ...k, fit: 'direct', dmin: u, dmax: u }).rows.every(r => !ids.includes(r.id) || r.ok); } catch (_) { return false; } }, top = Math.min(1e4, exprValue(k.d) * 20), A = ['slip', 'grip'], B = ['hub', 'hubb', 'shaft', 'shaftb'];
+  const find = (a, b, f) => { for (let i = 0; i < 50; i++) { const m = (a + b) / 2; if (f(m)) b = m; else a = m; } return (a + b) / 2; };
+  const lo = at(top, A) ? at(-top, A) ? -top : find(-top, top, u => at(u, A)) : null, hi = at(-top, B) ? at(top, B) ? top : find(-top, top, u => !at(u, B)) : null;
+  return lo == null || hi == null || lo > hi ? null : [Math.ceil(lo * 10) / 10, Math.floor(hi * 10) / 10];
+}
+// 축이 구멍에 끼워진 두 바디 → 지름·길이·재질 (축은 X·Y·Z 방향)
+function pressRead(ids) {
+  const L = ids.map(findBody).filter(b => b && !isHole(b)); if (L.length !== 2) throw new Error('축과 허브 바디를 두 개 고르세요');
+  const G = L.map(b => healedGeom(b.geom)), bb = G.map(g => new THREE.Box3().setFromBufferAttribute(g.attributes.position)), U = [V3(1, 0, 0), V3(0, 1, 0), V3(0, 0, 1)], sc = Math.max(...bb.flatMap(b => b.getSize(V3()).toArray())); let best = null;
+  for (let ax = 0; ax < 3; ax++) {
+    const lo = Math.max(...bb.map(b => b.min.getComponent(ax))), hi = Math.min(...bb.map(b => b.max.getComponent(ax))), len = hi - lo; if (!(len > sc * 1e-4)) continue;
+    let zs = [lo, hi]; for (const g of G) { const a = g.attributes.position.array; for (let i = ax; i < a.length; i += 3) if (a[i] > lo && a[i] < hi) zs.push(a[i]); }
+    zs = zs.sort((p, q) => p - q).filter((z, i, A) => !i || z - A[i - 1] > 1e-4); if (zs.length > 160) zs = Array.from({ length: 121 }, (_, i) => lo + len * i / 120);
+    for (const s of [0, 1]) {
+      const c = bb[s].getCenter(V3()), base = new THREE.Matrix4().makeBasis(U[(ax + 1) % 3], U[(ax + 2) % 3], U[ax]);
+      const ring = (g, z) => { // 축을 두르는 고리: 바깥(가장 큰·가장 작은 반지름), 안쪽
+        const o = { out: 0, outMin: 0, inn: 0, innMin: 0 };
+        for (const { P, closed } of sectionLoops(g, base.clone().setPosition(c.clone().setComponent(ax, z)).invert(), sc)) {
+          if (!closed || P.length < 3) continue; let mx = 0, mn = Infinity, w = 0;
+          for (let j = 0; j < P.length; j++) { const p = P[j], q = P[(j + 1) % P.length], e = q.clone().sub(p), l = e.lengthSq(), t = l > 0 ? Math.min(1, Math.max(0, -p.dot(e) / l)) : 0; mx = Math.max(mx, p.length()); mn = Math.min(mn, p.clone().addScaledVector(e, t).length()); w += Math.atan2(p.cross(q), p.dot(q)); }
+          if (Math.abs(w) < 1) continue; if (mn > 0.98 * mx) mn = mx; if (w > 0) { if (mx > o.out) { o.out = mx; o.outMin = mn; } } else if (mx > o.inn) { o.inn = mx; o.innMin = mn; }
+        }
+        return o;
+      };
+      let cur = null; const done = () => { if (cur && (!best || cur.L > best.L)) best = cur; cur = null; };
+      for (let i = 0; i < zs.length - 1; i++) {
+        const z = (zs[i] + zs[i + 1]) / 2 + 1.7e-5 * (zs[i + 1] - zs[i]), a = ring(G[s], z), b = a.out ? ring(G[1 - s], z) : null;
+        if (!b || !b.innMin || Math.abs(a.out - b.innMin) > 0.02 * a.out + 0.01) { done(); continue; }
+        if (cur && Math.abs(cur.d - 2 * a.out) > 0.01 * cur.d) done(); cur ||= { s, L: 0, d: 2 * a.out, Do: Infinity, di: 0 }; cur.L += zs[i + 1] - zs[i]; cur.Do = Math.min(cur.Do, 2 * b.outMin); cur.di = Math.max(cur.di, 2 * a.inn);
+      }
+      done();
+    }
+  }
+  if (!best) throw new Error('축이 구멍에 끼워진 자리를 찾지 못했습니다 — 축이 허브 구멍에 들어가 있고 지름이 비슷한 두 바디를 고르세요 (축은 X·Y·Z 방향)');
+  const r3 = v => +v.toFixed(3), out = { d: r3(best.d), L: r3(best.L), Do: r3(best.Do), di: r3(best.di) };
+  [L[best.s], L[1 - best.s]].forEach((b, i) => { const m = matOf(b)[0]; if (m !== 'custom' && Object.hasOwn(PF_MATS, m)) out['m' + (i + 1)] = m; }); return out;
+}
+function pressSVG(c) { // 반지름을 따라 본 응력 (상온, 가장 큰 죔새)
+  const W = 640, H = 176, a = 66, b = 84, R = c.Do / 2, r = c.d / 2, ri = c.di / 2, q = v => +v.toFixed(1), X = x => a + (W - a - b) * x / R, t = (x, y, m, z = 'middle') => `<text x="${q(x)}" y="${q(y)}" text-anchor="${z}">${esc(m)}</text>`;
+  const pts = (f, x0, x1) => Array.from({ length: 41 }, (_, i) => { const x = x0 + (x1 - x0) * i / 40; return [x, ...f(x)]; }), S = pts(c.top.shaft, ri, r), B = pts(c.top.hub, r, R), all = [...S, ...B].flatMap(p => [p[1], p[2]]), hi = Math.max(1e-9, ...all), lo = Math.min(0, ...all), Y = v => 16 + 122 * (hi - v) / (hi - lo), line = (P, j) => 'M' + P.map(p => `${q(X(p[0]))} ${q(Y(p[j]))}`).join('L'), y0 = q(Y(0));
+  return `<div class="shg"><figure><figcaption><span>가운데에서 바깥까지의 응력 (실선 = 둘레 방향, 점선 = 반지름 방향, MPa)</span></figcaption><svg viewBox="0 0 ${W} ${H}" translate="no" aria-hidden="true" id="pfFig"><rect class="shS" x="${q(X(ri))}" y="146" width="${q(X(r) - X(ri))}" height="10"/><rect class="shS" x="${q(X(r))}" y="146" width="${q(X(R) - X(r))}" height="10" style="fill:none"/><path class="shB" d="M${q(X(0))} ${y0}H${W - b + 14}M${q(X(r))} 10V146"/><path class="shL" d="${line(S, 1)}${line(B, 1)}"/><path class="shL" style="stroke-dasharray:4 3" d="${line(S, 2)}${line(B, 2)}"/>${t(X(r) + 6, 12, bjF(B[0][1]), 'start')}${t(W - b + 6, Y(B[40][1]) - 3, bjF(B[40][1]), 'start')}${t(X(ri) - 6, Y(S[0][1]) + (S[0][1] < 0 ? -2 : 4), bjF(S[0][1]), 'end')}${ri ? t(X(ri), 171, `Ø${fmt(c.di)}`) : ''}${t(X(r), 171, `Ø${fmt(c.d)}`)}${t(X(R), 171, `Ø${fmt(c.Do)}`)}</svg></figure></div>`;
+}
+CALC.press = {
+  key: 'pressfits', pre: 'PF', def: PF_DEF, blank: new Set(), sel: { fit: PF_FITS, m1: Object.entries(PF_MATS).map(([a, b]) => [a, b[0]]), m2: Object.entries(PF_MATS).map(([a, b]) => [a, b[0]]) }, calc: pressCalc, title: '억지 끼움 계산', csv: 'draftline-pressfit.csv', i: 0, msg: '',
+  words: ['계산할 억지 끼움', '억지 끼움 추가', '억지 끼움 이름', '이 억지 끼움 지우기', '축과 허브의 지름·길이와 끼워맞춤 공차, 전달할 힘과 토크를 넣으면 접촉 압력과 미끄러짐·항복 안전율, 누르는 힘과 데울 온도를 계산합니다. [억지 끼움 추가]를 누르세요.', '고른 축과 허브에서 읽기'], read: pressRead,
+  checks: { slip: ['미끄러짐 (합친 힘)', 'N'], grip: ['가장 약할 때 남는 죔새', 'µm'], hub: ['허브 구멍 쪽 합친 응력', 'MPa'], hubb: ['허브 구멍 쪽 당김 응력 (깨지는 재질)', 'MPa'], shaft: ['축의 합친 응력', 'MPa'], shaftb: ['축의 합친 응력 (깨지는 재질)', 'MPa'] },
+  form(k) {
+    const mat = (i, s) => [s + ' 쪽 재질', [['m' + i, s + '의 재질', this.sel.m1], ...(k['m' + i] === 'custom' ? [['E' + i, s + ' 탄성 계수 (MPa)'], ['nu' + i, s + ' 푸아송 비'], ['sy' + i, s + ' 항복 강도 (MPa)'], ['a' + i, s + ' 선팽창 계수 (10⁻⁶/K)'], ['rho' + i, s + ' 밀도 (g/cm³)']] : [])]];
+    return [['맞닿는 자리', [['d', '맞닿는 지름 (mm)'], ['L', '맞닿는 길이 (mm)'], ['Do', '허브 바깥지름 (mm)'], ['di', '축 안지름 (mm)'], ['fit', '구멍/축 공차', PF_FITS], ...(k.fit === 'direct' ? [['dmin', '가장 작은 죔새 (µm)'], ['dmax', '가장 큰 죔새 (µm)']] : []), ['Rz1', '축 표면 거칠기 Rz (µm)'], ['Rz2', '구멍 표면 거칠기 Rz (µm)']]],
+      ['전달할 힘과 쓰는 조건', [['T', '전달 토크 (N·m)'], ['F', '축 방향 힘 (N)'], ['rpm', '도는 빠르기 (rpm)'], ['T1', '쓸 때 축 온도 (°C)'], ['T2', '쓸 때 허브 온도 (°C)'], ['mu', '미끄럼 마찰 계수'], ['mue', '눌러 끼울 때 마찰 계수'], ['Ts', '끼울 때 축 온도 (°C)'], ['ss', '미끄러짐 목표 안전율'], ['sf', '항복 목표 안전율']]], mat(1, '축'), mat(2, '허브')];
+  },
+  info(k, c) {
+    const R = (a, b, u) => `${bjF(a)} ~ ${bjF(b)} ${u}`, z = c.zones;
+    return [...(z ? [['구멍 허용차', `${z[0].code} ${fmtDev(z[0].up)} / ${fmtDev(z[0].lo)} mm`], ['축 허용차', `${z[1].code} ${fmtDev(z[1].up)} / ${fmtDev(z[1].lo)} mm`]] : []), ['죔새', R(c.u0, c.u1, 'µm')], ['거칠기가 눌린 뒤 죔새', R(c.w0, c.w1, 'µm')], ['상온 접촉 압력', R(c.P0, c.P1, 'MPa')], ['견디는 축 방향 힘', `${bjF(c.hold)} N`], ['견디는 토크', `${bjF(c.holdT)} N·m`], ['눌러 끼우는 힘 (최대)', `${bjF(c.press / 1000)} kN`], ...(c.heat == null ? [] : [['데워 끼울 때 허브 온도', `${bjF(c.heat)} °C`]]), ['끼운 뒤 허브 바깥지름 늘어남', `${bjF(c.grow)} µm`], ...(c.bore == null ? [] : [['끼운 뒤 축 안지름 줄어듦', `${bjF(c.bore)} µm`]]), ...(c.free == null || c.free === Infinity ? [] : [['죔새가 모두 풀리는 회전수', `${bjF(c.free)} rpm`]])];
+  },
+  extra(k, c) {
+    const e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, b = pressBest(k), w = pressWindow(k);
+    return (c.w0 <= 0 ? e('pfLoose', '공차가 한쪽으로 몰리면 죔새가 남지 않아 헐거울 수 있습니다.') : '') + (c.heat > 200 ? e('pfHot', '허브를 200 °C보다 뜨겁게 데워야 합니다 — 열처리한 강이나 알루미늄은 약해질 수 있으니 축을 식히거나 눌러 끼우세요.') : '')
+      + (w ? `<p class="hint" id="pfWin">${cIt('모두 통과하는 죔새 범위', `${fmt(w[0])} ~ ${fmt(w[1])} µm`)}</p>` : e('pfWin', '어떤 죔새로도 미끄러짐과 항복을 함께 통과하지 못합니다 — 맞닿는 길이나 허브 바깥지름을 늘리거나 강한 재질로 바꾸세요.'))
+      + (b ? `<p class="hint" id="cBest">${cIt('모두 통과하는 가장 약한 표준 공차', b)}${b !== k.fit ? ' <button class="btn" id="cUse">이 공차로</button>' : ''}</p>` : w ? `<p class="hint" id="cBest">표준 공차 가운데 모두 통과하는 것이 없습니다 — 죔새를 직접 넣고 공차를 좁히세요.</p>` : '') + pressSVG(c);
+  },
+  use: k => { const f = pressBest(k); if (f) k.fit = f; },
+  hint: `<p class="hint">두께가 고른 둥근 허브와 축이 탄성 범위에서 눌린다고 보는 두꺼운 원통(라메) 식입니다. 미끄러짐은 가장 작은 죔새로, 응력은 가장 큰 죔새로 검사하고, 상온과 쓸 때 온도, 멈춤과 회전 가운데 가장 나쁜 때를 고릅니다.</p><p class="hint">표면의 뾰족한 곳이 눌려 죔새가 0.8 × (축 Rz + 구멍 Rz)만큼 줄어든다고 봅니다(DIN 7190). 마찰 계수는 기름·표면·끼우는 방법에 따라 크게 다르니(강과 강은 대개 0.07 ~ 0.2) 모르면 낮게 잡으세요.</p><p class="hint">데울 온도는 가장 큰 죔새에 지름의 1/1000만큼 틈을 더한 값입니다. 공차는 모두 20 °C에서 잰 치수입니다. 온도 칸은 축과 허브가 저마다 고른 온도라고 봅니다.</p><p class="hint">구멍 끝에 힘이 몰리는 것, 축이 휘며 닳는 것(축의 피로는 축 계산에서 응력 집중 계수 2 안팎으로), 키홈, 단이 있는 허브, 항복한 뒤의 거동은 보지 않습니다. 재질 값은 대표값이니 중요한 부품은 재료 자료로 확인하세요.</p>`,
+};
+CALC.press.args = { d: 'd', length: 'L', hub: 'Do', bore: 'di', fit: 'fit', min: 'dmin', max: 'dmax', rzShaft: 'Rz1', rzHub: 'Rz2', torque: 'T', force: 'F', rpm: 'rpm', tempShaft: 'T1', tempHub: 'T2', mu: 'mu', muPress: 'mue', tempFit: 'Ts', target: 'ss', targetYield: 'sf', shaftMat: 'm1', hubMat: 'm2', E1: 'E1', nu1: 'nu1', yield1: 'sy1', alpha1: 'a1', density1: 'rho1', E2: 'E2', nu2: 'nu2', yield2: 'sy2', alpha2: 'a2', density2: 'rho2' };
+// 스크립트 인자끼리 맞추기: 죔새를 주면 직접 입력, 재질 값을 주면 재질 직접 입력
+CALC.press.fix = (q, bad, o) => {
+  if ('dmin' in q || 'dmax' in q) { if ('fit' in q && q.fit !== 'direct') bad('fit — min·max와 함께 쓸 수 없습니다'); if (!('dmin' in q && 'dmax' in q)) bad('min과 max를 함께 넣으세요'); q.fit = 'direct'; }
+  for (const i of [1, 2]) if (['E', 'nu', 'sy', 'a', 'rho'].some(p => p + i in q)) { const m = i === 1 ? 'shaftMat' : 'hubMat'; if (o[m] != null && o[m] !== 'custom') bad(`${m} — 재질 값을 직접 넣을 때는 함께 쓸 수 없습니다`); q['m' + i] = 'custom'; }
+};
+function pressFitScript(o) {
+  const { k, c } = calcScript(CALC.press, 'pressFit', o);
+  return { name: k.name, ok: c.ok, checks: cChecks(c), interference: [c.u0, c.u1].map(cRd), effective: [c.w0, c.w1].map(cRd), pressure: [c.P0, c.P1].map(cRd), pressureMin: cRd(c.pmin), holdForce: cRd(c.hold), holdTorque: cRd(c.holdT), pressForce: cRd(c.press), pullForce: cRd(c.pull), heatTo: cRd(c.heat), hubGrowth: cRd(c.grow), boreShrink: cRd(c.bore), freeSpeed: cRd(c.free), window: pressWindow(k), weakestFit: pressBest(k) };
 }
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
@@ -12413,6 +12536,7 @@ cad.shaft({segs:[{L, d, di, kf}] 또는 body:id, loads:[{x, T, F, ang, axial, ma
 cad.gearCalc({m, z1, z2, width, pa, helix, herringbone 또는 bodies:[기어 id, 짝 id], torque, rpm, KA, KHb, Qv 또는 Kv, life, hb1, hb2 또는 bendLimit1, contactLimit1, E1, nu1, …2, target, targetContact, save}) → {checks, tangential, radial, axial, contactRatio, YF, YS, smallestModule, ok}  기어 강도 (torque N·m)   cad.gearCalcs() → 저장한 계산
 cad.springCalc({wire, coil, turns, free, L1, L2, ends:'cg'|'c'|'og'|'o' 또는 bodies:스프링 id, seat:'flat'|'one'|'pin'|'free', guided, material, repeat, peened, freq, rate, target, save, make}) → {checks, rate, F1, F2, solidLength, solidForce, frequency, turnsForRate, body, ok}  압축 스프링 (make = 바디 만들기)   cad.springCalcs() → 저장한 계산
 cad.weldCalc({type:'fillet'|'butt', shape:'two'|'flat'|'box'|'round'|'c'|'one', leg, thick, b, h, d, craters, N, Vx, Vy, Mx, My, Mz, x, y, z(힘 자리), material:'S235'|'S275'|'S355'|'S420'|'S460'|'ss304' 또는 yield, tensile, betaW, gammaM2, target, repeat, cycles, ratio, detail, detailShear, gammaMf, save}) → {checks, throat, length, sigmaPerp, tauPerp, tauPar, at, moments, smallestLeg, warnings, ok}  용접 강도 (힘 N, 모멘트 N·m)   cad.weldCalcs() → 저장한 계산
+cad.pressFit({d, length, hub(허브 바깥지름), bore(축 안지름), fit:'H7/s6' 등 또는 min, max(죔새 µm), torque, force, rpm, tempShaft, tempHub, mu, muPress, rzShaft, rzHub, tempFit, shaftMat·hubMat:'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'fc250'|'fcd450'|'brass'|'bronze' 또는 E1, nu1, yield1, alpha1, density1 (허브는 2), target, targetYield, bodies:[축, 허브], save}) → {checks, interference, effective, pressure, holdForce, holdTorque, pressForce, heatTo, hubGrowth, window, weakestFit, ok}  억지 끼움 (힘 N, 토크 N·m)   cad.pressFits() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -13294,6 +13418,8 @@ function scriptAPI(logf) {
     springCalcs(list) { return calcList('spring', 'springCalcs', list); },
     weldCalc(o) { sync(); const r = weldCalcScript(o); if (o.save) stale = true; return r; }, // 용접 이음: 목 응력·안전율·피로·필요한 각장
     weldCalcs(list) { return calcList('weld', 'weldCalcs', list); },
+    pressFit(o) { sync(); const r = pressFitScript(o); if (o.save) stale = true; return r; }, // 억지 끼움: 접촉 압력·미끄러짐·항복·끼우는 힘
+    pressFits(list) { return calcList('press', 'pressFits', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
@@ -16934,6 +17060,7 @@ function command(c) {
     case 'gearcalc': return openCalc(CALC.gear);
     case 'springcalc': return openCalc(CALC.spring);
     case 'weldcalc': CALC.weld.imp = null; return openCalc(CALC.weld);
+    case 'pressfit': return openCalc(CALC.press);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
