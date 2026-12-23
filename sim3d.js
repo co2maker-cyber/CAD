@@ -334,14 +334,16 @@ function solverMain(inp, progress) {
   Kraw(u, Ap); rN.forEach((g, i) => { const m = 3 * map[g]; for (let d = 0; d < 3; d++) rV[3 * i + d] = Ap[m + d] - fAll[m + d]; });
   // 응력: 요소 꼭짓점 8곳에서 계산 → 절점마다 이웃 요소 값을 평균 (표면 섬유 응력을 잡기 위해 중심값 대신 꼭짓점값)
   const Bc = []; for (let c = 0; c < 8; c++) Bc.push(Bat(sg[c & 1], sg[(c >> 1) & 1], sg[(c >> 2) & 1]));
-  const vonMises = (B, ue, D, eth = 0) => {
+  const vonMises = (B, ue, D, eth = 0, out) => {
     const eps = new Float64Array(6); for (let a = 0; a < 6; a++) { let s = 0; for (let c = 0; c < 24; c++) s += B[a][c] * ue[c]; eps[a] = a < 3 ? s - eth : s; }
     const sig = new Float64Array(6); for (let a = 0; a < 6; a++) { let s = 0; for (let b = 0; b < 6; b++) s += D[a][b] * eps[b]; sig[a] = s; }
+    if (out) for (let a = 0; a < 6; a++) out[a] = sig[a];
     const [sx, sy, sz, txy, tyz, tzx] = sig; return Math.sqrt(0.5 * ((sx - sy) ** 2 + (sy - sz) ** 2 + (sz - sx) ** 2) + 3 * (txy * txy + tyz * tyz + tzx * tzx));
   };
   // 절점 값: 모든 요소 평균(NV) + 재질 번호별 평균(NVk — 서로 다른 재질이 만나는 경계에서 각 재질 쪽 응력을 따로 봄)
   const vm = new Float32Array(ne), NV = new Float32Array(map.length), cnt = new Uint16Array(map.length);
   const NVk = new Float32Array(nn * nm), cntk = new Uint16Array(nn * nm);
+  const NS = inp.comp ? new Float32Array(nn * nm * 6) : null, s6 = NS ? new Float64Array(6) : undefined; // inp.comp = 응력 성분 6개도 (충격 해석이 시각마다 겹쳐 씀)
   let e2 = 0;
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     if (!solid[i + nx * (j + ny * k)]) continue;
@@ -350,13 +352,13 @@ function solverMain(inp, progress) {
     let acc = 0;
     for (let c = 0; c < 8; c++) {
       const g = (i + (c & 1)) + nx1 * ((j + ((c >> 1) & 1)) + ny1 * (k + ((c >> 2) & 1)));
-      const v = vonMises(Bc[c], ue, D, thermo ? als[Math.min(als.length - 1, em)] * dTat(g) : 0); acc += v;
-      NV[g] += v; cnt[g]++; const q = map[g] * nm + em; NVk[q] += v; cntk[q]++;
+      const v = vonMises(Bc[c], ue, D, thermo ? als[Math.min(als.length - 1, em)] * dTat(g) : 0, s6); acc += v;
+      NV[g] += v; cnt[g]++; const q = map[g] * nm + em; NVk[q] += v; cntk[q]++; if (NS) for (let a = 0; a < 6; a++) NS[q * 6 + a] += s6[a];
     }
     vm[e] = acc / 8;
   }
   for (let g = 0; g < NV.length; g++) if (cnt[g]) NV[g] /= cnt[g];
-  for (let q = 0; q < NVk.length; q++) if (cntk[q]) NVk[q] /= cntk[q];
+  for (let q = 0; q < NVk.length; q++) if (cntk[q]) { NVk[q] /= cntk[q]; if (NS) for (let a = 0; a < 6; a++) NS[q * 6 + a] /= cntk[q]; }
   // 격자 절점별 변위 (전체 격자 크기 배열)
   const U = new Float32Array(map.length * 3);
   for (let g = 0; g < map.length; g++) { const m = map[g]; if (m >= 0) { U[3 * g] = u[3 * m]; U[3 * g + 1] = u[3 * m + 1]; U[3 * g + 2] = u[3 * m + 2]; } }
@@ -367,7 +369,7 @@ function solverMain(inp, progress) {
   for (let g = 0; g < map.length; g++) { const m = map[g]; if (m < 0 || fx[g]) continue;
     for (let q = 0; q < nm; q++) { const o = m * nm + q; if (!cntk[o]) continue; const v = NVk[o]; if (v > maxK[q]) maxK[q] = v; const r = v / sys[q]; if (r > maxR) maxR = r; } }
   let maxU = 0; for (let m = 0; m < nn; m++) { const d = Math.hypot(u[3 * m], u[3 * m + 1], u[3 * m + 2]); if (d > maxU) maxU = d; }
-  return { U, NV, cnt, vm, maxVm, maxU, it, res, ne, nn, nm, map, NVk, cntk, maxK: Array.from(maxK), maxR, sys: Array.from(sys), thermo, fth: Math.sqrt(fth), rN, rV, loadSum };
+  return { U, NV, cnt, vm, maxVm, maxU, it, res, ne, nn, nm, map, NVk, cntk, maxK: Array.from(maxK), maxR, sys: Array.from(sys), NS, thermo, fth: Math.sqrt(fth), rN, rV, loadSum };
 }
 
 // ---------------------------------------------------------------- 고유 진동수 (모드) 해석
@@ -749,6 +751,78 @@ export function harmStress(inp, R, f, z) {
   for (let g = 0; g < fx.length; g++) { const m = A.map[g]; if (m < 0 || fx[g]) continue; maxVm = Math.max(maxVm, NV[g]);
     for (let q = 0; q < nm; q++) if (A.cntk[m * nm + q]) { const v = NVk[m * nm + q]; maxK[q] = Math.max(maxK[q], v); if (v / A.sys[q] > maxR) { maxR = v / A.sys[q]; at = g; } } }
   return { map: A.map, nm, cntk: A.cntk, cnt: A.cnt, NVk, NV, U: A.U, maxVm, maxK, maxR, at };
+}
+
+// ---------------------------------------------------------------- 충격·시간 이력 (잠깐 걸렸다 사라지는 힘에 흔들리는 모양)
+// 주파수 응답과 같은 풀이(harmMain: 정적 u_s + 모드)에서 시간만 따라감: u(t) = u_s g(t) + Σ φ_j c_j (d_j(t) − g(t)),
+//   d̈ + 2ζω_j ḋ + ω_j² d = ω_j² g(t). 구하지 않은 높은 모드는 힘을 그대로 따라간다고 봄(정적 몫). g는 0 ~ 1의 펄스
+// 펄스 모양: half 반사인 · tri 삼각 · rect 사각 · saw 톱니(끝에서 가장 큼) · step 갑자기 걸고 그대로 · ramp 서서히 걸고 그대로. side < 0 = 끊기는 곳의 왼쪽 값
+export function shockPulse(shape, td, t, side = 1) {
+  if (t < 0 || (t === 0 && side < 0)) return 0;
+  const u = t / td, on = side < 0 ? u <= 1 : u < 1;
+  return shape === 'half' ? (u < 1 ? Math.sin(Math.PI * u) : 0) : shape === 'tri' ? (u < 1 ? 1 - Math.abs(2 * u - 1) : 0) : shape === 'rect' ? (on ? 1 : 0) : shape === 'saw' ? (on ? u : 0) : shape === 'ramp' ? Math.min(1, u) : 1;
+}
+// 시각 눈금: 펄스 동안은 촘촘히(끝과 가운데가 눈금에 놓임), 그 뒤는 가장 높은 모드 주기의 1/24 (많으면 성기게)
+export function shockTimes(freqs, td, total) {
+  const dt = Math.min(1 / Math.max(...freqs) / 24, td / 48), n1 = 2 * Math.min(1000, Math.max(16, Math.ceil(td / dt / 2))), n2 = total > td ? Math.min(8000, Math.max(1, Math.ceil((total - td) / dt))) : 0, ts = new Float64Array(n1 + n2 + 1);
+  for (let i = 1; i <= n1; i++) ts[i] = td * i / n1; for (let i = 1; i <= n2; i++) ts[n1 + i] = td + (total - td) * i / n2;
+  return ts;
+}
+// 모드마다 d_j(t): 눈금 사이에서 g가 곧다고 보면 정확한 식 (감쇠비 z < 1). 반환 {g(왼쪽 값), D[모드][시각]}
+export function shockModal(freqs, z, shape, td, ts) {
+  const n = ts.length, g = new Float64Array(n), D = freqs.map(() => new Float64Array(n)); for (let k = 1; k < n; k++) g[k] = shockPulse(shape, td, ts[k], -1);
+  freqs.forEach((f, j) => {
+    const w = 2 * Math.PI * f, wd = w * Math.sqrt(1 - z * z), d = D[j]; let x = 0, v = 0;
+    for (let k = 0; k < n - 1; k++) {
+      const h = ts[k + 1] - ts[k], p0 = shockPulse(shape, td, ts[k], 1), p1 = g[k + 1], al = (p1 - p0) / h, A = x - p0 + 2 * z * al / w, B = (v + z * w * A - al) / wd, e = Math.exp(-z * w * h), c = Math.cos(wd * h), s = Math.sin(wd * h);
+      x = p1 - 2 * z * al / w + e * (A * c + B * s); v = al + e * ((wd * B - z * w * A) * c - (z * w * B + wd * A) * s); d[k + 1] = x;
+    }
+  });
+  return { g, D };
+}
+// 시각 k의 [정적 몫, 모드 몫…]
+export const shockCoef = (R, T, k) => [T.g[k], ...R.c.map((c, j) => c * (T.D[j][k] - T.g[k]))];
+const shockPk = R => { if (!R.pk) { const ids = []; for (let g = 0; g < R.map.length; g++) if (R.map[g] >= 0) ids.push(g); const take = F => { const o = new Float64Array(ids.length * 3); ids.forEach((g, i) => { for (let d = 0; d < 3; d++) o[3 * i + d] = F[3 * g + d]; }); return o; }; R.pk = { ids, us: take(R.us), U: R.U.map(take) }; } return R.pk; };
+// 시각마다 가장 많이 움직인 절점의 변위 크기
+export function shockCurve(R, T, ks) {
+  const { ids, us, U } = shockPk(R), amp = new Float64Array(ks.length), at = new Int32Array(ks.length), m = ids.length * 3, u = new Float64Array(m);
+  ks.forEach((k, q) => {
+    const C = shockCoef(R, T, k); for (let i = 0; i < m; i++) u[i] = C[0] * us[i]; U.forEach((F, j) => { const a = C[j + 1]; if (a) for (let i = 0; i < m; i++) u[i] += a * F[i]; });
+    let best = -1, bi = 0; for (let i = 0; i < m; i += 3) { const w = u[i] * u[i] + u[i + 1] * u[i + 1] + u[i + 2] * u[i + 2]; if (w > best) { best = w; bi = i / 3; } }
+    amp[q] = Math.sqrt(best); at[q] = ids[bi];
+  });
+  return { amp, at };
+}
+// 정적 변위와 모드마다 절점 응력 성분(막힌 절점 제외) — 응력은 변위에 선형이라 시각마다 겹치기만 하면 됨
+export function shockBasis(inp, R) {
+  const run = u => solverMain(Object.assign({}, inp, { als: null, given: u, comp: true }), () => {}), A = run(R.us), L = [A.NS, ...R.U.map(F => run(F).NS)], nm = A.nm, fx = new Uint8Array(A.map.length);
+  for (const g of inp.fixed) fx[g] = 1; for (let i = 0; i < (inp.pin || []).length; i += 4) fx[inp.pin[i]] = 1;
+  const qs = [], node = [], ys = []; for (let g = 0; g < fx.length; g++) { const m = A.map[g]; if (m < 0 || fx[g]) continue; for (let k = 0; k < nm; k++) if (A.cntk[m * nm + k]) { qs.push(m * nm + k); node.push(g); ys.push(A.sys[k]); } }
+  return { S: L.map(F => { const o = new Float32Array(qs.length * 6); qs.forEach((q, i) => { for (let a = 0; a < 6; a++) o[6 * i + a] = F[6 * q + a]; }); return o; }), node: Int32Array.from(node), ys: Float32Array.from(ys) };
+}
+const vm6 = (s, o) => Math.sqrt(0.5 * ((s[o] - s[o + 1]) ** 2 + (s[o + 1] - s[o + 2]) ** 2 + (s[o + 2] - s[o]) ** 2) + 3 * (s[o + 3] ** 2 + s[o + 4] ** 2 + s[o + 5] ** 2));
+// 시각마다 가장 큰 응력(MPa)과 항복 대비 비율. 절점이 많으면 "가장 클 수 있는 값"이 큰 8000곳만 봄
+export function shockStressCurve(B, R, T, ks) {
+  const nb = B.S.length, n = B.node.length, top = new Float64Array(nb); for (const k of ks) shockCoef(R, T, k).forEach((c, b) => { if (Math.abs(c) > top[b]) top[b] = Math.abs(c); });
+  let ids = Array.from({ length: n }, (_, i) => i);
+  if (n > 8000) { const bd = new Float64Array(n); for (let b = 0; b < nb; b++) if (top[b]) for (let i = 0; i < n; i++) bd[i] += top[b] * vm6(B.S[b], 6 * i) / B.ys[i]; ids.sort((x, y) => bd[y] - bd[x]); ids = ids.slice(0, 8000); }
+  const m = ids.length, P = B.S.map(F => { const o = new Float64Array(m * 6); ids.forEach((i, j) => { for (let a = 0; a < 6; a++) o[6 * j + a] = F[6 * i + a]; }); return o; }), s = new Float64Array(m * 6), vm = new Float64Array(ks.length), ratio = new Float64Array(ks.length), at = new Int32Array(ks.length);
+  ks.forEach((k, q) => {
+    const C = shockCoef(R, T, k); s.fill(0); for (let b = 0; b < nb; b++) { const c = C[b], F = P[b]; if (c) for (let i = 0; i < s.length; i++) s[i] += c * F[i]; }
+    let bv = 0, br = -1, bi = 0; for (let j = 0; j < m; j++) { const v = vm6(s, 6 * j), r = v / B.ys[ids[j]]; if (v > bv) bv = v; if (r > br) { br = r; bi = j; } }
+    vm[q] = bv; ratio[q] = br; at[q] = B.node[ids[bi]];
+  });
+  return { vm, ratio, at };
+}
+// 그 시각의 폰 미제스 응력 (풀이 없이 변위에서)
+export function shockStress(inp, R, T, k) {
+  const C = shockCoef(R, T, k), u = Float32Array.from(R.us, v => C[0] * v); R.U.forEach((F, j) => { const a = C[j + 1]; for (let i = 0; i < u.length; i++) u[i] += a * F[i]; });
+  const A = solverMain(Object.assign({}, inp, { als: null, given: u }), () => {}), nm = A.nm, fx = new Uint8Array(A.map.length);
+  for (const g of inp.fixed) fx[g] = 1; for (let i = 0; i < (inp.pin || []).length; i += 4) fx[inp.pin[i]] = 1;
+  const maxK = new Array(nm).fill(0); let maxVm = 0, maxR = 0, at = -1;
+  for (let g = 0; g < fx.length; g++) { const m = A.map[g]; if (m < 0 || fx[g]) continue; maxVm = Math.max(maxVm, A.NV[g]);
+    for (let q = 0; q < nm; q++) if (A.cntk[m * nm + q]) { const v = A.NVk[m * nm + q]; maxK[q] = Math.max(maxK[q], v); if (v / A.sys[q] > maxR) { maxR = v / A.sys[q]; at = g; } } }
+  return { map: A.map, nm, cntk: A.cntk, cnt: A.cnt, NVk: A.NVk, NV: A.NV, U: A.U, maxVm, maxK, maxR, at };
 }
 
 // ---------------------------------------------------------------- 정상 상태 열전도 (스칼라 — 절점마다 온도 하나)

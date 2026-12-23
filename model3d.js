@@ -12,7 +12,7 @@ import { brepBest, writeStep, STEP_MAX } from './step.js';
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
-import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, gridBase, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, thermalMain, topoMain, heat } from './sim3d.js';
+import { MECH, FAT_MAX, fatCurve, fatEval, voxelize, gridBase, voxelizeMulti, voxelGroups, cellNodes, usedNodes, nodesOnPatch, nodesOnCylinder, patchShare, nodeWeight, nodePos, solve, cancelSolve, sampleField, sampleVec, sampleScalar, solverMain, modalMain, buckleMain, harmMain, harmCoef, harmAmp, harmSum, harmCurve, harmStress, shockTimes, shockModal, shockCoef, shockCurve, shockStress, shockBasis, shockStressCurve, thermalMain, topoMain, heat } from './sim3d.js';
 
 const D = window.Draftline;
 const KEY = 'draftline.model.v1';
@@ -12137,6 +12137,7 @@ cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch})
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
 cad.buckle(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 누르는 하중면, force: N, dir, dT: 열팽창 °C, n: 좌굴 모양 수 1~6, density (기본 fast), with}) → {factors:[하중 배수], critical:[임계 하중 N], criticalDT, maxStress, yieldSafety, yieldFirst, elements}  선형 좌굴 (계산하는 동안 화면이 멈춤)
 cad.harmonic(id, {fix, load:[[x,y,z,nx,ny,nz]...] 흔들리는 하중면, force: 진폭 N, dir, damping: 감쇠비 % (기본 2), range:[시작, 끝] Hz, at:[Hz...] 자세히 볼 주파수, base:{dir:'x'|'y'|'z', g} 힘 대신 받침 흔들기, probe:[[x,y,z]...], n: 모드 수 1~8 (기본 6), density (기본 fast), with}) → {freqs, static:{disp, stress}, range, reliable: 믿을 만한 상한 Hz, peaks:[{f, disp: 진폭 mm, gain: 정적의 몇 배}], at:[{f, disp, gain, stress MPa, safety, probe:[mm]}], elements}  주파수 응답 (roller·pin·pressure도, 계산하는 동안 화면이 멈춤)
+cad.shock(id, {fix, load, force: 펄스의 가장 큰 힘 N, dir, pulse:'half'|'tri'|'rect'|'saw'|'step'|'ramp', duration: 펄스 길이 ms (기본 10), damping: 감쇠비 % (기본 2), total: 계산할 시간 ms (빼면 자동), base:{dir, g} 힘 대신 받침 충격, probe, n, density, with}) → {freqs, static:{disp, stress}, period: 가장 낮은 고유 주기 ms, peak:{t ms, disp mm, gain: 정적의 몇 배}, stress:{t, value MPa, safety}, probe:[{disp, t}], series:{t, pulse, disp, stress}, elements}  충격·시간 이력 (roller·pin·pressure도, 계산하는 동안 화면이 멈춤)
 cad.stress·cad.buckle·cad.fatigue 공통: roller:[[x,y,z,nx,ny,nz]...] 롤러면 (면에 수직인 방향만 막음, cad.modes도), pin:[[x,y,z(,nx,ny,nz)]...] 핀 지지 (구멍 안쪽·축 옆면 — 반지름 방향만 막음, cad.modes도), pinAxial: true 핀 축 방향도 막기, pressure:[[x,y,z,nx,ny,nz,MPa]...] 압력면 (음수 = 당김), gravity: true | '-z' | {dir, g} 자중 → weight N, pressure N
 cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], reactions:[{kind, index, force:[X,Y,Z] N, moment N·mm, at}], reactionSum, loadSum, thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
 cad.meshCheck(id, {fix, load, force, … cad.stress와 같은 조건, finest:'normal'|'fine'|'max'(가장 촘촘한 격자), tol:5(허용 오차 %)}) → {ok, verdict:'ok'|'sing'|'more'|'disp', disp:{value, error(%), estimate, ok, state}, stress:{…, at, where:'fix'|'pin'|'edge'|'mat'|'free'}, away:{…, distance}(그 자리 둘레를 뺀 최대 응력), grids:[{elements, size, maxStress, maxDisp, awayStress, volumeError, probe}]}  격자 수렴 검사
@@ -12241,6 +12242,27 @@ function scriptAPI(logf) {
     for (const k of [...own, 'off']) if (p[k] != null) { if (!isFinite(+p[k]) && !isExpr(p[k])) throw new Error(`oringGroove.${k} 값이 숫자가 아닙니다`); q[k] = isFinite(+p[k]) ? +p[k] : String(p[k]); }
     if (p.ctr != null) { if (!OR_CTR.some(e => e[0] === p.ctr)) throw new Error("oringGroove.ctr: 'mid' | 'hole' | 'pt'"); q.ctr = p.ctr; } if (p.side != null) { if (p.side !== 'in' && p.side !== 'out') throw new Error("oringGroove.side: 'in' | 'out'"); q.ps = p.side; } if (p.flip != null) q.flip = !!p.flip;
     push(q); return id;
+  };
+  const dynArgs = (fn, id, o) => {
+    const one = i => { const b = findBody(String(i)); if (!b || isHole(b)) throw new Error(`${fn}: 바디 ${i}이(가) 없습니다`); return b; };
+    const list = [one(id)]; for (const i of [].concat(o.with || [])) { const x = one(i); if (!list.includes(x)) list.push(x); }
+    if (list.length > SIM_MAXB) throw new Error(`${fn}: 바디는 ${SIM_MAXB}개까지입니다`);
+    const faces = (v, nm) => (v == null ? [] : (Array.isArray(v) && !Array.isArray(v[0]) ? [v] : v)).map((q, k) => {
+      const a = [].concat(q).map(Number); if (a.length < 6 || a.slice(0, 6).some(x => !isFinite(x)) || !Math.hypot(a[3], a[4], a[5])) throw new Error(`${fn}: ${nm} ${k + 1}은(는) [x,y,z,nx,ny,nz] 형식이어야 합니다`);
+      const b = list.find(x => facePatch(x.geom, a.slice(0, 6), geomScale(x.geom)).length); if (!b) throw new Error(`${fn}: ${nm} ${k + 1}이(가) 바디의 평평한 면 위에 있지 않습니다`);
+      return simFace(a.slice(0, 6), b.id);
+    });
+    const fix = faces(o.fix, '고정면'), load = faces(o.load, '하중면'), ex = simOptions(fn, { ...o, gravity: null }, list), num = v => { try { return +exprValue(v); } catch (_) { return NaN; } };
+    if (!fix.length && !ex.rol.length && !ex.pin.length) throw new Error(`${fn}: fix(고정면)·roller(롤러면)·pin(핀 지지) 가운데 하나 이상 주세요`);
+    let base = null; if (o.base) { const g = typeof o.base === 'object' ? o.base : { dir: o.base }; base = { dir: String(g.dir ?? 'z').replace(/^[+-]/, ''), g: g.g == null ? 1 : num(g.g) }; if (!['x', 'y', 'z'].includes(base.dir) || !(base.g > 0 && base.g <= 1e4)) throw new Error(`${fn}: base는 {dir:'x'|'y'|'z', g: 0보다 큰 수}입니다`); if (load.length || ex.prs.length) throw new Error(`${fn}: base(받침 흔들기)와 힘·압력은 함께 쓸 수 없습니다`); }
+    if (!base && !load.length && !ex.prs.length) throw new Error(`${fn}: 흔드는 힘이 없습니다 — load·pressure·base 가운데 하나는 주세요`);
+    const force = o.force == null ? 1000 : num(o.force); if (load.length && !(force > 0)) throw new Error(`${fn}: force는 0보다 커야 합니다`);
+    const dir = o.dir == null ? 'press' : String(o.dir); if (!DIRS.some(d => d[0] === dir)) throw new Error(`${fn}: dir은 ${DIRS.map(d => "'" + d[0] + "'").join('·')} 가운데 하나입니다`);
+    const den = o.density == null ? 'fast' : String(o.density); if (!DENS[den]) throw new Error(`${fn}: density는 'fast'·'normal'·'fine' 가운데 하나입니다`);
+    const n = o.n == null ? 6 : +o.n; if (!(Number.isInteger(n) && n >= 1 && n <= MODE_MAX)) throw new Error(`${fn}: n은 1 ~ ${MODE_MAX} 정수여야 합니다`);
+    const zp = o.damping == null ? 2 : num(o.damping); if (!frZok(zp)) throw new Error(`${fn}: ${FR_ZMSG}`);
+    const pts = (o.probe == null ? [] : (Array.isArray(o.probe) && !Array.isArray(o.probe[0]) ? [o.probe] : o.probe)).map(q => [].concat(q).map(Number)); if (pts.some(q => q.length < 3 || q.slice(0, 3).some(v => !isFinite(v)))) throw new Error(`${fn}: probe는 [x,y,z] 형식이어야 합니다`);
+    return { list, fix, load, ex, num, base, force, dir, den, n, zp, pts };
   };
   const calcList = (t, fn, list) => { const C = CALC[t]; if (list === null) { delete state[C.key]; stale = true; } else if (list !== undefined) throw new Error(`cad.${fn}: 인자 없이 부르거나 null(모두 지우기)을 넣으세요`); return clone(state[C.key] || []); };
   const prim = type => (p = {}) => {
@@ -12823,28 +12845,20 @@ function scriptAPI(logf) {
       return { ...extOut(r.ext), factors: R.factors.map(rd), critical: F ? R.factors.map(v => rd(v * F)) : null, criticalDT: th === 'dt' ? R.factors.map(v => rd(v * dT)) : null, maxStress: rd(R.st.maxVm), yieldSafety: rd(1 / Math.max(1e-12, R.st.maxR)),
         yieldFirst: R.factors[0] > 1 / Math.max(1e-12, R.st.maxR), elements: R.ne, converged: R.conv };
     },
+    shock(id, o) {
+      o = o || {}; sync(); const fn = 'cad.shock', { list, fix, load, ex, num, base, force, dir, den, n, zp, pts } = dynArgs(fn, id, o);
+      const shape = o.pulse == null ? 'half' : String(o.pulse), td = o.duration == null ? 10 : num(o.duration), tot = o.total == null || o.total === '' ? '' : num(o.total);
+      let r, R, T; try { r = freqInput(list, fix, load, { force, dir, base, ...ex }, DENS[den][0], n); R = harmMain(r.inp, () => {}); const P = skPlan(R, shape, td, tot, zp); if (typeof P === 'string') throw new Error(P); T = skBuild(r.inp, R, P); } catch (e) { throw new Error(`${fn}: ` + e.message); }
+      const rd = v => +(+v).toPrecision(6), ms = s => rd(s * 1000), pc = pts.map(q => frPoint(r.G, R, q)), st = Math.max(1, Math.ceil(T.ks.length / 200)), sel = T.ks.map((k, i) => i).filter(i => i % st === 0);
+      return { ...extOut({ prs: r.ext.prs, sw: null }), freqs: R.freqs.map(rd), static: { disp: rd(R.st.maxU), stress: rd(R.st.maxVm) }, pulse: shape, duration: T.P.step ? null : ms(T.P.td), total: ms(T.P.total), period: ms(T.P.T1),
+        peak: { t: ms(T.ts[T.peak.k]), disp: rd(T.peak.amp), gain: rd(T.peak.amp / R.st.maxU) }, stress: { t: ms(T.ts[T.worst.k]), value: rd(T.worst.S.maxVm), safety: rd(1 / Math.max(1e-12, T.worst.S.maxR)) },
+        probe: pc.map(c => { if (!c) return null; let m = 0, at = 0; for (let k = 0; k < T.ts.length; k++) { const v = skPtAmp(c, R, T, k); if (v > m) { m = v; at = k; } } return { disp: rd(m), t: ms(T.ts[at]) }; }),
+        series: { t: sel.map(i => ms(T.ts[T.ks[i]])), pulse: sel.map(i => rd(T.g[T.ks[i]])), disp: sel.map(i => rd(T.amp[i])), stress: sel.map(i => rd(T.vm[i])) }, elements: R.ne, converged: R.conv };
+    },
     harmonic(id, o) {
-      o = o || {}; sync(); const fn = 'cad.harmonic';
-      const one = i => { const b = findBody(String(i)); if (!b || isHole(b)) throw new Error(`${fn}: 바디 ${i}이(가) 없습니다`); return b; };
-      const list = [one(id)]; for (const i of [].concat(o.with || [])) { const x = one(i); if (!list.includes(x)) list.push(x); }
-      if (list.length > SIM_MAXB) throw new Error(`${fn}: 바디는 ${SIM_MAXB}개까지입니다`);
-      const faces = (v, nm) => (v == null ? [] : (Array.isArray(v) && !Array.isArray(v[0]) ? [v] : v)).map((q, k) => {
-        const a = [].concat(q).map(Number); if (a.length < 6 || a.slice(0, 6).some(x => !isFinite(x)) || !Math.hypot(a[3], a[4], a[5])) throw new Error(`${fn}: ${nm} ${k + 1}은(는) [x,y,z,nx,ny,nz] 형식이어야 합니다`);
-        const b = list.find(x => facePatch(x.geom, a.slice(0, 6), geomScale(x.geom)).length); if (!b) throw new Error(`${fn}: ${nm} ${k + 1}이(가) 바디의 평평한 면 위에 있지 않습니다`);
-        return simFace(a.slice(0, 6), b.id);
-      });
-      const fix = faces(o.fix, '고정면'), load = faces(o.load, '하중면'), ex = simOptions(fn, { ...o, gravity: null }, list), num = v => { try { return +exprValue(v); } catch (_) { return NaN; } };
-      if (!fix.length && !ex.rol.length && !ex.pin.length) throw new Error(`${fn}: fix(고정면)·roller(롤러면)·pin(핀 지지) 가운데 하나 이상 주세요`);
-      let base = null; if (o.base) { const g = typeof o.base === 'object' ? o.base : { dir: o.base }; base = { dir: String(g.dir ?? 'z').replace(/^[+-]/, ''), g: g.g == null ? 1 : num(g.g) }; if (!['x', 'y', 'z'].includes(base.dir) || !(base.g > 0 && base.g <= 1e4)) throw new Error(`${fn}: base는 {dir:'x'|'y'|'z', g: 0보다 큰 수}입니다`); if (load.length || ex.prs.length) throw new Error(`${fn}: base(받침 흔들기)와 힘·압력은 함께 쓸 수 없습니다`); }
-      if (!base && !load.length && !ex.prs.length) throw new Error(`${fn}: 흔드는 힘이 없습니다 — load·pressure·base 가운데 하나는 주세요`);
-      const force = o.force == null ? 1000 : num(o.force); if (load.length && !(force > 0)) throw new Error(`${fn}: force는 0보다 커야 합니다`);
-      const dir = o.dir == null ? 'press' : String(o.dir); if (!DIRS.some(d => d[0] === dir)) throw new Error(`${fn}: dir은 ${DIRS.map(d => "'" + d[0] + "'").join('·')} 가운데 하나입니다`);
-      const den = o.density == null ? 'fast' : String(o.density); if (!DENS[den]) throw new Error(`${fn}: density는 'fast'·'normal'·'fine' 가운데 하나입니다`);
-      const n = o.n == null ? 6 : +o.n; if (!(Number.isInteger(n) && n >= 1 && n <= MODE_MAX)) throw new Error(`${fn}: n은 1 ~ ${MODE_MAX} 정수여야 합니다`);
-      const zp = o.damping == null ? 2 : num(o.damping); if (!frZok(zp)) throw new Error(`${fn}: ${FR_ZMSG}`);
+      o = o || {}; sync(); const fn = 'cad.harmonic', { list, fix, load, ex, num, base, force, dir, den, n, zp, pts } = dynArgs(fn, id, o);
       const rg = o.range == null ? [0, ''] : [].concat(o.range), f0 = num(rg[0] ?? 0), f1 = rg[1] == null || rg[1] === '' ? '' : num(rg[1]); if (!frRok(f0, f1)) throw new Error(`${fn}: ${FR_RMSG}`);
       const at = (o.at == null ? [] : [].concat(o.at)).map(num); if (at.some(f => !(f >= 0 && f <= 1e7))) throw new Error(`${fn}: at은 0 이상인 주파수(Hz)여야 합니다`);
-      const pts = (o.probe == null ? [] : (Array.isArray(o.probe) && !Array.isArray(o.probe[0]) ? [o.probe] : o.probe)).map(q => [].concat(q).map(Number)); if (pts.some(q => q.length < 3 || q.slice(0, 3).some(v => !isFinite(v)))) throw new Error(`${fn}: probe는 [x,y,z] 형식이어야 합니다`);
       let r, R; try { r = freqInput(list, fix, load, { force, dir, base, ...ex }, DENS[den][0], n); R = harmMain(r.inp, () => {}); } catch (e) { throw new Error(`${fn}: ` + e.message); }
       const z = zp / 100, C = frSweep(R, z, f0, f1), rd = v => +(+v).toPrecision(6), pc = pts.map(q => frPoint(r.G, R, q));
       return { ...extOut({ prs: r.ext.prs, sw: null }), freqs: R.freqs.map(rd), static: { disp: rd(R.st.maxU), stress: rd(R.st.maxVm) }, range: [rd(C.f0), rd(C.f1)], reliable: rd(frReach(R)), peaks: C.peaks.map(p => ({ f: rd(p.f), disp: rd(p.a), gain: rd(p.a / R.st.maxU) })),
@@ -13804,7 +13818,7 @@ function startRange(meta, parts) {
 const DENS = { fast: [3000, '빠르게 (약 3천 요소)'], normal: [12000, '보통 (약 1.2만 요소)'], fine: [40000, '정밀 (약 4만 요소)'] };
 const DIRS = [['press', '면을 누르는 방향'], ['pull', '면에서 당기는 방향'], ['-z', '−Z (아래로)'], ['+z', '+Z (위로)'], ['-x', '−X'], ['+x', '+X'], ['-y', '−Y'], ['+y', '+Y']];
 const SIM_MAXB = 8;
-let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tpr: [], tr: false, trT: '', trU: 'min', trN: 60, trI: 20, trOff: '', trGoal: '', trPlay: false, tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], pin: [], pinAx: false, react: true, prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, hEx: 'force', hDir: 'z', hG: 1, hZ: 2, hN: 6, hF0: 0, hF1: '', hMode: 'disp', fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6, cvFin: 'fine', cvTol: 5 };
+let sim = { open: false, body: null, with: [], fix: [], load: [], force: 1000, dir: 'press', density: 'normal', pick: null, running: false, prog: '', result: null, show: true, mode: 'vm', scale: 1, disp: null, err: '', riskPct: 50, kind: 'static', nModes: 4, modeIdx: 0, play: true, phase: 0, anim: 0, tfix: [], hin: [], tpr: [], tr: false, trT: '', trU: 'min', trN: 60, trI: 20, trOff: '', trGoal: '', trPlay: false, tDef: 100, pDef: 10, conv: true, hc: 10, tamb: 20, tVf: 40, tIt: 40, tDen: 'normal', tThr: 0.5, tSmooth: true, th: 'none', dT: 100, tRef: 20, thermRes: null, nBk: 4, rol: [], pin: [], pinAx: false, react: true, prs: [], prDef: 1, sw: false, swDir: '-z', swG: 1, hEx: 'force', hDir: 'z', hG: 1, hZ: 2, hN: 6, hF0: 0, hF1: '', hMode: 'disp', sShape: 'half', sTd: 10, sT: '', fR: 'rev', fRv: 0.1, fSurf: 'mach', fKs: 0.8, fMean: 'goodman', fN: 1e6, cvFin: 'fine', cvTol: 5 };
 const TH_LOADS = [['none', '없음'], ['dt', '고르게 온도 변화 ΔT'], ['field', '열 해석 결과 온도']];
 const simBody = () => findBody(sim.body);
 // 함께 해석하는 바디들 (첫째 = 기준 바디). 붙어 있는 바디는 맞닿은 면이 붙은 것(용접·접착)으로 계산
@@ -13840,7 +13854,7 @@ function openSim() {
 function simFirstPick() {
   if (sim.kind === 'thermal') return sim.tfix.length || sim.hin.length ? null : 'tfix';
   if (sim.kind === 'modal') return simHeld() ? null : 'fix';
-  if (sim.kind === 'freq') return simHeld() ? (sim.hEx === 'base' || sim.load.length || sim.prs.length ? null : 'load') : 'fix';
+  if (simDyn()) return simHeld() ? (sim.hEx === 'base' || sim.load.length || sim.prs.length ? null : 'load') : 'fix';
   if (sim.kind === 'topo') return sim.fix.length ? (sim.load.length ? null : 'load') : 'fix';
   return simHeld() ? (simLoaded() ? null : 'load') : 'fix';
 }
@@ -13848,8 +13862,9 @@ function simFirstPick() {
 const simHeld = () => !!(sim.fix.length || sim.rol.length || sim.pin.length);
 // 정적·좌굴: 하중이 하나라도 있는지 (힘·압력·자중·열팽창)
 const simLoaded = () => !!(sim.load.length || sim.prs.length || sim.sw || sim.th !== 'none');
-const simKindOf = r => r.topo ? 'topo' : r.thermal ? 'thermal' : r.buckle ? 'buckle' : r.harm ? 'freq' : r.modal ? 'modal' : 'static';
-const simKindSegs = () => `<div class="segs fit" role="group" aria-label="해석 종류" style="margin-bottom:10px">${[['static', '정적 응력'], ['modal', '고유 진동수'], ['freq', '주파수 응답'], ['buckle', '좌굴'], ['thermal', '열'], ['topo', '위상 최적화']].map(([k, l]) => `<button data-simkind="${k}" aria-pressed="${sim.kind === k}">${l}</button>`).join('')}</div>`;
+const simDyn = () => sim.kind === 'freq' || sim.kind === 'shock';
+const simKindOf = r => r.shock ? 'shock' : r.topo ? 'topo' : r.thermal ? 'thermal' : r.buckle ? 'buckle' : r.harm ? 'freq' : r.modal ? 'modal' : 'static';
+const simKindSegs = () => `<div class="segs fit" role="group" aria-label="해석 종류" style="margin-bottom:10px">${[['static', '정적 응력'], ['modal', '고유 진동수'], ['freq', '주파수 응답'], ['shock', '충격'], ['buckle', '좌굴'], ['thermal', '열'], ['topo', '위상 최적화']].map(([k, l]) => `<button data-simkind="${k}" aria-pressed="${sim.kind === k}">${l}</button>`).join('')}</div>`;
 function closeSim() { cancelSolve(); stopModeAnim(); sim.open = false; sim.pick = null; sim.running = false; syncSimButton(); rebuildScene(); renderPanel(); }
 function syncSimButton() { document.querySelectorAll('[data-cmd3d="sim"]').forEach(b => b.setAttribute('aria-pressed', sim.open)); }
 function simInvalidate() { sim.result = null; if (sim.disp) { for (const g of sim.disp.values()) g.dispose(); sim.disp = null; } }
@@ -13929,7 +13944,7 @@ function simOverlays() {
       const ar = new THREE.ArrowHelper(d, from, L, col, L * 0.28, L * 0.16); ar.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 9; } }); gBodies.add(ar);
     }
   }
-  const shake = sim.kind === 'freq' && sim.hEx === 'base'; // 받침 흔들기: 흔드는 축 화살표
+  const shake = simDyn() && sim.hEx === 'base'; // 받침 흔들기: 흔드는 축 화살표
   if (shake || (sim.sw && !com && (sim.kind === 'static' || sim.kind === 'buckle'))) { // 자중 방향: 바디들 가운데에 화살표
     const bb = new THREE.Box3(); for (const b of list0) { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); }
     const L = size * 0.24, d = loadDir([0, 0, 0, 0, 0, 1], shake ? '+' + sim.hDir : sim.swDir), ar = new THREE.ArrowHelper(d, bb.getCenter(V3()).addScaledVector(d, -L / 2), L, SUP_COL.sw, L * 0.28, L * 0.16);
@@ -13948,7 +13963,7 @@ function simOverlays() {
     });
   }
   reactOverlays();
-  if ((sim.kind === 'thermal' && sim.tr) || sim.kind === 'freq') sim.tpr.forEach((q, i) => { // 온도 측정점: 점 + 번호
+  if ((sim.kind === 'thermal' && sim.tr) || simDyn()) sim.tpr.forEach((q, i) => { // 온도 측정점: 점 + 번호
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(q.slice(0, 3), 3));
     const m = new THREE.Points(g, new THREE.PointsMaterial({ color: '#1a2329', size: 8, sizeAttenuation: false, depthTest: false, transparent: true })); m.renderOrder = 11; gBodies.add(m);
     const l = labelSprite(String(i + 1), '#1a2329', size * 0.04); l.position.set(q[0], q[1], q[2] + size * 0.035); l.userData.tpr = i; gBodies.add(l);
@@ -14219,6 +14234,7 @@ async function runSim() {
   if (goal.run && GOAL_FEA.has(goal.k)) { flash('목표 찾기가 계산하는 중입니다 — 끝나거나 멈춘 뒤 실행하세요'); return; }
   if (sim.kind === 'modal') return runModal();
   if (sim.kind === 'freq') return runFreq();
+  if (sim.kind === 'shock') return runShock();
   if (sim.kind === 'buckle') return runBuckle();
   if (sim.kind === 'thermal') return runThermal();
   if (sim.kind === 'topo') return runTopo();
@@ -14775,6 +14791,7 @@ function buckleResultHTML(r) {
 }
 // 모드 모양: 색 = 그 모드에서 움직이는 크기(가장 크게 움직이는 곳 = 빨강), 모양 = 표면 + 모양 × 크기 × sin(위상)
 function buildModeGeom() {
+  if (sim.result.shock) return buildShockGeom();
   if (sim.result.harm) return buildFreqGeom();
   const r = sim.result, i = Math.min(sim.modeIdx, r.freqs.length - 1);
   let maxD = 0; for (const pt of r.parts) { const u = pt.modes[i]; for (let t = 0; t < u.length; t += 3) maxD = Math.max(maxD, Math.hypot(u[t], u[t + 1], u[t + 2])); }
@@ -14790,6 +14807,7 @@ function buildModeGeom() {
 }
 function modeFrame(redraw = true) {
   const r = sim.result; if (!r || !r.modal || !sim.disp) return;
+  if (r.shock) { skPose(r, sim.play ? skIndex(r.T.ts, (sim.phase / TAU % 1 + 1) % 1 * r.T.ts[r.T.ts.length - 1]) : r.at.k, sim.play); if (redraw) draw(); return; }
   if (r.harm) { // 실제 위상차까지 넣은 흔들림 u = Re·cos − Im·sin, 멈추면 가장 크게 휜 순간
     const ph = sim.play ? sim.phase : r.at.ph, c = sim.scale * Math.cos(ph), s = sim.scale * Math.sin(ph);
     for (const pt of r.parts) { const g = sim.disp.get(pt.bid); if (!g) continue; const pos = g.attributes.position.array, a = pt.surf, { re, im } = pt.uc; for (let t = 0; t < a.length; t++) pos[t] = a[t] + re[t] * c - im[t] * s; g.attributes.position.needsUpdate = true; g.computeVertexNormals(); }
@@ -14809,7 +14827,7 @@ function startModeAnim() {
   if (sim.anim) return;
   const loop = now => {
     if (!sim.open || !sim.result || !sim.result.modal || !sim.play || !sim.show || document.body.dataset.workspace !== '3d') { sim.anim = 0; return; }
-    sim.phase = now / 1000 * TAU / 1.4; modeFrame(); sim.anim = requestAnimationFrame(loop);
+    sim.phase = now / 1000 * TAU / (sim.result.shock ? SK_LOOP : 1.4); modeFrame(); sim.anim = requestAnimationFrame(loop);
   };
   sim.anim = requestAnimationFrame(loop);
 }
@@ -14872,7 +14890,7 @@ function frSweep(R, z, f0, f1) {
 // 측정점 하나의 정적 변위와 모드 값
 function frPoint(G, R, q) { const p = V3(q[0], q[1], q[2]), s = sampleVec(G, R.us, R.map, p); return s ? { s: s.toArray(), m: R.U.map(U => sampleVec(G, U, R.map, p).toArray()) } : null; }
 function frPtAmp(c, R, f, z) { const C = harmCoef(R, f, z), a = c.s.slice(), b = [0, 0, 0]; c.m.forEach((m, j) => { for (let d = 0; d < 3; d++) { a[d] += C[j][0] * m[d]; b[d] += C[j][1] * m[d]; } }); return harmAmp(...a, ...b); }
-function frProbes(r) { if (r && r.harm) r.pr = sim.tpr.map(q => { const c = frPoint(r.G, r.R, q); return r.C.fs.map(f => c ? frPtAmp(c, r.R, f, sim.hZ / 100) : 0); }); }
+function frProbes(r) { if (r && r.shock) return skProbes(r); if (r && r.harm) r.pr = sim.tpr.map(q => { const c = frPoint(r.G, r.R, q); return r.C.fs.map(f => c ? frPtAmp(c, r.R, f, sim.hZ / 100) : 0); }); }
 async function runFreq() {
   const list = simBodies(), b = list[0]; if (!b || sim.running) return;
   const base = sim.hEx === 'base' ? { dir: sim.hDir, g: +sim.hG } : null; sim.err = '';
@@ -14939,19 +14957,19 @@ function frField(id, s) {
   if (s === '' && id !== 'frF1' || bad) { flash(bad || FR_RMSG); renderPanel(); return; }
   if (id === 'frF') return frGo(v);
   sim[{ frG: 'hG', frZ: 'hZ', frF0: 'hF0', frF1: 'hF1' }[id]] = v;
-  if (id === 'frG') { simInvalidate(); rebuildScene(); } else if (r) { frAgain(id !== 'frZ' && r.at.f >= +sim.hF0 && (sim.hF1 === '' || r.at.f <= sim.hF1)); buildSimGeom(); rebuildScene(); if (sim.play) startModeAnim(); }
+  if (id === 'frG') { simInvalidate(); rebuildScene(); } else if (id === 'frZ' && sim.result && sim.result.shock) { skAgain(); buildSimGeom(); rebuildScene(); if (sim.play) startModeAnim(); } else if (r) { frAgain(id !== 'frZ' && r.at.f >= +sim.hF0 && (sim.hF1 === '' || r.at.f <= sim.hF1)); buildSimGeom(); rebuildScene(); if (sim.play) startModeAnim(); }
   renderPanel();
 }
-function freqFormHTML(pickBtn, runRow) {
+function freqFormHTML(pickBtn, runRow, shock) {
   const base = sim.hEx === 'base', sel = (id, l, L, v) => `<label for="${id}">${l}</label><select id="${id}">${opts(L, v)}</select>`, inp = (id, l, v, ph = '') => `<label for="${id}">${l}</label><input id="${id}" value="${esc(String(v))}"${ph ? ` placeholder="${ph}"` : ''}>`;
   return `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', SUP_COL.fix, sim.fix.length)}${pickBtn('rol', '롤러면 고르기', SUP_COL.rol, sim.rol.length)}${pickBtn('pin', '핀 지지 고르기', SUP_COL.pin, sim.pin.length)}${pinAxRow()}</div>
-    <h2 style="margin-top:14px">흔드는 힘</h2><div class="fields">${sel('frEx', '흔드는 방법', [['force', '힘·압력'], ['base', '받침 흔들기']], sim.hEx)}${base ? sel('frDir', '흔드는 축', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], sim.hDir) + inp('frG', '가속도 (g)', sim.hG) : ''}</div>
+    <h2 style="margin-top:14px">${shock ? '충격 하중' : '흔드는 힘'}</h2><div class="fields">${sel('frEx', shock ? '충격을 주는 방법' : '흔드는 방법', [['force', '힘·압력'], ['base', '받침 흔들기']], sim.hEx)}${base ? sel('frDir', '흔드는 축', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], sim.hDir) + inp('frG', '가속도 (g)', sim.hG) : ''}</div>
     ${base ? '' : `<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${pickBtn('load', '2. 하중면 고르기', SUP_COL.load, sim.load.length)}${pickBtn('prs', '압력면 고르기', SUP_COL.prs, sim.prs.length)}${prsRows()}</div>
     <div class="fields" style="margin-top:8px"><label for="smF">힘 (N)</label><input id="smF" inputmode="decimal" value="${esc(sim.force)}">${sel('smDir', '방향', DIRS, sim.dir)}</div>`}
-    <p class="hint" style="margin-top:6px">${base ? '받침이 이 가속도(가장 클 때 값)로 앞뒤로 흔들리는 것으로 봅니다. 진폭은 받침에서 본 움직임입니다.' : '힘과 압력이 이 크기까지 앞뒤로(+ ↔ −) 사인파로 바뀝니다. 가만히 누르는 하중과 자중은 넣지 않습니다.'}</p>
-    <h2 style="margin-top:14px">주파수와 감쇠</h2><div class="fields">${inp('frZ', '감쇠비 ζ (%)', sim.hZ)}${inp('frF0', '시작 (Hz)', sim.hF0)}${inp('frF1', '끝 (Hz)', sim.hF1, '자동')}
+    <p class="hint" style="margin-top:6px">${shock ? (base ? '받침이 이 가속도(펄스의 가장 큰 값)로 한 번 움직이는 것으로 봅니다(떨어뜨림·부딪힘 시험). 변위는 받침에서 본 움직임입니다.' : '힘과 압력이 아래 펄스 모양으로 한 번 걸립니다. 위에 넣은 값이 펄스의 가장 큰 값입니다. 가만히 누르는 다른 하중과 자중은 넣지 않습니다.') : base ? '받침이 이 가속도(가장 클 때 값)로 앞뒤로 흔들리는 것으로 봅니다. 진폭은 받침에서 본 움직임입니다.' : '힘과 압력이 이 크기까지 앞뒤로(+ ↔ −) 사인파로 바뀝니다. 가만히 누르는 하중과 자중은 넣지 않습니다.'}</p>
+    <h2 style="margin-top:14px">${shock ? '펄스와 감쇠' : '주파수와 감쇠'}</h2><div class="fields">${shock ? sel('skShape', '펄스 모양', SK_SHAPES, sim.sShape) + (sim.sShape === 'step' ? '' : inp('skTd', sim.sShape === 'ramp' ? '올라가는 시간 (ms)' : '펄스 길이 (ms)', sim.sTd)) + inp('frZ', '감쇠비 ζ (%)', sim.hZ) + inp('skT', '계산할 시간 (ms)', sim.sT, '자동') : `${inp('frZ', '감쇠비 ζ (%)', sim.hZ)}${inp('frF0', '시작 (Hz)', sim.hF0)}${inp('frF1', '끝 (Hz)', sim.hF1, '자동')}`}
     ${sel('frN', '모드 수', Array.from({ length: MODE_MAX }, (_, i) => [String(i + 1), String(i + 1)]), String(sim.hN))}${sel('smDen', '격자', Object.entries(DENS).map(([k, v]) => [k, v[1]]), sim.density)}</div>
-    <p class="hint" style="margin-top:6px">감쇠비가 작을수록 공진에서 크게 흔들립니다(공진 증폭 ≈ 1 ÷ 2ζ). 대략 통짜 금속 0.1~1%, 볼트로 조인 구조 2~5%, 플라스틱 2~5%, 고무 5~15% — 결과를 가장 크게 좌우하는 값이라 가능하면 재서 넣으세요.</p>
+    <p class="hint" style="margin-top:6px">${shock ? '<span>펄스가 부품의 가장 낮은 고유 주기와 비슷한 길이일 때 가장 크게 흔들립니다(가만히 눌렀을 때의 두 배까지). 감쇠비는 첫 봉우리에는 조금, 그 뒤 흔들림이 잦아드는 빠르기에는 크게 영향을 줍니다.</span> <span>대략 통짜 금속 0.1~1%, 볼트로 조인 구조 2~5%, 플라스틱 2~5%, 고무 5~15% — 결과를 가장 크게 좌우하는 값이라 가능하면 재서 넣으세요.</span>' : '감쇠비가 작을수록 공진에서 크게 흔들립니다(공진 증폭 ≈ 1 ÷ 2ζ). 대략 통짜 금속 0.1~1%, 볼트로 조인 구조 2~5%, 플라스틱 2~5%, 고무 5~15% — 결과를 가장 크게 좌우하는 값이라 가능하면 재서 넣으세요.'}</p>
     <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px">${pickBtn('tpr', '측정점 찍기', TH_COL.tpr, sim.tpr.length)}</div>
     ${runRow}</section>`;
 }
@@ -15008,6 +15026,158 @@ function freqResultHTML(r) {
     <label class="hint" for="smAmp" style="display:block;margin-top:8px">흔들림 크기 ×${fmtSmall(sim.scale)} ${sim.scale === r.auto ? '(자동)' : ''}</label>
     <input type="range" id="smAmp" min="0" max="${r.auto * 3}" step="${r.auto / 20}" value="${sim.scale}" style="width:100%">
     <p class="hint" style="margin-top:8px">오래 흔들어 폭이 일정해진 상태의 값이고, 진폭은 가운데에서 한쪽 끝까지입니다. 모든 모드에 같은 감쇠비를 씁니다. 응력은 계속 되풀이되므로 항복 안전율이 넉넉해도 피로로 부러질 수 있습니다.</p></section>`;
+}
+// ---------------------------------------------------------------- 충격·시간 이력 (잠깐 걸리는 힘 → 시간에 따라 흔들리는 모양)
+// 주파수 응답과 같은 풀이(sim3d.js harmMain)를 쓰고 시간만 따라감(shockModal). 펄스·감쇠비·계산할 시간은 풀이를 다시 하지 않고 바꿈
+const SK_SHAPES = [['half', '반사인'], ['tri', '삼각'], ['rect', '사각'], ['saw', '톱니 (끝에서 가장 큼)'], ['step', '갑자기 걸고 그대로'], ['ramp', '서서히 걸고 그대로']], SK_LOOP = 6;
+const fmtMs = s => String(+(s * 1000).toPrecision(4));
+// 펄스 설정 검사 → {shape, td, total (초), z} 또는 오류 문구. 계산할 시간을 비우면 펄스 + 가장 낮은 고유 주기의 6배
+function skPlan(R, shape, tdMs, totMs, zp) {
+  if (!SK_SHAPES.some(q => q[0] === shape)) return `펄스 모양은 ${SK_SHAPES.map(q => q[0]).join(' · ')} 가운데 하나여야 합니다`;
+  const T1 = 1 / Math.min(...R.freqs), step = shape === 'step', td = step ? T1 / 4 : tdMs / 1000; if (!step && !(tdMs > 0 && tdMs <= 1e6)) return '펄스 길이는 0보다 커야 합니다 (ms)';
+  if (!frZok(zp)) return FR_ZMSG;
+  const auto = totMs === '' || totMs == null, total = auto ? (step ? 0 : td) + 6 * T1 : totMs / 1000, cap = td + 400 * T1;
+  if (!auto && !(total > 0)) return '계산할 시간은 0보다 커야 합니다 (ms)'; if (!step && total < td) return '계산할 시간은 펄스 길이보다 길어야 합니다';
+  if (total > cap) return `계산할 시간이 너무 깁니다 — ${fmtMs(cap)} ms 이하로 하세요 (가장 낮은 고유 주기의 400배)`;
+  return { shape, td, total, z: zp / 100, step, T1 };
+}
+const skIndex = (ts, t) => { let a = 0, b = ts.length - 1; while (a < b) { const m = a + b >> 1; if (ts[m] < t) a = m + 1; else b = m; } return a; };
+// 시간 이력: 그래프용 시각(최대 600개)의 최대 변위·최대 응력 → 가장 크게 휜 순간과 응력이 가장 큰 순간은 둘레의 모든 눈금에서 다시 찾음
+// 응력은 정적 변위·모드마다의 절점 응력 성분(R.sb, 한 번만 계산)을 시각마다 겹쳐 구하고, 찾은 순간의 값은 다른 해석과 같은 방법(shockStress)으로 다시 계산
+function skBuild(inp, R, P) {
+  const ts = shockTimes(R.freqs, P.td, P.total), T = { ts, ...shockModal(R.freqs, P.z, P.shape, P.td, ts), P, SC: new Map() }, n = ts.length, st = Math.max(1, Math.ceil(n / 600)), ks = [];
+  for (let k = 0; k < n; k += st) ks.push(k); if (ks[ks.length - 1] !== n - 1) ks.push(n - 1);
+  const B = R.sb || (R.sb = shockBasis(inp, R)), C = shockCurve(R, T, ks), V = shockStressCurve(B, R, T, ks); Object.assign(T, { ks, amp: C.amp, node: C.at, vm: V.vm });
+  const top = a => { let i = 0; a.forEach((v, j) => { if (v > a[i]) i = j; }); return i; }, span = q => { const L = []; for (let k = ks[Math.max(0, q - 1)]; k <= ks[Math.min(ks.length - 1, q + 1)]; k++) L.push(k); return L; };
+  const La = span(top(C.amp)), ca = shockCurve(R, T, La), ia = top(ca.amp); T.peak = { k: La[ia], amp: ca.amp[ia], node: ca.at[ia] };
+  const Lv = span(top(V.ratio)), cv = shockStressCurve(B, R, T, Lv), iv = top(cv.ratio);
+  T.stress = k => { let S = T.SC.get(k); if (!S) { if (T.SC.size > 40) T.SC.clear(); T.SC.set(k, S = shockStress(inp, R, T, k)); } return S; };
+  T.worst = { k: Lv[iv], S: T.stress(Lv[iv]) };
+  return T;
+}
+// 측정점의 시간별 변위 크기
+function skPtAmp(c, R, T, k) { const C = shockCoef(R, T, k), a = c.s.map(v => v * C[0]); c.m.forEach((m, j) => { for (let d = 0; d < 3; d++) a[d] += C[j + 1] * m[d]; }); return Math.hypot(...a); }
+function skProbes(r) { r.pr = sim.tpr.map(q => { const c = frPoint(r.G, r.R, q); return r.T.ks.map(k => c ? skPtAmp(c, r.R, r.T, k) : 0); }); }
+async function runShock() {
+  const list = simBodies(), b = list[0]; if (!b || sim.running) return;
+  const base = sim.hEx === 'base' ? { dir: sim.hDir, g: +sim.hG } : null; sim.err = '';
+  if (!simHeld()) sim.err = '고정면·롤러면·핀 지지를 하나 이상 고르세요 — 붙잡는 면이 없으면 물체가 그냥 날아가 버려 계산할 수 없습니다';
+  else if (!base && !sim.load.length && !sim.prs.length) sim.err = '충격 하중이 없습니다 — 하중면이나 압력면을 고르거나, "충격을 주는 방법"을 받침 흔들기로 바꾸세요';
+  else if (!base && sim.load.length && !(+sim.force > 0)) sim.err = '힘은 0보다 커야 합니다';
+  else if (sim.sShape !== 'step' && !(+sim.sTd > 0)) sim.err = '펄스 길이는 0보다 커야 합니다 (ms)';
+  if (sim.err) { renderPanel(); return; }
+  sim.running = true; sim.prog = '격자를 만드는 중…'; simInvalidate(); renderPanel(); rebuildScene();
+  await new Promise(r => setTimeout(r, 30));
+  const t0 = performance.now();
+  try {
+    const si = freqInput(list, sim.fix, sim.load, { force: +sim.force, dir: sim.dir, rol: sim.rol, pin: sim.pin, pinAx: sim.pinAx, prs: sim.prs, base }, DENS[sim.density][0], sim.hN), { inp, G, keys } = si;
+    sim.prog = `응력 계산 중… 요소 ${G.count}개`; updSimProg();
+    const R = await solve(inp, (it, res, f) => { sim.prog = it ? `계산 중… 요소 ${G.count.toLocaleString()}개 · 반복 ${it} · 가장 낮은 주파수 ${fmtHz(f && f[0] || 0)} Hz` : `응력 계산 중… 요소 ${G.count}개`; updSimProg(); });
+    if (!sim.open || sim.kind !== 'shock' || simBody() !== b || simBodies().length !== list.length) { sim.running = false; return; }
+    const P = skPlan(R, sim.sShape, +sim.sTd, sim.sT, +sim.hZ); if (typeof P === 'string') throw new Error(P);
+    const h0 = Math.max(G.hx, G.hy, G.hz) * 0.9, cap = Math.max(60000, 600000 / list.length);
+    const parts = list.map((x, k) => {
+      const a = subdivide(x.geom.attributes.position.array, h0, cap), Q = []; for (let i = 0; i < a.length; i += 3) Q.push(V3(a[i], a[i + 1], a[i + 2]));
+      const take = U => { const o = new Float32Array(a.length); Q.forEach((p, i) => { const q = sampleVec(G, U, R.map, p); if (q) { o[3 * i] = q.x; o[3 * i + 1] = q.y; o[3 * i + 2] = q.z; } }); return o; };
+      return { bid: x.id, name: x.name, geom: x.geom, surf: a, us: take(R.us), modes: R.U.map(take), k, mat: keys[k], rho: simRho(x) };
+    });
+    const r = sim.result = { modal: true, shock: true, si, G, R, parts, size: simSize(), freqs: R.freqs, base, ext: { prs: si.ext.prs, sw: null }, F: base ? 0 : si.ext.F, fixedN: si.fixed, rolN: si.rolN, pinN: si.pinN };
+    skAgain(P); r.time = performance.now() - t0; sim.running = false; buildSimGeom(); startModeAnim();
+    flash(`충격 해석 완료 — 가장 큰 변위 ${fmtAmp(r.T.peak.amp)} mm (${fmtMs(r.T.ts[r.T.peak.k])} ms), 가만히 눌렀을 때의 ${+(r.T.peak.amp / R.st.maxU).toPrecision(3)}배`);
+  } catch (err) { sim.running = false; simInvalidate(); sim.err = '해석하지 못했습니다: ' + (err && err.message || err); }
+  rebuildScene(); renderPanel();
+}
+// 펄스·감쇠비·시간이 바뀌면 시간 이력만 다시 (볼 시각은 가장 크게 휜 순간으로)
+function skAgain(P) {
+  const r = sim.result; P = P || skPlan(r.R, sim.sShape, +sim.sTd, sim.sT, +sim.hZ); if (typeof P === 'string') { flash(P); return false; }
+  r.T = skBuild(r.si.inp, r.R, P); skProbes(r); skAt(r.T.peak.k);
+  r.auto = r.T.peak.amp > 0 ? niceScale(r.size * 0.08 / r.T.peak.amp) : 1; sim.scale = r.auto; return true;
+}
+function skAt(k) { const r = sim.result, c = shockCurve(r.R, r.T, [k]), S = r.T.stress(k); r.at = { k, t: r.T.ts[k], amp: c.amp[0], S, sf: 1 / Math.max(1e-12, S.maxR) }; }
+function skGo(k) { const r = sim.result; if (!r || !r.shock) return; sim.play = false; stopModeAnim(); skAt(k); buildSimGeom(); rebuildScene(); renderPanel(); }
+// 그 시각의 모양 (col이면 색도 그 순간의 변위로 — 응력 색은 고른 시각의 값 그대로)
+function skPose(r, k, col) {
+  const C = shockCoef(r.R, r.T, k), sc = sim.scale, mx = r.T.peak.amp || 1, paint = col && sim.hMode !== 'vm';
+  for (const pt of r.parts) {
+    const g = sim.disp.get(pt.bid); if (!g) continue; const pos = g.attributes.position.array, a = pt.surf, n = a.length, u = pt.tmp || (pt.tmp = new Float32Array(n));
+    for (let t = 0; t < n; t++) u[t] = C[0] * pt.us[t]; pt.modes.forEach((m, j) => { const w = C[j + 1]; if (w) for (let t = 0; t < n; t++) u[t] += w * m[t]; });
+    for (let t = 0; t < n; t++) pos[t] = a[t] + sc * u[t];
+    if (paint) { const cl = g.attributes.color.array; for (let t = 0; t < n; t += 3) { const c = heat(Math.min(1, Math.hypot(u[t], u[t + 1], u[t + 2]) / mx)); cl[t] = c[0]; cl[t + 1] = c[1]; cl[t + 2] = c[2]; } g.attributes.color.needsUpdate = true; }
+    g.attributes.position.needsUpdate = true; g.computeVertexNormals();
+  }
+  if (sim.play) skCursor(r, k);
+}
+// 색: 그 순간의 변위(가장 크게 휜 순간이 빨강) 또는 고른 시각의 응력
+function buildShockGeom() {
+  const r = sim.result, vm = sim.hMode === 'vm'; if (vm && !r.at.S) skAt(r.at.k);
+  if (sim.disp) for (const g of sim.disp.values()) g.dispose();
+  sim.disp = new Map(); const S = r.at.S, mx = vm ? Math.max(r.T.worst.S.maxVm, 1e-300) : r.T.peak.amp;
+  for (const pt of r.parts) {
+    const col = new Float32Array(pt.surf.length);
+    if (vm) for (let i = 0; i < col.length; i += 3) { const q = sampleField(r.G, S, V3(pt.surf[i], pt.surf[i + 1], pt.surf[i + 2]), pt.k); col.set(heat(Math.min(1, (q ? q.vm : 0) / mx)), i); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pt.surf.length), 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3)); sim.disp.set(pt.bid, g);
+  }
+  r.legendMax = mx; skPose(r, r.at.k, true); modeFrame(false);
+}
+function skField(id, s) {
+  const r = sim.result && sim.result.shock ? sim.result : null;
+  if (id === 'skShape') { if (!SK_SHAPES.some(q => q[0] === s)) return; const old = sim.sShape; sim.sShape = s; if (r && !skAgain()) sim.sShape = old; }
+  else {
+    let v; try { v = s === '' && id === 'skT' ? '' : +exprValue(s); } catch (_) { v = NaN; }
+    if (v !== '' && !(v > 0 && v <= 1e6)) { flash(id === 'skTd' ? '펄스 길이는 0보다 커야 합니다 (ms)' : '계산할 시간은 0보다 커야 합니다 (ms)'); renderPanel(); return; }
+    const key = id === 'skTd' ? 'sTd' : 'sT', old = sim[key]; sim[key] = v; if (r && !skAgain()) sim[key] = old;
+  }
+  if (r) { buildSimGeom(); rebuildScene(); if (sim.play) startModeAnim(); }
+  renderPanel();
+}
+const skRows = r => [['가장 많이 움직인 곳', r.T.amp, 2], ...(r.pr || []).map((y, i) => [`측정점 ${i + 1}`, y, [1, 3, 6][i % 3]])];
+function skScale(r) { const { l, r: rt, t, b } = TRG, T = r.T, tot = T.ts[T.ts.length - 1], hi = Math.max(...skRows(r).map(q => Math.max(...q[1])), 1e-300) * 1.08; return { hi, tot, X: s => l + (rt - l) * s / tot, Y: v => b - (b - t) * v / hi }; }
+function skChart(r) {
+  const { W, H, l, r: rt, t, b } = TRG, T = r.T, { hi, tot, X, Y } = skScale(r), f = v => v.toFixed(1), lab = v => fmtAmp(+v.toPrecision(2));
+  const pulse = []; for (let k = 0; k < T.ts.length; k += Math.max(1, Math.floor(T.ts.length / 400))) pulse.push(`${f(X(T.ts[k]))},${f(b - (b - t) * 0.92 * T.g[k])}`);
+  return `<svg id="skSvg" viewBox="0 0 ${W} ${H}" role="img" aria-label="시간별 변위 그래프" style="width:100%;height:auto;display:block;margin-top:8px;touch-action:pan-y;cursor:crosshair">
+    <g stroke="var(--line)" stroke-width="1">${[0, 0.5, 1].map(q => `<path d="M${l} ${f(Y(hi * q / 1.08))}H${rt}"/>`).join('')}</g>
+    <polyline points="${pulse.join(' ')}" fill="none" stroke="var(--muted)" stroke-dasharray="3 3" stroke-width="1"/>
+    <g fill="none" stroke-width="2" stroke-linejoin="round">${skRows(r).map(([, y, c]) => `<polyline points="${T.ks.map((k, i) => `${f(X(T.ts[k]))},${f(Y(y[i]))}`).join(' ')}" stroke="var(--trc${c})"/>`).join('')}</g>
+    <path id="skCur" d="M${f(X(r.at.t))} ${t}V${b}" stroke="var(--fg)" stroke-width="1"/><path id="skHov" d="" stroke="var(--muted)" stroke-width="1"/>
+    <g fill="var(--muted)" font-size="9" translate="no">${[0, 0.5, 1].map(q => `<text x="${l - 4}" y="${f(Y(hi * q / 1.08) + 3)}" text-anchor="end">${q ? lab(hi * q / 1.08) : '0'}</text>`).join('')}
+    ${[0, 0.5, 1].map(q => `<text x="${f(l + (rt - l) * q)}" y="${b + 13}" text-anchor="${q === 0 ? 'start' : q === 1 ? 'end' : 'middle'}">${q ? fmtMs(tot * q) : '0'}${q === 1 ? ' ms' : ''}</text>`).join('')}</g></svg>`;
+}
+function skCursor(r, k) { const c = $('#skCur'); if (c) c.setAttribute('d', `M${skScale(r).X(r.T.ts[k]).toFixed(1)} ${TRG.t}V${TRG.b}`); const a = $('#skAt'); if (a && !sim.play) a.textContent = `${fmtMs(r.T.ts[k])} ms`; }
+const SK_TIP = '그래프를 가리키면 그 시각의 변위(mm)가 나오고, 누르면 그 순간의 모양을 봅니다. 점선은 펄스 모양입니다.';
+function skWire() {
+  const sv = $('#skSvg'), r = sim.result; if (!sv || !r || !r.shock) return; const tip = $('#skTip'), hov = $('#skHov'), { X } = skScale(r), T = r.T;
+  const idx = e => { const q = sv.getBoundingClientRect(), x = (e.clientX - q.left) / q.width * TRG.W; let i = 0; T.ks.forEach((k, j) => { if (Math.abs(X(T.ts[k]) - x) < Math.abs(X(T.ts[T.ks[i]]) - x)) i = j; }); return i; };
+  sv.onpointermove = e => { const i = idx(e), x = X(T.ts[T.ks[i]]); hov.setAttribute('d', `M${x} ${TRG.t}V${TRG.b}`); tip.innerHTML = `<span translate="no">${fmtMs(T.ts[T.ks[i]])} ms</span>: ` + skRows(r).map(([n, y]) => `<span>${n}</span> <span translate="no">${fmtAmp(y[i])}</span>`).join(' · '); };
+  sv.onpointerleave = () => { hov.setAttribute('d', ''); tip.textContent = SK_TIP; };
+  sv.onclick = e => skGo(T.ks[idx(e)]);
+}
+function skCSV(r) {
+  const tn = x => window.DLi18n && DLi18n.tr ? DLi18n.tr(x) : x, n = v => String(+(+v).toPrecision(7)), rows = skRows(r), T = r.T;
+  return '\ufeff' + [['time (ms)', 'pulse', ...rows.map(q => `"${tn(q[0])} (mm)"`), 'max stress (MPa)'].join(','), ...T.ks.map((k, i) => [n(T.ts[k] * 1000), n(T.g[k]), ...rows.map(q => n(q[1][i])), n(T.vm[i])].join(','))].join('\n') + '\n';
+}
+function shockResultHTML(r) {
+  const a = r.at, T = r.T, P = T.P, us = r.R.st.maxU, gain = v => us > 0 ? `×\u00a0${+(v / us).toPrecision(3)}` : '—', vm = sim.hMode === 'vm', W = T.worst, sf = 1 / Math.max(1e-12, W.S.maxR), col = sf < 1 ? 'var(--c1)' : sf < 2 ? 'var(--c2)' : 'var(--c3)';
+  const lg = 'linear-gradient(90deg,' + [0, 0.25, 0.5, 0.75, 1].map(t => `rgb(${heat(t).map(v => Math.round(v * 255)).join(',')})`).join(',') + ')', qi = Math.max(0, T.ks.findIndex(k => k >= a.k)), fmax = Math.max(...r.R.freqs);
+  return `<section><h2>결과</h2>
+    <div class="row" style="flex-wrap:wrap;gap:4px 12px;font-size:12px">${skRows(r).map(([n, , c]) => `<span><i style="display:inline-block;width:10px;height:3px;background:var(--trc${c});vertical-align:middle;margin-right:5px"></i><span>${n}</span></span>`).join('')}</div>
+    ${skChart(r)}<p class="hint" id="skTip" style="margin-top:4px;min-height:2.6em">${SK_TIP}</p>
+    <dl class="info" style="margin-top:8px"><dt>가장 큰 변위</dt><dd style="font-weight:600" translate="no">${fmtAmp(T.peak.amp)} mm<br>${fmtMs(T.ts[T.peak.k])} ms · ${gain(T.peak.amp)}</dd><dt>가만히 눌렀을 때 (정적)</dt><dd translate="no">${fmtAmp(us)} mm<br>${fmtSmall(r.R.st.maxVm)} MPa</dd>
+    <dt>가장 큰 응력</dt><dd translate="no">${fmtSmall(W.S.maxVm)} MPa<br>${fmtMs(T.ts[W.k])} ms</dd><dt>안전율 (항복 기준)</dt><dd style="color:${col};font-weight:600">${sf >= 100 ? '100 이상' : fmt(sf)}</dd>
+    ${P.step ? '' : `<dt>펄스 길이 ÷ 가장 낮은 고유 주기</dt><dd translate="no">${+(P.td / P.T1).toPrecision(3)}</dd>`}<dt>가장 낮은 고유 진동수</dt><dd translate="no">${fmtHz(1 / P.T1)} Hz<br>${fmtMs(P.T1)} ms</dd>${extRows(r)}
+    <dt>요소 / 계산</dt><dd>${r.R.ne.toLocaleString()}개 · ${r.R.outer}회 · ${(r.time / 1000).toFixed(1)} s</dd></dl>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn" data-skgo="peak" aria-pressed="${a.k === T.peak.k}">가장 크게 휜 순간</button><button class="btn" data-skgo="worst" aria-pressed="${a.k === W.k}">응력이 가장 큰 순간</button></div>
+    <h2 style="margin-top:14px">볼 시각</h2><input type="range" id="skI" min="0" max="${T.ks.length - 1}" step="1" value="${qi}" aria-label="볼 시각" style="width:100%">
+    <dl class="info" style="margin-top:6px"><dt>시각</dt><dd translate="no" id="skAt">${fmtMs(a.t)} ms</dd><dt>이 순간의 변위</dt><dd translate="no">${fmtAmp(a.amp)} mm</dd><dt>이 순간의 응력</dt><dd translate="no">${a.S ? fmtSmall(a.S.maxVm) : '—'} MPa</dd></dl>
+    ${T.peak.amp > 0.02 * r.size ? `<p class="dlg-err">흔들리는 폭이 부품 크기의 ${fmt(100 * T.peak.amp / r.size)}%로 큽니다 — 작은 변형을 가정한 계산이라 실제와 다를 수 있습니다.</p>` : ''}
+    ${!P.step && P.td < 1.5 / fmax ? `<p class="hint" style="margin-top:6px">펄스가 구한 가장 높은 모드의 주기(${fmtMs(1 / fmax)} ms)에 비해 짧습니다 — 더 높은 모드도 흔들릴 수 있으니 모드 수를 늘려 보세요.</p>` : ''}
+    <div class="segs" style="margin-top:10px" role="group" aria-label="색으로 볼 값"><button data-frmode="disp" aria-pressed="${!vm}">변위</button><button data-frmode="vm" aria-pressed="${vm}">응력</button></div>
+    <div style="height:12px;border-radius:3px;margin-top:8px;background:${lg}"></div>
+    <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px"><span>0</span><span>${fmtAmp(r.legendMax || 0)} ${vm ? 'MPa' : 'mm'}</span></div>
+    <div class="row" style="margin-top:10px"><button class="btn" id="smPlay">${sim.play ? '⏸ 멈춤' : '▶ 재생'}</button><button class="btn" id="skCsv">CSV</button><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
+    <label class="hint" for="smAmp" style="display:block;margin-top:8px">흔들림 크기 ×${fmtSmall(sim.scale)} ${sim.scale === r.auto ? '(자동)' : ''}</label>
+    <input type="range" id="smAmp" min="0" max="${r.auto * 3}" step="${r.auto / 20}" value="${sim.scale}" style="width:100%">
+    <p class="hint" style="margin-top:8px">재생은 실제보다 느리게 되풀이합니다. 응력 색은 고른 시각의 값입니다. 부딪히는 물체와의 접촉·튕김, 영구 변형, 빠른 변형에서 재질이 단단해지는 효과는 넣지 않습니다. 구하지 않은 높은 모드는 힘을 그대로 따라간다고 봅니다.</p></section>`;
 }
 // ---------------------------------------------------------------- 정상 상태 열 해석
 const TH_COL = { tfix: '#2a8fbd', hin: '#e2532b', tpr: '#1a2329' };
@@ -15662,8 +15832,8 @@ function renderSimPanel() {
   if (sim.result && (simKindOf(sim.result) !== sim.kind || sim.result.parts.length !== list.length || sim.result.parts.some((p, i) => p.geom !== list[i].geom || p.mat !== simMatKey(list[i]) || (p.rho != null && p.rho !== simRho(list[i]))) || (sim.result.combo && !sim.running && lcComStale(list)))) { const c = sim.result.combo; simInvalidate(); if (c) rebuildScene(); }
   if (sim.kind === 'thermal') { renderThermalPanel(); return; }
   if (sim.kind === 'topo') { renderTopoPanel(); return; }
-  const freq = sim.kind === 'freq', mk = simMatKey(b), M = MECH[mk], cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id), modal = sim.kind === 'modal', buck = sim.kind === 'buckle';
-  let h = `<section><h2>${modal ? '구조 해석 · 고유 진동수' : buck ? '구조 해석 · 좌굴' : freq ? '구조 해석 · 주파수 응답' : '구조 해석 · 선형 정적'}</h2>
+  const freq = sim.kind === 'freq', shock = sim.kind === 'shock', mk = simMatKey(b), M = MECH[mk], cand = bodies.filter(x => !isHole(x)), others = cand.filter(x => x.id !== b.id), modal = sim.kind === 'modal', buck = sim.kind === 'buckle';
+  let h = `<section><h2>${modal ? '구조 해석 · 고유 진동수' : buck ? '구조 해석 · 좌굴' : freq ? '구조 해석 · 주파수 응답' : shock ? '구조 해석 · 충격' : '구조 해석 · 선형 정적'}</h2>
     ${simKindSegs()}<div class="fields">
     <label for="smBody">바디</label><select id="smBody">${opts(cand.map(x => [x.id, x.name]), b.id)}</select>
     <label for="smMat">재질</label><select id="smMat">${opts(matOpts, mk)}</select></div>
@@ -15690,7 +15860,7 @@ function renderSimPanel() {
     <p class="hint" style="margin-top:6px">롤러면은 면에 수직인 방향만 막고 면을 따라서는 미끄러지는 받침입니다(레일·매끈한 바닥·대칭면). 부품을 반으로 잘라 자른 면을 롤러로 두면 대칭 절반만 풀 수 있습니다.</p>
     ${PIN_HINT}
     ${runRow}</section>`;
-  else if (freq) h += freqFormHTML(pickBtn, runRow);
+  else if (freq || shock) h += freqFormHTML(pickBtn, runRow, shock);
   else h += `<section><h2>경계 조건</h2><div style="display:flex;flex-direction:column;gap:6px">${pickBtn('fix', '1. 고정면 고르기', SUP_COL.fix, sim.fix.length)}${pickBtn('rol', '롤러면 고르기', SUP_COL.rol, sim.rol.length)}${pickBtn('pin', '핀 지지 고르기', SUP_COL.pin, sim.pin.length)}${pinAxRow()}${pickBtn('load', '2. 하중면 고르기', SUP_COL.load, sim.load.length)}${pickBtn('prs', '압력면 고르기', SUP_COL.prs, sim.prs.length)}${prsRows()}</div>
     <div class="fields" style="margin-top:10px"><label for="smF">힘 (N)</label><input id="smF" inputmode="decimal" value="${esc(sim.force)}">
     <label for="smDir">방향</label><select id="smDir">${opts(DIRS, sim.dir)}</select>
@@ -15704,9 +15874,10 @@ function renderSimPanel() {
     ${PIN_HINT}
     ${sim.err ? `<p class="dlg-err">${esc(sim.err)}</p>` : ''}
     <div class="row" style="margin-top:8px">${sim.running ? `<button class="btn" id="smCancel">취소</button><span class="hint" id="simProg">${esc(sim.prog)}</span>` : `<button class="btn primary" id="smRun">해석 실행</button>`}<button class="btn" id="smClose">닫기</button></div></section>`;
-  if (!modal && !buck && !freq) h += cvHTML(list) + lcHTML(list);
+  if (!modal && !buck && !freq && !shock) h += cvHTML(list) + lcHTML(list);
   const r = sim.result;
   if (r && r.buckle) h += buckleResultHTML(r);
+  else if (r && r.shock) h += shockResultHTML(r);
   else if (r && r.harm) h += freqResultHTML(r);
   else if (r && r.modal) h += modalResultHTML(r);
   else if (r) {
@@ -15734,10 +15905,10 @@ function renderSimPanel() {
       <input type="range" id="smScale" min="0" max="${r.auto * 3}" step="${r.auto / 20}" value="${sim.scale}" style="width:100%">
       <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
       <p class="hint" style="margin-top:8px">작은 정육면체 격자로 근사한 선형 탄성 해석입니다(작은 변형 가정). 곡면·모서리는 계단 모양으로 근사되어 뾰족한 모서리의 응력은 실제보다 크게, 얇은 판의 굽힘 변위는 작게 나올 수 있습니다. 격자를 <b>정밀</b>로 올리면 정확해집니다. 설계 검토용 참고값으로 쓰세요.</p></section>`;
-  } else if (!sim.running) h += freq ? `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → ② 흔들리는 힘이 걸리는 하중면을 클릭(또는 받침 흔들기) → 힘의 크기와 감쇠비 입력 → 해석 실행. 결과는 주파수마다 흔들리는 폭 그래프와 공진 봉우리, 고른 주파수의 모양·응력으로 보여 줍니다.</p></section>` : modal ? `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → 구할 모드 수를 고르고 해석 실행. 결과는 모드마다 고유 진동수(Hz)·방향별 유효 질량과 흔들리는 모양(재생)으로 보여 줍니다.</p></section>`
+  } else if (!sim.running) h += shock ? `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → ② 충격이 걸리는 하중면을 클릭(또는 받침 흔들기) → 힘의 크기·펄스 모양과 길이 입력 → 해석 실행. 결과는 시간에 따라 흔들리는 폭 그래프와 가장 크게 휜 순간·응력이 가장 큰 순간으로 보여 줍니다.</p></section>` : freq ? `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → ② 흔들리는 힘이 걸리는 하중면을 클릭(또는 받침 흔들기) → 힘의 크기와 감쇠비 입력 → 해석 실행. 결과는 주파수마다 흔들리는 폭 그래프와 공진 봉우리, 고른 주파수의 모양·응력으로 보여 줍니다.</p></section>` : modal ? `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → 구할 모드 수를 고르고 해석 실행. 결과는 모드마다 고유 진동수(Hz)·방향별 유효 질량과 흔들리는 모양(재생)으로 보여 줍니다.</p></section>`
     : buck ? `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → ② 누르는 하중면을 클릭 → 힘과 방향 입력 → 해석 실행. 결과는 좌굴 하중 배수·임계 하중과 꺾이는 모양(재생)으로 보여 줍니다.</p></section>`
     : `<section><p class="hint">순서: ① 고정면을 화면에서 클릭 → ② 하중면을 클릭 → 힘과 방향 입력 → 해석 실행. 결과는 응력(색)과 과장한 변형 모양으로 보여 줍니다.</p></section>`;
-  panel.innerHTML = h; if (freq) frWire();
+  panel.innerHTML = h; if (freq) frWire(); if (shock) skWire();
 }
 panel.addEventListener('click', ev => {
   if (!sim.open) return;
@@ -15747,6 +15918,8 @@ panel.addEventListener('click', ev => {
   else if (t.id === 'trPlay') { trPlay(); t.textContent = sim.trPlay ? '⏸ 멈춤' : '▶ 재생'; }
   else if (t.dataset.frgo) frGo(+t.dataset.frgo);
   else if (t.dataset.frmode) { sim.hMode = t.dataset.frmode; buildSimGeom(); rebuildScene(); renderPanel(); if (sim.play) startModeAnim(); }
+  else if (t.dataset.skgo) { const r = sim.result; if (r && r.shock) skGo(t.dataset.skgo === 'worst' ? r.T.worst.k : r.T.peak.k); }
+  else if (t.id === 'skCsv') { if (sim.result && sim.result.shock) download('shock-response.csv', skCSV(sim.result), 'text/csv'); }
   else if (t.id === 'frCsv') { if (sim.result && sim.result.harm) download('frequency-response.csv', frCSV(sim.result), 'text/csv'); }
   else if (t.id === 'trCsv') { if (sim.result && sim.result.tr) download('temperature-time.csv', trCSV(sim.result), 'text/csv'); }
   else if (t.dataset.simclear) { sim[t.dataset.simclear].length = 0; simInvalidate(); rebuildScene(); renderPanel(); }
@@ -15835,6 +16008,8 @@ panel.addEventListener('change', ev => {
   else if (t.id === 'tpSmooth') { sim.tSmooth = t.checked; if (sim.result && sim.result.topo) { buildSimGeom(); rebuildScene(); renderPanel(); } }
   else if (t.id === 'frEx' || t.id === 'frDir' || t.id === 'frN') { sim[{ frEx: 'hEx', frDir: 'hDir', frN: 'hN' }[t.id]] = t.id === 'frN' ? +t.value : t.value; if (t.id === 'frEx') { sim.err = ''; if (sim.hEx === 'base' && (sim.pick === 'load' || sim.pick === 'prs')) sim.pick = simFirstPick(); } simInvalidate(); rebuildScene(); renderPanel(); }
   else if (['frG', 'frZ', 'frF0', 'frF1', 'frF'].includes(t.id)) frField(t.id, t.value.trim());
+  else if (t.id === 'skShape' || t.id === 'skTd' || t.id === 'skT') skField(t.id, t.value.trim());
+  else if (t.id === 'skI') { const r = sim.result; if (r && r.shock) skGo(r.T.ks[+t.value]); }
   else if (t.id === 'smNb') { const v = +t.value; if (v >= 1 && v <= BK_MAX) { sim.nBk = v; simInvalidate(); rebuildScene(); } renderPanel(); }
   else if (t.id === 'smN') { const v = +t.value; if (v >= 1 && v <= MODE_MAX) { sim.nModes = v; simInvalidate(); rebuildScene(); } renderPanel(); }
 }, true);
@@ -15842,6 +16017,7 @@ panel.addEventListener('input', ev => {
   if (sim.open && ev.target.id === 'trI') { sim.trPlay = false; trGo(+ev.target.value); return; }
   if (sim.open && ev.target.id === 'tpThr' && sim.result && sim.result.topo) { sim.tThr = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `보일 밀도 기준 ${sim.tThr.toFixed(2)}`; clearTimeout(panel._tt); panel._tt = setTimeout(() => { buildSimGeom(); rebuildScene(); renderPanel(); }, 150); return; }
   if (sim.open && ev.target.id === 'smRisk' && sim.result) { sim.riskPct = +ev.target.value; clearTimeout(panel._rk); panel._rk = setTimeout(() => { buildSimGeom(); rebuildScene(); renderPanel(); }, 120); return; }
+  if (sim.open && ev.target.id === 'skI' && sim.result && sim.result.shock) { const r = sim.result; if (sim.play) { sim.play = false; stopModeAnim(); const b = $('#smPlay'); if (b) b.textContent = '▶ 재생'; } r.at = { ...r.at, k: r.T.ks[+ev.target.value], S: null }; skPose(r, r.at.k, true); skCursor(r, r.at.k); draw(); return; }
   if (sim.open && ev.target.id === 'smAmp' && sim.result && sim.result.modal) { sim.scale = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `${sim.result.buckle ? '휘는 크기' : '흔들림 크기'} ×${fmtSmall(sim.scale)}`; if (!sim.play) modeFrame(); return; }
   if (!sim.open || ev.target.id !== 'smScale' || !sim.result) return;
   sim.scale = +ev.target.value; const l = ev.target.previousElementSibling; if (l) l.textContent = `변형 배율 ×${fmtSmall(sim.scale)}`;
@@ -16754,6 +16930,7 @@ window.Draftline3D = {
   async _topo(c) { openSim(); Object.assign(sim, { kind: 'topo' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.topo ? { vol: r.R.vol, ratio: r.R.c / r.R.c0, loops: r.R.loops, kept: r.kept, keptVol: r.keptVol, vol0: r.vol0, ne: r.R.ne, time: r.time, gray: r.R.gray, hist: r.R.hist.map(v => v / r.R.c0) } : { err: sim.err }; },
   async _thermal(c) { openSim(); Object.assign(sim, { kind: 'thermal' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.thermal ? { tmax: r.tmax, tmin: r.tmin, flows: r.flows, qin: r.qin, qconv: r.qconv, ne: r.R.ne, it: r.R.it, time: r.time } : { err: sim.err }; },
   async _buckle(c) { openSim(); Object.assign(sim, { kind: 'buckle' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.buckle ? { factors: r.factors, F: r.F, ysf: r.ysf, yieldFirst: r.yieldFirst, ne: r.R.ne, outer: r.R.outer, conv: r.R.conv, time: r.time, maxVm: r.maxVm } : { err: sim.err }; },
+  async _shock(c) { openSim(); Object.assign(sim, { kind: 'shock' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.shock ? { freqs: r.R.freqs, peak: { t: r.T.ts[r.T.peak.k], amp: r.T.peak.amp }, worst: { t: r.T.ts[r.T.worst.k], maxVm: r.T.worst.S.maxVm }, static: r.R.st, n: r.T.ts.length, time: r.time, ne: r.R.ne } : { err: sim.err }; },
   async _freq(c) { openSim(); Object.assign(sim, { kind: 'freq' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.harm ? { freqs: r.R.freqs, peaks: r.C.peaks, at: { f: r.at.f, amp: r.at.amp, maxVm: r.at.S.maxVm }, time: r.time, ne: r.R.ne } : { err: sim.err }; },
   async _modal(c) { openSim(); Object.assign(sim, { kind: 'modal' }, c); simInvalidate(); await runSim(); const r = sim.result; return r && r.modal ? { freqs: r.freqs, eff: r.eff, mass: r.mass, ne: r.R.ne, outer: r.R.outer, cg: r.R.cg, conv: r.R.conv, time: r.time, nFix: r.fixedN.length } : { err: sim.err }; },
   async _sim(c) { openSim(); Object.assign(sim, c); simInvalidate(); await runSim(); const r = sim.result; return r ? { maxVm: r.R.maxVm, maxS: r.maxS, maxU: r.R.maxU, ne: r.R.ne, it: r.R.it, res: r.R.res, time: r.time, nFix: r.fixedN.length, nLoad: r.nLoad, sf: r.sf, parts: r.parts.map(p => ({ id: p.bid, mat: p.mat, maxVm: p.maxVm, sf: p.sf, cells: p.cells })), hot: r.hot.map(h => ({ vm: +h.vm.toFixed(1), sf: +h.sf.toFixed(2), why: h.why, body: h.body, p: h.p.toArray().map(v => +v.toFixed(1)) })) } : { err: sim.err }; },
