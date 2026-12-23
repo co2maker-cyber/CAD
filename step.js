@@ -446,19 +446,34 @@ function arcPts(c, p, q) { const u = unit(sub(p, c.c)), v = cross(c.n, u), w = s
 // ---------------------------------------------------------------- 불리언이 남긴 부스러기 정리
 // 아주 짧은 변은 접고, 폭이 거의 없는 삼각형은 없애며 맞은편을 쪼개고(T자 이음), 열린 변 위에 놓인 열린 꼭짓점에서 삼각형을 나눔. 닫힌 곳은 닫힌 채로 남음
 export function cleanMesh(pos, tau = 0.012, ms = 2500) {
-  let V = [], T = []; { const g = new Map(), c = 1e-5, id = i => { const p = [pos[i], pos[i + 1], pos[i + 2]], k = p.map(x => Math.round(x / c)); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) { const j = g.get(`${k[0] + a},${k[1] + b},${k[2] + d}`); if (j !== undefined) return j; } g.set(k.join(), V.length); V.push(p); return V.length - 1; }; for (let i = 0; i + 8 < pos.length; i += 9) T.push([id(i), id(i + 3), id(i + 6)]); }
-  const EK = (a, b) => a * 67108864 + b, t0 = Date.now();
+  let V = [], T = []; { const g = new Map(), c = 1e-5, S = 2097152, key = (x, y, z) => (x * S + y) * S + z, id = i => { // 격자 칸 번호는 해시라 겹칠 수 있어 같은 칸인지 좌표로 다시 봄
+      const x = Math.round(pos[i] / c), y = Math.round(pos[i + 1] / c), z = Math.round(pos[i + 2] / c);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) { const l = g.get(key(x + a, y + b, z + d)); if (l) for (const j of l) { const q = V[j]; if (Math.round(q[0] / c) === x + a && Math.round(q[1] / c) === y + b && Math.round(q[2] / c) === z + d) return j; } }
+      const k = key(x, y, z), l = g.get(k); if (l) l.push(V.length); else g.set(k, [V.length]); V.push([pos[i], pos[i + 1], pos[i + 2]]); return V.length - 1; };
+    for (let i = 0; i + 8 < pos.length; i += 9) T.push([id(i), id(i + 3), id(i + 6)]); }
+  const t0 = Date.now(), table = n => { let k = 1024; while (k < n * 2) k *= 2; return new Int32Array(k).fill(-1); }, mix = (a, b, c) => { let h = Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(c, 83492791); h ^= h >>> 15; return Math.imul(h, 0x2c1b3c6d) >>> 7; };
   const tidy = () => { // 넓이 없는 삼각형과 앞뒤로 겹친 쌍 빼기
-    const m = new Map(), out = []; for (const t of T) { if (t[0] === t[1] || t[1] === t[2] || t[0] === t[2]) continue; const s = [...t].sort((a, b) => a - b), k = s.join(), up = (t[0] === s[0] && t[1] === s[1]) || (t[1] === s[0] && t[2] === s[1]) || (t[2] === s[0] && t[0] === s[1]); let l = m.get(k); if (!l) m.set(k, l = [[], []]); l[up ? 0 : 1].push(t); }
-    for (const [a, b] of m.values()) { const n = a.length - b.length; if (n > 0) out.push(a[0]); else if (n < 0) out.push(b[0]); } T = out;
+    const H = table(T.length), M = H.length - 1, G = []; // G = [작은 순서 꼭짓점 3, 앞면 첫 삼각형, 뒷면 첫 삼각형, 앞면 수 − 뒷면 수]
+    for (const t of T) {
+      let [a, b, c] = t; if (a === b || b === c || a === c) continue; let up = true, x; if (a > b) { x = a; a = b; b = x; up = !up; } if (b > c) { x = b; b = c; c = x; up = !up; } if (a > b) { x = a; a = b; b = x; up = !up; }
+      let h = mix(a, b, c) & M, q; while ((q = H[h]) >= 0 && !(G[q][0] === a && G[q][1] === b && G[q][2] === c)) h = (h + 1) & M;
+      if (q < 0) { H[h] = G.length; G.push([a, b, c, up ? t : null, up ? null : t, up ? 1 : -1]); } else { const e = G[q]; if (up) { e[3] = e[3] || t; e[5]++; } else { e[4] = e[4] || t; e[5]--; } }
+    }
+    T = []; for (const e of G) if (e[5] > 0) T.push(e[3]); else if (e[5] < 0) T.push(e[4]);
   };
   const merge = L => { // [[거리, u, v]…] 짧은 것부터 합침
     const par = new Map(), find = p => { while (par.has(p)) p = par.get(p); return p; }; let n = 0; L.sort((x, y) => x[0] - y[0]);
     for (const [, u, v] of L) { const a = find(u), b = find(v); if (a === b || dist(V[a], V[b]) > tau) continue; par.set(Math.max(a, b), Math.min(a, b)); n++; }
     if (n) { T = T.map(t => t.map(find)); tidy(); } return n;
   };
-  const edges = () => { const m = new Map(); T.forEach((t, i) => { for (let e = 0; e < 3; e++) { const k = EK(t[e], t[(e + 1) % 3]); const l = m.get(k); if (l) l.push(i); else m.set(k, [i]); } }); return m; };
-  const openOf = m => { const B = []; for (const [k, l] of m) { const u = Math.floor(k / 67108864), v = k - u * 67108864, r = m.get(EK(v, u)); for (let i = r ? r.length : 0; i < l.length; i++) B.push([u, v, l[i]]); } return B; };
+  // 방향 있는 변 표: 변 번호 e마다 U[e] → W[e], 그 변을 쓰는 삼각형은 F[e]에서 X로 이어진 목록 (삼각형 번호 × 3 + 자리)
+  const edges = () => {
+    const n = T.length * 3, H = table(n), M = H.length - 1, U = new Int32Array(n), W = new Int32Array(n), F = new Int32Array(n), L = new Int32Array(n), C = new Int32Array(n), X = new Int32Array(n).fill(-1); let k = 0;
+    const slot = (u, v) => { let h = mix(u, v, 0) & M, q; while ((q = H[h]) >= 0 && !(U[q] === u && W[q] === v)) h = (h + 1) & M; return h; };
+    for (let i = 0; i < T.length; i++) for (let e = 0; e < 3; e++) { const u = T[i][e], v = T[i][(e + 1) % 3], h = slot(u, v), q = H[h], x = i * 3 + e; if (q < 0) { H[h] = k; U[k] = u; W[k] = v; F[k] = L[k] = x; C[k++] = 1; } else { X[L[q]] = x; L[q] = x; C[q]++; } }
+    return { n: k, U, W, C, at: (u, v) => H[slot(u, v)], tris: q => { const r = []; if (q >= 0) for (let x = F[q]; x >= 0; x = X[x]) r.push((x / 3) | 0); return r; } };
+  };
+  const openOf = m => { const B = []; for (let q = 0; q < m.n; q++) { const u = m.U[q], v = m.W[q], r = m.at(v, u), c = r < 0 ? 0 : m.C[r]; if (c < m.C[q]) for (const i of m.tris(q).slice(c)) B.push([u, v, i]); } return B; };
   const fill = () => { // 남은 가는 구멍 (넓은 구멍은 원래 열린 메시이므로 그대로)
     const nxt = new Map(); for (const [u, v] of B) { let l = nxt.get(v); if (!l) nxt.set(v, l = []); l.push(u); } let n = 0;
     for (const s of [...nxt.keys()]) while ((nxt.get(s) || []).length) {
@@ -470,12 +485,12 @@ export function cleanMesh(pos, tau = 0.012, ms = 2500) {
   const ear = R => { R = [...R]; while (R.length > 3) { let b = 0, bd = Infinity; for (let i = 0; i < R.length; i++) { const d = dist(V[R[(i + R.length - 1) % R.length]], V[R[(i + 1) % R.length]]); if (d < bd) { bd = d; b = i; } } T.push([R[(b + R.length - 1) % R.length], R[b], R[(b + 1) % R.length]]); R.splice(b, 1); } T.push(R); }; // 가장 짧은 대각선부터
   tidy(); let B = [];
   for (let it = 0; it < 60 && Date.now() - t0 < ms; it++) {
-    let ch = 0, m = edges(); const S = []; for (const k of m.keys()) { const u = Math.floor(k / 67108864), v = k - u * 67108864, d = dist(V[u], V[v]); if (d < tau) S.push([d, u, v]); } if (S.length) ch += merge(S);
+    let ch = 0, m = edges(); const S = []; for (let q = 0; q < m.n; q++) { const u = m.U[q], v = m.W[q], d = dist(V[u], V[v]); if (d < tau) S.push([d, u, v]); } if (S.length) ch += merge(S);
     // 폭 없는 삼각형: 가장 긴 변을 맞은편 꼭짓점에서 쪼갬
     m = edges(); const dead = new Set(), add3 = [];
     if (it < 14) T.forEach((t, i) => { // 같은 자리를 서로 쪼개며 돌지 않게 앞쪽 차례에만
       if (dead.has(i)) return; const l = [0, 1, 2].map(e => dist(V[t[e]], V[t[(e + 1) % 3]])), e = l.indexOf(Math.max(...l)), u = t[e], v = t[(e + 1) % 3], w = t[(e + 2) % 3], h = len(cross(sub(V[v], V[u]), sub(V[w], V[u]))) / l[e]; if (h > tau * 0.7) return;
-      const r = (m.get(EK(v, u)) || []).filter(j => j !== i && !dead.has(j)); if (r.length !== 1 || m.get(EK(u, v)).length !== 1) return; const n = T[r[0]], x = n[(n.indexOf(v) + 2) % 3]; if (x === w) return;
+      const r = m.tris(m.at(v, u)).filter(j => j !== i && !dead.has(j)); if (r.length !== 1 || m.C[m.at(u, v)] !== 1) return; const n = T[r[0]], x = n[(n.indexOf(v) + 2) % 3]; if (x === w) return;
       dead.add(i); dead.add(r[0]); add3.push([v, w, x], [w, u, x]); ch++;
     });
     if (dead.size) { T = [...T.filter((_, i) => !dead.has(i)), ...add3]; tidy(); }

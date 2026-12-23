@@ -8,7 +8,7 @@ import { Brush, Evaluator, ADDITION, SUBTRACTION, INTERSECTION } from 'three-bvh
 import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone, fmtDev, tolText, FIT_LETTERS, GDT_SYMS, GDT_MAX, GDT_LETTER, SR_PROCS, SR_PARAMS, WELD_TYPES, WELD_SIDES, SYM_MAX, camPaths, camSurf, camDrill, camGcode, camGcodeAll, camTools, camToolKey, camToolOf, camCheck, CAM_TAPS, camTapFit, camIsTap, camHasArcs, CAM_DEF, CAM_RAPID, camSim, nestPack, NEST_ROTS, NEST_MAX } from './extras3d.js';
 import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
-import { brepBest, writeStep, STEP_MAX } from './step.js';
+import { brepBest, writeStep, cleanMesh, STEP_MAX } from './step.js';
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
 import { MeshBVH } from 'three-mesh-bvh';
 import { WIRE_COLORS, wireHex, GAUGES, gaugeOf, wireOD, WIRE_DEFAULT, wirePath, PolyCurve, resolveNet, probeModel, GEN_DEFAULT, SCOPE_DEFAULT, createScopeDock, fmtR, fmtT, RHO_CU } from './wires3d.js';
@@ -1292,7 +1292,7 @@ function csg(ga, gb, op) {
   const ca = ga.clone(), nb = nudgeTool(gb); ca.clearGroups(); nb.clearGroups();
   const A = new Brush(ca, CSG_MA), B = new Brush(nb, CSG_MB);
   A.updateMatrixWorld(); B.updateMatrixWorld();
-  return prep(unNudge(EV.evaluate(A, B, OPS[op]), nb, ga)); // 틈 꿰매기는 피처를 다 계산한 뒤 바디마다 한 번 (regen 끝 healedGeom)
+  return prep(unNudge(EV.evaluate(A, B, OPS[op]), nb, ga)); // 틈은 피처마다 닫음 (buildModel의 healedGeom)
 }
 // 키운 만큼 되돌리기: 키우기는 축마다 따로인 배율이라 축마다 정확히 되돌릴 수 있음
 //  · 도구 쪽 삼각형의 꼭짓점은 모든 축을, 그 밖의 꼭짓점은 좌표값이 키운 도구의 좌표값과 정확히(1e-6) 같은 축만 되돌림
@@ -1333,7 +1333,31 @@ function unNudge(r, nb, ga) {
 //   ③ 그래도 남은 열린 꼭짓점끼리 CSG 허용 오차 안이면 합침 ④ 남은 작은 구멍은 막음. 부피·모양은 그대로(꼭짓점을 새로 만들지 않음)
 let healStats = { open0: 0, open: 0, split: 0, merged: 0, filled: 0 };
 const healCache = new WeakMap(); // 계산 전 형상 → 꿰맨 형상 (바뀌지 않은 바디는 다시 꿰매지 않음)
-function healedGeom(g) { if (!g || !g.attributes || !g.attributes.position) return g; let h = healCache.get(g); if (!h) { h = healMesh(g, { budget: 1500, maxOpen: 8 }); healCache.set(g, h); } return h; }
+let healLite = false, healSkipped = false; // 관절을 움직이는 동안(healLite)에는 아래 정리를 건너뛰고, 건너뛴 결과는 멈춘 뒤 다시 계산
+const HEAL_TAU = [0.003, 0.006], HEAL_MAX = 60000; // mm(정리하며 꼭짓점을 옮겨도 되는 거리), 삼각형 수
+function healedGeom(g, quick) {
+  if (!g || !g.attributes || !g.attributes.position) return g; const c = healCache.get(g); if (c) return c;
+  let h = g; const big = triCount(g) > 6000; // 큰 메시는 꿰매기가 제시간에 끝나지 않는 일이 많아 정리부터
+  if (openEdgesOf(g)) {
+    if (healLite) { h = healMesh(g, { budget: 300, maxOpen: 8 }); if (openEdgesOf(h)) { healSkipped = true; return h; } }
+    else { if (!big) h = healMesh(g, { budget: 300, maxOpen: 8 }); if (openEdgesOf(h)) h = !quick && cleanGeom(g) || healMesh(g, { budget: 1500, maxOpen: 8 }); }
+  } else h = healMesh(g, { budget: 1500, maxOpen: 8 });
+  healCache.set(g, h); if (h !== g) healCache.set(h, h); return h;
+}
+// 꿰매기로 다 닫히지 않은 메시(교차하는 구멍, 작은 구멍, 보스·나사산 …): 불리언이 남긴 짧은 변·폭 없는 삼각형을 정리해 닫음 (step.js cleanMesh)
+// 완전히 닫히고 부피·겉넓이·바깥 크기가 허용 오차로 설명되는 만큼만 바뀐 결과만 씀(불리언이 두께 없이 겹쳐 남긴 막은 없어지므로 겉넓이는 조금 줄 수 있음), 아니면 null (원래 넓게 열린 메시는 그대로 둠)
+function cleanGeom(g) {
+  const n = triCount(g); if (!n || n > HEAL_MAX) return null;
+  g.computeBoundingBox(); const bb = g.boundingBox, size = bb.min.distanceTo(bb.max), m0 = massProps(g);
+  for (const t of HEAL_TAU) {
+    const tau = Math.min(t, size * 1e-3), r = cleanMesh(g.attributes.position.array, tau, 4000); if (r.open || !r.tris) continue;
+    const h = new THREE.BufferGeometry(); h.setAttribute('position', new THREE.Float32BufferAttribute(Float32Array.from(r.pos), 3)); h.computeBoundingBox();
+    const m1 = massProps(h), hb = h.boundingBox, off = Math.max(hb.min.distanceTo(bb.min), hb.max.distanceTo(bb.max));
+    if (openEdgesOf(h) || off > 2 * tau || Math.abs(m1.V - m0.V) > 1e-4 * Math.abs(m0.V) + tau * m0.A || m1.A > m0.A * 1.002 || m1.A < m0.A * 0.98) { h.dispose(); continue; }
+    h.computeVertexNormals(); return h;
+  }
+  return null;
+}
 const openCache = new WeakMap();
 function openEdgesOf(g) { // 바디 패널 "메시" 줄: 맞은편이 없는 변 수 (같은 자리 꼭짓점은 0.0001 mm 격자로 합쳐 셈)
   if (openCache.has(g)) return openCache.get(g);
@@ -1659,7 +1683,7 @@ function jointSet(f, v) {
 }
 // 한 프레임: 모델만 다시 계산하고 장면을 그림 (패널은 그대로 — 슬라이더를 끄는 중이라)
 function jointFrame() {
-  buildModel();
+  healLite = !!(joint.play || joint.drag); try { buildModel(); } finally { healLite = false; }
   if (clash && Object.entries(clash.geoms).some(([id, g]) => !findBody(id) || findBody(id).geom !== g)) clash = null;
   rebuildScene(); renderTimeline();
   for (const el of panel.querySelectorAll('[data-jr]')) { const g = state.features.find(x => String(x.id) === el.dataset.jr); if (!g) continue; const v = jointNow(g); if (isFinite(v) && document.activeElement !== el) el.value = v; }
@@ -7072,7 +7096,7 @@ function buildModel() {
   bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; scaleDraft = null; moldDraft = null; infillDraft = null; wrapDraft = null; threadDraft = null; knurlDraft = null; slotDraft = null; flangeDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
   // 바뀌지 않은 앞쪽 피처는 저장해 둔 결과를 다시 씀 (서명 = 스케치 + 이름 + 지금까지의 피처)
   let sig = hashStr(JSON.stringify(ents) + '|' + JSON.stringify(Object.entries(state.props).map(([k, v]) => [k, v && v.name])));
-  const list = activeList(), nextMemo = [];
+  const list = activeList(), nextMemo = []; let redo = false; healSkipped = false;
   list.forEach((f, i) => {
     beforeIds[f.id] = bodies.map(b => ({ id: b.id, name: b.name }));
     const isDraft = !!(editing && editing.feat === f);
@@ -7080,20 +7104,21 @@ function buildModel() {
     try { fr = resolveFeat(f, true); } catch (err) { rerr = err.message; }
     sig = hashStr(sig + '|' + JSON.stringify(fr) + (rerr || '') + (isWP(fr.plane) ? '|' + wpSig(fr.plane) : '') + (fr.p3 ? '|' + p3Sig(fr.p3) : '')); // 작업 평면을 고치면 그 평면을 쓰는 피처부터 다시
     const m = memo[i];
-    if (!isDraft && m && m.sig === sig) {
-      bodies = m.bodies.map(b => ({ ...b })); bodyCounter = m.counter; if (m.err) errors[f.id] = m.err;
+    if (m && m.lite && !healLite) redo = true; // 관절을 움직이며 틈 정리를 건너뛴 결과부터는 다시
+    if (!isDraft && m && m.sig === sig && !redo) {
+      bodies = m.bodies.map(b => ({ ...b })); bodyCounter = m.counter; if (m.err) errors[f.id] = m.err; if (m.lite) healSkipped = true;
       nextMemo.push(m); return;
     }
     if (!f.suppressed) {
       const snap = bodies.map(b => ({ ...b }));
       try { if (rerr) throw new Error(rerr); runFeature(fr, ents, isDraft); }
       catch (err) { errors[f.id] = err && err.message ? err.message : String(err); bodies = snap; }
+      // 피처마다 틈을 닫아 다음 피처가 닫힌 메시에서 시작하게 함 (앞 단계에서 이미 못 닫은 바디는 가볍게만). 편집 중인 피처는 확인 뒤에
+      if (!isDraft) for (const b of bodies) { const o = snap.find(q => q.id === b.id); if (!o || o.geom !== b.geom) b.geom = healedGeom(b.geom, !!o && openEdgesOf(o.geom) > 0); }
     }
-    nextMemo.push(isDraft ? null : { sig, bodies: bodies.map(b => ({ ...b })), counter: bodyCounter, err: errors[f.id] });
+    nextMemo.push(isDraft ? null : { lite: healSkipped, sig, bodies: bodies.map(b => ({ ...b })), counter: bodyCounter, err: errors[f.id] });
   });
   memo = nextMemo;
-  // 불리언마다 꿰매고도 남은 틈(구배·쉘 등이 바꾼 형상)은 피처를 다 계산한 뒤 바디마다 한 번 더. 편집 중에는 건너뛰고 확인 뒤에 꿰맴
-  if (!editing) for (const b of bodies) b.geom = healedGeom(b.geom);
 }
 
 // ---------------------------------------------------------------- three.js 장면
@@ -11931,7 +11956,7 @@ function vidMotion(src, laps) {
   }
   if (src.startsWith('j:')) {
     const id = src.slice(2), tr = jointList().filter(f => !f.jlink && (id === 'all' || String(f.id) === id)).map(jointTrack).filter(Boolean);
-    const pose = u => { for (const q of tr) jointSet(q.f, jointAt(q, u * laps)); buildModel(); rebuildScene(); };
+    const pose = u => { for (const q of tr) jointSet(q.f, jointAt(q, u * laps)); healLite = true; try { buildModel(); } finally { healLite = false; } rebuildScene(); };
     return { pose, loop: true, boxes: () => { const B = []; for (let i = 0; i < 12; i++) { pose(i / 12 / laps); B.push(...now()); } return B; } };
   }
   if (src === 'mode') {
