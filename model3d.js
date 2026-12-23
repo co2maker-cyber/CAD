@@ -23,8 +23,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', fpanel: '맞물림 판', ecase: '전자 케이스', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', fpanel: '⊞', ecase: '▣', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', text3d: '𝐓', mesh: '⬢', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', fpanel: '맞물림 판', ecase: '전자 케이스', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', text3d: '3D 문자', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', fpanel: '⊞', ecase: '▣', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', text3d: '𝐓', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -83,6 +83,7 @@ const DEFAULTS = {
   wormwheel: { m: 2, n: 40, n2: 1, d: 20, h: 12, bore: 8, pa: 20, left: false, bl: 0, lay: false, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   iring: { m: 2, n: 60, n2: 20, h: 8, hb: 6, pa: 20, beta: 0, left: false, dbl: false, bl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   carrier: { n: 3, r: 40, d: 6, l: 9, h: 4, d2: 96, bore: 8, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  part: { src: '', pname: '', pb: '', cfg: '', vals: {}, grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   ecase: { bw: 65, bd: 30, bt: 1.6, cl: 1, t: 2, tf: 2, r: 3, so: 5, hc: 16, size: 'M2.5', hi: 3.5, hp: '', close: 'screw', csk: true, fit: 0.2, vent: 'none', vw: 2, vg: 2.5, vp: 60, cut: '', lay: false, part: 'base', grp: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   fpanel: { w: 200, d: 150, h: 100, t: 3, fw: 0, lid: true, side: 'front', grp: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   geneva: { n: 6, c: 60, d: 6, b: 2.5, h: 6, hb: 5, bore: 8, cl: 0.2, whl: false, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
@@ -103,7 +104,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'text3d', 'mesh'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'text3d', 'mesh', 'part'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -212,13 +213,14 @@ const isExpr = v => typeof v === 'string' && v.trim() !== '' && v.trim() !== '-'
 function exprKeys(f) { const d = DEFAULTS[f.type] || {}; return Object.keys(f).filter(k => (typeof d[k] === 'number' || k === 'frot') && isExpr(f[k])); }
 // 피처의 수식 칸을 계산한 얕은 복사본 (배열은 같은 것 — 면·자리 클릭은 원본을 고침). 오류가 있으면 throw = true일 때만 던짐
 function resolveFeat(f, thr) {
-  const ks = exprKeys(f), lk = f.type === 'mate' && f.jlink && f.joint && f.joint !== 'none'; if (!ks.length && !lk && !(f.type === 'mate' && f.lk)) return f;
+  const ks = exprKeys(f), lk = f.type === 'mate' && f.jlink && f.joint && f.joint !== 'none'; if (!ks.length && !lk && !(f.type === 'mate' && f.lk) && f.type !== 'part') return f;
   const out = { ...f };
   for (const k of ks) {
     try { out[k] = exprValue(f[k]); }
     catch (err) { if (thr) { const d = fieldDefs(f).find(x => x.k === k); throw new Error(`${d && d.l ? d.l : k} = ${f[k]} — ${err.message}`); } out[k] = NaN; }
   }
   if (lk) { try { out[jointKey(f)] = jointEff(f); } catch (err) { if (thr) throw err; out[jointKey(f)] = NaN; } } // 연동 관절: 앞 관절 값 × 비율 + 더할 값
+  if (f.type === 'part') out.pv = partVals(f, thr); // 라이브러리 부품의 치수 (변수 수식)
   if (f.type === 'mate' && f.lk) { try { const L = linkAxis(f); if (L) { out.fa = L; out.fb = [...L]; } } catch (err) { if (thr) throw err; } } // 링크 기구 관절: 축을 치수에서 다시 구함
   return out;
 }
@@ -239,14 +241,14 @@ function cleanVars(v) {
 function renameVar(a, b) {
   const re = new RegExp(`(^|[^A-Za-z0-9_.])${a}(?![A-Za-z0-9_])(?!\\s*\\()`, 'g'), sub = s => s.replace(re, (m0, p) => p + b);
   const nv = {}; for (const [n, e] of Object.entries(state.vars)) nv[n === a ? b : n] = sub(e); state.vars = nv;
-  for (const f of state.features) for (const k of exprKeys(f)) f[k] = sub(f[k]);
+  for (const f of state.features) { for (const k of exprKeys(f)) f[k] = sub(f[k]); if (f.type === 'part') for (const k of Object.keys(f.vals || {})) f.vals[k] = sub(String(f.vals[k])); }
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
   for (const w of state.wplanes || []) { for (const k of ['off', 'ang']) if (isExpr(w[k])) w[k] = sub(w[k]); w.pts = w.pts.map(x => isExpr(x) ? sub(x) : x); }
   for (const w of state.paths3 || []) { if (isExpr(w.br)) w.br = sub(w.br); w.pts = w.pts.map(q => q.map(x => isExpr(x) ? sub(x) : x)); }
   stkRename(sub); nestRename(sub); boltRename(sub); shaftRename(sub); calcRename(sub); quoteRename(sub); // 공차 누적 · 판재 네스팅 · 볼트 체결 · 축 · 기어·스프링 · 제작 견적
   if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
-const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
+const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k])) || (f.type === 'part' && Object.values(f.vals || {}).some(v => re.test(String(v))))).length; };
 let varMsg = '';
 function varsHTML() {
   const vars = state.vars || {}, names = Object.keys(vars), vv = varValues();
@@ -691,8 +693,8 @@ function rebuildWP() {
 }
 
 function load() {
-  loadMeshes();
-  try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
+  loadMeshes(); loadParts();
+  try { const d = JSON.parse(localStorage.getItem(KEY) || 'null'); if (d && d.meshes) { ingestMeshes(d.meshes); delete d.meshes; } if (d && d.parts) { ingestParts(d.parts); delete d.parts; } if (d && Array.isArray(d.features)) state = sanitizeState(d); else seed(); } catch (_) { seed(); }
   try { const v = JSON.parse(localStorage.getItem(KEY + '.view') || 'null'); if (v) view = Object.assign(view, v); } catch (_) {}
   if (!(+view.thMin >= 0 && +view.thMin < 1e4)) view.thMin = 1; if (!(+view.thMax > +view.thMin && +view.thMax <= 1e4)) view.thMax = Math.max(5, +view.thMin * 2 || 5);
   if (sfOpts(view)) Object.assign(view, SF_DEF); for (const [k, L] of [['sfKind', SF_KINDS], ['sfAxis', SF_AXES], ['sfMeas', SF_MEAS]]) if (!L.some(q => q[0] === view[k])) view[k] = SF_DEF[k];
@@ -776,6 +778,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'mate') { if (!MATE_KINDS.includes(f.kind)) f.kind = 'face'; f.fa = mateLine(f.fa); f.fb = mateLine(f.fb); f.ref = String(f.ref || ''); f.flip = !!f.flip; if (!numOk(f.gap)) f.gap = 0; if (!numOk(f.rot)) f.rot = 0; if (!JOINT_KINDS.includes(f.joint)) f.joint = 'none'; if (!numOk(f.jmin)) f.jmin = 0; else f.jmin = numV(f.jmin); if (!numOk(f.jmax)) f.jmax = f.joint === 'slide' ? 20 : 90; else f.jmax = numV(f.jmax); f.jlink = /^\d+$/.test(String(f.jlink ?? '')) ? String(f.jlink) : ''; f.jmech = f.jlink && /^\d+$/.test(String(f.jmech ?? '')) ? String(f.jmech) : ''; if (!numOk(f.jratio)) f.jratio = 1; else f.jratio = numV(f.jratio); if (!numOk(f.joff)) f.joff = 0; else f.joff = numV(f.joff); if (f.lk != null) { if (!LINK_ROLES.includes(f.lk)) { delete f.lk; delete f.lo; } else if (!(Array.isArray(f.lo) && f.lo.length === 3 && f.lo.every(v => typeof v === 'number' && isFinite(v)))) f.lo = [0, 0, 0]; } }
   for (const f of feats) if (LINKS.includes(f.type)) { if (!LINK_PARTS[f.type].some(p => p[0] === f.part)) f.part = 'ground'; f.inv = !!f.inv; f.tr = f.tr !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of linkKeys(f.type)) if (typeof DEFAULTS[f.type][k] === 'number' && !numOk(f[k])) f[k] = DEFAULTS[f.type][k]; }
   for (const f of feats) if (f.type === 'fillet3d') { f.vr = !!f.vr; if (!numOk(f.r2)) f.r2 = 1; f.vpts = String(f.vpts ?? '').slice(0, 200); if (f.vmode !== 'smooth') f.vmode = 'lin'; f.vflip = !!f.vflip; }
+  for (const f of feats) if (f.type === 'part') { f.src = String(f.src || ''); f.pname = String(f.pname || '').slice(0, 60); f.pb = String(f.pb || ''); f.cfg = String(f.cfg || '').slice(0, 40); f.vals = cleanVars(f.vals); f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; delete f.pv; for (const k of ['x', 'y', 'z', 'rz']) if (!numOk(f[k])) f[k] = 0; }
   for (const f of feats) if (f.type === 'ecase') { if (!EC_PARTS[f.part]) f.part = 'base'; if (!BOSS_SIZES[f.size]) f.size = 'M2.5'; if (!EC_CLOSE.some(k => k[0] === f.close)) f.close = 'screw'; if (!EC_VENTS.some(k => k[0] === f.vent)) f.vent = 'none'; f.csk = f.csk !== false; f.lay = !!f.lay; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; f.hp = String(f.hp ?? '').slice(0, 1000); f.cut = String(f.cut ?? '').slice(0, 3000); for (const k of EC_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.ecase[k]; }
   for (const f of feats) if (f.type === 'fpanel') { if (!FP_SIDES[f.side]) f.side = 'front'; f.lid = f.lid !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of ['w', 'd', 'h', 't', 'fw']) if (!numOk(f[k])) f[k] = DEFAULTS.fpanel[k]; }
   for (const f of feats) if (f.type === 'cam') { f.seg = String(f.seg ?? '').slice(0, 300); if (!CAM_LAWS.some(q => q[0] === f.law)) f.law = 'cyc'; f.cw = !!f.cw; for (const k of ['r', 'd', 'e', 'h', 'bore', 'hd', 'hl', 'rz']) if (!numOk(f[k])) f[k] = DEFAULTS.cam[k]; }
@@ -825,7 +828,7 @@ function persist() {
   const vk = JSON.stringify(state.vars || {});
   if (vk !== varsSeen) { varsSeen = vk; if (D.varsChanged) queueMicrotask(() => { try { D.varsChanged(); } catch (err) { console.error(err); } }); }
   try { localStorage.setItem(KEY, JSON.stringify(state)); localStorage.setItem(KEY + '.view', JSON.stringify({ display: view.display, sketch: view.sketch, snap: view.snap, draftDir: view.draftDir, draftAng: view.draftAng, thMin: +view.thMin, thMax: +view.thMax, sfKind: view.sfKind, sfN: +view.sfN, sfAxis: view.sfAxis, sfMeas: view.sfMeas, sfR: +view.sfR, sfAng: +view.sfAng, sfSeam: !!view.sfSeam, cmA: view.cmA, cmB: view.cmB, cmTol: +view.cmTol, cmRange: +view.cmRange, cmFit: view.cmFit, cmGhost: !!view.cmGhost, com: !!view.com, clGap: +view.clGap || 0, clTouch: !!view.clTouch, exMode: view.exMode, exSeq: !!view.exSeq, exLines: !!view.exLines, prDir: view.prDir, prAng: +view.prAng, prLayer: +view.prLayer, prGrid: +view.prGrid, prSup: !!view.prSup, prInfill: +view.prInfill, prSpeed: +view.prSpeed, prMat: view.prMat })); } catch (_) {}
-  persistMeshes();
+  persistMeshes(); persistParts();
 }
 function checkpoint() { undoS.push(JSON.stringify(state)); if (undoS.length > 100) undoS.shift(); redoS = []; }
 function undo() { if (!undoS.length) return; redoS.push(JSON.stringify(state)); state = JSON.parse(undoS.pop()); wpMsg = ''; wpPick = null; p3Msg = ''; if (p3Pick && !p3By(p3Pick)) p3Pick = null; editing = null; persist(); regen(); renderPanel(); }
@@ -2215,6 +2218,7 @@ function toolGeom(f, ents) {
     case 'bevel': g = bevelGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'worm': g = wormGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'iring': g = iringGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'part': return partGeom(f);
     case 'ecase': g = ecGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'fpanel': g = fpGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'cam': g = camGeom(f); g.translate(+f.x, +f.y, +f.z); break;
@@ -3038,7 +3042,7 @@ function fpInfoText(f) {
   try { const P = fpPlan(f), q = v => +v.toFixed(3); return `안쪽 크기 ${P.inner.map(q).join(' × ')} mm · 손가락 X ${q(P.fing[0])} mm × ${P.n[0]}칸 · Y ${q(P.fing[1])} mm × ${P.n[1]}칸 · Z ${q(P.fing[2])} mm × ${P.n[2]}칸` + (f.grp ? ' · 치수를 고치면 이 상자의 판이 모두 함께 바뀝니다' : ''); } catch (e) { return e.message; }
 }
 // 한 판의 치수를 고치면 같은 상자의 다른 판도 같은 값으로
-function fpSync(f) { linkSync(f); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
+function fpSync(f) { linkSync(f); if (f.type === 'part' && f.grp) for (const g of state.features) if (g !== f && g.type === 'part' && g.grp === f.grp) for (const k of PART_SYNC) g[k] = clone(f[k]); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
 // o = {w, d, h, t, fw, lid, inside(치수 = 안쪽 크기), x, y, z} → 판 피처 목록 (수식 문자열 그대로 둠)
 function fpBox(o) {
   const add = (v, k) => isExpr(v) || isExpr(o.t) ? `(${v})+${k}*(${o.t})` : +v + k * +o.t, f = { ...clone(DEFAULTS.fpanel), type: 'fpanel' };
@@ -3239,6 +3243,199 @@ function openCase(fid) { // fid = 고칠 케이스의 피처 (없으면 새로)
     for (const b of root.querySelectorAll('[data-erx]')) b.onclick = () => { rows.splice(+b.dataset.erx, 1); draw(); show(); }; };
   openSheet(src ? '전자 케이스 고치기' : '전자 케이스 만들기', h, [['취소', closeSheet], [src ? '고친 값으로 바꾸기' : '케이스 만들기', make, true]]);
   xsheet.querySelector('.sheet').classList.add('ec'); wire(body); draw(); $('#ecAdd').onclick = () => { rows.push(['front', +(exprSafe($('#ec-bw').value) / 2 || 10).toFixed(2), 9, 3.5, 0]); draw(); show(); const L = body.querySelectorAll('[data-er$=":1"]'); L[L.length - 1].focus(); }; show(); const w = $('#ec-bw'); w.focus(); w.select();
+}
+// ---------------------------------------------------------------- 내 부품 라이브러리
+// 저장한 부품 = 고른 바디를 만드는 데 필요한 피처·스케치·변수·구성·평면만 모은 작은 모델(sub). 넣으면 피처 'part' 하나가 바디 하나가 되고, 부품 안 모델을 따로 계산해 옮겨 놓음.
+// sub는 피처 밖 partStore에 두고 피처는 키(src)만 가짐 (메시와 같은 방식) — 모델이 부품 사본을 들고 다녀서 라이브러리를 지우거나 고쳐도 모델은 그대로
+const PART_KEY = KEY + '.parts', LIB_KEY = 'draftline.library.v1', LIB_MAX = 200, PART_SYNC = ['src', 'pname', 'cfg', 'vals', 'x', 'y', 'z', 'rz'];
+const partStore = new Map(), partCache = new Map(); // 키 → sub · 키|구성|값 → {geoms} 또는 {err}
+let partSaved = '', partDepth = 0, subEnts = null; // subEnts = 부품 안 모델을 계산하는 동안의 스케치
+let libMem = null; const libUI = { name: '', org: 'base', msg: '', bad: false, ask: '', del: null };
+const numStr = v => String(v).trim() !== '' && isFinite(+v), partKeyOk = k => /^p[0-9a-z]{4,60}$/.test(k), partTr = s => window.DLi18n ? DLi18n.tr(s) : s;
+function partClean(d) { // 저장한 것·파일에서 읽은 것 검사 (못 쓰면 null). 총기 소품은 내보내기 차단을 돌아가지 못하게 받지 않음
+  if (!d || typeof d !== 'object' || !Array.isArray(d.features) || !d.features.length || d.features.length > 5000 || !Array.isArray(d.bodies)) return null;
+  const pr = d.props && typeof d.props === 'object' ? d.props : {}; if (d.propLock || Object.values(pr).some(p => p && /^prop/.test(p.tag || ''))) return null;
+  try {
+    const s = sanitizeState({ features: d.features, vars: d.vars, configs: d.configs, wplanes: d.wplanes, paths3: d.paths3, nextFid: d.nextFid }), bs = [...new Set(d.bodies.map(String))].filter(b => /^b\d+c?$/.test(b)).slice(0, 200), props = {}; if (!bs.length || !s.features.length) return null;
+    for (const b of bs) { const p = pr[b] || {}, o = props[b] = { name: String(p.name || '').slice(0, 80) }; if (/^#[0-9a-fA-F]{3,8}$/.test(p.color)) o.color = p.color; if (p.mat === 'custom' && densOk(p.dens)) { o.mat = 'custom'; o.dens = +p.dens; } else if (MATERIALS.some(m => m[0] === p.mat)) o.mat = p.mat; if (p.hole) o.hole = true; }
+    const org = Array.isArray(d.org) && d.org.length === 3 && d.org.every(v => typeof v === 'number' && isFinite(v)) ? d.org.slice() : [0, 0, 0];
+    return { features: s.features, vars: s.vars, configs: s.configs, wplanes: s.wplanes, paths3: s.paths3, nextFid: s.nextFid, props, bodies: bs, org, ents: D.cleanEnts(Array.isArray(d.ents) ? d.ents : []) };
+  } catch (_) { return null; }
+}
+function ingestParts(o) { if (o && typeof o === 'object') for (const [k, x] of Object.entries(o)) if (partKeyOk(k) && !partStore.has(k)) { const p = partClean(x); if (p) partStore.set(k, p); } }
+function partKeysOf(s) { const out = new Set(), go = L => { for (const f of L || []) if (f.type === 'part' && f.src && !out.has(f.src)) { out.add(f.src); const p = partStore.get(f.src); if (p) go(p.features); } }; go(s.features); return [...out]; } // 부품 안의 부품까지
+function partsOf(s) { const o = {}; for (const k of partKeysOf(s)) { const p = partStore.get(k); if (p) o[k] = p; } return o; }
+function loadParts() { try { ingestParts(JSON.parse(localStorage.getItem(PART_KEY) || 'null')); } catch (_) {} }
+function persistParts() {
+  const keys = partKeysOf(state).filter(k => partStore.has(k)).sort(), sig = keys.join(','); if (sig === partSaved) return; partSaved = sig;
+  try { if (keys.length) localStorage.setItem(PART_KEY, JSON.stringify(partsOf(state))); else localStorage.removeItem(PART_KEY); }
+  catch (_) { flash('부품이 커서 브라우저에 저장하지 못했습니다 — 새로고침하면 사라지니 [저장]으로 JSON을 보관하세요'); }
+}
+// 부품 안 모델 계산: 화면의 모델 상태를 잠깐 바꿔 놓고 buildModel을 그대로 씀 → 바디 id → 형상
+function partRun(P, vars) {
+  if (partDepth >= 6) throw new Error('부품 안에 부품이 너무 깊이 들어 있습니다');
+  const keep = { state, editing, regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, scaleDraft, moldDraft, infillDraft, wrapDraft, threadDraft, knurlDraft, slotDraft, flangeDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo, subEnts }, lf = new Map(liveFace), ho = new Map(holderOf);
+  partDepth++;
+  try {
+    state = { ...emptyState(), features: P.features, vars, configs: P.configs, wplanes: P.wplanes, paths3: P.paths3, props: P.props, nextFid: P.nextFid }; editing = null; memo = []; subEnts = v => D.entsFor(v, P.ents); liveFace.clear(); holderOf.clear();
+    buildModel(); const bad = state.features.find(f => errors[f.id]); if (bad) throw new Error(`부품 안의 ${featChipIn(bad, state.features)}: ${errors[bad.id]}`);
+    return new Map(bodies.map(b => [b.id, b.geom]));
+  } finally {
+    partDepth--;
+    ({ state, editing, regions, regionsByKey, bodies, errors, beforeIds, bodyCounter, draftTool, mateDraft, scaleDraft, moldDraft, infillDraft, wrapDraft, threadDraft, knurlDraft, slotDraft, flangeDraft, patMarks, pickGeom, pickSegs, draftEdges, draftFaces, memo, subEnts } = keep);
+    liveFace.clear(); lf.forEach((v, k) => liveFace.set(k, v)); holderOf.clear(); ho.forEach((v, k) => holderOf.set(k, v));
+  }
+}
+const partParams = P => Object.keys(P.vars).filter(n => numStr(P.vars[n])); // 값이 그냥 숫자인 변수 = 넣은 뒤 바꿀 수 있는 치수 (수식인 변수는 따라 계산됨)
+function partBuild(key, cfg, pv) {
+  const P = partStore.get(key); if (!P) throw new Error('부품 데이터가 없습니다 — 라이브러리에서 다시 넣으세요');
+  const vars = { ...P.vars }; if (cfg) { const c = P.configs.find(q => q.name === cfg); if (!c) throw new Error(`부품에 없는 구성: ${cfg}`); Object.assign(vars, c.vals); }
+  for (const [n, v] of Object.entries(pv || {})) if (n in vars) vars[n] = String(v);
+  const ck = key + '|' + JSON.stringify(vars); let r = partCache.get(ck);
+  if (r) { partCache.delete(ck); partCache.set(ck, r); }
+  else { try { r = { geoms: partRun(P, vars) }; } catch (e) { r = { err: e.message }; } partCache.set(ck, r); while (partCache.size > 40) partCache.delete(partCache.keys().next().value); }
+  if (r.err) throw new Error(r.err); return r.geoms;
+}
+function partVals(f, thr) { const out = {}; for (const [n, e] of Object.entries(f.vals || {})) { if (String(e).trim() === '') continue; try { out[n] = +exprValue(e); if (!isFinite(out[n])) throw new Error('숫자가 아닙니다'); } catch (err) { if (thr) throw new Error(`${n} = ${e} — ${err.message}`); delete out[n]; } } return out; }
+function partGeom(f) {
+  const g = partBuild(f.src, f.cfg, f.pv || partVals(f, true)).get(f.pb), P = partStore.get(f.src); if (!g) throw new Error('부품에 이 바디가 없습니다');
+  const at = [+f.x, +f.y, +f.z, +f.rz]; if (!at.every(isFinite)) throw new Error('위치는 숫자여야 합니다');
+  const out = transformed(g, new THREE.Matrix4().makeTranslation(at[0], at[1], at[2]).multiply(new THREE.Matrix4().makeRotationZ(at[3] * DEG)).multiply(new THREE.Matrix4().makeTranslation(-P.org[0], -P.org[1], -P.org[2]))); healCache.set(out, out); return out;
+}
+// ---- 저장: 고른 바디에 필요한 것만 모으고, 따로 계산해 지금 모양과 같은지 확인. 다르면 덜 줄인 것으로 다시
+function partCollect(ids) {
+  const act = activeList().filter(f => !f.suppressed), fid = b => +/^b(\d+)/.exec(b)[1], need = new Set(ids.map(fid)), L = [];
+  for (const f of [...act].reverse()) { // 뒤에서부터: 필요한 바디를 만들거나 바꾸는 피처만
+    let g = f; const w = new Set([f.id]);
+    if (f.type === 'place') { const mv = Object.entries(f.moves || {}).filter(([b]) => need.has(fid(b))); if (!mv.length) continue; L.unshift({ ...f, moves: Object.fromEntries(mv) }); continue; }
+    if (f.type !== 'copy' && !(f.type === 'scale' && f.copy)) for (const k of ['target', 'body', 'tools', 'solids', 'holes']) for (const b of [].concat(f[k] || [])) if (/^b\d+/.test(b) && !(k === 'target' && f.op === 'new')) w.add(fid(b));
+    if (![...w].some(x => need.has(x))) continue;
+    L.unshift(g); need.add(f.id); for (const r of featRefs(g)) need.add(r);
+  }
+  const all = D.getEnts(), refs = new Set(), nums = s => (String(s).match(/\d+/g) || []).forEach(n => refs.add(+n));
+  for (const f of L) { for (const k of ['profiles', 'path', 'spine', 'guide']) if (Array.isArray(f[k])) f[k].forEach(nums); if (/^L\d+$/.test(f.axis)) nums(f.axis); }
+  for (const r of regions) if (r.parentKey && nums2(r.parentKey).every(n => refs.has(n))) nums(r.key); // 고른 윤곽 안의 구멍
+  const few = !refs.size ? [] : all.some(e => e.drv || e.cn) ? all : all.filter(e => refs.has(e.id));
+  let why = '';
+  for (const [F, E] of [[L, few], [L, all], [act, all]]) {
+    const sub = partPick(F, E, ids); if (!sub) continue;
+    try { const g = partRun(sub, sub.vars); if (ids.every(id => partSame(g.get(id), findBody(id).geom))) return sub; } catch (e) { why = e.message; }
+  }
+  throw new Error('이 바디는 따로 떼어 저장할 수 없습니다' + (why ? ' — ' + why : ''));
+}
+const nums2 = s => (String(s).match(/\d+/g) || []).map(Number);
+function partSame(a, b) { if (!a || !b) return false; const p = massProps(a), q = massProps(b), s = q.bb.getSize(V3()).length(); return Math.abs(p.V - q.V) <= 1e-5 * Math.abs(q.V) + 1e-9 && p.bb.min.distanceTo(q.bb.min) + p.bb.max.distanceTo(q.bb.max) <= 1e-5 * s; }
+function partPick(feats, ents, ids) {
+  const wp = (state.wplanes || []).filter(w => feats.some(f => f.plane === 'W:' + w.id)), p3 = (state.paths3 || []).filter(w => feats.some(f => f.p3 === w.id)), src = [];
+  for (const f of feats) { for (const k of exprKeys(f)) src.push(f[k]); if (f.vpts) src.push(f.vpts); if (f.type === 'part') src.push(...Object.values(f.vals || {})); }
+  for (const e of ents) if (e.vx) src.push(e.vx); for (const w of wp) src.push(w.off, w.ang, ...w.pts); for (const w of p3) src.push(w.br, ...w.pts.flat());
+  const V = state.vars || {}, used = new Set(), see = s => { for (const n of String(s).match(/[A-Za-z_][A-Za-z0-9_]*/g) || []) if (n in V && !used.has(n)) { used.add(n); see(V[n]); } }; src.forEach(see);
+  const sel = o => Object.fromEntries(Object.entries(o).filter(([n]) => used.has(n))), props = {};
+  for (const id of ids) { const p = state.props[id] || {}; props[id] = { name: findBody(id).name }; for (const k of ['color', 'mat', 'dens', 'hole']) if (p[k] != null) props[id][k] = p[k]; }
+  return partClean(clone({ features: feats, vars: sel(V), configs: (state.configs || []).map(c => ({ name: c.name, vals: sel(c.vals) })).filter(c => Object.keys(c.vals).length), wplanes: wp, paths3: p3, nextFid: state.nextFid, props, bodies: ids, org: [0, 0, 0], ents }));
+}
+const partBox = L => { const bb = new THREE.Box3(); for (const g of L) { g.computeBoundingBox(); bb.union(g.boundingBox); } return bb; };
+function libThumb(list) { // 큰 화면의 렌더러로 작은 그림 한 장 (끝나면 화면을 그대로 되돌림)
+  const W = 160, H = 120, sc = new THREE.Scene(), size0 = renderer.getSize(V2()), pr = renderer.getPixelRatio(), tm = renderer.toneMapping, own = []; sc.background = new THREE.Color('#eef1f6'); sc.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.4));
+  for (const b of list) { const m = new THREE.MeshStandardMaterial({ color: bodyColor(b, bodies.indexOf(b)), roughness: 0.55, metalness: 0.08, side: THREE.DoubleSide }), eg = new THREE.BufferGeometry(), ep = []; for (const [a, c] of edgeSegs(b.geom, 25)) ep.push(a.x, a.y, a.z, c.x, c.y, c.z); eg.setAttribute('position', new THREE.Float32BufferAttribute(ep, 3)); const lm = new THREE.LineBasicMaterial({ color: '#33415c' }); sc.add(new THREE.Mesh(b.geom, m), new THREE.LineSegments(eg, lm)); own.push(m, lm, eg); }
+  const bb = partBox(list.map(b => b.geom)), c = bb.getCenter(V3()), R = Math.max(bb.getSize(V3()).length() / 2, 1e-3), cam = new THREE.PerspectiveCamera(30, W / H, R / 50, R * 20), sun1 = new THREE.DirectionalLight(0xffffff, 2.2); cam.up.set(0, 0, 1); cam.position.copy(c).add(V3(0.5, -0.72, 0.52).normalize().multiplyScalar(R / Math.sin(15 * DEG) * 1.02)); cam.lookAt(c); sun1.position.copy(cam.position).add(V3(0, 0, R * 3)); sun1.target.position.copy(c); sc.add(sun1, sun1.target);
+  try { renderer.toneMapping = THREE.NoToneMapping; renderer.setPixelRatio(1); renderer.setSize(W * 2, H * 2, false); renderer.render(sc, cam); const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').drawImage(renderer.domElement, 0, 0, W, H); return cv.toDataURL('image/jpeg', 0.82); }
+  catch (_) { return ''; } finally { renderer.toneMapping = tm; renderer.setPixelRatio(pr); renderer.setSize(size0.x, size0.y, false); own.forEach(o => o.dispose()); draw(); }
+}
+// ---- 라이브러리: 이 브라우저의 localStorage [{name, key, pack(sub + 메시 + 안에 든 부품), thumb, size, vol, at}]
+function libClean(q) {
+  if (!q || typeof q !== 'object' || !q.pack || typeof q.name !== 'string' || !q.name.trim() || !partKeyOk(q.key)) return null;
+  return { name: q.name.trim().slice(0, 60), key: q.key, pack: q.pack, thumb: typeof q.thumb === 'string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(q.thumb) ? q.thumb : '', size: Array.isArray(q.size) && q.size.length === 3 ? q.size.map(v => +v || 0) : [0, 0, 0], vol: +q.vol || 0, at: +q.at || 0 };
+}
+function libList() { if (libMem) return libMem; let L = []; try { L = JSON.parse(localStorage.getItem(LIB_KEY) || '[]'); } catch (_) {} return (Array.isArray(L) ? L : []).map(libClean).filter(Boolean); }
+function libWrite(L) {
+  if (L.length > LIB_MAX) throw new Error(`부품은 ${LIB_MAX}개까지 저장할 수 있습니다`);
+  try { localStorage.setItem(LIB_KEY, JSON.stringify(L)); libMem = null; }
+  catch (e) { if (e && (e.name === 'SecurityError' || !window.localStorage)) { libMem = L; return; } throw new Error('브라우저 저장 공간이 모자랍니다 — 안 쓰는 부품을 지우거나 파일로 저장해 두세요'); }
+}
+const libGet = n => libList().find(q => q.name === n);
+function libUse(q) { ingestMeshes(q.pack.meshes); ingestParts(q.pack.parts); if (!partStore.has(q.key)) { const p = partClean(q.pack); if (!p) throw new Error('부품 데이터를 읽을 수 없습니다'); partStore.set(q.key, p); } return partStore.get(q.key); }
+function libSave(name, ids, o = {}) {
+  name = String(name ?? '').trim().slice(0, 60); if (!name) throw new Error('부품 이름을 넣으세요'); if (editing) throw new Error('먼저 편집 중인 피처를 확인하거나 취소하세요'); if (propLocked()) throw new Error('소품 생성기로 만든 총기 모델은 라이브러리에 저장할 수 없습니다');
+  if (!ids.length) throw new Error('저장할 바디를 먼저 고르세요'); const list = ids.map(id => { const b = findBody(String(id)); if (!b) throw new Error(`없는 바디: ${id}`); return b; });
+  const L = libList(), i = L.findIndex(q => q.name === name); if (i >= 0 && !o.replace) { const e = new Error('같은 이름의 부품이 이미 있습니다'); e.dup = true; throw e; }
+  const sub = partCollect(list.map(b => b.id)), bb = partBox(list.map(b => b.geom)); if (o.origin !== 'model') { const c = bb.getCenter(V3()); sub.org = [c.x, c.y, bb.min.z].map(v => +v.toFixed(6)); }
+  const key = 'p' + hashStr(JSON.stringify(sub)), pack = { ...sub }, ms = meshesOf(sub), ps = partsOf(sub); if (Object.keys(ms).length) pack.meshes = ms; if (Object.keys(ps).length) pack.parts = ps;
+  const q = { name, key, pack, thumb: libThumb(list), size: bb.getSize(V3()).toArray().map(v => +v.toFixed(4)), vol: +list.reduce((s, b) => s + Math.abs(massProps(b.geom).V), 0).toFixed(3), at: Date.now() };
+  if (i >= 0) L[i] = q; else L.push(q); libWrite(L); return q;
+}
+// 넣기: 바디마다 피처 하나 (같은 grp = 한 부품, 치수와 자리를 함께 바꿈)
+function partFeats(q, o = {}) {
+  const P = libUse(q), f = { ...clone(DEFAULTS.part), type: 'part', src: q.key, pname: q.name, cfg: '', vals: {} }; for (const k of ['cfg', 'x', 'y', 'z', 'rz', 'op', 'target']) if (o[k] != null) f[k] = o[k];
+  for (const [n, v] of Object.entries(o.vals || {})) { if (!partParams(P).includes(n)) throw new Error(`부품에 없는 치수: ${n}`); f.vals[n] = String(v); }
+  const L = P.bodies.map(pb => ({ ...clone(f), pb })), gs = L.map(x => partGeom(resolveFeat(x, true))); return { P, feats: L, box: partBox(gs) };
+}
+function partPut(q, B, put) {
+  const taken = new Set(bodies.map(b => b.name)), ids = []; for (const p of Object.values(state.props)) if (p && p.name) taken.add(p.name); let grp = 0;
+  for (const x of B.feats) { const f = put({ ...x, grp }); if (B.feats.length > 1) { if (!grp) grp = f.id; f.grp = grp; } const id = 'b' + f.id, p0 = B.P.props[x.pb] || {}, nm = B.feats.length > 1 && p0.name ? p0.name : q.name; let n = nm, i = 2; while (taken.has(n)) n = `${nm} ${i++}`; taken.add(n); if (x.op === 'new') { ids.push(id); state.props[id] = { ...p0, name: n }; } }
+  return ids;
+}
+function libInsert(q) {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  const B = partFeats(q), vis = bodies.length ? sceneBox() : null; if (vis) { const x = +(vis.max.x + 20 - B.box.min.x).toFixed(3); for (const f of B.feats) f.x = x; }
+  checkpoint(); const ids = partPut(q, B, p => insertFeat({ ...p, id: state.nextFid++ })); closeSheet(); persist(); regen(); selSet = new Set(ids.filter(id => findBody(id))); selBody = [...selSet].pop() || null; regen(); setView(); flash('부품을 넣었습니다 — 끌어서 옮기고 패널에서 치수를 바꿀 수 있습니다');
+}
+function libOpen(q) { // 부품 안 모델을 지금 모델 자리에 열어 고치기
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  const P = clone(libUse(q)); checkpoint(); state = sanitizeState(P); selBody = null; selSet = new Set(); libUI.name = q.name; closeSheet(); D.loadEnts(P.ents); persist(); regen(); setView(VIEWS.iso); selSet = new Set(P.bodies.filter(id => findBody(id))); selBody = [...selSet].pop() || null; regen(); flash('부품을 모델로 열었습니다 — 고친 뒤 같은 이름으로 다시 저장하세요');
+}
+const libNewer = f => { const q = f.pname && libGet(f.pname); return q && q.key !== f.src ? q : null; };
+const partKin = f => state.features.filter(x => x.type === 'part' && (x.id === f.id || (f.grp && x.grp === f.grp)));
+function partUpdate(f) { // 라이브러리의 같은 이름 부품으로 바꾸기 (넣어 둔 치수는 남아 있는 이름만 유지)
+  const q = libNewer(f); if (!q) return; const P = libUse(q), kin = partKin(f); if (!kin.every(x => P.bodies.includes(x.pb))) throw new Error('라이브러리의 부품은 바디 구성이 달라 바꿀 수 없습니다 — 새로 넣으세요');
+  const names = partParams(P), nv = { src: q.key, cfg: P.configs.some(c => c.name === f.cfg) ? f.cfg : '', vals: Object.fromEntries(Object.entries(f.vals || {}).filter(([n]) => names.includes(n))) };
+  for (const x of kin) partGeom(resolveFeat({ ...x, ...nv }, true)); checkpoint(); for (const x of kin) Object.assign(x, clone(nv)); persist(); regen(); flash('라이브러리의 새 부품으로 바꿨습니다');
+}
+function partHTML(f) { // 부품 이름 · 구성 · 바꿀 수 있는 치수 (편집 창과 바디 패널이 같이 씀)
+  const P = partStore.get(f.src), k = partKin(f).length; if (!P) return '<p class="hint err">부품 데이터가 없습니다 — 라이브러리에서 다시 넣으세요</p>';
+  const c = P.configs.find(q => q.name === f.cfg), names = partParams(P); let h = `<p class="hint" style="margin:10px 0 6px"><span>라이브러리 부품</span> <b translate="no">${esc(f.pname)}</b>${k > 1 ? ` · <span>바디 ${k}개가 함께 바뀝니다</span>` : ''}</p>`;
+  if (P.configs.length || names.length) h += `<div class="fields">${P.configs.length ? `<label for="ptCfg">부품 구성</label><select id="ptCfg" data-ppc="${f.id}"><option value="">저장할 때 값</option>${P.configs.map(q => `<option value="${esc(q.name)}" translate="no"${q.name === f.cfg ? ' selected' : ''}>${esc(q.name)}</option>`).join('')}</select>` : ''}${names.map(n => `<label for="pt-${n}" translate="no">${esc(n)}</label><input id="pt-${n}" data-ppv="${esc(n)}" data-pid="${f.id}" autocomplete="off" spellcheck="false" placeholder="${esc(String(c && n in c.vals ? c.vals[n] : P.vars[n]))}" value="${esc(String((f.vals || {})[n] ?? ''))}">`).join('')}</div><p class="hint" style="margin-top:6px">빈 칸 = 저장할 때 값(흐린 숫자)</p>`;
+  else h += '<p class="hint">바꿀 수 있는 치수가 없습니다 — 변수 표의 변수를 치수에 쓴 모델을 저장하면 그 변수를 여기서 바꿀 수 있습니다.</p>';
+  if (!editing && libNewer(f)) h += '<div class="row" style="margin-top:8px"><button class="btn" id="ptUpd">라이브러리의 새 부품으로 바꾸기</button></div>';
+  return h;
+}
+function partSet(f, k, v) { // 바디 패널에서 치수·구성 바꾸기: 계산되는 값만 받음
+  const nv = k === null ? { cfg: v } : { vals: { ...f.vals, [k]: v } }; if (k !== null && v === '') delete nv.vals[k];
+  try { for (const x of partKin(f)) partGeom(resolveFeat({ ...x, ...nv }, true)); } catch (e) { flash(e.message); renderPanel(); return; }
+  checkpoint(); Object.assign(f, nv); fpSync(f); persist(); regen();
+}
+function libFile() { return JSON.stringify({ app: 'draftline-library', version: 1, parts: libList() }); }
+function libRead(txt) { // 파일 → 더하기. 같은 부품은 건너뛰고, 이름만 같으면 번호를 붙임
+  let d; try { d = JSON.parse(txt); } catch (_) { throw new Error('라이브러리 파일이 아닙니다'); } if (!d || d.app !== 'draftline-library' || !Array.isArray(d.parts)) throw new Error('라이브러리 파일이 아닙니다');
+  const L = libList(); let add = 0, same = 0, bad = 0;
+  for (const x of d.parts) { const q = libClean(x), p = q && partClean(q.pack); if (!p) { bad++; continue; } if (L.some(y => y.key === q.key)) { same++; continue; } const nm = q.name; let i = 2; while (L.some(y => y.name === q.name)) q.name = `${nm.slice(0, 54)} ${i++}`;
+    q.pack = { ...p, ...(q.pack.meshes ? { meshes: q.pack.meshes } : {}), ...(q.pack.parts ? { parts: q.pack.parts } : {}) }; L.push(q); add++; }
+  if (add) libWrite(L); return { add, same, bad };
+}
+const libRow = q => ({ name: q.name, bodies: q.pack.bodies.length, size: q.size, volume: q.vol, vars: Object.fromEntries(partParams({ vars: q.pack.vars || {} }).map(n => [n, +q.pack.vars[n]])), configs: (q.pack.configs || []).map(c => c.name) });
+const libSay = (m, bad = false) => { libUI.msg = m; libUI.bad = bad; };
+function openLib() {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; } if (placing) endPlace(); measureOff();
+  const L = libList(), sel = selected(), U = libUI; let h = `<h3>고른 바디 저장</h3>`;
+  if (sel.length) h += `<p class="hint"><span>저장할 바디</span>: <span translate="no">${esc(sel.map(b => b.name).join(', '))}</span></p><div class="lbf"><label for="lbName">부품 이름</label><input id="lbName" maxlength="60" autocomplete="off" value="${esc(U.name || sel[0].name)}"><label for="lbOrg">놓는 기준점</label><select id="lbOrg">${opts([['base', '바닥 가운데'], ['model', '모델 원점 그대로']], U.org)}</select><button class="btn primary" id="lbSave">라이브러리에 저장</button></div><p class="hint">변수 표의 변수를 치수에 쓰면, 넣은 뒤에도 그 치수와 구성을 바꿀 수 있습니다.</p>`;
+  else h += `<p class="hint">화면에서 바디를 고른 뒤 이 창을 열면 저장할 수 있습니다 (Shift+클릭으로 여러 개).</p>`;
+  if (U.msg) h += `<p class="hint${U.bad ? ' err' : ''}" id="lbMsg" role="status">${esc(U.msg)}${U.ask === 'dup' ? ' <button class="btn" id="lbRep">바꿔 저장</button>' : ''}${U.del ? ' <button class="btn" id="lbUndo">되살리기</button>' : ''}</p>`;
+  h += `<h3>저장한 부품</h3>`;
+  if (!L.length) h += '<p class="hint">아직 저장한 부품이 없습니다.</p>';
+  else h += `<div class="lbl-list">${L.map((q, i) => { const P = q.pack, ns = partParams({ vars: P.vars || {} }), open = U.ask === 'open:' + q.name;
+    return `<div class="lbp" data-lb="${i}">${q.thumb ? `<img src="${q.thumb}" width="96" height="72" alt="">` : '<span class="lbn"></span>'}<div><input data-lbn="${i}" value="${esc(q.name)}" maxlength="60" aria-label="부품 이름" autocomplete="off"><p class="hint"><span>크기</span> <span translate="no">${q.size.map(v => fmt(+v.toFixed(2))).join(' × ')} mm</span> · <span>바디 ${(P.bodies || []).length}개</span>${ns.length ? ` · <span>바꿀 치수</span> <span translate="no">${esc(ns.join(', '))}</span>` : ''}${(P.configs || []).length ? ` · <span>구성 ${P.configs.length}개</span>` : ''}</p><div class="row"><button class="btn primary" data-lbi="${i}">모델에 넣기</button><button class="btn" data-lbo="${i}">${open ? '지금 모델을 닫고 열기' : '고치려고 열기'}</button><button class="btn danger" data-lbx="${i}">지우기</button></div>${open ? '<p class="hint err">지금 모델과 스케치가 이 부품으로 바뀝니다 — 필요하면 먼저 [저장]으로 보관하세요.</p>' : ''}</div></div>`; }).join('')}</div>`;
+  h += `<div class="row"><button class="btn" id="lbOut" ${L.length ? '' : 'disabled'}>라이브러리 파일로 저장</button><button class="btn" id="lbIn">파일에서 더하기</button><input type="file" id="lbFile" accept=".json,application/json" hidden></div><p class="hint">부품은 이 브라우저에만 저장됩니다. 다른 컴퓨터로 옮기거나 보관하려면 파일로 저장하세요. 모델에 넣은 부품은 모델이 사본을 가지므로 라이브러리에서 지워도 남습니다.</p>`;
+  openSheet('내 부품 라이브러리', h); const body = $('#xsBody'), again = fn => { try { fn(); } catch (e) { libSay(e.message, true); } openLib(); };
+  const save = rep => { U.name = $('#lbName').value.trim(); U.org = $('#lbOrg').value; U.ask = ''; U.del = null; try { const q = libSave(U.name, sel.map(b => b.id), { origin: U.org, replace: rep }); libSay(`저장했습니다: ${q.name}`); U.name = ''; } catch (e) { libSay(e.message, true); if (e.dup) U.ask = 'dup'; } openLib(); };
+  if (sel.length) { $('#lbSave').onclick = () => save(false); $('#lbName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(false); } }; }
+  if ($('#lbRep')) $('#lbRep').onclick = () => save(true);
+  if ($('#lbUndo')) $('#lbUndo').onclick = () => again(() => { const M = libList(); M.splice(U.del.i, 0, U.del.q); libWrite(M); U.del = null; libSay('부품을 되살렸습니다'); });
+  for (const b of body.querySelectorAll('[data-lbi]')) b.onclick = () => { try { U.msg = ''; U.ask = ''; U.del = null; libInsert(L[+b.dataset.lbi]); } catch (e) { libSay(e.message, true); openLib(); } };
+  for (const b of body.querySelectorAll('[data-lbo]')) b.onclick = () => { const q = L[+b.dataset.lbo]; U.del = null; U.msg = ''; if (U.ask !== 'open:' + q.name && (state.features.length || D.getEnts().length)) { U.ask = 'open:' + q.name; openLib(); return; } U.ask = ''; try { libOpen(q); } catch (e) { libSay(e.message, true); openLib(); } };
+  for (const b of body.querySelectorAll('[data-lbx]')) b.onclick = () => again(() => { const M = libList(), i = +b.dataset.lbx, [q] = M.splice(i, 1); libWrite(M); U.ask = ''; U.del = { q, i }; libSay(`지웠습니다: ${q.name}`); });
+  for (const el of body.querySelectorAll('[data-lbn]')) { el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } }; el.onchange = () => again(() => { const M = libList(), q = M[+el.dataset.lbn], n = el.value.trim(); U.ask = ''; U.del = null; if (!n) throw new Error('부품 이름을 넣으세요'); if (n !== q.name && M.some(x => x.name === n)) throw new Error('같은 이름의 부품이 이미 있습니다'); q.name = n; libWrite(M); libSay(''); }); }
+  $('#lbOut').onclick = () => { const s = libFile(); if (D.canDownload) download('draftline-library.json', s, 'application/json'); else { closeSheet(); D.openText('부품 라이브러리', '내용을 복사해 .json 파일로 저장해 두면 [파일에서 더하기]로 다시 읽을 수 있습니다.', s, 'draftline-library.json'); } };
+  $('#lbIn').onclick = () => $('#lbFile').click(); $('#lbFile').onchange = async () => { const f = $('#lbFile').files[0]; if (!f) return; const txt = await f.text(); again(() => { U.ask = ''; U.del = null; const r = libRead(txt); libSay(`부품 ${r.add}개를 더했습니다` + (r.same ? ` · 이미 있는 것 ${r.same}개` : '') + (r.bad ? ` · 읽지 못한 것 ${r.bad}개` : ''), !r.add && !!r.bad); }); };
 }
 const exprSafe = v => { try { return exprValue(v); } catch (_) { return NaN; } };
 const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || SHPARTS.includes(t) || t === 'carrier' || t === 'cam' || MECHS.includes(t) || LINKS.includes(t) || t === 'fpanel' || t === 'ecase' || GEARS.includes(t) || DRIVES.includes(t);
@@ -5285,7 +5482,7 @@ function meshUnpack(o) {
     return { v, i, name: String(o.name || '').slice(0, 120), open: openEdgeCount(i) }; } catch (_) { return null; }
 }
 function ingestMeshes(o) { if (o && typeof o === 'object') for (const [k, x] of Object.entries(o)) if (!meshStore.has(k)) { const m = meshUnpack(x); if (m) meshStore.set(k, m); } }
-const meshKeysOf = s => [...new Set((s.features || []).filter(f => f.type === 'mesh' && f.src).map(f => f.src))];
+const meshKeysOf = s => [...new Set([s, ...partKeysOf(s).map(k => partStore.get(k)).filter(Boolean)].flatMap(q => (q.features || []).filter(f => f.type === 'mesh' && f.src).map(f => f.src)))]; // 라이브러리 부품 안의 메시도
 function meshesOf(s) { const o = {}; for (const k of meshKeysOf(s)) { const m = meshStore.get(k); if (m) o[k] = meshPack(m); } return o; }
 function loadMeshes() { try { ingestMeshes(JSON.parse(localStorage.getItem(MESH_KEY) || 'null')); } catch (_) {} }
 function persistMeshes() {
@@ -6739,7 +6936,7 @@ function regen() {
 }
 // 피처를 차례로 계산해 bodies·errors를 만듦 (장면은 건드리지 않음 — 설계 표 계산도 씀)
 function buildModel() {
-  const ents = D.entsFor ? D.entsFor(state.vars || {}) : D.getEnts(); // 구동 치수 값이 변수면 그 값으로 푼 스케치
+  const ents = subEnts ? subEnts(state.vars || {}) : D.entsFor ? D.entsFor(state.vars || {}) : D.getEnts(); // 구동 치수 값이 변수면 그 값으로 푼 스케치
   regions = sketchRegions(ents); regionsByKey = new Map(regions.map(r => [r.key, r]));
   bodies = []; errors = {}; beforeIds = {}; bodyCounter = 0; draftTool = null; mateDraft = null; scaleDraft = null; moldDraft = null; infillDraft = null; wrapDraft = null; threadDraft = null; knurlDraft = null; slotDraft = null; flangeDraft = null; patMarks = []; pickGeom = null; pickSegs = []; draftEdges = []; draftFaces = [];
   // 바뀌지 않은 앞쪽 피처는 저장해 둔 결과를 다시 씀 (서명 = 스케치 + 이름 + 지금까지의 피처)
@@ -7323,6 +7520,7 @@ function fieldDefs(f) {
     case 'bevel': return [N('m', '모듈 (큰 쪽)'), N('n', '잇수'), N('n2', '짝 기어 잇수'), N('sig', '축 사이 각°'), N('h', '이 폭'), N('hb', '받침 높이'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), N('bl', '백래시'), { k: 'pair', l: '짝 기어 자세', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'worm': return [N('m', '모듈 (축 방향)'), N('n', '나사 줄 수'), N('d', '피치원 지름'), N('l', '나사부 길이'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, N('bl', '백래시'), { k: 'lay', l: '눕히기', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'iring': return [N('m', '모듈 (이 직각)'), N('n', '잇수'), N('n2', '안쪽 기어 잇수'), N('h', '이 폭'), N('hb', '테 두께'), N('pa', '압력각°'), N('beta', '나선각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, { k: 'dbl', l: '헤링본', t: 'chk' }, N('bl', '백래시'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'part': return [{ k: 'partvals', t: 'partvals' }, ...pos, N('rz', '돌리기°'), ...opTarget];
     case 'ecase': return [N('bw', '기판 폭 X'), N('bd', '기판 깊이 Y'), N('bt', '기판 두께'), N('hi', '가장자리에서 나사까지'), N('so', '기판 아래 공간'), N('hc', '기판 위 공간'), N('cl', '기판 둘레 틈'), N('t', '벽 두께'), N('tf', '바닥·뚜껑 두께'), N('r', '모서리 반지름'), N('fit', '뚜껑 틈새'), ...pos, { k: 'gearinfo', t: 'gearinfo' }];
     case 'fpanel': return [N('w', '바깥 폭 X'), N('d', '바깥 깊이 Y'), N('h', '바깥 높이 Z'), N('t', '판재 두께'), N('fw', '손가락 폭 (0 = 자동)'), ...pos, { k: 'gearinfo', t: 'gearinfo' }];
     case 'cam': return [N('r', '기초원 반지름'), N('d', '롤러 지름'), N('e', '종동절 오프셋'), { k: 'seg', l: '구간표', t: 'txt', ph: '120:10, 60, 120:0, 60' }, S('law', '운동 곡선', CAM_LAWS), { k: 'cw', l: '시계 방향 회전', t: 'chk' }, N('h', '캠 두께'), N('bore', '축 구멍 지름'), N('hd', '허브 지름'), N('hl', '허브 길이'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
@@ -7456,6 +7654,7 @@ function renderDialog() {
       h += `</div><div class="fields" style="margin-top:8px">`;
     }
     else if (d.t === 'vrinfo') h += `</div><p class="hint" style="margin:10px 0 6px">시작 반지름은 직선 모서리에서 클릭한 점에 가까운 끝, 원형 모서리는 클릭한 점입니다 (끝 반지름은 맞은편). 중간 반지름은 시작에서 끝까지의 위치 %와 반지름을 쉼표로 나눠 적습니다. 화면에 자리마다 반지름이 표시됩니다.</p><div class="fields" style="margin-top:8px">`;
+    else if (d.t === 'partvals') h += `</div>${partHTML(f)}<div class="fields" style="margin-top:8px">`;
     else if (d.t === 'patinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="patInfo">${patInfoText()}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'sel') h += `<label for="${id}">${d.l}</label><select id="${id}" data-k="${d.k}" data-rerender="1">${opts(d.list, f[d.k])}</select>`;
     else if (d.t === 'chk') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}" type="checkbox" ${f[d.k] ? 'checked' : ''}${d.rr ? ' data-rerender="1"' : ''} style="width:auto;justify-self:start">`;
@@ -7617,6 +7816,7 @@ function renderPanel() {
     if (src && PRIMS.includes(src.type)) {
       h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}"${Object.keys(state.vars || {}).length ? ' autocomplete="off"' : ' inputmode="decimal"'} value="${esc(src[d.k])}">`).join('') + `</div>`;
       if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel' || src.type === 'ecase' || SHPARTS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
+      if (src.type === 'part') h += partHTML(src);
       if (src.type === 'ecase') h += `<div class="row" style="margin-top:8px"><button class="btn" id="ecEdit">커넥터 구멍·뚜껑 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 상자·뚜껑·기판이 함께 바뀝니다.</p>`;
       if (src.type === 'spline' || src.type === 'ispline') h += `<div class="row" style="margin-top:8px"><button class="btn" id="splMate">${splMateName(src)}</button></div>`;
       if (src.type === 'cam') h += `<div class="fields"><label for="cmSeg">구간표</label><input id="cmSeg" data-cmseg="${src.id}" translate="no" autocomplete="off" maxlength="300" value="${esc(src.seg)}"></div><p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>${camGraph(rv(src))}<div class="row" style="margin-top:8px"><button class="btn" id="camRoller">롤러 만들기</button>${MECH_BTN}</div><p class="hint" style="margin-top:6px">지금 캠 각도에서 캠에 닿는 자리에 롤러를 만듭니다. 돌리기°를 바꾸면 캠이 그만큼 돈 자세가 됩니다.</p>`;
@@ -11531,6 +11731,8 @@ cad.mechPair(id) → 제네바·래칫·판 캠의 짝 바디 id   cad.mechJoin(
 cad.mechInfo(id, [각도, …]) → {step, moveAngle, dwellAngle, crank, wheelRadius, at:[{angle, move}]}  구동 쪽을 돌렸을 때 따라가는 쪽이 움직인 양(° 또는 mm)
 cad.planetary(선 기어 id, {n(유성 잇수), count(유성 개수), hb(링 테 두께), bore(유성 축 구멍), carrier:false(캐리어 없이)}) → {planets, ring, carrier, ringTeeth, center, ratio}  유성 기어 세트
 cad.enclosure({board:[폭, 깊이, 두께], holes:[[x, y]…](나사 자리, 생략 = 네 모서리에서 inset 안쪽), inset, screw:'M2.5', below, above(기판 아래·위 공간), gap, wall, floor, radius, close:'screw' 또는 'press', countersink, fit, vent:'none|lid|floor|both', slot, rib, area(%), cuts:[{side:'front|back|left|right', at, w, h 또는 d(지름), up}], flip(뚜껑을 옆에), pcb:true(기판 모형), x, y, z}) → {base, lid, pcb, outer, inner, screw:{size, length, count, bite}, slots}  전자 케이스
+cad.savePart(이름, id 또는 [id…], {origin:'base'(바닥 가운데)|'model'(모델 원점), replace:true(같은 이름 바꾸기)}) → {name, bodies, size, volume, vars, configs}  내 부품 라이브러리에 저장
+cad.library() → 저장한 부품 목록   cad.part(이름, {x, y, z, rz, vars:{이름: 값 또는 수식}, config, op, target, mat, color}) → 바디 id (여럿이면 목록)
 cad.fingerBox({w, d, h, t(판재 두께), finger(손가락 폭, 0 = 두께의 3배), lid:false(뚜껑 없이), inside:true(치수 = 안쪽 크기), x, y, z}) → {panels:{front, back, left, right, bottom, top}, outer, inner, fingers:{x, y, z}}  맞물리는 판재 상자
 cad.driveMate(풀리·스프로킷 id, {n(짝 잇수), c(바라는 중심 거리) 또는 nl(벨트 잇수·링크 수), ang(방향°), belt:false(바퀴만)}) → {id, belt, center, teeth, length}
 cad.gearPair(기어id, {n(짝 잇수), rack:true(랙으로), name, color})  맞물리는 자리에 짝 기어 만들기 → 새 바디 id
@@ -11933,6 +12135,19 @@ function scriptAPI(logf) {
         at: (angles == null ? [P.th] : [].concat(angles)).map(a => { if (!isFinite(+a)) throw new Error('linkInfo: 각도는 숫자여야 합니다'); const s = linkPose(P.q, +a); return s ? { angle: +a, output: r6(s.out), coupler: r6(s.phi), point: [r6(s.p.x), r6(s.p.y)], transmission: r6(s.mu) } : { angle: +a, output: null }; }) };
     },
     camRoller(id, o = {}) { sync(); const f = push(camRoller(id)); props('b' + f.id, o); return 'b' + f.id; },
+    savePart(name, ids, o = {}) { // 내 부품 라이브러리에 저장
+      sync(); try { return libRow(libSave(name, [].concat(ids ?? []).map(String), { origin: o.origin, replace: !!o.replace })); } catch (e) { throw new Error('cad.savePart: ' + e.message); }
+    },
+    library() { return libList().map(libRow); },
+    part(name, o = {}) { // 라이브러리 부품 넣기 → 바디 id (바디가 여럿이면 목록)
+      const bad = m => { throw new Error('cad.part: ' + m); }, q = libGet(String(name)); if (!q) bad(`라이브러리에 없는 부품: ${name}`); sync(); const p = { vals: {} };
+      for (const [k, v] of Object.entries(o || {})) {
+        if (['mat', 'color', 'name'].includes(k)) continue; if (['x', 'y', 'z', 'rz'].includes(k)) p[k] = numOrExpr(v, 'part.' + k); else if (k === 'config') p.cfg = String(v); else if (k === 'op') { if (!['new', 'join', 'cut', 'intersect'].includes(v)) bad('op는 new, join, cut, intersect 가운데 하나여야 합니다'); p.op = v; } else if (k === 'target') p.target = String(v);
+        else if (k === 'vars') { if (!v || typeof v !== 'object') bad('vars는 {이름: 값} 형식이어야 합니다'); for (const [n, x] of Object.entries(v)) p.vals[n] = numOrExpr(x, 'part.vars.' + n); } else bad(`모르는 항목: ${k}`);
+      }
+      let B; try { B = partFeats(q, p); } catch (e) { bad(e.message); } const ids = partPut(q, B, push); if (p.op && p.op !== 'new') return p.target || null;
+      for (const id of ids) props(id, { mat: o.mat, color: o.color, ...(ids.length === 1 ? { name: o.name } : {}) }); stale = true; return ids.length > 1 ? ids : ids[0];
+    },
     enclosure(o = {}) { // 전자 케이스 — 상자·뚜껑(·기판 모형)
       const bad = m => { throw new Error('cad.enclosure: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {board:[폭, 깊이], holes, cuts} 형식이어야 합니다');
       const K = { inset: 'hi', below: 'so', above: 'hc', gap: 'cl', wall: 't', floor: 'tf', radius: 'r', fit: 'fit', slot: 'vw', rib: 'vg', area: 'vp', x: 'x', y: 'y', z: 'z' }, q = { board: !!o.pcb, lay: !!o.flip, csk: o.countersink !== false }, one = (v, m) => { const n = +v; if (v == null || v === '' || !isFinite(n)) bad(m + ' 값이 숫자가 아닙니다'); return n; };
@@ -12493,7 +12708,7 @@ function scriptAPI(logf) {
     },
     wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
-  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase') cad[t] = prim(t);
+  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'part') cad[t] = prim(t);
   cad.text = cad.text3d;
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
   const P = (x, y) => ({ x: +x, y: +y });
@@ -15099,6 +15314,7 @@ panel.addEventListener('input', ev => {
   if (t.id === 'vPrSlice') { const o = viewPrOpts(), N = prLayersMax(o), k = Math.max(0, Math.min(N, Math.round(+t.value) || 0)); view.prSlice = k; const el = $('#prSliceInfo'); if (el) el.textContent = k > 0 ? `층 ${k} / ${N} · 바닥에서 ${fmtS(k * o.layer)} mm` : `끄기 — 오른쪽으로 끌면 그 층까지만 보여 줍니다 (모두 ${N}층)`; rebuildScene(); draw(); return; }
   if (t.id === 'vSecPos') { view.secPos = +t.value; t.nextElementSibling && (t.nextElementSibling.textContent = `단면 위치 ${fmt(view.secPos)} mm`); rebuildScene(); return; }
   if (placing && t.dataset.pf && t.type !== 'checkbox') { if (isFinite(+t.value) && t.value !== '') { placing.f[t.dataset.pf] = +t.value; if (SHPARTS.includes(placing.type)) { const q = { type: placing.type, ...placing.f }; shaftSync(q, t.dataset.pf); delete q.type; Object.assign(placing.f, q); shpShow('p-', placing.f, t); } clearTimeout(panel._g); panel._g = setTimeout(updateGhost, 120); } return; }
+  if (editing && t.dataset.ppv != null) { const v = t.value.trim(), q = { ...editing.feat.vals }; if (v === '') delete q[t.dataset.ppv]; else q[t.dataset.ppv] = v; editing.feat.vals = q; clearTimeout(panel._t); panel._t = setTimeout(regen, 200); return; }
   if (editing && t.dataset.tk) { editing.feat[t.dataset.tk] = t.value; clearTimeout(panel._t); panel._t = setTimeout(regen, 200); return; }
   if (editing && t.dataset.hp) { const [i, j] = t.dataset.hp.split(':').map(Number), v = +t.value, q = editing.feat.pts[i]; if (q && t.value.trim() !== '' && isFinite(v)) { q[j] = v; clearTimeout(panel._t); panel._t = setTimeout(regen, 160); } return; }
   if (editing && editing.feat.type === 'hole' && ['d', 'cd', 'cdepth', 'cang', 'p'].includes(t.dataset.k)) { editing.feat.size = ''; const sz = $('#f-size'); if (sz) sz.value = ''; }
@@ -15186,6 +15402,10 @@ panel.addEventListener('change', ev => {
     try { camPlan(resolveFeat({ ...f, seg: t.value }, true)); } catch (e) { flash(e.message); t.value = f.seg; return; }
     checkpoint(); f.seg = t.value; persist(); regen(); return;
   }
+  if (t.dataset.ppc != null || t.dataset.ppv != null) { // 라이브러리 부품의 구성·치수
+    const c = t.dataset.ppc != null; if (editing) { if (c) { editing.feat.cfg = t.value; regen(); renderDialog(); } return; }
+    const f = state.features.find(x => x.id === +(c ? t.dataset.ppc : t.dataset.pid)); if (f) partSet(f, c ? null : t.dataset.ppv, t.value.trim()); return;
+  }
   if (t.dataset.qf) {
     const f = state.features.find(x => x.id === +t.dataset.qid), raw = t.value.trim(); let v = +raw;
     if (f && raw !== '' && !isFinite(v)) { try { exprValue(raw); v = raw; } catch (_) { v = NaN; } } // 수식 (변수 표)
@@ -15196,7 +15416,7 @@ panel.addEventListener('change', ev => {
 });
 panel.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && !editing && ev.target.dataset && ev.target.dataset.goal && ev.target.tagName === 'INPUT') { goal[ev.target.dataset.goal] = ev.target.value.trim(); goalRun(); return; }
-  if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.cmseg || ev.target.dataset.vn != null || ev.target.dataset.ve != null || ev.target.dataset.cname != null || ev.target.dataset.cv != null || ev.target.dataset.wp != null || ev.target.dataset.p3 != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
+  if (ev.key === 'Enter' && !editing && ev.target.dataset && (ev.target.dataset.qf || ev.target.dataset.ppv != null || ev.target.dataset.cmseg || ev.target.dataset.vn != null || ev.target.dataset.ve != null || ev.target.dataset.cname != null || ev.target.dataset.cv != null || ev.target.dataset.wp != null || ev.target.dataset.p3 != null)) { ev.target.blur(); return; } if (ev.key === 'Enter' && editing && ev.target.tagName === 'INPUT') { ev.preventDefault(); clearTimeout(panel._t); regen(); commitEdit(); } });
 panel.addEventListener('click', ev => {
   const t = ev.target.closest('button, .brow'); if (!t) return;
   if (t.id === 'dlgOk') { clearTimeout(panel._t); regen(); commitEdit(); return; }
@@ -15272,6 +15492,7 @@ panel.addEventListener('click', ev => {
   if (t.dataset.fitf && !editing && selBody) {
     try { const L = slotParts(selBody, t.dataset.fitf), keep = selBody; checkpoint(); for (const q of L) insertFeat({ ...q, id: state.nextFid++ }); selectOnly(keep); persist(); regen(); flash(L[0].type === 'pkey' ? `홈에 맞는 키 ${L.length}개를 만들었습니다` : '홈에 맞는 멈춤링을 만들었습니다'); } catch (e) { flash(e.message); } return;
   }
+  if (t.id === 'ptUpd' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); try { if (f) partUpdate(f); } catch (e) { flash(e.message); } return; }
   if (t.id === 'ecEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openCase(f.id); return; }
   if (t.id === 'splMate' && !editing && selBody) {
     try { const q = splineMate(selBody), keep = selBody; checkpoint(); insertFeat({ ...q, id: state.nextFid++ }); selectOnly(keep); persist(); regen(); flash(q.hub ? '같은 자리에 짝 보스를 만들었습니다' : '같은 자리에 짝 축을 만들었습니다'); } catch (e) { flash(e.message); } return;
@@ -15664,6 +15885,7 @@ function command(c) {
     case 'quote': return openQuote();
     case 'fbox': return openBox();
     case 'enclosure': return openCase();
+    case 'mylib': libSay(''); libUI.ask = ''; libUI.del = null; return openLib();
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
     case 'bom': return openBOM();
     case 'script': return openScript();
@@ -15951,8 +16173,8 @@ new MutationObserver(() => { readTheme(); rebuildScene(); }).observe(document.do
 // 저장/불러오기 연동
 window.Draftline3D = {
   vars: () => state.vars || {},
-  getState: () => { const s = clone(state), m = meshesOf(state); if (Object.keys(m).length) s.meshes = m; return s; },
-  setState(s) { checkpoint(); if (s && s.meshes) ingestMeshes(s.meshes); state = s && Array.isArray(s.features) ? sanitizeState(s) : emptyState(); wireUI.sel = null; scopeDock.refresh(); editing = null; selBody = null; persist(); regen(); setView(VIEWS.iso); },
+  getState: () => { const s = clone(state), m = meshesOf(state); if (Object.keys(m).length) s.meshes = m; const p = partsOf(state); if (Object.keys(p).length) s.parts = clone(p); return s; },
+  setState(s) { checkpoint(); if (s && s.meshes) ingestMeshes(s.meshes); if (s && s.parts) ingestParts(s.parts); state = s && Array.isArray(s.features) ? sanitizeState(s) : emptyState(); wireUI.sel = null; scopeDock.refresh(); editing = null; selBody = null; persist(); regen(); setView(VIEWS.iso); },
   // 테스트·자동화용
   _openEdges(id) { const b = findBody(id); if (!b) return -1; const a = b.geom.attributes.position.array, m = new Map(), k = i => Math.round(a[i] * 1e4) + ',' + Math.round(a[i + 1] * 1e4) + ',' + Math.round(a[i + 2] * 1e4); for (let i = 0; i < a.length; i += 9) for (let e = 0; e < 3; e++) { const u = k(i + e * 3), v = k(i + ((e + 1) % 3) * 3); m.set(u + '|' + v, (m.get(u + '|' + v) || 0) + 1); } let n = 0; for (const [e, c] of m) { const [u, v] = e.split('|'); if ((m.get(v + '|' + u) || 0) !== c) n++; } return n; },
   _debug: () => ({ bodies: bodies.map(b => ({ id: b.id, name: b.name, tris: triCount(b.geom), ...(p => ({ V: p.V, A: p.A }))(massProps(b.geom)) })), errors: { ...errors }, regions: regions.map(r => ({ key: r.key, holes: r.holes.length, area: r.area })) }),

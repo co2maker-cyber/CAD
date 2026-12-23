@@ -162,6 +162,7 @@ body:not([data-workspace="3d"]) .only3d{display:none!important}
 .frinfo .frt{margin-top:6px;font-size:12px;width:100%}.frinfo{max-height:260px;overflow:auto}
 .sheet.sm #xsClose{display:none}
 .sheet.xs.ec{width:min(900px,100%)}.ecw{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr);gap:16px;flex:none}.ecw .fields{grid-template-columns:minmax(0,1fr) minmax(0,130px)}.ecw .fields label{white-space:normal}.ecw h3{margin:12px 0 6px;font-size:14px}.ecw>div>h3:first-child{margin-top:0}.ecR input,.ecR select{width:100%;min-width:2.9em;box-sizing:border-box;padding:4px}.ecR select{min-width:4.2em}.ecR th{white-space:nowrap}.ecR td,.ecR th{padding:4px 3px}.ecR .btn{padding:0 6px}.ecB{fill:#2f8f5b;fill-opacity:.22;stroke:#2f8f5b;stroke-width:1.2;vector-effect:non-scaling-stroke}.ecH,.ecV{fill:none;stroke:currentColor;stroke-width:1;vector-effect:non-scaling-stroke}.ecV{stroke:var(--muted)}.ecC{fill:var(--accent);fill-opacity:.55;stroke:var(--accent);stroke-width:1;vector-effect:non-scaling-stroke}.ecT{fill:currentColor}
+#xsBody h3{flex:none}.lbf{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;flex:none}.lbf .btn{grid-column:2;justify-self:start}.lbf label{font-size:13px}.lbf input,.lbf select,.lbp input{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--line);border-radius:4px;background:var(--canvas);color:var(--ink)}.lbl-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:10px;flex:none}.lbp{display:grid;grid-template-columns:96px minmax(0,1fr);gap:10px;border:1px solid var(--line);border-radius:6px;padding:8px;align-items:start;align-content:start}.lbp>*{align-self:start}.lbp img,.lbn{width:96px;height:72px;border-radius:4px;background:#eef1f6;display:block}.lbp input{width:100%;box-sizing:border-box;font-weight:600}.lbp .hint{margin:4px 0 6px}.lbp .row,#xsBody>.row{flex-wrap:wrap}
 @media(max-width:720px){.ecw{grid-template-columns:minmax(0,1fr)}}
 .sheet.xs.vd{width:min(620px,100%)}.vdv{position:static;box-sizing:border-box;display:block;flex:none;max-width:100%;max-height:46vh;margin:0 auto;border:1px solid var(--line);border-radius:4px;background:#000}#vdPr{width:100%;flex:none;accent-color:var(--accent)}.vd .fields{flex:none}
 .dimf input:not([type=checkbox]){font-size:15px;padding:6px 8px}
@@ -349,6 +350,7 @@ body.rb-pin .ribbon{position:static;order:99;flex:1 0 100%;padding:0;border:0;bo
       <button class="tb" data-cmd3d="lathe" title="CNC 선반 — 둥근 바디의 단면·드릴·외경·내경·홈·절단 경로를 만들고 G-code로 저장"><svg viewBox="0 0 20 20"><path d="M2 4v12M2 7h9v6H2M11 8.500h6v3h-6"/><path d="M12 18l2-4 2 4z"/></svg><span class="lbl">선반</span></button>
       <button class="tb" data-cmd3d="wire" aria-pressed="false" title="전선 배치 — 3D로 전선 경로를 그리고 길이·굽힘·간섭 확인 (W)"><svg viewBox="0 0 20 20"><path d="M3 16c3 0 3-6 7-6s4-6 7-6"/><circle cx="3" cy="16" r="1.5"/><circle cx="17" cy="4" r="1.5"/></svg><span class="lbl">전선</span></button>
       <button class="tb" data-cmd3d="scope" aria-pressed="false" title="오실로스코프 · 신호 발생기 — 전선 끝의 파형 보기"><svg viewBox="0 0 20 20"><rect x="2" y="3.5" width="16" height="13" rx="1.5"/><path d="M4 12l2.5-4 2.5 5 2.5-6 2.5 5H16"/></svg><span class="lbl">스코프</span></button>
+      <button class="tb" data-cmd3d="mylib" title="내 부품 라이브러리 — 만든 부품을 이름 붙여 저장하고 다른 모델에서 꺼내 쓰기"><svg viewBox="0 0 20 20"><path d="M3 4h4v12H3zM8 4h4v12H8zM13 5l3-1 3 12-3 1z"/></svg><span class="lbl">내 부품</span></button>
       <button class="tb" data-cmd3d="enclosure" title="전자 케이스 — 기판 크기·나사 자리·커넥터 구멍을 넣으면 상자와 뚜껑을 한 번에"><svg viewBox="0 0 20 20"><path d="M2 8h16v9H2zM3 3h14l1 3H2z"/><path d="M5 12h4v2H5z"/><circle cx="14" cy="13" r="1.3"/></svg><span class="lbl">전자 케이스</span></button>
       <button class="tb" data-cmd3d="fbox" title="판재 상자 — 손가락처럼 맞물리는 판(핑거 조인트)으로 상자를 만들어 네스팅·레이저 절단으로"><svg viewBox="0 0 20 20"><path d="M3 3h14v3h-2v3h2v3h-2v3h2v2H3v-2h2v-3H3V9h2V6H3z"/></svg><span class="lbl">판재 상자</span></button>
       <button class="tb" data-cmd3d="nest" title="판재 네스팅 — 판 부품과 판금 전개도를 판재에 겹치지 않게 배치해 DXF로"><svg viewBox="0 0 20 20"><rect x="2" y="3" width="16" height="14"/><path d="M4 5h5v3H6.500v3H4zM11 5h5v5h-5zM4 13h7v2H4zM8.500 10h1v1.500h3V15H16v-3.500"/></svg><span class="lbl">네스팅</span></button>
@@ -1086,6 +1088,9 @@ function dimVarSync(vars=varsNow()){const plan=dimVarPlan(vars);if(!plan.length)
   undoStack.push(before);if(undoStack.length>300)undoStack.shift();redoStack=[];changed();updatePrompt(`변수에 맞춰 구동 치수 ${plan.length}개를 다시 풀었습니다`);return plan.length;}
 // 3D 계산용: 그 변수 값일 때의 스케치 (스케치는 건드리지 않음 — 설계 표의 구성별 계산이 씀)
 let evCache={key:null,list:null};
+// 라이브러리 부품용: 따로 저장한 스케치(list)를 그 변수 값으로 풂 (지금 스케치는 그대로)
+function entsForList(vars,list){if(!list.some(d=>d.drv&&d.vx))return list;const keep=ents,snap=cSnap,pn=cPinNext;
+  try{ents=JSON.parse(JSON.stringify(list));cSnap=new Map();cPinNext=null;solveCons();const plan=dimVarPlan(vars);if(plan.length&&dimVarApply(plan)!==0)throw new Error('이 치수로는 부품의 스케치를 맞출 수 없습니다');return ents;}finally{ents=keep;cSnap=snap;cPinNext=pn;}}
 function entsForVars(vars){if(!ents.some(d=>d.drv&&d.vx))return ents;const plan=dimVarPlan(vars);if(!plan.length)return ents;
   const key=JSON.stringify(ents)+'|'+JSON.stringify(vars);if(evCache.key===key)return evCache.list;
   const keep=ents,snap=cSnap,pn=cPinNext;let out=keep;
@@ -2705,7 +2710,7 @@ $('#modal').addEventListener('pointerdown',ev=>{if(ev.target.id==='modal')closeM
 
 // ---------- workspace & 3D bridge ----------
 const MODEL_KEY='draftline.model.v1';
-function getModel(){if(window.Draftline3D)return window.Draftline3D.getState();try{const m=JSON.parse(localStorage.getItem(MODEL_KEY)||'null');const ms=JSON.parse(localStorage.getItem(MODEL_KEY+'.mesh')||'null');if(m&&ms&&m.features&&m.features.some(f=>f&&f.type==='mesh'))m.meshes=ms;return m;}catch(_){return null;}}
+function getModel(){if(window.Draftline3D)return window.Draftline3D.getState();try{const m=JSON.parse(localStorage.getItem(MODEL_KEY)||'null');const ms=JSON.parse(localStorage.getItem(MODEL_KEY+'.mesh')||'null');if(m&&ms&&m.features&&m.features.some(f=>f&&(f.type==='mesh'||f.type==='part')))m.meshes=ms;const ps=JSON.parse(localStorage.getItem(MODEL_KEY+'.parts')||'null');if(m&&ps&&m.features&&m.features.some(f=>f&&f.type==='part'))m.parts=ps;return m;}catch(_){return null;}}
 function setModel(m){if(window.Draftline3D)window.Draftline3D.setState(m);else{try{localStorage.setItem(MODEL_KEY,JSON.stringify(m&&Array.isArray(m.features)?m:{features:[],nextFid:1,props:{}}));}catch(_){}}}
 // ---------- reference image ----------
 const IMG_KEY='draftline.img';
@@ -2741,7 +2746,8 @@ window.Draftline={getEnts:()=>ents,onChange:f=>listeners.push(f),arcSweep,
   select(ids){const want=new Set(ids);sel=new Set(ents.filter(e=>want.has(e.id)&&editableE(e)).map(e=>e.id));updatePanel();updateButtons();render();return [...sel];},
   clearEnts(){if(!ents.length)return;checkpoint();ents=[];sel.clear();draft=null;changed();},
   // 변수 표 연동 (3D가 부름): 변수가 바뀌면 다시 풀기 · 3D 계산용 스케치 · 이름 바꾸기 · 쓰는 치수 수
-  varsChanged:()=>dimVarSync(),entsFor:vars=>entsForVars(vars||varsNow()),renameVar:renameDimVar,varUses:dimVarUses,
+  varsChanged:()=>dimVarSync(),entsFor:(vars,list)=>list?entsForList(vars||{},list):entsForVars(vars||varsNow()),cleanEnts:list=>sanitize(list),
+  loadEnts(list){checkpoint();ents=sanitize(list);for(const e of ents)if(!layers.some(l=>l.id===e.layer))e.layer=layers[0].id;nextId=ents.reduce((m,e)=>Math.max(m,e.id),0)+1;sel.clear();draft=null;cSnap=new Map();changed();fit();},renameVar:renameDimVar,varUses:dimVarUses,
   // 스크립트·시험용: 연동 치수를 구동 치수로 만들고 값(숫자 또는 수식)을 정함 → 오류 문구 또는 값
   driveDim(id,v){const e=ents.find(x=>x.id===id);if(!e||!(e.type==='dim'||isRad(e)||e.type==='dima'))return '치수가 아닙니다';
     let val=+v,vx=null;if(typeof v==='string'&&v.trim()&&!isFinite(val)){try{val=dimExpr(v.trim());vx=v.trim().slice(0,200);}catch(err){return err.message;}}
