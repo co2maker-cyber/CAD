@@ -240,7 +240,7 @@ function renameVar(a, b) {
   for (const c of state.configs || []) { const nc = {}; for (const [n, e] of Object.entries(c.vals)) nc[n === a ? b : n] = sub(e); c.vals = nc; }
   for (const w of state.wplanes || []) { for (const k of ['off', 'ang']) if (isExpr(w[k])) w[k] = sub(w[k]); w.pts = w.pts.map(x => isExpr(x) ? sub(x) : x); }
   for (const w of state.paths3 || []) { if (isExpr(w.br)) w.br = sub(w.br); w.pts = w.pts.map(q => q.map(x => isExpr(x) ? sub(x) : x)); }
-  stkRename(sub); nestRename(sub); boltRename(sub); shaftRename(sub); quoteRename(sub); // 공차 누적 · 판재 네스팅 · 볼트 체결 · 축 · 제작 견적
+  stkRename(sub); nestRename(sub); boltRename(sub); shaftRename(sub); calcRename(sub); quoteRename(sub); // 공차 누적 · 판재 네스팅 · 볼트 체결 · 축 · 기어·스프링 · 제작 견적
   if (D.renameVar) D.renameVar(a, b); // 2D 구동 치수의 수식도
 }
 const varUses = n => { const re = new RegExp(`(^|[^A-Za-z0-9_.])${n}(?![A-Za-z0-9_])(?!\\s*\\()`); return state.features.filter(f => exprKeys(f).some(k => re.test(f[k]))).length; };
@@ -800,6 +800,7 @@ function sanitizeState(d) {
   const stacks = cleanStacks(d.stacks); if (stacks.length) out.stacks = stacks;
   const bolts = cleanBolts(d.bolts); if (bolts.length) out.bolts = bolts;
   const shafts = cleanShafts(d.shafts); if (shafts.length) out.shafts = shafts;
+  for (const C of Object.values(CALC)) { const L = calcClean(C, d[C.key]); if (L.length) out[C.key] = L; }
   const nest = cleanNest(d.nest); if (nest) out.nest = nest;
   const quote = cleanQuote(d.quote); if (quote) out.quote = quote;
   const lcase = cleanLcase(d.lcase); if (lcase) out.lcase = lcase;
@@ -10073,6 +10074,219 @@ function shaftScript(o) {
   return { name: k.name, length: rd(c.L), mass: rd(c.mass), maxMoment: rd(c.mmax.M / 1000), maxDeflection: rd(c.ymax.y), deflectionAt: rd(c.ymax.x), twist: rd(c.twist), criticalSpeed: rd(c.ncr), torqueLeft: rd(c.warn), ok: c.ok, checks: Object.fromEntries(c.rows.map(r => [r.id, { value: rd(r.val), limit: rd(r.lim), safety: rd(r.s), ok: r.ok, x: rd(r.x) }])),
     supports: c.brg.map(b => Object.assign({ x: rd(b.x), Fy: rd(b.Ry), Fz: rd(b.Rz), radial: rd(b.Fr), axial: rd(b.Fa), slope: rd(b.slope), P: rd(b.P), requiredC: rd(b.need == null ? null : b.need / 1000), hours: rd(b.hours), staticSafety: rd(b.s0), ok: b.ok == null ? null : b.ok }, b.err ? { error: b.err } : {})), segs: clone(k.segs) };
 }
+// ---------------------------------------------------------------- 기어 강도 계산 · 스프링 계산 (칸만 있는 계산 창 두 개가 같은 틀 CALC을 씀)
+// state.gearcalcs = [{name, m, z1, z2, b, pa, beta, dbl, T, rpm, KA, Kb, Qv, Kv, lh, m1, HB1, sF1, sH1, E1, nu1, m2 …, sf, sh}]
+// state.springs = [{name, d, D, Nt, L0, L1, L2, ends, seat, guide, mat, G, E, rho, su, ta, rep, peen, hz, kt, sf}]
+// 숫자 칸은 변수 수식 가능. 길이 mm, 힘 N, 토크 N·m, 응력 MPa
+const CALC_MAX = 20;
+const cNum = (k, p, what, lo, hi, open) => { let x; try { x = stkNum(k[p], what); } catch (e) { throw new Error(k[p] === '' || k[p] == null ? `${what}: 값을 넣으세요` : `${what}: ${e.message}`); } if (open ? !(x > lo && x <= hi) : !(x >= lo && x <= hi)) throw new Error(open ? `${what}: ${lo}보다 크고 ${hi} 이하인 값을 넣으세요` : `${what}: ${lo} ~ ${hi} 사이의 값을 넣으세요`); return x; };
+const cInt = (k, p, what, lo, hi) => { const x = cNum(k, p, what, lo, hi); if (!Number.isInteger(x)) throw new Error(`${what}: 정수를 넣으세요`); return x; };
+// ---- 기어: 이뿌리 굽힘은 ISO 6336-3 방법 B(YF·YS·Yβ), 접촉은 ISO 6336-2(ZH·ZE·Zε·Zβ·ZB), 동하중 계수는 AGMA 품질 번호 식. 전위 없는 바깥 기어 짝
+const GC_MATS = [['hb', '조질 강 (브리넬 경도로 어림)'], ['custom', '허용 응력 직접 입력']];
+const GC_RHO = 0.38, GC_HF = 1.25, GC_MODS = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20]; // 기준 랙: 이뿌리 높이 1.25 m, 이뿌리 둥글림 0.38 m
+const GC_DEF = { m: 3, z1: 20, z2: 40, b: 25, pa: 20, beta: 0, dbl: false, T: 20, rpm: 1000, KA: 1.25, Kb: 1.3, Qv: 7, Kv: '', lh: 20000, m1: 'hb', HB1: 250, sF1: '', sH1: '', E1: 206000, nu1: 0.3, m2: 'hb', HB2: 220, sF2: '', sH2: '', E2: 206000, nu2: 0.3, sf: 1.5, sh: 1.1 };
+// 이 하나의 YF·YS·ρF — 무차원(모듈로 나눈 값). zn = 상당 잇수, ean = 상당 물림률(1 ~ 2), x = 전위 0
+function gearTooth(zn, an, ean) {
+  const ta = Math.tan(an), ca = Math.cos(an), rh = GC_RHO, E = Math.PI / 4 - GC_HF * ta - (1 - Math.sin(an)) * rh / ca, G = rh - GC_HF, H = 2 / zn * (Math.PI / 2 - E) - Math.PI / 3;
+  let th = Math.PI / 6; for (let i = 0; i < 100; i++) { const n = th - (th - 2 * G / zn * Math.tan(th) + H) / (1 - 2 * G / zn / Math.cos(th) ** 2); if (Math.abs(n - th) < 1e-13) { th = n; break; } th = n; }
+  const ct = Math.cos(th), sF = zn * Math.sin(Math.PI / 3 - th) + Math.sqrt(3) * (G / ct - rh), rF = rh + 2 * G * G / (ct * (zn * ct * ct - 2 * G));
+  const rb = zn * ca / 2, den = 2 * Math.hypot(Math.sqrt((zn / 2 + 1) ** 2 - rb * rb) - Math.PI * ca * (ean - 1), rb), ae = Math.acos(Math.min(1, 2 * rb / den)), ge = Math.PI / 2 / zn + invol(an) - invol(ae), aF = ae - ge;
+  const hF = ((Math.cos(ge) - Math.sin(ge) * Math.tan(aF)) * den - zn * Math.cos(Math.PI / 3 - th) - (G / ct - rh)) / 2, L = sF / hF, qs = sF / (2 * rF);
+  return { YF: 6 * hF * Math.cos(aF) / (sF * sF * ca), YS: (1.2 + 0.13 * L) * qs ** (1 / (1.21 + 2.3 / L)), sF, hF, rF, th };
+}
+function gearCalc(k) {
+  const m = cNum(k, 'm', '모듈 (이 직각)', 0, 1000, true), z1 = cInt(k, 'z1', '구동 기어 잇수', 6, 1000), z2 = cInt(k, 'z2', '피동 기어 잇수', 6, 1000), b = cNum(k, 'b', '맞물리는 이 폭 (mm)', 0, 1e4, true), an = cNum(k, 'pa', '압력각 (°)', 10, 35) * DEG, be = cNum(k, 'beta', '나선각 (°)', 0, 45) * DEG;
+  const T = Math.abs(cNum(k, 'T', '구동 기어 토크 (N·m)', -1e9, 1e9)), rpm = cNum(k, 'rpm', '구동 기어 회전수 (rpm)', 0, 1e6), KA = cNum(k, 'KA', '충격 계수 KA', 1, 10), Kb = cNum(k, 'Kb', '이 폭 하중 쏠림 계수', 1, 10), lh = cNum(k, 'lh', '목표 수명 (시간)', 0, 1e9, true), sf = cNum(k, 'sf', '목표 굽힘 안전율', 0, 100, true), sh = cNum(k, 'sh', '목표 접촉 안전율', 0, 100, true);
+  if (!(T > 0)) throw new Error('구동 기어 토크를 넣으세요');
+  const ct = Math.cos(be), at = Math.atan(Math.tan(an) / ct), mt = m / ct, r1 = mt * z1 / 2, r2 = mt * z2 / 2, a = r1 + r2, rb1 = r1 * Math.cos(at), rb2 = r2 * Math.cos(at), ra1 = r1 + m, ra2 = r2 + m, bb = Math.asin(Math.sin(be) * Math.cos(an));
+  // 물림률. 이끝이 상대의 기초원 접점을 넘으면(이뿌리 간섭) 접점까지만 셈
+  const line = a * Math.sin(at), g1 = Math.sqrt(ra1 * ra1 - rb1 * rb1), g2 = Math.sqrt(ra2 * ra2 - rb2 * rb2), pbt = Math.PI * mt * Math.cos(at), cut = g1 > line * (1 + 1e-9) || g2 > line * (1 + 1e-9);
+  const ea = (Math.min(g1, line) + Math.min(g2, line) - line) / pbt, eb = (k.dbl ? b / 2 : b) * Math.sin(be) / (Math.PI * m); if (ea < 1) throw new Error('물림률이 1보다 작아 이가 이어서 물리지 않습니다 — 잇수를 늘리거나 압력각을 줄이세요');
+  const Ft = T * 1000 / r1, Fr = Ft * Math.tan(at), Fx = k.dbl ? 0 : Ft * Math.tan(be), v = Math.PI * 2 * r1 * rpm / 60000, ean = Math.min(2, ea / Math.cos(bb) ** 2);
+  let Kv; if (k.Kv !== '') Kv = cNum(k, 'Kv', '동하중 계수 Kv', 1, 20);
+  else { const Q = cNum(k, 'Qv', '기어 품질 번호 Qv', 3, 11), B = 0.25 * (12 - Q) ** (2 / 3), A = 50 + 56 * (1 - B), top = (A + Q - 3) ** 2 / 200; if (v > top) throw new Error(`이 품질 번호로는 원주 속도 ${bjF(top)} m/s까지만 어림할 수 있습니다 — 품질 번호를 올리거나 Kv를 직접 넣으세요`); Kv = ((A + Math.sqrt(200 * v)) / A) ** B; }
+  const K = KA * Kv * Kb, u = z2 / z1, Yb = 1 - Math.min(1, eb) * Math.min(30, be / DEG) / 120;
+  const Z = z => z / (Math.cos(bb) ** 2 * ct), mat = i => {
+    const s = i === 1 ? '구동 기어' : '피동 기어', N = 60 * rpm * (i === 1 ? 1 : z1 / z2) * lh; if (k['m' + i] === 'custom') return { E: cNum(k, 'E' + i, s + ' 탄성 계수 (MPa)', 0, 1e7, true), nu: cNum(k, 'nu' + i, s + ' 푸아송 비', 0, 0.5), F: k['sF' + i] === '' ? null : cNum(k, 'sF' + i, s + ' 허용 굽힘 응력 (MPa)', 0, 1e5, true), H: k['sH' + i] === '' ? null : cNum(k, 'sH' + i, s + ' 허용 접촉 응력 (MPa)', 0, 1e5, true), N };
+    const HB = cNum(k, 'HB' + i, s + ' 경도 (HB)', 180, 400), life = (c, e) => N > 1e7 ? Math.min(1, c * N ** e) : 1; // AGMA 2001 1등급 조질 강, 10⁷회 · 99% 신뢰도 + 수명 계수
+    return { E: 206000, nu: 0.3, F: (0.533 * HB + 88.3) * life(1.3558, -0.0178), H: (2.22 * HB + 200) * life(1.4488, -0.023), N };
+  }, M = [mat(1), mat(2)];
+  const ZE = Math.sqrt(1 / (Math.PI * ((1 - M[0].nu ** 2) / M[0].E + (1 - M[1].nu ** 2) / M[1].E))), ZH = Math.sqrt(2 * Math.cos(bb) / (Math.cos(at) * Math.sin(at))), spur = Math.sqrt((4 - ea) / 3), Ze = eb >= 1 ? Math.sqrt(1 / ea) : Math.sqrt(spur * spur * (1 - eb) + eb / ea), Zb = 1 / Math.sqrt(ct);
+  // 한 쌍만 물리는 구간의 안쪽 끝에서 더 큰 응력 (ZB·ZD)
+  const q1 = Math.sqrt((ra1 / rb1) ** 2 - 1), q2 = Math.sqrt((ra2 / rb2) ** 2 - 1), inn = (p, q, zp, zq) => { const s = (p - TAU / zp) * (q - (ea - 1) * TAU / zq); return s > 0 ? Math.tan(at) / Math.sqrt(s) : Infinity; }, mix = v => { const w = Math.max(1, v); return eb >= 1 ? 1 : w - eb * (w - 1); };
+  const ZB = mix(inn(q1, q2, z1, z2)), ZD = mix(inn(q2, q1, z2, z1)); if (!isFinite(ZB) || !isFinite(ZD)) throw new Error('잇수가 너무 적어 접촉이 기초원까지 내려갑니다 — 잇수를 늘리거나 압력각을 키우세요');
+  const sH0 = ZH * ZE * Ze * Zb * Math.sqrt(Ft / (2 * r1 * b) * (u + 1) / u * K), t = [gearTooth(Z(z1), an, ean), gearTooth(Z(z2), an, ean)];
+  const rows = [], row = (id, val, lim, need) => rows.push({ id, val, lim, s: lim == null ? null : lim / val, need, ok: lim == null ? null : lim / val >= need * (1 - 1e-9) });
+  t.forEach((q, i) => { q.bend = Ft / (b * m) * q.YF * q.YS * Yb * K; row('bend' + (i + 1), q.bend, M[i].F, sf); });
+  row('pit1', sH0 * ZB, M[0].H, sh); row('pit2', sH0 * ZD, M[1].H, sh);
+  const few = [z1, z2].some(z => z < 2 * ct / Math.sin(at) ** 2 - 1e-9);
+  return { rows, ok: rows.some(r => r.ok === false) ? false : rows.some(r => r.ok == null) ? null : true, Ft, Fr, Fx, v, Kv, K, ea, eb, a, P: T * rpm * TAU / 60000, rpm2: rpm * z1 / z2, T2: T * z2 / z1, t, Yb, ZH, ZE, Ze, Zb, ZB, ZD, N: M.map(q => q.N), cut: cut || few };
+}
+function gearSmallest(k) { for (const m of GC_MODS) { try { const c = gearCalc({ ...k, m }); if (c.ok) return m; if (c.ok == null) return undefined; } catch (_) {} } return null; }
+const calcFeat = id => state.features.find(f => 'b' + f.id === id);
+function gearRead(ids) { // 고른 기어 바디 1 ~ 2개 → 칸 값 (변수 수식은 그대로)
+  const L = ids.map(calcFeat).filter(f => f && (f.type === 'gear' || f.type === 'hgear')); if (!L.length || L.length > 2 || L.length !== ids.length) throw new Error('평기어나 헬리컬 기어 바디를 하나 또는 둘 고르세요');
+  const R = L.map(f => { const r = resolveFeat(f, true); return { m: +r.m, pa: +r.pa, beta: f.type === 'hgear' ? +r.beta : 0, h: +r.h, dbl: f.type === 'hgear' && !!r.dbl, left: !!r.left }; }), [p, q] = R, f = L[0];
+  if (q && ['m', 'pa', 'beta'].some(a => Math.abs(p[a] - q[a]) > 1e-9)) throw new Error('두 기어의 모듈·압력각·나선각이 같아야 맞물립니다');
+  if (q && (p.dbl !== q.dbl || (p.beta > 0 && p.left === q.left))) throw new Error('두 헬리컬 기어의 감는 방향이 반대여야 맞물립니다');
+  return { m: f.m, pa: f.pa, beta: f.type === 'hgear' ? f.beta : 0, dbl: p.dbl, b: q && q.h < p.h ? L[1].h : f.h, z1: f.n, ...(q ? { z2: L[1].n } : {}) };
+}
+// ---- 압축 코일 스프링 (둥근 선): 스프링 상수·Wahl 응력·완전히 눌린 길이·옆으로 휨·고유 진동수·피로(Zimmerli + 굿맨)
+// 선재: [이름, A, m (인장 강도 = A / d^m), 선 지름 범위, G, E, 밀도, 허용 전단 = 인장의 비율] — Shigley 표 10-4 ~ 10-6
+const SP_MATS = {
+  music: ['피아노선 (SWP, ASTM A228)', [[0.1, 6.5, 2211, 0.145]], 80000, 196500, 7.85, 0.45], hard: ['경강선 (ASTM A227)', [[0.7, 12.7, 1783, 0.19]], 79300, 197000, 7.85, 0.45], oil: ['오일 템퍼선 (ASTM A229)', [[0.5, 12.7, 1855, 0.187]], 77200, 196500, 7.85, 0.5],
+  crv: ['크롬바나듐강 (ASTM A232)', [[0.8, 11.1, 2005, 0.168]], 77200, 203400, 7.85, 0.5], crsi: ['크롬규소강 (ASTM A401)', [[1.6, 9.5, 1974, 0.108]], 77200, 203400, 7.85, 0.5], ss: ['스테인리스 선 (STS302)', [[0.3, 2.5, 1867, 0.146], [2.5, 5, 2065, 0.263], [5, 10, 2911, 0.478]], 69000, 193000, 7.92, 0.35], custom: ['선재 값 직접 입력', null, 80000, 200000, 7.85, 0.45],
+};
+const SP_ENDS = [['cg', '끝을 닫고 평평하게 깎음'], ['c', '끝을 닫음'], ['og', '끝을 열고 평평하게 깎음'], ['o', '끝을 열어 둠']], SP_SEATS = [['flat', '양 끝이 평평한 판에 눌림'], ['one', '한쪽은 판, 한쪽은 돌 수 있음'], ['pin', '양 끝이 돌 수 있음'], ['free', '한쪽은 판, 한쪽은 자유']], SP_AL = { flat: 0.5, one: 0.707, pin: 1, free: 2 };
+const SP_DEF = { d: 2, D: 20, Nt: 8, L0: 45, L1: '', L2: 30, ends: 'cg', seat: 'flat', guide: false, mat: 'music', G: 80000, E: 200000, rho: 7.85, su: '', ta: '', rep: false, peen: false, hz: '', kt: '', sf: 1.2 };
+const SP_CLASH = 1.15, SP_SURGE = 15; // 완전히 눌리기까지 15% 여유, 고유 진동수는 되풀이의 15배 이상 (Shigley)
+function springCalc(k) {
+  const d = cNum(k, 'd', '선 지름 (mm)', 0, 100, true), D = cNum(k, 'D', '코일 지름 (선 중심, mm)', 0, 5000, true), Nt = cNum(k, 'Nt', '전체 감은 수', 1, 500), L0 = cNum(k, 'L0', '자유 길이 (mm)', 0, 1e5, true), L2 = cNum(k, 'L2', '가장 많이 눌린 길이 (mm)', 0, 1e5, true), L1 = k.L1 === '' ? L0 : cNum(k, 'L1', '처음 눌린 길이 (mm)', 0, 1e5, true), want = cNum(k, 'sf', '목표 안전율', 0, 100, true);
+  const C = D / d; if (C < 2) throw new Error('코일 지름은 선 지름의 2배 이상이어야 합니다');
+  const Q = SP_MATS[k.mat]; let G = Q[2], E = Q[3], rho = Q[4], su, ta;
+  if (k.mat === 'custom') { G = cNum(k, 'G', '전단 탄성 계수 (MPa)', 0, 1e7, true); E = cNum(k, 'E', '탄성 계수 (MPa)', 0, 1e7, true); if (!(E > G && E < 3 * G)) throw new Error('탄성 계수는 전단 탄성 계수의 1 ~ 3배 사이여야 합니다'); rho = cNum(k, 'rho', '선재 밀도 (g/cm³)', 0, 100, true); ta = cNum(k, 'ta', '허용 전단 응력 (MPa)', 0, 1e5, true); su = k.rep ? cNum(k, 'su', '인장 강도 (MPa)', 0, 1e5, true) : null; }
+  else { const r = Q[1].find(q => d >= q[0] - 1e-9 && d <= q[1] + 1e-9); if (!r) throw new Error(`이 선재는 선 지름 ${Q[1][0][0]} ~ ${Q[1][Q[1].length - 1][1]} mm까지만 강도 자료가 있습니다 — 다른 선재나 직접 입력을 고르세요`); su = r[2] / d ** r[3]; ta = Q[5] * su; }
+  const shut = k.ends[0] === 'c', dead = shut ? 2 : k.ends === 'og' ? 1 : 0, Na = Nt - dead; if (!(Na >= 0.5)) throw new Error('일하는 감은 수가 너무 적습니다 — 전체 감은 수를 늘리세요');
+  const Hs = d * (Nt + (k.ends === 'cg' || k.ends === 'og' ? 0 : 1)), room = L0 - Hs; if (!(room > 0)) throw new Error(`자유 길이가 완전히 눌린 길이 ${bjF(Hs)} mm보다 길어야 합니다`);
+  if (!(L2 < L0)) throw new Error('가장 많이 눌린 길이는 자유 길이보다 짧아야 합니다'); if (L2 < Hs - 1e-9) throw new Error(`완전히 눌린 길이 ${bjF(Hs)} mm보다 더 누를 수 없습니다`); if (L1 > L0 || L1 <= L2) throw new Error('처음 눌린 길이는 가장 많이 눌린 길이보다 길고 자유 길이 이하여야 합니다');
+  const rate = G * d ** 4 / (8 * D ** 3 * Na), KW = (4 * C - 1) / (4 * C - 4) + 0.615 / C, tau = F => KW * 8 * F * D / (Math.PI * d ** 3), y1 = L0 - L1, y2 = L0 - L2, F1 = rate * y1, F2 = rate * y2, Fs = rate * room;
+  const mass = n => Math.PI * D * n * Math.PI / 4 * d * d * rho * 1e-6, fn = 0.5 * Math.sqrt(rate * 1000 / mass(Na)); // kg, Hz (양 끝이 판에 닿은 스프링)
+  const lam = SP_AL[k.seat] * L0 / D, c1 = E / (2 * (E - G)), c2 = 2 * Math.PI ** 2 * (E - G) / (2 * G + E), w = 1 - c2 / (lam * lam), ycr = w <= 0 ? Infinity : L0 * c1 * (1 - Math.sqrt(w));
+  const rows = [], row = (id, val, lim, s, need) => rows.push({ id, val, lim, s, need, ok: s >= need * (1 - 1e-9) });
+  row('work', tau(F2), ta, ta / tau(F2), want); row('solid', tau(Fs), ta, ta / tau(Fs), 1); row('clash', y2, room, room / y2, SP_CLASH);
+  if (!k.guide) row('buckle', y2, ycr, ycr / y2, 1);
+  if (k.rep) { const [sa, sm] = k.peen ? [398, 534] : [241, 379], ssu = 0.67 * su, se = sm < ssu ? sa / (1 - sm / ssu) : 0; if (!(se > 0)) throw new Error('인장 강도가 너무 낮아 피로를 어림할 수 없습니다'); if (d > 10) throw new Error('피로 자료는 선 지름 10 mm까지만 있습니다'); const A = (tau(F2) - tau(F1)) / 2, M = (tau(F2) + tau(F1)) / 2; row('fat', A, se * Math.max(0, 1 - M / ssu), 1 / (A / se + M / ssu), want); }
+  if (k.hz !== '') { const hz = cNum(k, 'hz', '되풀이 빠르기 (회/초)', 0, 1e5, true); row('surge', hz, fn, fn / hz, SP_SURGE); }
+  const kt = k.kt === '' ? null : cNum(k, 'kt', '원하는 스프링 상수 (N/mm)', 0, 1e9, true);
+  return { d, D, C, L0, L1, L2, Hs, Na, rate, F1, F2, Fs, KW, su, ta, fn, ycr, rows, ok: rows.every(r => r.ok), mass: mass(Nt), wire: Math.PI * D * Nt, energy: (F2 * y2 - F1 * y1) / 2, turns: kt == null ? null : +(G * d ** 4 / (8 * D ** 3 * kt) + dead).toFixed(3) };
+}
+function springRead(ids) {
+  const f = ids.length === 1 && calcFeat(ids[0]); if (!f || f.type !== 'coil') throw new Error('스프링 바디를 하나 고르세요'); if (f.sq) throw new Error('사각 단면 스프링은 계산할 수 없습니다 — 둥근 선만 됩니다');
+  const L0 = +coilPlan(resolveFeat(f, true)).Hg.toFixed(4); return { d: f.wd, D: f.d, Nt: f.turns, L0, ends: (f.closed ? 'c' : 'o') + (f.ground ? 'g' : '') };
+}
+// 계산 칸의 치수로 스프링 바디: 자유 길이가 맞는 피치를 찾음
+function springFeat(k) {
+  const c = springCalc(k), f = { ...clone(DEFAULTS.coil), type: 'coil', d: k.D, wd: k.d, turns: k.Nt, closed: k.ends[0] === 'c', ground: k.ends.endsWith('g') }, r = { ...f, d: c.D, wd: c.d, turns: exprValue(k.Nt) }, H = p => coilPlan({ ...r, p }).Hg;
+  let lo = c.d * 1.0201, hi = Math.max(2 * lo, c.L0 * 2); if (H(lo) > c.L0) throw new Error('자유 길이가 짧아 선끼리 닿습니다 — 자유 길이를 늘리거나 감은 수를 줄이세요');
+  for (let i = 0; i < 60; i++) { const p = (lo + hi) / 2; if (H(p) < c.L0) lo = p; else hi = p; } f.p = +hi.toFixed(6); return f;
+}
+function springMake(k, put) { const f = springFeat(k); if (bodies.length) f.x = +(sceneBox().max.x + exprValue(k.D) / 2 + exprValue(k.d) + 20).toFixed(3); return 'b' + put(f).id; }
+function springSVG(c) { // 힘-길이 그림
+  const W = 640, a = 60, b = 70, X = y => a + (W - a - b) * y / (c.L0 - c.Hs), Y = F => 108 - 84 * F / c.Fs, q = v => +v.toFixed(1), t = (x, y, s, w = 'middle') => `<text x="${q(x)}" y="${q(y)}" text-anchor="${w}">${esc(s)}</text>`, dot = (L, F, s) => `<path class="shB" d="M${q(X(c.L0 - L))} 108V${q(Y(F))}H${a}"/><circle class="shD" cx="${q(X(c.L0 - L))}" cy="${q(Y(F))}" r="3.5"/>${t(X(c.L0 - L) - 6, Y(F) - 6, `${bjF(F)} N`, F > 0.12 * c.Fs ? 'end' : 'start')}${t(X(c.L0 - L), s, fmt(+L.toFixed(3)))}`;
+  return `<div class="shg"><figure><figcaption><span>누르는 힘과 스프링 길이 (mm)</span></figcaption><svg viewBox="0 0 ${W} 142" translate="no" aria-hidden="true" id="spFig"><path class="shA" d="M${a} 108L${q(X(c.L0 - c.L1))} ${q(Y(c.F1))}L${q(X(c.L0 - c.L2))} ${q(Y(c.F2))}V108z"/><path class="shB" d="M${a} 14V108H${W - b + 14}"/><path class="shL" d="M${a} 108L${W - b} 24V12"/>${c.L1 < c.L0 ? dot(c.L1, c.F1, 123) : ''}${dot(c.L2, c.F2, 123)}${t(a, 138, fmt(c.L0))}${t(W - b, 138, fmt(+c.Hs.toFixed(3)))}${t(W - b + 8, 28, `${bjF(c.Fs)} N`, 'start')}</svg></figure></div>`;
+}
+// ---- 계산 창의 틀
+const cIt = (l, v) => `<span>${l}</span> <b translate="no">${v}</b>`, cP = (id, L) => `<p class="hint" id="${id}">${L.map(q => cIt(...q)).join(' · ')}</p>`;
+const CALC = {
+  gear: {
+    key: 'gearcalcs', pre: 'GC', def: GC_DEF, blank: new Set(['Kv', 'sF1', 'sH1', 'sF2', 'sH2']), sel: { m1: GC_MATS, m2: GC_MATS }, calc: gearCalc, title: '기어 강도 계산', csv: 'draftline-gear.csv', i: 0, msg: '',
+    words: ['계산할 기어 짝', '기어 계산 추가', '기어 계산 이름', '이 기어 계산 지우기', '두 기어의 모듈·잇수·이 폭과 토크를 넣으면 이뿌리가 부러지는 굽힘과 이면이 패는 접촉 응력의 안전율을 계산합니다. [기어 계산 추가]를 누르세요.', '고른 기어에서 읽기'], read: gearRead,
+    checks: { bend1: ['구동 기어 이뿌리 굽힘', 'MPa'], bend2: ['피동 기어 이뿌리 굽힘', 'MPa'], pit1: ['구동 기어 이면 접촉', 'MPa'], pit2: ['피동 기어 이면 접촉', 'MPa'] },
+    form(k) {
+      const mat = (i, s) => [s + ' 재질', [['m' + i, s + ' 재질 종류', GC_MATS], ...(k['m' + i] === 'custom' ? [['sF' + i, s + ' 허용 굽힘 응력 (MPa)', '–'], ['sH' + i, s + ' 허용 접촉 응력 (MPa)', '–'], ['E' + i, s + ' 탄성 계수 (MPa)'], ['nu' + i, s + ' 푸아송 비']] : [['HB' + i, s + ' 경도 (HB)']])]];
+      let kv = ''; try { kv = bjF(gearCalc({ ...k, Kv: '' }).Kv); } catch (_) {}
+      return [['기어 짝 치수', [['m', '모듈 (이 직각)'], ['z1', '구동 기어 잇수'], ['z2', '피동 기어 잇수'], ['b', '맞물리는 이 폭 (mm)'], ['pa', '압력각 (°)'], ['beta', '나선각 (°)'], ['dbl', '헤링본 (축 힘 없음)', true]]], ['기어가 전하는 힘', [['T', '구동 기어 토크 (N·m)'], ['rpm', '구동 기어 회전수 (rpm)'], ['KA', '충격 계수 KA'], ['Kb', '이 폭 하중 쏠림 계수'], ['Qv', '기어 품질 번호 Qv'], ['Kv', '동하중 계수 Kv', kv], ['lh', '목표 수명 (시간)'], ['sf', '목표 굽힘 안전율'], ['sh', '목표 접촉 안전율']]], mat(1, '구동 기어'), mat(2, '피동 기어')];
+    },
+    info(k, c) {
+      return [['접선 힘', `${bjF(c.Ft)} N`], ['반지름 힘', `${bjF(c.Fr)} N`], ['축 힘', `${bjF(c.Fx)} N`], ['전달 동력', `${bjF(c.P)} kW`], ['원주 속도', `${bjF(c.v)} m/s`], ['중심 거리', `${bjF(c.a)} mm`], ['피동 기어 토크', `${bjF(c.T2)} N·m`], ['피동 기어 회전수', `${bjF(c.rpm2)} rpm`], ['물림률', bjF(c.ea)], ['나선 겹침률', bjF(c.eb)], ['동하중 계수 Kv', bjF(c.Kv)], ['치형 계수 YF', c.t.map(q => bjF(q.YF)).join(' / ')], ['응력 보정 계수 YS', c.t.map(q => bjF(q.YS)).join(' / ')]];
+    },
+    extra(k, c) {
+      let h = c.cut ? `<p class="hint err" id="cUnder">잇수가 적어 이뿌리가 파이거나 상대 이끝과 닿을 수 있습니다 — 실제 이는 계산보다 약합니다. 전위 기어는 계산하지 않습니다.</p>` : '';
+      if (c.ok == null) return h + `<p class="hint" id="cNoLim">허용 응력을 비운 기어는 응력만 보여 줍니다 — 재료 자료에서 찾아 넣으면 안전율을 판정합니다.</p>`;
+      const s = gearSmallest(k); return h + (s ? `<p class="hint" id="cBest">${cIt('이 조건을 모두 통과하는 가장 작은 표준 모듈', s)}${Math.abs(exprValue(k.m) - s) > 1e-9 ? ' <button class="btn" id="cUse">이 모듈로</button>' : ''}</p>` : `<p class="hint" id="cBest">모듈 20까지 모두 통과하는 값이 없습니다 — 이 폭·잇수·경도를 올리세요.</p>`);
+    },
+    use: k => { const m = gearSmallest(k); if (m) k.m = m; },
+    hint: `<p class="hint">굽힘은 ISO 6336-3, 접촉은 ISO 6336-2의 식을 줄인 어림 계산입니다. 전위가 없는 바깥 기어 짝만 보고(링 기어·랙·베벨·웜은 안 됨), 이뿌리 둥글림은 표준 랙(모듈의 0.38배)으로 봅니다. 화면의 기어 바디는 이뿌리가 둥글지 않으니 그대로 만들면 더 약합니다.</p><p class="hint">경도로 어림한 허용 응력은 AGMA 2001의 1등급 조질 강 식(HB 180 ~ 400)에 목표 수명의 반복 수를 반영한 값입니다. 침탄·주철·플라스틱 기어는 재료 자료의 허용 응력을 직접 넣으세요. 양쪽으로 번갈아 힘을 받는 이(중간 기어, 정역회전)는 굽힘 허용값을 70%쯤으로 낮춰 보세요.</p><p class="hint">충격 계수는 고르게 도는 모터와 기계면 1, 충격이 있으면 1.25 ~ 2 안팎입니다. 쏠림 계수는 축이 휘거나 어긋나 이 폭 한쪽에 힘이 몰리는 정도로, 대개 1.2 ~ 2입니다. 윤활·온도·얇은 테·이면 눌어붙음은 보지 않습니다.</p>`,
+  },
+  spring: {
+    key: 'springs', pre: 'SP', def: SP_DEF, blank: new Set(['L1', 'hz', 'kt', 'su', 'ta']), sel: { ends: SP_ENDS, seat: SP_SEATS, mat: Object.entries(SP_MATS).map(([a, b]) => [a, b[0]]) }, calc: springCalc, title: '스프링 계산', csv: 'draftline-spring.csv', i: 0, msg: '',
+    words: ['계산할 스프링', '스프링 계산 추가', '스프링 이름', '이 스프링 계산 지우기', '압축 스프링의 선 지름·코일 지름·감은 수·길이를 넣으면 스프링 상수와 누르는 힘, 응력·휨·피로의 안전율을 계산합니다. [스프링 계산 추가]를 누르세요.', '고른 스프링에서 읽기'], read: springRead,
+    checks: { work: ['가장 많이 눌렀을 때 응력', 'MPa'], solid: ['완전히 눌렸을 때 응력', 'MPa'], clash: ['완전히 눌리기까지 여유', 'mm'], buckle: ['옆으로 휘는 누름', 'mm'], fat: ['되풀이 응력 진폭 (피로)', 'MPa'], surge: ['스프링 고유 진동수', 'Hz'] },
+    form(k) {
+      return [['스프링 치수', [['d', '선 지름 (mm)'], ['D', '코일 지름 (선 중심, mm)'], ['Nt', '전체 감은 수'], ['L0', '자유 길이 (mm)'], ['ends', '양 끝 모양', SP_ENDS], ['kt', '원하는 스프링 상수 (N/mm)', '–']]], ['누르는 조건', [['L1', '처음 눌린 길이 (mm)', String(k.L0)], ['L2', '가장 많이 눌린 길이 (mm)'], ['seat', '양 끝 받침', SP_SEATS], ['sf', '목표 안전율'], ['hz', '되풀이 빠르기 (회/초)', '–'], ['guide', '봉이나 통이 옆으로 휘는 것을 막음', true], ['rep', '두 길이 사이를 되풀이함 (피로)', true], ...(k.rep ? [['peen', '숏 피닝한 스프링', true]] : [])]],
+        ['선재', [['mat', '스프링 선재', this.sel.mat], ...(k.mat === 'custom' ? [['G', '전단 탄성 계수 (MPa)'], ['E', '탄성 계수 (MPa)'], ['rho', '선재 밀도 (g/cm³)'], ['ta', '허용 전단 응력 (MPa)', ' '], ...(k.rep ? [['su', '인장 강도 (MPa)', ' ']] : [])] : [])]]];
+    },
+    info(k, c) {
+      return [['스프링 상수', `${bjF(c.rate)} N/mm`], ['처음 힘', `${bjF(c.F1)} N`], ['가장 큰 힘', `${bjF(c.F2)} N`], ['완전히 눌린 길이', `${bjF(c.Hs)} mm`], ['완전히 누르는 힘', `${bjF(c.Fs)} N`], ['일하는 감은 수', bjF(c.Na)], ['스프링 지수 D/d', bjF(c.C)], ['한 번 누를 때 일', `${bjF(c.energy / 1000)} J`], ['스프링 고유 진동수', `${bjF(c.fn)} Hz`], ['선 길이', `${bjF(c.wire)} mm`], ['스프링 질량', `${bjF(c.mass * 1000)} g`], ...(c.su ? [['선재 인장 강도', `${bjF(c.su)} MPa`]] : [])];
+    },
+    extra(k, c) {
+      return (c.C < 4 || c.C > 12 ? `<p class="hint err" id="cIndex">스프링 지수가 4 ~ 12를 벗어나 감기 어렵거나 잘 엉킵니다.</p>` : '') + (c.turns == null ? '' : `<p class="hint" id="cBest">${cIt('원하는 상수가 되는 전체 감은 수', c.turns)}${Math.abs(c.turns - exprValue(k.Nt)) > 5e-4 ? ' <button class="btn" id="cUse">이 감은 수로</button>' : ''}</p>`) + springSVG(c) + `<div class="row stkh"><button class="btn" id="cMake">이 치수로 스프링 바디 만들기</button></div>`;
+    },
+    use: k => { const c = springCalc(k); if (c.turns != null) k.Nt = c.turns; },
+    hint: `<p class="hint">둥근 선을 감은 압축 스프링만 계산합니다(당김·비틀림 스프링, 사각 선은 안 됨). 응력은 휜 선의 안쪽 쏠림까지 넣은 Wahl 식이고, 완전히 눌리기까지는 누름의 15% 이상 남아야 합격입니다.</p><p class="hint">선재 강도는 Shigley 책의 표에 있는 대표값이고, 허용 전단 응력은 인장 강도의 35 ~ 50%로 봅니다(미리 눌러 길들이지 않은 스프링). 피로는 무한 수명 기준의 Zimmerli 자료라 온도가 높거나 녹이 스는 곳에는 맞지 않습니다. 중요한 스프링은 제조사 자료로 확인하세요.</p>`,
+  },
+};
+function calcClean(C, v) {
+  return (Array.isArray(v) ? v : []).filter(k => k && typeof k === 'object').slice(0, CALC_MAX).map((k, i) => {
+    const o = { ...C.def, name: String(k.name ?? '').trim().slice(0, 40) || C.pre + (i + 1) };
+    for (const p in C.def) { if (!(p in k)) continue; if (C.sel[p]) { if (bjHas(C.sel[p], k[p])) o[p] = k[p]; } else if (typeof C.def[p] === 'boolean') o[p] = !!k[p]; else { const x = stkStr(k[p]); if (x !== '' || C.blank.has(p)) o[p] = x; } }
+    return o;
+  });
+}
+function calcRename(sub) { for (const C of Object.values(CALC)) for (const k of state[C.key] || []) for (const p in C.def) if (!C.sel[p] && typeof C.def[p] !== 'boolean' && isExpr(k[p])) k[p] = sub(k[p]); }
+const calcName = C => { let i = 1; while ((state[C.key] || []).some(k => k.name === C.pre + i)) i++; return C.pre + i; };
+function calcSet(C, fn) { checkpoint(); const L = state[C.key] ||= []; fn(L); if (!L.length) delete state[C.key]; persist(); }
+const cLim = (v, u) => v == null ? '–' : v === Infinity ? '∞' : `${bjF(v)} ${u}`, cVd = o => o == null ? '–' : o ? '<b class="stok">합격</b>' : '<b class="stke">불합격</b>';
+function calcHTML(C) {
+  const L = state[C.key] || []; C.i = Math.max(0, Math.min(C.i, L.length - 1)); const k = L[C.i], W = C.words, ex = ' autocomplete="off" spellcheck="false"', msg = C.msg ? `<p class="hint err" id="cMsg">${esc(C.msg)}</p>` : '';
+  let h = `<div class="row stkh">${L.length ? `<label>${W[0]} <select id="cSel" translate="no">${L.map((q, i) => `<option value="${i}" ${i === C.i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}<button class="btn" id="cNew">${W[1]}</button>${k ? `<label>${W[2]} <input data-c="name" value="${esc(k.name)}"${ex}></label><button class="btn" id="cDel">${W[3]}</button>` : ''}</div>`;
+  if (!k) return h + `<p class="hint">${W[4]}</p>` + msg;
+  let c = null, err = ''; try { c = C.calc(k); } catch (e) { err = String(e && e.message || e); }
+  C.form(k).forEach(([t, F], i) => {
+    h += `<h4 class="bjh">${t}</h4><div class="bjf">${F.map(([f, l, o]) => o === true ? `<label class="bjc"><input type="checkbox" data-c="${f}" ${k[f] ? 'checked' : ''}> <span>${l}</span></label>` : Array.isArray(o) ? `<label><span>${l}</span><select data-c="${f}">${opts(o, k[f])}</select></label>` : `<label><span>${l}</span><input data-c="${f}" value="${esc(k[f])}" placeholder="${esc(o || '')}"${ex}></label>`).join('')}</div>`;
+    if (!i) h += `<div class="row stkh"><button class="btn" id="cRead">${W[5]}</button></div>`;
+  });
+  h += msg; if (err) return h + `<p class="hint err" id="cErr">${esc(err)}</p>` + C.hint;
+  h += `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>강도 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${C.checks[r.id][0]}</td><td class="n">${cLim(r.val, C.checks[r.id][1])}</td><td class="n">${cLim(r.lim, C.checks[r.id][1])}</td><td class="n">${r.s == null ? '–' : bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`;
+  return h + cP('cInfo', C.info(k, c)) + C.extra(k, c) + C.hint;
+}
+function calcCSV(C, k) {
+  const c = C.calc(k), q = s => `"${String(s).replace(/"/g, '""')}"`, F = v => v == null ? '' : v === Infinity ? '∞' : bjF(v);
+  return '\ufeff강도 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [C.checks[r.id][0], F(r.val), F(r.lim), C.checks[r.id][1], F(r.s), r.need, r.ok == null ? '' : r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[C.words[2], k.name], ...C.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n');
+}
+function openCalc(C) {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) ? (act.id ? '#' + act.id : act.dataset.c ? `[data-c="${act.dataset.c}"]` : '') : '', top = xsheet.hidden ? 0 : body.scrollTop, cur = () => state[C.key][C.i], fail = e => { C.msg = String(e && e.message || e); };
+  openSheet(C.title, calcHTML(C), (state[C.key] || []).length ? [['CSV 복사·저장', () => { let s; try { s = calcCSV(C, cur()); } catch (e) { fail(e); openCalc(C); return; } closeSheet(); D.openText(C.title + ' CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', s, C.csv); }]] : []);
+  body.scrollTop = top; if (key) { const el = body.querySelector(key); if (el) { el.focus(); if (el.select) el.select(); } }
+  const again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('#cNew')) openCalc(C); }, 0), on = (id, fn) => { const el = body.querySelector(id); if (el) el.onclick = () => { C.msg = ''; try { fn(); } catch (e) { fail(e); } if (!xsheet.hidden) openCalc(C); }; };
+  on('#cNew', () => { if ((state[C.key] || []).length >= CALC_MAX) throw new Error(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); calcSet(C, L => { L.push(calcClean(C, [{ name: calcName(C) }])[0]); C.i = L.length - 1; }); });
+  on('#cDel', () => calcSet(C, L => L.splice(C.i, 1)));
+  on('#cRead', () => { const v = C.read([...selSet]); calcSet(C, () => Object.assign(cur(), v)); });
+  on('#cUse', () => calcSet(C, () => C.use(cur())));
+  on('#cMake', () => { springFeat(cur()); checkpoint(); const id = springMake(cur(), f => { const q = { ...f, id: state.nextFid++ }; insertFeat(q); return q; }); closeSheet(); selSet = new Set([id]); selBody = id; persist(); regen(); setView(); flash('계산한 치수로 스프링을 만들었습니다'); });
+  const sel = body.querySelector('#cSel'); if (sel) sel.onchange = () => { C.i = +sel.value; C.msg = ''; again(); };
+  for (const el of body.querySelectorAll('[data-c]')) {
+    el.onchange = () => {
+      const f = el.dataset.c, k = cur(); C.msg = '';
+      if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) C.msg = '계산 이름이 비어 있습니다'; else if (state[C.key].some(q => q !== k && q.name === n)) C.msg = '같은 이름의 계산이 이미 있습니다'; else calcSet(C, () => { k.name = n; }); }
+      else calcSet(C, () => { if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f]) k[f] = el.value; else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } });
+      again();
+    };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT' && el.type !== 'checkbox') { e.preventDefault(); el.blur(); } };
+  }
+}
+CALC.gear.args = { m: 'm', z1: 'z1', z2: 'z2', width: 'b', pa: 'pa', helix: 'beta', herringbone: 'dbl', torque: 'T', rpm: 'rpm', KA: 'KA', KHb: 'Kb', Qv: 'Qv', Kv: 'Kv', life: 'lh', hb1: 'HB1', hb2: 'HB2', bendLimit1: 'sF1', bendLimit2: 'sF2', contactLimit1: 'sH1', contactLimit2: 'sH2', E1: 'E1', E2: 'E2', nu1: 'nu1', nu2: 'nu2', target: 'sf', targetContact: 'sh' };
+CALC.spring.args = { wire: 'd', coil: 'D', turns: 'Nt', free: 'L0', L1: 'L1', L2: 'L2', ends: 'ends', seat: 'seat', guided: 'guide', material: 'mat', G: 'G', E: 'E', density: 'rho', tensile: 'su', shear: 'ta', repeat: 'rep', peened: 'peen', freq: 'hz', rate: 'kt', target: 'sf' };
+function calcScript(C, fn, o) { // → {k, c}: 이름 검사, 바디에서 읽기, 저장
+  const bad = m => { throw new Error(`cad.${fn}: ` + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {이름: 값, …} 형식이어야 합니다');
+  const q = { name: o.name || calcName(C) };
+  if (o.bodies != null) { try { Object.assign(q, C.read([].concat(o.bodies).map(String))); } catch (e) { bad(e.message); } }
+  for (const a of Object.keys(o)) if (!['name', 'save', 'bodies', 'make'].includes(a)) { if (!Object.hasOwn(C.args, a)) bad(`모르는 항목: ${a}`); const p = C.args[a]; if (o[a] == null) continue; if (C.sel[p] && !bjHas(C.sel[p], o[a])) bad(`${a} — ${C.sel[p].map(x => x[0]).join(', ')}`); q[p] = o[a]; }
+  if (C === CALC.gear) { for (const i of [1, 2]) if (['sF', 'sH', 'E', 'nu'].some(p => p + i in q)) { if ('HB' + i in q) bad(`hb${i} — 허용 응력·탄성 계수와 함께 쓸 수 없습니다`); q['m' + i] = 'custom'; } } else if (!('mat' in q) && ['G', 'E', 'rho', 'su', 'ta'].some(p => p in q)) q.mat = 'custom';
+  const k = calcClean(C, [q])[0]; let c; try { c = C.calc(k); } catch (e) { bad(e.message); }
+  if (o.save) { const L = state[C.key] || [], i = L.findIndex(x => x.name === k.name); if (i < 0 && L.length >= CALC_MAX) bad(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); state[C.key] = L; if (i >= 0) L[i] = k; else L.push(k); }
+  return { k, c };
+}
+const cRd = v => v == null ? null : v === Infinity ? 'infinite' : +v.toPrecision(8), cChecks = c => Object.fromEntries(c.rows.map(r => [r.id, { value: cRd(r.val), limit: cRd(r.lim), safety: cRd(r.s), need: r.need, ok: r.ok }]));
+function gearCalcScript(o) {
+  const { k, c } = calcScript(CALC.gear, 'gearCalc', o);
+  return { name: k.name, ok: c.ok, checks: cChecks(c), tangential: cRd(c.Ft), radial: cRd(c.Fr), axial: cRd(c.Fx), power: cRd(c.P), speed: cRd(c.v), center: cRd(c.a), contactRatio: cRd(c.ea), overlapRatio: cRd(c.eb), Kv: cRd(c.Kv), YF: c.t.map(q => cRd(q.YF)), YS: c.t.map(q => cRd(q.YS)), cycles: c.N.map(cRd), undercut: c.cut, smallestModule: gearSmallest(k) ?? null };
+}
+function springCalcScript(o, put) {
+  const { k, c } = calcScript(CALC.spring, 'springCalc', o); let id = null; if (o.make) { try { id = springMake(k, put); } catch (e) { throw new Error('cad.springCalc: ' + e.message); } }
+  return { name: k.name, ok: c.ok, checks: cChecks(c), rate: cRd(c.rate), F1: cRd(c.F1), F2: cRd(c.F2), solidLength: cRd(c.Hs), solidForce: cRd(c.Fs), active: cRd(c.Na), index: cRd(c.C), wahl: cRd(c.KW), frequency: cRd(c.fn), energy: cRd(c.energy / 1000), wire: cRd(c.wire), mass: cRd(c.mass * 1000), tensile: cRd(c.su), turnsForRate: c.turns, ...(id ? { body: id } : {}) };
+}
 // ---------------------------------------------------------------- 판재 네스팅 (판 부품·판금 전개도를 판재에 배치)
 // state.nest = {W, H, gap, margin, rot, inHoles, label, qty:{바디 id: 개수}} — 숫자 칸은 변수 수식 가능. 배치 결과(nst.res)는 저장하지 않음
 const NEST_ROT_L = [['none', '돌리지 않음'], ['half', '180°만 (결 방향 유지)'], ['quarter', '90°씩'], ['eighth', '45°씩']];
@@ -10951,6 +11165,8 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
 cad.nest({W, H, gap, margin, kerf(절단 폭), rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
 cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', washer, n, torque, mu, alpha, muJoint, grip, hole, mat, embed, axial, shear, bend, twist, circle, repeat, target, save}) → {torque, preloadMax, preloadMin, checks, ok, smallest}  볼트 체결 (torque N·m 생략 = 항복의 90%, axial·shear N, bend·twist N·m은 이음 전체 값)   cad.boltJoints() → 저장한 볼트 이음
 cad.shaft({segs:[{L, d, di, kf}] 또는 body:id, loads:[{x, T, F, ang, axial, mass} | {x, T, gear:피치원 지름, pa, helix, ang}], supports:[{x, type:'ball'|'roller'|'plain', C, C0}], locate, rpm, material, surface, gravity, life, reliability, target, maxDeflection, maxSlope, save}) → {checks, supports, maxDeflection, criticalSpeed, twist, ok}  축·베어링 (T N·m, C kN, ang 0 = 위)   cad.shafts() → 저장한 축
+cad.gearCalc({m, z1, z2, width, pa, helix, herringbone 또는 bodies:[기어 id, 짝 id], torque, rpm, KA, KHb, Qv 또는 Kv, life, hb1, hb2 또는 bendLimit1, contactLimit1, E1, nu1, …2, target, targetContact, save}) → {checks, tangential, radial, axial, contactRatio, YF, YS, smallestModule, ok}  기어 강도 (torque N·m)   cad.gearCalcs() → 저장한 계산
+cad.springCalc({wire, coil, turns, free, L1, L2, ends:'cg'|'c'|'og'|'o' 또는 bodies:스프링 id, seat:'flat'|'one'|'pin'|'free', guided, material, repeat, peened, freq, rate, target, save, make}) → {checks, rate, F1, F2, solidLength, solidForce, frequency, turnsForRate, body, ok}  압축 스프링 (make = 바디 만들기)   cad.springCalcs() → 저장한 계산
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
 sketch.import(DXF 또는 SVG 글자, {unit:'auto'|'mm'|'cm'|'m'|'in'|'ft'|'px'|'pt', scale, at:'origin'|'center'|'right'|'file'|[x,y], join, gap, text, dims, layers:[이름]}) → {ids, width, height, layers, joined, skipped, …}  도면 파일 내용을 스케치 도형으로
@@ -11014,6 +11230,7 @@ function scriptAPI(logf) {
     if (p.snap != null) q.snap = !!p.snap; if (p.flip != null) q.flip = !!p.flip;
     push(q); return id;
   };
+  const calcList = (t, fn, list) => { const C = CALC[t]; if (list === null) { delete state[C.key]; stale = true; } else if (list !== undefined) throw new Error(`cad.${fn}: 인자 없이 부르거나 null(모두 지우기)을 넣으세요`); return clone(state[C.key] || []); };
   const prim = type => (p = {}) => {
     const f = { type, op: p.op || 'new', target: p.target || '' };
     if (p.size != null) { const sd = stdDims(type, p.size, !!p.socket); if (!sd) throw new Error(`${type}.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd); }
@@ -11747,6 +11964,10 @@ function scriptAPI(logf) {
     tolStack(o) { const r = stackScript(o); if (o.save) stale = true; return r; }, // 공차 누적: 이어진 치수의 최악·통계 합
     boltJoint(o) { const r = boltScript(o); if (o.save) stale = true; return r; }, // 볼트 체결: 토크·체결력·안전율
     shaft(o) { sync(); const r = shaftScript(o); if (o.save) stale = true; return r; }, // 축·베어링: 처짐·응력·위험 속도·수명
+    gearCalc(o) { sync(); const r = gearCalcScript(o); if (o.save) stale = true; return r; }, // 기어 강도: 이뿌리 굽힘·이면 접촉
+    springCalc(o) { sync(); const r = springCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 압축 스프링: 상수·응력·휨·피로
+    gearCalcs(list) { return calcList('gear', 'gearCalcs', list); }, // 저장한 계산 목록 (null = 모두 지우기)
+    springCalcs(list) { return calcList('spring', 'springCalcs', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
       return clone(state.shafts || []);
@@ -14966,6 +15187,8 @@ function command(c) {
     case 'tolstack': return openStack();
     case 'boltcalc': return openBolt();
     case 'shaftcalc': return openShaft();
+    case 'gearcalc': return openCalc(CALC.gear);
+    case 'springcalc': return openCalc(CALC.spring);
     case 'nest': return openNest();
     case 'quote': return openQuote();
     case 'fbox': return openBox();
