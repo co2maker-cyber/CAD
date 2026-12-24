@@ -13084,6 +13084,108 @@ function kyCalcScript(o) {
   const { k, c } = calcScript(CALC.key, 'keyCalc', o), b = kyBest(c.q), { q } = c, r = cRd;
   return { name: k.name, kind: q.kind, ok: c.ok, checks: cChecks(c), maxTorque: r(c.Tmax), force: r(c.F), loadedLength: r(c.le), coreD: r(q.core), ...(q.kind === 'key' ? { key: { b: q.b, h: q.h, t1: q.t1 } } : { contactHeight: r(q.hc), meanD: r(q.dm) }), neededLength: r(b.need), length: b.L, compare: kyCompare(k, c).map(([, s, v], i) => ({ joint: s, maxTorque: r(v) })) };
 }
+// ---------------------------------------------------------------- V벨트 전동 계산
+// state.vbelts = [{name, sec, P, n1, KS, dk, d1, d2, C, Lb, Z, Pb, cm, cd, cw}] — 숫자 칸은 변수 수식 가능
+// 정격 동력 = d·r·[K1 − K2/d − K3·(d·r)² − K4·log(d·r)] + K2·r·(1 − 1/KSR) (d 인치, r 천 rpm, 마력 — ANSI/RMA IP-20·IP-22 꼴)
+// 단면: [폭 mm, 높이 mm, 질량 kg/m, 가장 작은 권장 피치 지름 mm, 바깥지름 − 피치 지름 mm, 번호(인치) → 피치 길이에 더할 인치, 길이 계수가 1인 길이(인치), 길이 계수 지수, K1, K2, K3, K4]
+const VB_SEC = {
+  A: [12.7, 8, 0.105, 75, 6.35, 1.3, 68, 0.24, 1.004, 1.652, 1.547e-4, 0.2126], B: [16.7, 10.7, 0.19, 125, 8.89, 1.8, 90, 0.24, 1.769, 4.372, 3.081e-4, 0.3658],
+  C: [22.2, 13.5, 0.31, 215, 10.16, 2.9, 144, 0.22, 3.325, 12.07, 5.828e-4, 0.6886], D: [31.8, 19, 0.62, 330, 15.24, 3.3, 240, 0.21, 7.16, 43.21, 1.384e-3, 1.454],
+  '3VX': [9.5, 8, 0.075, 56, 1.27, -0.157, 65.6, 0.193, 1.1691, 1.5295, 1.5229e-4, 0.1596], '5VX': [16, 13.5, 0.2, 112, 2.54, -0.314, 129, 0.159, 3.3038, 7.781, 3.6432e-4, 0.43343],
+  '5V': [16, 13.5, 0.2, 180, 2.54, -0.314, 129, 0.159, 3.314, 10.123, 5.8758e-4, 0.46527], '8V': [25.5, 23, 0.52, 315, 5.08, -0.628, 243, 0.157, 8.6628, 49.323, 1.5804e-3, 1.1669],
+};
+const VB_SECS = [...Object.entries(VB_SEC).map(([s, q]) => [s, `${s} · ${q[0]} × ${q[1]} mm`]), ['custom', '다른 벨트 (값 직접 입력)']], VB_DK = [['pitch', '피치 지름'], ['out', '풀리 바깥지름']];
+const vbRun = (a, b, s) => { const o = []; for (let x = a; x <= b; x += s) o.push(x); return o; };
+const VB_NAR = [250, 265, 280, 300, 315, 335, 355, 375, 400, 425, 450, 475, 500, 530, 560, 600, 630, 670, 710, 750, 800, 850, 900, 950, 1000, 1060, 1120, 1180, 1250, 1320, 1400, 1500, 1600, 1700, 1800, 1900, 2000, 2120, 2240, 2360, 2500, 2650, 2800, 3000, 3150, 3350, 3550, 3750, 4000, 4250, 4500, 4750, 5000];
+const VB_LEN = { A: [...vbRun(20, 100, 1), ...vbRun(105, 180, 5)], B: [...vbRun(25, 100, 1), ...vbRun(105, 240, 5), ...vbRun(250, 360, 10)], C: [...vbRun(45, 100, 1), ...vbRun(105, 240, 5), ...vbRun(250, 420, 10)], D: [...vbRun(100, 240, 5), ...vbRun(250, 660, 10)], '3VX': VB_NAR.filter(x => x <= 1400), '5VX': VB_NAR.filter(x => x >= 500 && x <= 2000), '5V': VB_NAR.filter(x => x >= 500 && x <= 3550), '8V': VB_NAR.filter(x => x >= 1000) };
+const VB_KSR = [[1.02, 1], [1.05, 1.0112], [1.08, 1.0226], [1.11, 1.0344], [1.15, 1.0463], [1.21, 1.0586], [1.28, 1.0711], [1.4, 1.084], [1.65, 1.0972], [Infinity, 1.1106]], VB_KSN = [[1.02, 1], [1.06, 1.0096], [1.12, 1.0266], [1.19, 1.0473], [1.27, 1.0655], [1.39, 1.0805], [1.58, 1.0956], [1.95, 1.1089], [3.39, 1.1198], [Infinity, 1.1278]]; // 회전비 → KSR
+const VB_VMAX = 33, VB_WRAP = 120, VB_DEF = { sec: 'A', P: 2.2, n1: 1750, KS: 1.2, dk: 'pitch', d1: 100, d2: 200, C: '', Lb: '', Z: '', Pb: '', cm: 0.1, cd: 75, cw: 13 };
+const vbNar = s => /V/.test(s), vbInch = s => vbNar(s) ? 0.1 : 1; // 세폭 벨트 번호는 0.1인치 단위
+const vbLen = (C, D, d) => { const e = (D - d) / 2; return 2 * Math.sqrt(C * C - e * e) + Math.PI * (D + d) / 2 + 2 * e * Math.asin(e / C); };
+function vbCen(L, D, d) { let lo = (D + d) / 2, hi = L; if (vbLen(lo, D, d) >= L) return null; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (vbLen(m, D, d) < L) lo = m; else hi = m; } return (lo + hi) / 2; }
+function vbRate(s, d, n, R) { // 가닥 하나의 정격 동력 kW (감긴 각 180°, 기준 길이)
+  const [K1, K2, K3, K4] = VB_SEC[s].slice(8), r = n / 1e3, x = d / 25.4 * r, ks = (vbNar(s) ? VB_KSN : VB_KSR).find(q => R < q[0])[1];
+  return 0.7457 * (x * (K1 - K2 * 25.4 / d - K3 * x * x - K4 * Math.log10(x)) + K2 * r * (1 - 1 / ks));
+}
+function vbIn(k) {
+  const opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), cu = k.sec === 'custom', S = cu ? null : VB_SEC[k.sec], q = { sec: k.sec, cu, P: cNum(k, 'P', '전달할 동력 (kW)', 0, 1e4, true), n1: cNum(k, 'n1', '구동 풀리 회전수 (rpm)', 0, 2e4, true), KS: cNum(k, 'KS', '충격 계수', 1, 5) };
+  const off = k.dk === 'out' ? (cu ? 0 : S[4]) : 0; q.d1 = cNum(k, 'd1', '구동 풀리 지름 (mm)', 0, 5000, true) - off; q.d2 = cNum(k, 'd2', '피동 풀리 지름 (mm)', 0, 5000, true) - off; if (!(Math.min(q.d1, q.d2) > 5)) throw new Error('풀리 지름이 너무 작습니다');
+  q.C = opt('C', '원하는 중심 거리 (mm)', 2e4); q.Lb = opt('Lb', cu ? '벨트 피치 길이 (mm)' : '벨트 번호', 1e5); q.Z = k.Z === '' || k.Z == null ? null : cInt(k, 'Z', '벨트 가닥 수', 1, 50); q.Pb = opt('Pb', '가닥당 정격 동력 (kW)', 1e4);
+  if (cu) { if (q.Pb == null) throw new Error('다른 벨트는 자료표에서 찾은 가닥당 정격 동력을 넣어야 합니다'); q.m = cNum(k, 'cm', '벨트 1 m 질량 (kg)', 0, 20, true); q.dmin = cNum(k, 'cd', '가장 작은 권장 풀리 지름 (mm)', 0, 5000, true); q.w = cNum(k, 'cw', '벨트 폭 (mm)', 0, 500, true); q.h = 0; }
+  else [q.w, q.h, q.m, q.dmin] = S;
+  return q;
+}
+function vbSolve(q) {
+  const D = Math.max(q.d1, q.d2), d = Math.min(q.d1, q.d2), R = D / d, n = q.n1 * q.d1 / d, v = Math.PI * q.d1 * q.n1 / 6e4, C0 = q.C ?? Math.max(D, (D + 3 * d) / 2), near = (D + d) / 2 + q.h; let L, no = null, KL = 1;
+  if (C0 <= near) throw new Error('중심 거리가 짧아 두 풀리가 부딪힙니다');
+  if (q.cu) L = q.Lb ?? vbLen(C0, D, d);
+  else {
+    const S = VB_SEC[q.sec], pl = N => (N * vbInch(q.sec) + S[5]) * 25.4;
+    if (q.Lb != null) no = q.Lb; else { let e = Infinity; for (const N of VB_LEN[q.sec]) { const c = vbCen(pl(N), D, d); if (c != null && c > near && Math.abs(c - C0) < e) { e = Math.abs(c - C0); no = N; } } if (no == null) throw new Error('이 풀리에 맞는 흔한 길이의 벨트가 없습니다 — 벨트 번호를 직접 넣거나 더 큰 단면을 고르세요'); }
+    L = pl(no); if (!(L > 0)) throw new Error('벨트가 짧아 두 풀리가 부딪힙니다'); KL = (no * vbInch(q.sec) / S[6]) ** S[7];
+  }
+  const C = vbCen(L, D, d); if (C == null || C <= near) throw new Error('벨트가 짧아 두 풀리가 부딪힙니다');
+  const th = Math.PI - 2 * Math.asin((D - d) / 2 / C), wrap = th * 180 / Math.PI, Ka = Math.min(1, 1.25 * (1 - 5.123 ** (-wrap / 180))), P0 = q.Pb ?? vbRate(q.sec, d, n, R), Pz = Math.max(0, P0 * Ka * KL), Pd = q.P * q.KS;
+  const need = Pz > 0 ? Math.max(1, Math.ceil(Pd / Pz - 1e-9)) : null, Z = q.Z ?? need ?? 1, rows = [], row = (id, val, lim, s) => rows.push({ id, val, lim, need: 1, s, ok: s >= 1 - 1e-9 });
+  row('power', Pd, Z * Pz, Z * Pz / Pd); row('speed', v, VB_VMAX, VB_VMAX / v); row('small', d, q.dmin, d / q.dmin); row('wrap', wrap, VB_WRAP, wrap / VB_WRAP);
+  const Fe = 1e3 * Pd / v / Z, Fc = q.m * v * v, T0 = Fe * (2.5 - Ka) / Ka / 2 + Fc, t = Math.sqrt(C * C - ((D - d) / 2) ** 2);
+  return { q, D, d, R, n, n2: q.n1 * q.d1 / q.d2, v, C0, C, L, no, KL, Ka, wrap, P0, Pz, Pd, need, Z, T0, F1: T0 + Fe / 2, F2: T0 - Fe / 2, Fc, Fs: 2 * Z * T0 * Math.sin(th / 2), t, push: T0 / 16, hz: Math.sqrt(T0 / q.m) / (2 * t / 1e3), bends: 2e3 * v / L, rows, ok: rows.every(r => r.ok) };
+}
+const vbCalc = k => vbSolve(vbIn(k));
+// 같은 풀리(피치 지름)·중심 거리에 다른 단면을 걸었을 때 — [단면, 번호, 가닥당 kW, 가닥 수, 폭 합]
+function vbCompare(c) {
+  const { q } = c, out = []; if (q.cu) return out;
+  for (const s in VB_SEC) { const S = VB_SEC[s]; if (c.d < S[3] * (1 - 1e-9)) continue; try { const r = vbSolve({ ...q, sec: s, w: S[0], h: S[1], m: S[2], dmin: S[3], Pb: s === q.sec ? q.Pb : null, C: c.C, Lb: s === q.sec ? c.no : null, Z: null }); if (r.need != null && r.need <= 12 && r.ok) out.push([s, r.no, r.Pz, r.need, r.need * S[0]]); } catch (_) {} }
+  return out;
+}
+function vbRead(ids) { // 둥근 바디 두 개 → 바깥지름과 축 사이 거리 (먼저 고른 것 = 구동 풀리)
+  const bad = () => { throw new Error('나란한 풀리 바디 두 개를 고르세요 — 먼저 고른 쪽이 구동 풀리입니다'); }; if (ids.length !== 2) bad();
+  const B = ids.map(id => {
+    const b = findBody(id); if (!b) throw new Error('바디를 찾을 수 없습니다'); const p = b.geom.attributes.position, x = new THREE.Box3().setFromBufferAttribute(p), s = x.getSize(V3()).toArray(), c = x.getCenter(V3()).toArray(), a = p.array;
+    return { c, s, ok: [0, 1, 2].map(i => { const u = (i + 1) % 3, w = (i + 2) % 3; if (Math.abs(s[u] / s[w] - 1) > 0.005) return false; let m = 0; for (let j = 0; j < a.length; j += 3) m = Math.max(m, Math.hypot(a[j + u] - c[u], a[j + w] - c[w])); return m < 0.505 * Math.max(s[u], s[w]) && m; }) };
+  });
+  let best = null; for (const i of [0, 1, 2]) { if (!B[0].ok[i] || !B[1].ok[i]) continue; const e = Math.abs(B[0].c[i] - B[1].c[i]); if (!best || e < best.e) best = { i, e }; } if (!best) bad();
+  const { i } = best, u = (i + 1) % 3, w = (i + 2) % 3, r = x => +x.toFixed(3), C = Math.hypot(B[0].c[u] - B[1].c[u], B[0].c[w] - B[1].c[w]); if (C <= B[0].ok[i] + B[1].ok[i]) throw new Error('두 풀리가 겹쳐 있습니다 — 축 사이를 벌려 놓은 뒤 읽으세요');
+  return { dk: 'out', d1: r(2 * B[0].ok[i]), d2: r(2 * B[1].ok[i]), C: r(C), Lb: '' };
+}
+function vbSVG(c) { // 축 방향에서 본 모습, 왼쪽 = 구동 풀리
+  const { q } = c, W = 640, w = c.C + (q.d1 + q.d2) / 2, s = Math.min(420 / w, 120 / c.D), r1 = q.d1 / 2 * s, r2 = q.d2 / 2 * s, x1 = (W - w * s) / 2 + r1, x2 = x1 + c.C * s, y = 72, f = Math.acos((r1 - r2) / (c.C * s)), r = v => +v.toFixed(1), P = (x, R, sg) => `${r(x + R * Math.cos(f))} ${r(y + sg * R * Math.sin(f))}`, circ = (x, R) => `<circle class="shS" cx="${r(x)}" cy="${y}" r="${r(R)}"/><circle class="shB" cx="${r(x)}" cy="${y}" r="3"/>`, t = (x, yy, m) => `<text x="${r(x)}" y="${r(yy)}" text-anchor="middle">${esc(m)}</text>`;
+  return `<div class="shg"><figure><figcaption><span>축 방향에서 본 모습 — 왼쪽이 구동 풀리</span></figcaption><svg viewBox="0 0 ${W} 166" translate="no" aria-hidden="true" id="vbFig">${circ(x1, r1)}${circ(x2, r2)}<path class="shL" style="stroke-width:3" d="M${P(x1, r1, -1)}L${P(x2, r2, -1)}A${r(r2)} ${r(r2)} 0 ${f > Math.PI / 2 ? 1 : 0} 1 ${P(x2, r2, 1)}L${P(x1, r1, 1)}A${r(r1)} ${r(r1)} 0 ${f < Math.PI / 2 ? 1 : 0} 1 ${P(x1, r1, -1)}z"/>${t(x1, 158, `Ø${bjF(q.d1)} · ${bjF(q.n1)} rpm`)}${t(x2, 158, `Ø${bjF(q.d2)} · ${bjF(c.n2)} rpm`)}${c.C * s > 250 ? t((x1 + r1 + x2 - r2) / 2, y + 4, `${bjF(c.C)} mm`) : ''}</svg></figure></div>`;
+}
+const vbName = c => c.no == null ? `${bjF(c.L)} mm` : `${c.q.sec}${c.no}`;
+CALC.vbelt = {
+  key: 'vbelts', pre: 'VB', def: VB_DEF, blank: new Set(['C', 'Lb', 'Z', 'Pb']), sel: { sec: VB_SECS, dk: VB_DK }, calc: vbCalc, title: 'V벨트 전동 계산', csv: 'draftline-vbelt.csv', i: 0, msg: '',
+  words: ['계산할 V벨트', 'V벨트 계산 추가', 'V벨트 계산 이름', '이 V벨트 계산 지우기', '동력과 회전수, 두 풀리의 지름을 넣으면 필요한 V벨트 가닥 수와 길이, 걸어 둘 장력을 계산합니다. [V벨트 계산 추가]를 누르세요.', '고른 풀리 두 개에서 읽기'], read: vbRead,
+  checks: { power: ['충격까지 본 동력과 벨트가 전하는 동력', 'kW'], speed: ['벨트가 달리는 속도', 'm/s'], small: ['작은 풀리 지름과 가장 작은 권장 값', 'mm'], wrap: ['작은 풀리에 감긴 각', '°'] },
+  changed(k, f) { if (f === 'sec') { k.Lb = ''; k.Pb = ''; } }, // 단면을 바꾸면 벨트 번호·정격 동력은 맞지 않으므로 비움
+  form(k) {
+    const cu = k.sec === 'custom'; let c = null; try { c = vbCalc({ ...k, C: '', Lb: '', Z: '', Pb: cu ? k.Pb : '' }); } catch (_) {} let c2 = null; try { c2 = vbCalc({ ...k, Lb: '', Z: '' }); } catch (_) {} const a = v => v == null ? '' : bjF(v);
+    return [['전할 동력', [['P', '전달할 동력 (kW)'], ['n1', '구동 풀리 회전수 (rpm)'], ['KS', '충격 계수']]],
+      ['풀리와 벨트', [['sec', '벨트 단면', VB_SECS], ['dk', '넣는 지름', VB_DK], ['d1', '구동 풀리 지름 (mm)'], ['d2', '피동 풀리 지름 (mm)'], ['C', '원하는 중심 거리 (mm)', a(c && c.C0)], ['Lb', cu ? '벨트 피치 길이 (mm)' : '벨트 번호', a(c2 && (cu ? c2.L : c2.no))], ['Z', '벨트 가닥 수', a(c2 && c2.need)], ['Pb', '가닥당 정격 동력 (kW)', cu ? '' : a(c && c.P0)], ...(cu ? [['cm', '벨트 1 m 질량 (kg)'], ['cd', '가장 작은 권장 풀리 지름 (mm)'], ['cw', '벨트 폭 (mm)']] : [])]]];
+  },
+  info(k, c) {
+    const u = (l, v, m) => [l, `${bjF(v)} ${m}`.trim()];
+    return [['거는 벨트와 가닥 수', `${vbName(c)} × ${c.Z}`], u('벨트 피치 길이', c.L, 'mm'), u('실제 중심 거리', c.C, 'mm'), u('피동 풀리 속도', c.n2, 'rpm'), u('가닥당 정격 동력', c.P0, 'kW'), ['감긴 각 계수', c.Ka.toFixed(3)], ['벨트 길이 계수', c.KL.toFixed(3)], u('가닥당 전할 수 있는 동력', c.Pz, 'kW'), u('가닥마다 걸어 둘 장력', c.T0, 'N'), u('돌 때 팽팽한 쪽 장력', c.F1, 'N'), u('돌 때 느슨한 쪽 장력', c.F2, 'N'), u('멈췄을 때 축을 당기는 힘', c.Fs, 'N'), u('풀리 사이 곧은 길이', c.t, 'mm'), u('벨트가 굽는 횟수', c.bends, '/s')];
+  },
+  extra(k, c) {
+    const { q } = c, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, T = vbCompare(c), far = q.C != null && Math.abs(c.C / q.C - 1) > 0.05;
+    return (c.need == null ? e('cBest', '이 속도와 풀리 지름에서는 벨트가 동력을 전하지 못합니다 — 풀리를 키우거나 회전수를 낮추세요.') : `<p class="hint" id="cBest">${cIt('필요한 가닥 수', c.need)}${q.Z == null || q.Z === c.need ? '' : ' <button class="btn" id="cUse">이 가닥 수로</button>'}</p>`)
+      + (c.need > 8 ? e('vbMany', '가닥이 많으면 길이가 조금씩 달라 힘이 고르게 나뉘지 않습니다 — 풀리를 키우거나 더 큰 단면을 고르세요.') : '') + (far ? e('vbFar', '벨트 길이가 정해져 있어 중심 거리가 원하는 값에서 많이 벗어났습니다.') : '') + (c.C > 1.5 * (c.D + c.d) ? e('vbLong', '중심 거리가 두 풀리 지름을 더한 값의 1.5배보다 깁니다 — 벨트가 출렁일 수 있습니다.') : '')
+      + `<p class="hint" id="vbSet">${cIt('장력 맞추기: 곧은 부분 가운데를 누르는 거리', `${bjF(c.t / 64)} mm`)} · ${cIt('그때 누르는 힘', `${bjF(c.push)} N`)} · ${cIt('튕겼을 때 떨림', `${bjF(c.hz)} Hz`)}</p>` + vbSVG(c)
+      + (T.length ? `<div class="cfgwrap"><table class="xtable" id="vbT"><thead><tr><th>같은 풀리에 거는 벨트</th><th style="text-align:right">가닥당 전할 수 있는 동력 (kW)</th><th style="text-align:right">필요한 가닥 수</th><th style="text-align:right">벨트 폭을 더한 값 (mm)</th></tr></thead><tbody>${T.map(([s, n, p, z, w]) => `<tr><td translate="no">${s}${n}</td><td class="n">${bjF(p)}</td><td class="n">${z}</td><td class="n">${bjF(w)}</td></tr>`).join('')}</tbody></table></div>` : '');
+  },
+  use: k => { const z = vbCalc(k).need; if (z != null) k.Z = z; },
+  hint: `<p class="hint">충격 계수는 송풍기·원심 펌프처럼 고르게 도는 기계 1 ~ 1.2, 공작 기계·컨베이어 1.2 ~ 1.4, 왕복 압축기·분쇄기 1.4 ~ 1.8을 흔히 씁니다. 오래 돌리거나 자주 켜고 끄면 더 크게 잡으세요.</p><p class="hint">중심 거리·벨트 번호·가닥 수를 비우면 알맞은 값을 찾습니다. 벨트 번호는 A·B·C·D가 안쪽 둘레 인치, 3VX·5V 같은 세폭 벨트가 바깥 유효 둘레 0.1인치 단위입니다. 벨트를 걸고 조이려면 축 하나를 움직일 수 있어야 합니다.</p><p class="hint">정격 동력은 미국 규격(ANSI/RMA) 식으로 셈한 어림값이라 만든 회사마다 다릅니다. 살 벨트의 자료표에 있는 값을 [가닥당 정격 동력]에 넣으면 그 값으로 계산합니다. SPZ·SPA·SPB 벨트는 단면에서 [다른 벨트]를 골라 넣으세요. 새 벨트는 처음에 늘어나므로 장력을 1.3배쯤으로 걸고 하루쯤 돌린 뒤 다시 맞춥니다.</p><p class="hint">벨트 수명, 온도와 기름, 누름 풀리, 꼬아 건 벨트, 평벨트는 보지 않습니다. 이가 있는 타이밍 벨트는 표준 부품에서 만드세요.</p>`,
+};
+CALC.vbelt.args = { section: 'sec', power: 'P', rpm: 'n1', KS: 'KS', dia: 'dk', d1: 'd1', d2: 'd2', center: 'C', belt: 'Lb', count: 'Z', rating: 'Pb', mass: 'cm', minD: 'cd', width: 'cw' };
+CALC.vbelt.fix = (q, bad, o) => {
+  if (q.sec !== 'custom') for (const a of ['mass', 'minD', 'width']) if (o[a] != null) bad(`${a} — section:'custom'에서만 쓰는 항목입니다`);
+  for (const [a, p] of [['power', 'P'], ['rpm', 'n1'], ['d1', 'd1'], ['d2', 'd2'], ...(q.sec === 'custom' ? [['rating', 'Pb'], ['mass', 'cm'], ['minD', 'cd']] : [])]) if (!(p in q)) bad(`${a} 값을 넣으세요`);
+};
+function vbCalcScript(o) {
+  const { k, c } = calcScript(CALC.vbelt, 'vbeltCalc', o), r = cRd;
+  return { name: k.name, ok: c.ok, checks: cChecks(c), belt: vbName(c), count: c.Z, neededCount: c.need, length: r(c.L), center: r(c.C), ratio: r(c.q.d2 / c.q.d1), rpm2: r(c.n2), speed: r(c.v), wrap: r(c.wrap), rating: r(c.P0), arcFactor: r(c.Ka), lengthFactor: r(c.KL), perBelt: r(c.Pz), staticTension: r(c.T0), tight: r(c.F1), slack: r(c.F2), shaftLoad: r(c.Fs), span: r(c.t), pushDistance: r(c.t / 64), pushForce: r(c.push), frequency: r(c.hz), bends: r(c.bends), compare: vbCompare(c).map(([s, n, p, z, w]) => ({ belt: `${s}${n}`, perBelt: r(p), count: z, width: r(w) })) };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -14339,6 +14441,7 @@ cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smoot
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
+cad.vbeltCalc({section:'A'|'B'|'C'|'D'|'3VX'|'5VX'|'5V'|'8V'|'custom', power(kW), rpm(구동 풀리), KS(충격 계수), d1, d2(구동·피동 풀리 mm), dia:'pitch'|'out', center(mm), belt(번호 — 빼면 알맞은 길이), count(가닥 수 — 빼면 필요한 만큼), rating(가닥당 정격 kW)   custom: rating, mass(kg/m), minD, width   또는 bodies:[구동, 피동], save}) → {checks, belt, count, neededCount, center, perBelt, staticTension(N), shaftLoad, pushDistance, pushForce, frequency(Hz), compare, ok}  V벨트 전동   cad.vbeltCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -15287,6 +15390,8 @@ function scriptAPI(logf) {
     cylCalcs(list) { return calcList('cyl', 'cylCalcs', list); },
     keyCalc(o) { sync(); const r = kyCalcScript(o); if (o.save) stale = true; return r; }, // 키·스플라인: 면압·전단·필요한 길이
     keyCalcs(list) { return calcList('key', 'keyCalcs', list); },
+    vbeltCalc(o) { sync(); const r = vbCalcScript(o); if (o.save) stale = true; return r; }, // V벨트: 가닥 수·길이·장력
+    vbeltCalcs(list) { return calcList('vbelt', 'vbeltCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -19044,6 +19149,7 @@ function command(c) {
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
+    case 'vbeltcalc': return openCalc(CALC.vbelt);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
