@@ -12869,6 +12869,130 @@ function cylCalcScript(o) {
   const { k, c } = calcScript(CALC.cyl, 'cylCalc', o), b = cylBest(k).best, { q } = c, r = cRd;
   return { name: k.name, ok: c.ok, checks: cChecks(c), push: r(c.F1), pull: r(c.F2), minPressure: r(c.need), areaPush: r(c.A1), areaPull: r(c.A2), speedOut: r(c.v1 * 1e3), speedIn: r(c.v2 * 1e3), ...(q.air ? { airPerCycle: r(c.cyc), airAverage: r(c.avg), airPeak: r(c.peak) } : { flowOut: r(c.Q1), flowIn: r(c.Q2), oil: r(c.V1), power: r(c.Pw), boost: r(c.boost), pumpTimes: c.at ? c.at.map(r) : null }), bucklingForce: r(c.B.F), bucklingLength: r(c.L), slenderness: r(c.B.s), smallest: b && { bore: b.D, rod: b.d } };
 }
+// ---------------------------------------------------------------- 키·스플라인 강도 계산
+// state.keycalcs = [{name, kind, T, KA, d, b, h, t1, n, L, ends, di, spec, z, ds, Ds, B, m, zi, dB, phi, m1, sy1, m2, sy2, mk, syk, pl, sf}] — 숫자 칸은 변수 수식 가능
+// 옆면 힘 = 2T / 지름이 옆면에 고르게 걸린다고 보고 면압·전단을 셈 (DIN 6892의 간단한 방법과 같은 꼴). 토크 N·m, 길이 mm, 응력 MPa
+const KY_KINDS = [['key', '평행 키'], ['spline', '각형 스플라인'], ['inv', '인벌류트 스플라인']], KY_ENDS = [['round', '양 끝이 둥근 키 (A형)'], ['square', '양 끝이 각진 키 (B형)']];
+const KY_LEN = [6, 8, 10, 12, 14, 16, 18, 20, 22, 25, 28, 32, 36, 40, 45, 50, 56, 63, 70, 80, 90, 100, 110, 125, 140, 160, 180, 200, 220, 250, 280, 320, 360, 400]; // 흔한 키 길이 (DIN 6885)
+const KY_KEYM = ['s45c', 'scm440', 'steel', 'ss'], kyOpt = (T, L) => [...L.map(m => [m, T[m][0]]), ['custom', '재질 값 직접 입력']], KY_M1 = kyOpt(SH_MATS, Object.keys(SH_MATS).filter(m => m !== 'custom')), KY_M2 = kyOpt(PF_MATS, Object.keys(PF_MATS).filter(m => m !== 'custom')), KY_MK = kyOpt(SH_MATS, KY_KEYM);
+const KY_DEF = { kind: 'key', T: 200, KA: 1, d: 40, b: '', h: '', t1: '', n: 1, L: 50, ends: 'round', di: 0, spec: '8x36x40', z: 8, ds: 36, Ds: 40, B: 7, m: 2, zi: 18, dB: 40, phi: 75, m1: 's45c', sy1: 345, m2: 's45c', sy2: 345, mk: 's45c', syk: 345, pl: '', sf: 1.5 };
+const kyRow = d => KEY_TBL.find(q => d > q[0] + 2e-3 && d <= q[1] + 2e-3);
+function kyIn(k) {
+  const opt = (p, l) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, 1e4, true), kind = k.kind, q = { kind, T: cNum(k, 'T', '전달할 토크 (N·m)', 0, 1e8, true), KA: cNum(k, 'KA', '충격 계수', 1, 10), L: cNum(k, 'L', kind === 'key' ? '키 전체 길이 (mm)' : '맞물린 길이 (mm)', 0, 1e4, true) };
+  if (kind === 'key') {
+    q.d = cNum(k, 'd', '축 지름 (mm)', 0, 2000, true); q.b = opt('b', '키 폭 (mm)'); q.h = opt('h', '키 높이 (mm)'); q.t1 = opt('t1', '축 홈 깊이 (mm)');
+    const r = q.b == null ? kyRow(q.d) : KEY_TBL.find(t => t[2] === q.b && (q.h == null || t[3] === q.h)); q.auto = r;
+    if (!r && (q.b == null || q.h == null || q.t1 == null)) throw new Error('키 규격 표에 없는 치수입니다 — 키 폭·높이·축 홈 깊이를 모두 넣으세요');
+    q.b ??= r[2]; q.h ??= r[3]; q.t1 ??= r[4]; q.n = cInt(k, 'n', '키의 수', 1, 2); q.round = k.ends !== 'square';
+    if (q.b >= q.d) throw new Error('키 폭은 축 지름보다 작아야 합니다'); if (q.t1 >= q.h) throw new Error('축 홈 깊이는 키 높이보다 작아야 합니다');
+    if (q.round && q.L <= q.b) throw new Error('양 끝이 둥근 키는 폭보다 길어야 합니다'); q.D = q.d; q.core = q.d - q.n * q.t1; q.phi = q.n > 1 ? 0.75 : 1;
+  } else {
+    q.phi = cNum(k, 'phi', '힘을 받는 이의 몫 (%)', 10, 100) / 100; let p;
+    if (kind === 'spline') {
+      const s = SPLINES.find(x => splKey(x) === k.spec); if (s) [q.z, q.d, q.D, q.B] = s.slice(1); else { q.z = cInt(k, 'z', '스플라인 이 수', 3, 60); q.d = cNum(k, 'ds', '스플라인 안지름 (mm)', 0, 2000, true); q.D = cNum(k, 'Ds', '스플라인 바깥지름 (mm)', 0, 2000, true); q.B = cNum(k, 'B', '스플라인 이 폭 (mm)', 0, 500, true); }
+      p = splinePlan({ n: q.z, d: q.d, d2: q.D, b: q.B, h: 1 }); Object.assign(q, { hc: (q.D - q.d) / 2, dm: (q.D + q.d) / 2, core: q.d, ws: q.B, rs: q.d / 2, wh: Math.PI * q.D / q.z - q.B, rh: q.D / 2 });
+    } else {
+      q.m = cNum(k, 'm', '스플라인 모듈', 0, 50, true); q.z = cInt(k, 'zi', '스플라인 잇수', 6, 120); q.D = cNum(k, 'dB', '기준 지름 (mm)', 0, 2000, true);
+      p = isplinePlan({ m: q.m, n: q.z, d2: q.D, h: 1 }); Object.assign(q, { hc: 0.9 * q.m, dm: q.D - 1.1 * q.m, core: p.df, ws: p.s1, wh: Math.PI * q.m - p.s1, rs: p.d1 / 2, rh: p.d1 / 2 });
+    }
+    q.P = p.L;
+  }
+  q.di = cNum(k, 'di', '축 안지름 (mm)', 0, 2000); if (q.di >= q.core) throw new Error('축 안지름이 너무 커서 홈 아래에 살이 남지 않습니다');
+  const mat = (T, m, p, l) => { if (m === 'custom') return [cNum(k, p, l, 0, 1e4, true), false]; const t = T[m]; return t[3] == null ? [0.8 * t[4], true] : [t[3], false]; }; // 항복이 없는(깨지는) 재질은 인장 강도의 80%
+  q.S1 = mat(SH_MATS, k.m1, 'sy1', '축 항복 강도 (MPa)'); q.S2 = mat(PF_MATS, k.m2, 'sy2', '허브 항복 강도 (MPa)'); if (kind === 'key') q.Sk = mat(SH_MATS, k.mk, 'syk', '키 항복 강도 (MPa)');
+  q.pl = opt('pl', '허용 면압 (MPa)'); q.sf = cNum(k, 'sf', '목표 안전율', 0.1, 100); return q;
+}
+const kyP = ([s, brit]) => brit ? s : 0.9 * s, kyT = ([s]) => s / Math.sqrt(3);
+function kySolve(q) {
+  const T = q.T * q.KA * 1e3, rows = [], row = (id, val, lim) => rows.push({ id, val, lim, need: q.sf, s: lim / val, ok: lim >= val * q.sf * (1 - 1e-9) }), lim = (...S) => q.pl ?? Math.min(...S.map(kyP)); let F, le, cap = null;
+  if (q.kind === 'key') {
+    cap = 1.3 * q.d; const l = q.round ? q.L - q.b : q.L; le = Math.min(l, cap); F = 2 * T / q.d; const w = q.n * q.phi, A = Math.min(q.round ? q.b * l + Math.PI * q.b ** 2 / 4 : q.b * l, q.b * cap);
+    row('pshaft', F / (q.t1 * le * w), lim(q.S1, q.Sk)); row('phub', F / ((q.h - q.t1) * le * w), lim(q.S2, q.Sk)); row('shear', F / (A * w), kyT(q.Sk)); q.long = l > cap;
+  } else {
+    le = q.L; F = 2 * T / q.dm; const w = q.z * q.phi * le;
+    row('flank', F / (q.hc * w), lim(q.S1, q.S2)); row('tooth', T / q.rs / (q.ws * w), kyT(q.S1)); row('thub', T / q.rh / (q.wh * w), kyT(q.S2)); q.long = le > 1.5 * q.D;
+  }
+  row('shaft', 16 * T * q.core / (Math.PI * (q.core ** 4 - q.di ** 4)), kyT(q.S1));
+  return { q, F, le, cap, rows, ok: rows.every(r => r.ok), Tmax: q.T * Math.min(...rows.map(r => r.s / r.need)), shaftOk: rows[rows.length - 1].ok };
+}
+const kyCalc = k => kySolve(kyIn(k));
+// 길이만 바꿔 다시 봄: need = 축 비틀림을 뺀 검사를 모두 통과하는 가장 짧은 길이, L = 그보다 긴 흔한 키 길이(스플라인은 1 mm 단위)
+function kyBest(q) {
+  const good = L => kySolve({ ...q, L }).rows.every(r => r.id === 'shaft' || r.ok), key = q.kind === 'key'; let lo = key && q.round ? q.b * (1 + 1e-9) : 1e-6, hi = key ? 1.3 * q.d + (q.round ? q.b : 0) : 3 * q.D;
+  if (hi <= lo || !good(hi)) return { need: null, L: null }; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (good(m)) hi = m; else lo = m; }
+  return { need: hi, L: key ? KY_LEN.find(l => l >= hi * (1 - 1e-9)) ?? Math.ceil(hi) : Math.max(1, Math.ceil(hi - 1e-9)) };
+}
+// 바깥지름이 비슷한 다른 이음을 같은 길이·재질로 — [이름, 치수, 견디는 토크]
+function kyCompare(k, c) {
+  const { q } = c, D = q.D, base = { ...k, L: q.L }, out = [], add = (l, s, v) => { try { const r = kyCalc({ ...base, ...v }); out.push([l, s, r.Tmax]); } catch (_) {} }, r = kyRow(D);
+  if (r) for (const n of [1, 2]) add(`키 ${n}개`, `${r[2]} × ${r[3]}`, { kind: 'key', d: D, b: '', h: '', t1: '', n, ends: k.kind === 'key' ? k.ends : 'round' });
+  for (const [t, l] of [['L', '각형 스플라인 · 가벼운 계열'], ['M', '각형 스플라인 · 중간 계열']]) { const s = SPLINES.filter(x => x[0] === t && x[3] <= D + 1e-6 && x[3] > 0.85 * D).pop(); if (s) add(l, `${s[1]} × ${s[2]} × ${s[3]}`, { kind: 'spline', spec: splKey(s) }); }
+  return out;
+}
+function kyRead(ids) { // 키홈이 있는 축·허브, 키, 스플라인 바디
+  if (!ids.length || ids.length > 3) throw new Error('키홈이 있는 축이나 허브, 키, 스플라인 바디를 고르세요 (3개까지)');
+  const v = {}, r = x => +x.toFixed(3), snap = x => { const y = Math.round(x * 20) / 20; return Math.abs(x - y) < 6e-3 ? +y.toFixed(2) : r(x); }, len = l => { v.L = Math.min(v.L ?? Infinity, r(l)); }, one = kd => { if (v.kind && v.kind !== kd) throw new Error('키와 스플라인 가운데 한 가지만 고르세요'); v.kind = kd; }, mix = () => { throw new Error('고른 바디들의 키나 스플라인 치수가 서로 다릅니다'); }, put = o => { for (const p in o) { if (p in v && v[p] !== o[p]) mix(); v[p] = o[p]; } }; let ends = null;
+  for (const id of ids) {
+    const b = findBody(id); if (!b) throw new Error('바디를 찾을 수 없습니다'); const src = state.features.find(x => 'b' + x.id === String(b.id)), m = matOf(b)[0], mat = (p, L) => { if (L.some(x => x[0] === m) && m !== 'custom') v[p] = m; }, fit = (b.fits || []).filter(q => q.key);
+    if (src && ['spline', 'ispline', 'pkey'].includes(src.type) && state.features.some(x => x.type === 'scale' && !x.suppressed && !x.copy && String(x.body) === String(b.id))) throw new Error('배율을 바꾼 바디에서는 치수를 읽을 수 없습니다');
+    if (src && (src.type === 'spline' || src.type === 'ispline')) {
+      const f = resolveFeat(src, true), inv = src.type === 'ispline'; one(inv ? 'inv' : 'spline'); len(+f.h); mat(f.hub ? 'm2' : 'm1', f.hub ? KY_M2 : KY_M1); put(inv ? { m: +f.m, zi: +f.n, dB: +f.d2 } : { spec: splSpec(f), z: +f.n, ds: +f.d, Ds: +f.d2, B: +f.b });
+    } else if (src && src.type === 'pkey') { const f = resolveFeat(src, true); one('key'); len(+f.l); ends = f.rd ? 'round' : 'square'; mat('mk', KY_MK); put({ b: +f.b, h: +f.h }); }
+    else if (fit.length) {
+      const q = fit[0]; one('key'); len(q.len); mat(q.inn ? 'm2' : 'm1', q.inn ? KY_M2 : KY_M1); put({ d: snap(2 * q.r), b: r(q.b), n: fit.filter(x => x.fid === q.fid).reduce((s, x) => s + x.u.length, 0) }); if (!q.inn) v.t1 = r(q.t); if (q.kh) put({ h: q.kh }); if (!ends) v.ends = q.rd ? 'round' : 'square';
+    } else throw new Error('키홈이나 키, 스플라인이 없는 바디입니다 — 표준 부품의 키·스플라인이나 [축 홈]으로 만든 키홈만 읽습니다');
+  }
+  if (ends) v.ends = ends;
+  if (v.kind === 'key') { const t = v.d && kyRow(v.d); if (t && t[2] === v.b && (v.h == null || t[3] === v.h) && (v.t1 == null || Math.abs(t[4] - v.t1) < 1e-3)) v.b = v.h = v.t1 = ''; else { v.h ??= ''; v.t1 ??= ''; } } // 지름에 맞는 규격이면 자동으로 둠
+  return v;
+}
+function kySVG(c) { // 축 방향에서 본 단면
+  const { q } = c, W = 640, cx = 150, cy = 104, R = q.D / 2, s = 58 / R, r = v => +v.toFixed(1), t = (x, y, m) => `<text x="${r(x)}" y="${r(y)}">${esc(m)}</text>`, circ = (R, cl) => `<path class="${cl}" d="M${r(cx - R)} ${cy}a${r(R)} ${r(R)} 0 1 0 ${r(2 * R)} 0a${r(R)} ${r(R)} 0 1 0 ${r(-2 * R)} 0z"/>`, bore = q.di ? circ(q.di / 2 * s, 'shB') : ''; let g, L;
+  if (q.kind === 'key') { const w = q.b * s, y0 = cy - (R - q.t1) * s, key = a => `<rect class="shA" style="opacity:.45" x="${r(cx - w / 2)}" y="${r(y0 - q.h * s)}" width="${r(w)}" height="${r(q.h * s)}" transform="rotate(${a} ${cx} ${cy})"/><rect style="fill:none" class="shL" x="${r(cx - w / 2)}" y="${r(y0 - q.h * s)}" width="${r(w)}" height="${r(q.h * s)}" transform="rotate(${a} ${cx} ${cy})"/>`; g = circ(R * s, 'shS') + key(0) + (q.n > 1 ? key(180) : ''); L = [`Ø${fmt(q.d)}`, `${q.n} × (${fmt(q.b)} × ${fmt(q.h)} × ${fmt(q.L)})`]; }
+  else { g = `<path class="shS" d="M${q.P.map(p => `${r(cx + p.x * s)} ${r(cy - p.y * s)}`).join('L')}z"/>`; L = q.kind === 'inv' ? [`Ø${fmt(q.D)} · m ${fmt(q.m)} · z ${q.z}`, `L ${fmt(q.L)}`] : [`${q.z} × ${fmt(q.d)} × ${fmt(q.D)} · B ${fmt(q.B)}`, `L ${fmt(q.L)}`]; }
+  return `<div class="shg"><figure><figcaption><span>축 방향에서 본 이음 (바깥 원 = 허브)</span></figcaption><svg viewBox="0 0 ${W} 208" translate="no" aria-hidden="true" id="kyFig">${circ(94, 'shB')}${g}${bore}${L.map((m, i) => t(280, 92 + 20 * i, m)).join('')}</svg></figure></div>`;
+}
+CALC.key = {
+  key: 'keycalcs', pre: 'K', def: KY_DEF, blank: new Set(['b', 'h', 't1', 'pl']), sel: { kind: KY_KINDS, ends: KY_ENDS, spec: SPL_OPTS, m1: KY_M1, m2: KY_M2, mk: KY_MK }, calc: kyCalc, title: '키·스플라인 강도 계산', csv: 'draftline-key.csv', i: 0, msg: '',
+  words: ['계산할 키·스플라인', '키·스플라인 계산 추가', '키 계산 이름', '이 키 계산 지우기', '축과 허브를 잇는 키나 스플라인이 토크를 견디는지, 길이가 얼마나 필요한지 계산합니다. [키·스플라인 계산 추가]를 누르세요.', '고른 바디에서 키·스플라인 읽기'], read: kyRead,
+  checks: { pshaft: ['축과 키가 닿는 면압', 'MPa'], phub: ['허브와 키가 닿는 면압', 'MPa'], shear: ['키가 잘리는 전단 응력', 'MPa'], flank: ['스플라인 옆면의 면압', 'MPa'], tooth: ['축 이뿌리의 전단 응력', 'MPa'], thub: ['허브 이뿌리의 전단 응력', 'MPa'], shaft: ['홈을 뺀 축의 비틀림 응력', 'MPa'] },
+  changed(k, f, was) { if (f === 'spec' && k.spec === '') { const s = SPLINES.find(x => splKey(x) === was); if (s) [k.z, k.ds, k.Ds, k.B] = s.slice(1); } }, // 직접 입력으로 바꾸면 고르던 규격 치수에서 시작
+  form(k) {
+    const key = k.kind === 'key'; let a = ['', '', '']; if (key) try { const q = kyIn({ ...k, h: k.h, L: 1e4 }); a = [q.b, q.h, q.t1].map(bjF); } catch (_) {}
+    return [['이음과 토크', [['kind', '이음의 종류', KY_KINDS], ['T', '전달할 토크 (N·m)'], ['KA', '충격 계수'], ['sf', '목표 안전율']]],
+      key ? ['키와 축', [['d', '축 지름 (mm)'], ['b', '키 폭 (mm)', a[0]], ['h', '키 높이 (mm)', a[1]], ['t1', '축 홈 깊이 (mm)', a[2]], ['L', '키 전체 길이 (mm)'], ['ends', '키의 끝 모양', KY_ENDS], ['n', '키의 수'], ['di', '축 안지름 (mm)']]]
+        : ['스플라인 치수', [...(k.kind === 'spline' ? [['spec', '스플라인 규격', SPL_OPTS], ...(k.spec === '' ? [['z', '스플라인 이 수'], ['ds', '스플라인 안지름 (mm)'], ['Ds', '스플라인 바깥지름 (mm)'], ['B', '스플라인 이 폭 (mm)']] : [])] : [['m', '스플라인 모듈'], ['zi', '스플라인 잇수'], ['dB', '기준 지름 (mm)']]), ['L', '맞물린 길이 (mm)'], ['phi', '힘을 받는 이의 몫 (%)'], ['di', '축 안지름 (mm)']]],
+      ['재질과 허용값', [['m1', '축 재질', KY_M1], ...(k.m1 === 'custom' ? [['sy1', '축 항복 강도 (MPa)']] : []), ['m2', '허브 재질', KY_M2], ...(k.m2 === 'custom' ? [['sy2', '허브 항복 강도 (MPa)']] : []), ...(key ? [['mk', '키 재질', KY_MK], ...(k.mk === 'custom' ? [['syk', '키 항복 강도 (MPa)']] : [])] : []), ['pl', '허용 면압 (MPa)', '–']]]];
+  },
+  info(k, c) {
+    const b = kyBest(c.q), u = (l, v, m) => [l, v == null ? '–' : `${bjF(v)} ${m}`];
+    return [u('이 이음이 견디는 토크', c.Tmax, 'N·m'), u('옆면을 미는 힘', c.F, 'N'), u('힘을 받는 길이', c.le, 'mm'), u('필요한 가장 짧은 길이', b.need, 'mm'), u('홈을 뺀 축 지름', c.q.core, 'mm')];
+  },
+  extra(k, c) {
+    const { q } = c, key = q.kind === 'key', b = kyBest(q), e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, T = kyCompare(k, c);
+    return (b.L == null ? e('cBest', key ? '길이를 늘려서는 통과하지 못합니다 — 키를 2개로 하거나 축을 굵게, 또는 스플라인으로 바꾸세요.' : '길이를 늘려서는 통과하지 못합니다 — 더 큰 스플라인이나 강한 재질로 바꾸세요.') : `<p class="hint" id="cBest">${cIt(key ? '통과하는 가장 짧은 흔한 키 길이' : '통과하는 가장 짧은 맞물림 길이', `${b.L} mm`)}${Math.abs(b.L - q.L) < 1e-9 ? '' : ' <button class="btn" id="cUse">이 길이로</button>'}</p>`)
+      + (c.shaftOk ? '' : e('kyShaft', '키나 스플라인 길이와 상관없이 축이 비틀림을 견디지 못합니다 — 축을 굵게 하거나 강한 재질로 바꾸세요.')) + (q.long ? e('kyLong', key ? '키가 축 지름의 1.3배보다 길어, 넘는 길이는 힘을 받지 않는다고 보았습니다.' : '맞물린 길이가 바깥지름의 1.5배보다 깁니다 — 축이 비틀리며 한쪽 끝에 힘이 몰려 실제로는 이보다 약합니다.') : '') + (key && q.auto && kyRow(q.d) && q.auto !== kyRow(q.d) ? e('kyOdd', '이 축 지름의 규격 키가 아닙니다 — 키 폭 칸을 비우면 규격 키로 계산합니다.') : '')
+      + kySVG(c) + (T.length ? `<div class="cfgwrap"><table class="xtable" id="kyT"><thead><tr><th>같은 굵기의 다른 이음</th><th>이음 치수</th><th style="text-align:right">견디는 토크 (N·m)</th></tr></thead><tbody>${T.map(([l, s, v]) => `<tr><td>${l}</td><td translate="no">${s}</td><td class="n">${bjF(v)}</td></tr>`).join('')}</tbody></table></div>` : '');
+  },
+  use: k => { const L = kyBest(kyIn(k)).L; if (L != null) k.L = L; },
+  hint: k => `<p class="hint">충격 계수는 고르게 도는 기계 1, 가벼운 충격 1.25 ~ 1.5, 큰 충격 1.75 이상을 흔히 씁니다. 가장 큰 토크를 넣었다면 1로 두세요.</p><p class="hint">허용 면압 칸을 비우면 닿는 두 재질 가운데 약한 쪽 항복 강도의 90%로 봅니다(주철처럼 깨지는 재질은 인장 강도의 80%). 허브가 축 위에서 미끄러지는 이음은 닳기 때문에 훨씬 낮은 값을 직접 넣어야 합니다.</p>`
+    + (!k || k.kind === 'key' ? `<p class="hint">키 폭·높이·축 홈 깊이를 비우면 축 지름에 맞는 DIN 6885 규격으로 계산합니다. 양 끝이 둥근 키는 폭만큼 짧은 곧은 부분만 힘을 받고, 키가 2개면 힘이 고르게 나뉘지 않아 75%만 셉니다.</p>` : `<p class="hint">힘을 받는 이의 몫은 이마다 틈이 조금씩 달라 모두 함께 받지 못하는 것을 줄여 잡는 값으로, 흔히 75%를 씁니다. 이의 모따기는 빼지 않았습니다.</p>`)
+    + `<p class="hint">축은 홈을 뺀 둥근 부분만으로 한 번 비트는 힘을 봅니다. 되풀이되는 힘의 피로와 굽힘은 축 계산에서 응력 집중 계수를 넣어 확인하세요. 얇은 허브가 벌어지는 것, 닳음, 방향이 자주 바뀌는 토크, 억지 끼움이 나눠 받는 토크는 보지 않습니다.</p>`,
+};
+CALC.key.args = { kind: 'kind', torque: 'T', KA: 'KA', d: 'd', b: 'b', h: 'h', t1: 't1', count: 'n', length: 'L', ends: 'ends', bore: 'di', spec: 'spec', teeth: 'z', minor: 'ds', major: 'Ds', width: 'B', module: 'm', refD: 'dB', share: 'phi', shaftMat: 'm1', hubMat: 'm2', keyMat: 'mk', yieldShaft: 'sy1', yieldHub: 'sy2', yieldKey: 'syk', pressure: 'pl', target: 'sf' };
+const KY_ONLY = { key: ['d', 'b', 'h', 't1', 'count', 'ends', 'keyMat', 'yieldKey'], spline: ['spec', 'minor', 'major', 'width'], inv: ['module', 'refD'] };
+CALC.key.fix = (q, bad, o) => {
+  const kd = q.kind ||= 'key', need = L => { for (const [a, p] of L) if (!(p in q)) bad(`${a} 값을 넣으세요`); };
+  for (const g in KY_ONLY) if (g !== kd) for (const a of KY_ONLY[g]) if (o[a] != null) bad(`${a} — kind:'${kd}'에서는 쓰지 않는 항목입니다`); if (kd === 'key') for (const a of ['teeth', 'share']) if (o[a] != null) bad(`${a} — kind:'${kd}'에서는 쓰지 않는 항목입니다`);
+  if (kd === 'inv' && o.teeth != null) { q.zi = q.z; delete q.z; }
+  if (kd === 'spline' && ['teeth', 'minor', 'major', 'width'].some(a => o[a] != null)) { if (o.spec) bad('spec — teeth·minor·major·width와 함께 쓸 수 없습니다'); const s = SPLINES.find(x => splKey(x) === q.spec); if (s) [['z', 1], ['ds', 2], ['Ds', 3], ['B', 4]].forEach(([p, i]) => { q[p] ??= s[i]; }); q.spec = ''; }
+  need([['torque', 'T'], ['length', 'L'], ...(kd === 'key' ? [['d', 'd']] : kd === 'inv' ? [['module', 'm'], ['teeth', 'zi'], ['refD', 'dB']] : 'spec' in q && q.spec !== '' ? [] : 'spec' in q ? [['teeth', 'z'], ['minor', 'ds'], ['major', 'Ds'], ['width', 'B']] : [['spec', 'spec']])]);
+  for (const [a, p, m] of [['yieldShaft', 'sy1', 'm1'], ['yieldHub', 'sy2', 'm2'], ['yieldKey', 'syk', 'mk']]) if (o[a] != null) { const n = Object.keys(CALC.key.args).find(x => CALC.key.args[x] === m); if (o[n] != null && o[n] !== 'custom') bad(`${a} — ${n}와 함께 쓸 수 없습니다`); q[m] = 'custom'; }
+};
+function kyCalcScript(o) {
+  const { k, c } = calcScript(CALC.key, 'keyCalc', o), b = kyBest(c.q), { q } = c, r = cRd;
+  return { name: k.name, kind: q.kind, ok: c.ok, checks: cChecks(c), maxTorque: r(c.Tmax), force: r(c.F), loadedLength: r(c.le), coreD: r(q.core), ...(q.kind === 'key' ? { key: { b: q.b, h: q.h, t1: q.t1 } } : { contactHeight: r(q.hc), meanD: r(q.dm) }), neededLength: r(b.need), length: b.L, compare: kyCompare(k, c).map(([, s, v], i) => ({ joint: s, maxTorque: r(v) })) };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -14122,6 +14246,7 @@ cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·row
 cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smooth'|'cast' 또는 rough(mm), 또는 bodies:배관 바디 id, elbows, bends, elbows45, tees, branches, gates, globes, checks(부속 수), K, entrance, exit, fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt), temp, flow(L/min), lift(m), pressure(kPa), maxSpeed, maxLoss(kPa), pumpEff, motorEff(%), pumpHead(m), pumpFlow(L/min), npshr, suctionHead, suctionLength, suctionK, surface, vapor, save}) → {speed, Re, friction, loss(kPa), head(m), power(W), actual:{flow, head}, npsh, smallest(안지름), schedule40, checks, ok}  관 압력 손실·펌프   cad.pipeFlows() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
+cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -15064,6 +15189,8 @@ function scriptAPI(logf) {
     motorCalcs(list) { return calcList('motor', 'motorCalcs', list); },
     cylCalc(o) { sync(); const r = cylCalcScript(o); if (o.save) stale = true; return r; }, // 유압·공압 실린더: 힘·유량·공기 소비량·로드 휨
     cylCalcs(list) { return calcList('cyl', 'cylCalcs', list); },
+    keyCalc(o) { sync(); const r = kyCalcScript(o); if (o.save) stale = true; return r; }, // 키·스플라인: 면압·전단·필요한 길이
+    keyCalcs(list) { return calcList('key', 'keyCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -18818,6 +18945,7 @@ function command(c) {
     case 'pipeflow': return openCalc(CALC.flow);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
+    case 'keycalc': return openCalc(CALC.key);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
