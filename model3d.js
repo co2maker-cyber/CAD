@@ -11835,7 +11835,7 @@ function openCalc(C) {
     el.onchange = () => {
       const f = el.dataset.c, k = cur(); C.msg = '';
       if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) C.msg = '계산 이름이 비어 있습니다'; else if (state[C.key].some(q => q !== k && q.name === n)) C.msg = '같은 이름의 계산이 이미 있습니다'; else calcSet(C, () => { k.name = n; }); }
-      else calcSet(C, () => { if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f] || C.ids && C.ids.has(f)) k[f] = el.value; else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } });
+      else calcSet(C, () => { const was = k[f]; if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f] || C.ids && C.ids.has(f)) k[f] = el.value; else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } if (C.changed) C.changed(k, f, was); });
       again();
     };
     el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT' && el.type !== 'checkbox') { e.preventDefault(); el.blur(); } };
@@ -12774,6 +12774,100 @@ CALC.motor.fix = (q, bad, o) => {
 function motorCalcScript(o) {
   const { k, c } = calcScript(CALC.motor, 'motorCalc', o), b = motorBest(k), { q } = c, r = cRd;
   return { name: k.name, ok: c.ok, checks: cChecks(c), rpm: r(c.n), peak: r(c.peak), rms: r(c.rms), steady: r(c.steady), hold: r(c.hold), power: r(c.Pmax), loadSpeed: r(q.rot ? q.w * MT_RPM : q.w * q.r * 1e3), loadInertia: r(c.JL * 1e4), inertiaRatio: r(c.ratio), cycle: q.cont ? null : r(c.cyc), regen: r(c.regen), derate: r(c.fw), phases: c.P.map(p => ({ time: r(p.t), torque: r(p.T), rpm0: r(p.v0 * MT_RPM), rpm1: r(p.v1 * MT_RPM) })), bestRatio: b.i, servo: b.std ? { power: b.std[0], ...motorStd(b.std) } : null };
+}
+// ---------------------------------------------------------------- 유압·공압 실린더 계산
+// state.cylinders = [{name, kind, act, D, d, S, p, pb, eta, Fs, Fp, Fl, sf, t1, t2, vmax, Qp, etp, Qc, n, tv, mount, Lb, sy, nk}] — 숫자 칸은 변수 수식 가능
+// 힘 = 압력 × 넓이, 로드 휨 = 오일러(가는 로드)·존슨(짧은 로드). 압력 MPa(대기압 기준), 길이 mm, 힘 N, 유량 L/min
+const CY_KINDS = [['hyd', '유압 (기름)'], ['pneu', '공압 (공기)']], CY_ACTS = [['double', '복동 (압력으로 밀고 당김)'], ['twin', '양쪽 로드 복동'], ['single', '단동 (밀기만, 스프링으로 되돌아옴)']];
+const CY_MOUNTS = [['pp', '양 끝이 핀 (클레비스·트러니언)'], ['ff', '몸통 고정, 로드 끝은 잡아 주는 것 없음'], ['fp', '몸통 고정, 로드 끝은 핀으로 안내됨'], ['gg', '몸통 고정, 로드 끝은 안 기울게 안내됨']], CY_K = { pp: 1, ff: 2, fp: 0.7, gg: 0.5 };
+// 흔한 [안지름, 로드 지름들] — 유압은 ISO 6020-2 계열, 공압은 ISO 6432·15552 계열
+const CY_STD = { hyd: [[25, [12, 18]], [32, [14, 22]], [40, [18, 28]], [50, [22, 36]], [63, [28, 45]], [80, [36, 56]], [100, [45, 70]], [125, [56, 90]], [160, [70, 110]], [200, [90, 140]]], pneu: [[8, [4]], [10, [4]], [12, [6]], [16, [6]], [20, [8]], [25, [10]], [32, [12]], [40, [16]], [50, [20]], [63, [20]], [80, [25]], [100, [25]], [125, [32]], [160, [40]], [200, [40]], [250, [50]], [320, [63]]] };
+const CY_PRE = { hyd: { D: 50, d: 36, S: 300, p: 10, pb: 0.5, eta: 95, Fp: 10000, Fl: 5000, sf: 1.2, t1: 3, t2: 2, vmax: 0.5 }, pneu: { D: 50, d: 20, S: 200, p: 0.5, pb: 0, eta: 85, Fp: 400, Fl: 200, sf: 1.5, t1: 0.8, t2: 0.8, vmax: 0.8 } };
+const CY_DEF = { kind: 'hyd', act: 'double', ...CY_PRE.hyd, Fs: 50, Qp: '', etp: 85, Qc: '', n: 10, tv: 20, mount: 'pp', Lb: '', sy: 345, nk: 3.5 }, CY_E = 205000, CY_PA = 0.101325;
+function cylIn(k) {
+  const opt = (p, l) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, 1e6, true), air = k.kind === 'pneu', one = k.act === 'single', q = { air, one, twin: k.act === 'twin', K: CY_K[k.mount], mount: k.mount };
+  q.D = cNum(k, 'D', '실린더 안지름 (mm)', 0, 2000, true); q.d = cNum(k, 'd', '로드 지름 (mm)', 0, 2000, true); if (q.d >= q.D) throw new Error('로드 지름은 실린더 안지름보다 작아야 합니다');
+  q.S = cNum(k, 'S', '실린더 행정 (mm)', 0, 2e4, true); q.p = cNum(k, 'p', '공급 압력 (MPa)', 0, 200, true); q.pb = one ? 0 : cNum(k, 'pb', '반대쪽에 남는 압력 (MPa)', 0, 200); q.eta = cNum(k, 'eta', '힘 효율 (%)', 0, 100, true) / 100;
+  q.Fs = one ? cNum(k, 'Fs', '끝까지 나왔을 때 스프링 힘 (N)', 0, 1e7) : 0; q.Fp = cNum(k, 'Fp', '밀어야 하는 힘 (N)', 0, 1e9); q.Fl = one ? 0 : cNum(k, 'Fl', '당겨야 하는 힘 (N)', 0, 1e9); q.sf = cNum(k, 'sf', '힘의 여유 (배)', 1, 100);
+  q.t1 = cNum(k, 't1', '나오는 시간 (초)', 0, 1e5, true); q.t2 = cNum(k, 't2', '들어가는 시간 (초)', 0, 1e5, true); q.vmax = cNum(k, 'vmax', '속도 한계 (m/s)', 0, 100, true);
+  if (air) { q.n = cNum(k, 'n', '1분 동안 왕복 횟수', 0, 1e5, true); q.tv = cNum(k, 'tv', '한쪽 튜브 속 부피 (cm³)', 0, 1e6); q.Qc = opt('Qc', '압축기가 보내는 공기 (L/min)'); if (q.n * (q.t1 + q.t2) > 60 * (1 + 1e-9)) throw new Error('나오고 들어가는 시간으로는 1분 동안 그만큼 왕복할 수 없습니다'); }
+  else { q.etp = cNum(k, 'etp', '펌프 효율 (%)', 0, 100, true) / 100; q.Qp = opt('Qp', '펌프가 보내는 유량 (L/min)'); }
+  q.Lb = opt('Lb', '다 나왔을 때 고정점 사이 길이 (mm)'); if (q.Lb != null && q.Lb < q.S) throw new Error('고정점 사이 길이는 행정보다 짧을 수 없습니다');
+  q.sy = cNum(k, 'sy', '로드 항복 강도 (MPa)', 0, 1e4, true); q.nk = cNum(k, 'nk', '휨 안전율', 1, 100); return q;
+}
+const cylLen = q => q.Lb ?? (q.mount === 'pp' ? 2 * q.S + 2.5 * q.D : q.S + q.D); // 비우면 어림: 핀은 몸통까지, 고정은 나온 로드
+function cylCrit(d, L, sy) { // 둥근 로드가 휘는 힘
+  const A = Math.PI * d * d / 4, s = 4 * L / d, sc = Math.sqrt(2 * Math.PI ** 2 * CY_E / sy); return { F: A * (s >= sc ? Math.PI ** 2 * CY_E / s ** 2 : sy * (1 - (s / sc) ** 2 / 2)), s, sc };
+}
+function cylSolve(q) {
+  const full = Math.PI * q.D ** 2 / 4, ann = full - Math.PI * q.d ** 2 / 4, A1 = q.twin ? ann : full, A2 = ann, F1 = (q.p * A1 - q.pb * A2) * q.eta - q.Fs, F2 = q.one ? null : (q.p * A2 - q.pb * A1) * q.eta, L = cylLen(q), B = cylCrit(q.d, q.K * L, q.sy), P = q.p * A1;
+  const v1 = q.S / q.t1 / 1e3, v2 = q.S / q.t2 / 1e3, V1 = A1 * q.S / 1e6, V2 = q.one ? 0 : A2 * q.S / 1e6, need = Math.max((q.sf * q.Fp + q.Fs) / q.eta + q.pb * A2, 0) / A1, need2 = q.one ? 0 : ((q.sf * q.Fl) / q.eta + q.pb * A1) / A2;
+  const row = (id, val, lim, n) => ({ id, val, lim, need: n, s: val == null || lim == null ? null : lim <= 0 && val > 0 ? 0 : val > 0 ? lim / val : Infinity, ok: val == null || lim == null ? null : lim >= val * n * (1 - 1e-9) }), rows = [row('push', q.Fp, Math.max(0, F1), q.sf)];
+  if (!q.one) rows.push(row('pull', q.Fl, Math.max(0, F2), q.sf)); rows.push(row('buckle', P, B.F, q.nk), row('speed', Math.max(v1, v2), q.vmax, 1));
+  const Q1 = V1 / q.t1 * 60, Q2 = V2 / q.t2 * 60, c = { q, A1, A2, F1, F2, L, B, P, v1, v2, V1, V2, need: Math.max(need, need2) };
+  if (q.air) { const r = (q.p + CY_PA) / CY_PA; c.cyc = (V1 + V2) * r + (q.one ? 1 : 2) * q.tv / 1e3 * q.p / CY_PA; c.avg = c.cyc * q.n; c.peak = Math.max(Q1, Q2) * r; c.Q = c.avg; if (q.Qc != null) rows.push(row('air', c.avg, q.Qc, 1)); }
+  else { c.Q1 = Q1; c.Q2 = Q2; c.Q = Math.max(Q1, Q2); c.Pw = q.p * c.Q / 60 / q.etp; if (q.Qp != null) { rows.push(row('oil', c.Q, q.Qp, 1)); c.at = [V1 / q.Qp * 60, V2 / q.Qp * 60]; } if (!q.one) c.boost = q.p * A1 / A2; }
+  return { ...c, rows, ok: rows.every(r => r.ok) };
+}
+const cylCalc = k => cylSolve(cylIn(k));
+// 다른 조건은 그대로 두고 흔한 크기로 바꿔 봄. 안지름마다 통과하는 가장 가는 로드(없으면 가장 굵은 것)
+function cylBest(k) {
+  const q = cylIn(k), T = CY_STD[k.kind].map(([D, R]) => { const L = R.map(d => ({ D, d, c: cylSolve({ ...q, D, d }) })); return L.find(r => r.c.ok) || L[L.length - 1]; }); return { T, best: T.find(r => r.c.ok) || null };
+}
+function cylRead(ids) { // 관 = 실린더 안지름, 속이 찬 둥근 바디 = 로드
+  const v = {}, r = x => +x.toFixed(3); if (!ids.length || ids.length > 2) throw new Error('실린더 관과 로드 바디를 하나씩 고르세요 (하나만 골라도 됩니다)');
+  for (const id of ids) {
+    const b = findBody(id); if (!b) throw new Error('바디를 찾을 수 없습니다'); const s = new THREE.Box3().setFromBufferAttribute(b.geom.attributes.position).getSize(V3()).toArray(), V = Math.abs(massProps(b.geom).V); let d = null;
+    for (const i of [0, 1, 2]) { const a = s[(i + 1) % 3], c = s[(i + 2) % 3], w = Math.PI * a * c / 4 * s[i]; if (Math.abs(a / c - 1) < 0.005 && Math.abs(V / w - 1) < 0.02) d = (a + c) / 2; }
+    let p = 'd', x = d; if (d == null) { p = 'D'; let t; try { t = vesselRead([id]); } catch (_) { throw new Error('굵기가 고른 둥근 로드나 관이 아닙니다 (축은 X·Y·Z 방향)'); } if (t.shape !== 'cyl') throw new Error('굵기가 고른 둥근 로드나 관이 아닙니다 (축은 X·Y·Z 방향)'); x = t.D - 2 * t.t; }
+    if (p in v) throw new Error('실린더 관과 로드 바디를 하나씩 고르세요 (하나만 골라도 됩니다)'); v[p] = r(x);
+  }
+  return v;
+}
+function cylSVG(c) { // 다 나온 모습 (길이는 화면에 맞춰 줄임)
+  const { q } = c, W = 640, body = q.S + q.D, L = body + q.S + q.D / 2 + (q.twin ? q.D / 2 : 0), kx = 440 / L, h = Math.max(34, Math.min(90, q.D * kx)), r = v => +v.toFixed(1), y = 62, x0 = 100 + (q.twin ? q.D / 2 * kx : 0), x1 = x0 + body * kx, xp = x1 - 0.3 * q.D * kx, xe = x1 + (q.S + q.D / 2) * kx, dh = Math.max(4, h * q.d / q.D), t = (x, yy, s, a = 'middle') => `<text x="${r(x)}" y="${r(yy)}" text-anchor="${a}">${esc(s)}</text>`, ar = (a, b, yy) => `<path class="shL" d="M${r(a)} ${yy}H${r(b)}M${r(b + (b > a ? -6 : 6))} ${yy - 4}L${r(b)} ${yy}L${r(b + (b > a ? -6 : 6))} ${yy + 4}"/>`;
+  return `<div class="shg"><figure><figcaption><span>로드가 다 나온 모습 — 오른쪽 화살표 = 미는 힘, 왼쪽 화살표 = 당기는 힘</span></figcaption><svg viewBox="0 0 ${W} 136" translate="no" aria-hidden="true" id="cyFig"><path class="shS" d="M${r(x0)} ${r(y - h / 2)}H${r(x1)}V${r(y + h / 2)}H${r(x0)}z"/><path class="shA" d="M${r(q.twin ? x0 - 8 : xp)} ${r(y - dh / 2)}H${r(xe)}V${r(y + dh / 2)}H${r(q.twin ? x0 - 8 : xp)}z"/><path class="shL" d="M${r(xp)} ${r(y - h / 2)}V${r(y + h / 2)}M${r(xp - 6)} ${r(y - h / 2)}V${r(y + h / 2)}"/>${ar(xe + 8, xe + 40, y - 14)}${t(xe + 8, y - 22, `${bjF(Math.max(0, c.F1))} N`, 'start')}${c.F2 == null ? '' : ar(xe + 40, xe + 8, y + 14) + t(xe + 8, y + 31, `${bjF(Math.max(0, c.F2))} N`, 'start')}${t((x0 + xp) / 2, y + h / 2 + 18, `Ø${fmt(q.D)} × ${fmt(q.S)}`)}${t((x1 + xe) / 2, y + dh / 2 + 16, `Ø${fmt(q.d)}`)}</svg></figure></div>`;
+}
+CALC.cyl = {
+  key: 'cylinders', pre: 'CY', def: CY_DEF, blank: new Set(['Qp', 'Qc', 'Lb']), sel: { kind: CY_KINDS, act: CY_ACTS, mount: CY_MOUNTS }, calc: cylCalc, title: '유압·공압 실린더 계산', csv: 'draftline-cylinder.csv', i: 0, msg: '',
+  words: ['계산할 실린더', '실린더 계산 추가', '실린더 계산 이름', '이 실린더 계산 지우기', '압력과 지름, 밀고 당길 힘을 넣으면 실린더가 내는 힘과 유량(공기 소비량), 로드가 휘는지를 계산합니다. [실린더 계산 추가]를 누르세요.', '고른 관·로드에서 지름 읽기'], read: cylRead,
+  checks: { push: ['미는 힘', 'N'], pull: ['당기는 힘', 'N'], buckle: ['다 나온 로드가 휘는 힘', 'N'], speed: ['로드의 평균 속도', 'm/s'], oil: ['펌프 유량', 'L/min'], air: ['압축기 공기량', 'L/min'] },
+  changed(k, f, was) { if (f === 'kind' && was !== k.kind) for (const p in CY_PRE[k.kind]) if (String(k[p]) === String(CY_PRE[was][p])) k[p] = CY_PRE[k.kind][p]; }, // 손대지 않은 칸만 그 종류의 시작값으로
+  form(k) {
+    const air = k.kind === 'pneu', one = k.act === 'single', len = (() => { try { return bjF(cylLen(cylIn({ ...k, Lb: '' }))); } catch (_) { return ''; } })();
+    return [['실린더와 압력', [['kind', '움직이는 힘의 종류', CY_KINDS], ['act', '실린더 방식', CY_ACTS], ['D', '실린더 안지름 (mm)'], ['d', '로드 지름 (mm)'], ['S', '실린더 행정 (mm)'], ['p', '공급 압력 (MPa)'], ...(one ? [['Fs', '끝까지 나왔을 때 스프링 힘 (N)']] : [['pb', '반대쪽에 남는 압력 (MPa)']]), ['eta', '힘 효율 (%)']]],
+      ['밀고 당길 힘과 시간', [['Fp', '밀어야 하는 힘 (N)'], ...(one ? [] : [['Fl', '당겨야 하는 힘 (N)']]), ['sf', '힘의 여유 (배)'], ['t1', '나오는 시간 (초)'], ['t2', '들어가는 시간 (초)'], ['vmax', '속도 한계 (m/s)'], ...(air ? [['n', '1분 동안 왕복 횟수'], ['tv', '한쪽 튜브 속 부피 (cm³)'], ['Qc', '압축기가 보내는 공기 (L/min)', '–']] : [['Qp', '펌프가 보내는 유량 (L/min)', '–'], ['etp', '펌프 효율 (%)']])]],
+      ['로드 휨', [['mount', '고정 방법', CY_MOUNTS], ['Lb', '다 나왔을 때 고정점 사이 길이 (mm)', len], ['sy', '로드 항복 강도 (MPa)'], ['nk', '휨 안전율']]]];
+  },
+  info(k, c) {
+    const { q } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`];
+    return [u('필요한 가장 낮은 압력', c.need, 'MPa'), u('미는 쪽 넓이', c.A1, 'mm²'), ...(q.one ? [] : [u('당기는 쪽 넓이', c.A2, 'mm²')]), u('나오는 평균 속도', c.v1 * 1e3, 'mm/s'), u('들어가는 평균 속도', c.v2 * 1e3, 'mm/s'),
+      ...(q.air ? [u('한 번 왕복에 쓰는 공기', c.cyc, 'L'), u('평균 공기 소비량', c.avg, 'L/min'), u('움직이는 동안의 공기 흐름', c.peak, 'L/min')] : [u('나올 때 유량', c.Q1, 'L/min'), ...(q.one ? [] : [u('들어갈 때 유량', c.Q2, 'L/min')]), u('한 번 나올 때 드는 기름', c.V1, 'L'), u('펌프를 돌리는 동력', c.Pw, 'kW'), ...(c.at ? [u('이 펌프로 나오는 시간', c.at[0], 's'), ...(q.one ? [] : [u('이 펌프로 들어가는 시간', c.at[1], 's')])] : []), ...(c.boost ? [u('로드 쪽 출구를 막으면 오르는 압력', c.boost, 'MPa')] : [])]),
+      u('휨을 본 길이', c.L, 'mm'), ['로드 세장비', bjF(c.B.s)]];
+  },
+  out(k, c) {
+    const { q } = c, B = cylBest(k), ck = this.checks, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, b = B.best, same = b && Math.abs(b.D - q.D) + Math.abs(b.d - q.d) < 1e-9, near = B.T.reduce((a, r, i) => Math.abs(Math.log(r.D / q.D)) < Math.abs(Math.log(B.T[a].D / q.D)) ? i : a, 0), ib = b ? B.T.indexOf(b) : near, lo = Math.max(0, Math.min(near, ib) - 2), hi = Math.min(B.T.length, Math.max(near, ib) + 3);
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>실린더 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (b ? `<p class="hint" id="cBest">${cIt('모두 통과하는 가장 작은 흔한 크기', `Ø${b.D} / Ø${b.d}`)}${same ? '' : ' <button class="btn" id="cUse">이 크기로</button>'}</p>` : e('cBest', '흔한 크기 가운데 모두 통과하는 것이 없습니다 — 압력·시간·고정 방법을 바꾸세요.'))
+      + (q.air && q.p > 1 ? e('cyHigh', '공압 실린더는 보통 1 MPa(10 bar)까지만 씁니다 — 제조사의 최고 압력을 확인하세요.') : !q.air && q.p > 25 ? e('cyHigh', '압력이 높습니다 — 실린더와 호스의 최고 압력을 확인하세요.') : '') + (q.air && Math.min(c.v1, c.v2) < 0.05 ? e('cySlow', '공압으로 이렇게 천천히 움직이면 뚝뚝 끊기며 갈 수 있습니다 (50 mm/s 아래).') : '') + (c.boost > 1.5 * q.p ? e('cyBoost', '로드가 굵어, 나오는 속도를 로드 쪽 출구에서 줄이면 그쪽 압력이 공급 압력보다 훨씬 높아집니다.') : '')
+      + cylSVG(c) + `<div class="cfgwrap"><table class="xtable" id="cyT"><thead><tr><th>안지름 / 로드</th>${['미는 힘 (N)', ...(q.one ? [] : ['당기는 힘 (N)']), '휨 안전율', q.air ? '공기 (L/min)' : '유량 (L/min)'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${B.T.slice(lo, hi).map(r => `<tr><td translate="no">${r === b ? `<b>${r.D} / ${r.d}</b>` : `${r.D} / ${r.d}`}</td><td class="n">${bjF(Math.max(0, r.c.F1))}</td>${q.one ? '' : `<td class="n">${bjF(Math.max(0, r.c.F2))}</td>`}<td class="n">${bjS(r.c.B.F / r.c.P)}</td><td class="n">${bjF(r.c.Q)}</td><td>${cVd(r.c.ok)}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, f = v => v == null ? '' : v === Infinity ? '∞' : bjF(v), o = x => x ? '합격' : '불합격'; return '\ufeff실린더 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [this.checks[r.id][0], f(r.val), f(r.lim), this.checks[r.id][1], f(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n') + `\n\n실린더 안지름 (mm),로드 지름 (mm),미는 힘 (N),당기는 힘 (N),휨 안전율,${c.q.air ? '공기' : '유량'} (L/min),목표 판정\n` + cylBest(k).T.map(r => [r.D, r.d, bjF(Math.max(0, r.c.F1)), r.c.F2 == null ? '' : bjF(Math.max(0, r.c.F2)), f(r.c.B.F / r.c.P), bjF(r.c.Q), o(r.c.ok)].join(',')).join('\n'); },
+  use: k => { const b = cylBest(k).best; if (b) { k.D = b.D; k.d = b.d; } },
+  hint: `<p class="hint">압력은 모두 압력계에 나오는 값(대기압 기준)입니다. 힘 효율은 패킹 마찰로 줄어드는 몫으로, 유압은 90 ~ 95%, 공압은 80 ~ 90%를 흔히 씁니다. 무거운 것을 들어 올리면 그 무게(N)를 밀거나 당길 힘에 더하세요.</p><p class="hint">힘의 여유는 유압 1.2배, 공압은 움직이는 동안 압력이 떨어지므로 1.5 ~ 2배로 두세요. 속도는 행정을 시간으로 나눈 평균이라 실제로 가장 빠를 때는 이보다 큽니다.</p><p class="hint">로드 휨은 끝까지 나온 채 막혀서 공급 압력이 다 걸린 때를 봅니다. 고정점 사이 전체가 로드 굵기라고 보는 안전한 쪽 계산입니다. 길이 칸을 비우면 대략의 길이로 계산하니, 도면이 있으면 다 나왔을 때의 실제 길이를 넣으세요.</p><p class="hint">공기의 양은 대기압으로 되돌린 부피(L)입니다. 압축기는 새는 양까지 생각해 평균 소비량보다 20 ~ 30% 넉넉한 것을 고르세요.</p><p class="hint">흔한 크기는 여러 제품의 대표값이니 제조사 목록을 확인하세요. 관 벽 두께(압력 용기 계산을 쓰세요), 로드 나사와 핀의 강도, 옆으로 받는 힘과 눕힌 로드의 처짐, 끝에서 부딪히는 충격, 호스와 밸브의 압력 손실은 보지 않습니다.</p>`,
+};
+CALC.cyl.args = { kind: 'kind', action: 'act', bore: 'D', rod: 'd', stroke: 'S', pressure: 'p', back: 'pb', eff: 'eta', spring: 'Fs', push: 'Fp', pull: 'Fl', target: 'sf', extend: 't1', retract: 't2', maxSpeed: 'vmax', pumpFlow: 'Qp', pumpEff: 'etp', compressor: 'Qc', cycles: 'n', tube: 'tv', mount: 'mount', length: 'Lb', yield: 'sy', buckling: 'nk' };
+const CY_ONLY = { hyd: ['pumpFlow', 'pumpEff'], pneu: ['compressor', 'cycles', 'tube'], single: ['spring'], both: ['pull', 'back'] };
+CALC.cyl.fix = (q, bad, o) => {
+  const kd = q.kind ||= 'hyd', ac = q.act ||= 'double', use = [kd, ac === 'single' ? 'single' : 'both'], pre = CY_PRE[kd];
+  for (const g in CY_ONLY) if (!use.includes(g)) for (const a of CY_ONLY[g]) if (o[a] != null) bad(`${a} — kind:'${kd}', action:'${ac}'에서는 쓰지 않는 항목입니다`);
+  for (const [a, p] of [['bore', 'D'], ['rod', 'd'], ['stroke', 'S'], ['pressure', 'p'], ['extend', 't1']]) if (!(p in q)) bad(`${a} 값을 넣으세요`); if (o.push == null && o.pull == null) bad('push나 pull 값을 넣으세요');
+  for (const p of ['eta', 'sf', 'vmax']) if (!(p in q)) q[p] = pre[p]; if (!('t2' in q)) q.t2 = q.t1; for (const p of ['Fp', 'Fl', 'pb', 'Fs', 'tv']) if (!(p in q)) q[p] = 0; // 스크립트에서는 적은 것만 셈
+  if (kd === 'pneu' && !('n' in q)) q.n = 1;
+};
+function cylCalcScript(o) {
+  const { k, c } = calcScript(CALC.cyl, 'cylCalc', o), b = cylBest(k).best, { q } = c, r = cRd;
+  return { name: k.name, ok: c.ok, checks: cChecks(c), push: r(c.F1), pull: r(c.F2), minPressure: r(c.need), areaPush: r(c.A1), areaPull: r(c.A2), speedOut: r(c.v1 * 1e3), speedIn: r(c.v2 * 1e3), ...(q.air ? { airPerCycle: r(c.cyc), airAverage: r(c.avg), airPeak: r(c.peak) } : { flowOut: r(c.Q1), flowIn: r(c.Q2), oil: r(c.V1), power: r(c.Pw), boost: r(c.boost), pumpTimes: c.at ? c.at.map(r) : null }), bucklingForce: r(c.B.F), bucklingLength: r(c.L), slenderness: r(c.B.s), smallest: b && { bore: b.D, rod: b.d } };
 }
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
@@ -14027,6 +14121,7 @@ cad.vesselCalc({shape:'cyl'|'sphere', d(바깥지름), t, length, head:'ellip'|'
 cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·rows, 또는 bodies:방열판 바디 id, heat(W), ambient, limit(°C), sourceW, sourceL(부품 크기), Rcs(접합면), Rjc(부품 안쪽), cooling:'nat'|'fan', speed(m/s), material:'al6063'|'al6061'|'al1050'|'adc12'|'cu' 또는 k, density, surface:'anod'|'bare' 또는 emissivity, make(바디 만들기), save}) → {temperature, base, resistance(K/W), spreading, needed, maxHeat, gap, efficiency, hEquivalent(열 해석에 넣을 h), fewest, coolest, pressureDrop(Pa), ok}  방열판 어림   cad.heatsinkCalcs() → 저장한 계산
 cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smooth'|'cast' 또는 rough(mm), 또는 bodies:배관 바디 id, elbows, bends, elbows45, tees, branches, gates, globes, checks(부속 수), K, entrance, exit, fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt), temp, flow(L/min), lift(m), pressure(kPa), maxSpeed, maxLoss(kPa), pumpEff, motorEff(%), pumpHead(m), pumpFlow(L/min), npshr, suctionHead, suctionLength, suctionK, surface, vapor, save}) → {speed, Re, friction, loss(kPa), head(m), power(W), actual:{flow, head}, npsh, smallest(안지름), schedule40, checks, ok}  관 압력 손실·펌프   cad.pipeFlows() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
+cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -14967,6 +15062,8 @@ function scriptAPI(logf) {
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
     motorCalcs(list) { return calcList('motor', 'motorCalcs', list); },
+    cylCalc(o) { sync(); const r = cylCalcScript(o); if (o.save) stale = true; return r; }, // 유압·공압 실린더: 힘·유량·공기 소비량·로드 휨
+    cylCalcs(list) { return calcList('cyl', 'cylCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -18720,6 +18817,7 @@ function command(c) {
     case 'sinkcalc': return openCalc(CALC.sink);
     case 'pipeflow': return openCalc(CALC.flow);
     case 'motorcalc': return openCalc(CALC.motor);
+    case 'cylcalc': return openCalc(CALC.cyl);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
