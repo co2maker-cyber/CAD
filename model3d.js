@@ -9,6 +9,7 @@ import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone
 import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
 import { brepBest, writeStep, cleanMesh, STEP_MAX } from './step.js';
+import { PAPERS, TILE_MAX, TILE_FOOT, entPath, tilePlan, sheetOps, sheetSVG, pagesPDF } from './print1.js';
 import { qrEncode, qrLoops, QR_LEVELS, QR_MAX } from './qr.js';
 import { stepText, stepScan, stepMesh, stepPlace, STEP_DETAIL } from './stepin.js';
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
@@ -14066,7 +14067,7 @@ function openDrawing(opt) {
       <p class="hint">표면 거칠기·용접 기호: [거칠기 기호 추가]를 누르고 면(선) 위와 기호 끝 자리를 클릭하면(같은 자리를 두 번 누르면 지시선 없이 면 위에) √ 기호와 Ra·Rz 값이 들어갑니다 — 가공은 지정 없음 √, 제거 가공 필요(가로 막대), 제거 가공 안 함(원). [용접 기호 추가]는 이음 자리(화살표 끝)와 기준선 시작 자리를 클릭합니다 — 필릿·I형·V형·베벨형 맞대기, 화살표 쪽(기준선 아래)·반대쪽(위)·양쪽, 크기(기호 왼쪽)·길이(오른쪽), 온 둘레 용접(원)·현장 용접(깃발). 저장되고 SVG·DXF·인쇄에 들어갑니다.</p>
       <p class="hint">구멍 표: 고른 투상도(평면·정면·우측면)의 구멍마다 A1, A2…(위에서 아래로, 왼쪽에서 오른쪽으로) 번호를 붙이고, 투상도에는 번호만 두고 지름·종류 지시선과 위치 치수 대신 표에 X·Y(그 투상도의 왼쪽 아래 모서리 기준)와 크기(Ø·관통·깊이·카운터보어)를 모읍니다 — 표는 부품표 위쪽 빈 자리에 놓입니다. 부품 번호 풍선: 바디마다 부품표와 같은 번호를 원 안에 쓰고, 보이는 면 위 점에서 지시선을 끌어 투상도 바깥에 겹치지 않게 놓습니다(같은 부품은 하나만).</p>
       <p class="hint">단면도 A-A: 평면도의 자르는 선(정면과 나란한 평면, 위치 Y)에서 앞쪽을 잘라 내고 본 정면 — 자른 면에 빗금(바디마다 방향이 엇갈림). 스케치로 가져오기: 투상 선을 1:1 크기 2D 도형(외형선·숨은선 레이어, 단면은 해치)으로 기존 스케치 오른쪽에 넣습니다 — 스케치 화면에서 치수를 달거나 다듬을 수 있습니다.</p>`;
-    openSheet('2D 도면', body, [['SVG', () => { closeSheet(); D.openText('도면 SVG', '브라우저·일러스트레이터·잉크스케이프에서 열 수 있습니다. 실제 크기(mm)로 인쇄됩니다.', d.svg, 'draftline-drawing.svg'); }], ['DXF', () => { closeSheet(); D.openText('도면 DXF', 'AutoCAD R12 형식 (도면 종이 좌표, mm). 레이어: VISIBLE / HIDDEN / DIM / BORDER / HATCH.', d.dxf, 'draftline-drawing.dxf'); }], ['인쇄', () => printSVG(d.svg), true]]);
+    openSheet('2D 도면', body, [['SVG', () => { closeSheet(); D.openText('도면 SVG', '브라우저·일러스트레이터·잉크스케이프에서 열 수 있습니다. 실제 크기(mm)로 인쇄됩니다.', d.svg, 'draftline-drawing.svg'); }], ['DXF', () => { closeSheet(); D.openText('도면 DXF', 'AutoCAD R12 형식 (도면 종이 좌표, mm). 레이어: VISIBLE / HIDDEN / DIM / BORDER / HATCH.', d.dxf, 'draftline-drawing.dxf'); }], ['실제 크기 인쇄', () => openPrint1('front')], ['인쇄', () => printSVG(d.svg), true]]);
     $('#dwHid').onchange = e => openDrawing({ hidden: e.target.checked });
     $('#dwIso').onchange = e => openDrawing({ iso: e.target.checked });
     $('#dwDet').onchange = e => openDrawing({ detail: e.target.checked });
@@ -14092,6 +14093,142 @@ function printSVG(svg) {
   const w = window.open('', '_blank');
   if (!w) { flash('새 창을 열 수 없습니다 — SVG로 저장해서 인쇄하세요'); return; }
   w.document.write(`<!doctype html><meta charset="utf-8"><title>Draftline 도면</title><style>@page{size:A3 landscape;margin:0}html,body{margin:0}svg{width:420mm;height:297mm;display:block}</style>${svg}<script>onload=()=>setTimeout(()=>print(),200)<\/script>`); w.document.close();
+}
+// ---------------------------------------------------------------- 실제 크기 인쇄 (나누기·SVG·PDF는 print1.js)
+// 판 윤곽·투상·스케치를 1:1로 용지 여러 장에 나눠 인쇄. 설정은 브라우저에 저장(모델과 무관), 자를 잰 값 = 프린터 배율 보정
+const PT_SRC = [['plate', '판 윤곽 (바디마다)'], ['front', '정면도'], ['top', '평면도'], ['right', '우측면도'], ['section', '단면 A-A'], ['sketch', '스케치']];
+const PT_PAPER = [...Object.keys(PAPERS).map(k => [k, `${k} (${PAPERS[k].join(' × ')})`]), ['custom', '직접 입력']], PT_OR = [['auto', '적게 쓰는 쪽으로'], ['port', '용지를 세로로'], ['land', '용지를 가로로']];
+const PT_DEF = { src: '', paper: 'A4', W: 210, H: 297, orient: 'auto', margin: 10, overlap: 10, rx: 100, ry: 100, sy: '', mirror: false, hidden: false, marks: true, skip: true }, PT_KEY = 'draftline.print1';
+function cleanPrint(v) {
+  const o = { ...PT_DEF }; if (!v || typeof v !== 'object') return o;
+  for (const [k, L] of [['src', PT_SRC], ['paper', PT_PAPER], ['orient', PT_OR]]) if (L.some(q => q[0] === v[k])) o[k] = v[k];
+  for (const k of ['W', 'H', 'margin', 'overlap', 'rx', 'ry', 'sy']) { const x = stkStr(v[k]); if (x !== '') o[k] = x; }
+  for (const k of ['mirror', 'hidden', 'marks', 'skip']) if (typeof v[k] === 'boolean') o[k] = v[k];
+  return o;
+}
+let ptOpt = cleanPrint((() => { try { return JSON.parse(localStorage.getItem(PT_KEY) || 'null'); } catch (_) { return null; } })()), ptMemo = null;
+function ptCheck(o) {
+  const custom = o.paper === 'custom', [W, H] = custom ? [stkNum(o.W, '용지 폭'), stkNum(o.H, '용지 높이')] : PAPERS[o.paper];
+  if (!(W >= 50 && H >= 50 && W <= 5000 && H <= 5000)) throw new Error('용지 크기는 50 ~ 5000 mm 사이여야 합니다');
+  const margin = stkNum(o.margin, '용지 여백'), overlap = stkNum(o.overlap, '겹치는 폭'), rx = stkNum(o.rx, '가로 자를 잰 값'), ry = stkNum(o.ry, '세로 자를 잰 값');
+  if (!(margin >= 0 && margin <= 100)) throw new Error('용지 여백은 0 ~ 100 mm 사이여야 합니다');
+  if (!(overlap >= 0 && overlap <= 100)) throw new Error('겹치는 폭은 0 ~ 100 mm 사이여야 합니다');
+  if (![rx, ry].every(v => v >= 80 && v <= 125)) throw new Error('자를 잰 값은 80 ~ 125 mm 사이여야 합니다 — 100 mm 자를 재세요');
+  if (Math.min(W, H) - 2 * margin - TILE_FOOT - overlap < 20) throw new Error('용지에 그릴 자리가 없습니다 — 여백이나 겹치는 폭을 줄이세요');
+  return { W, H, orient: o.orient, margin, overlap, mirror: o.mirror, skip: o.skip, fx: 100 / rx, fy: 100 / ry };
+}
+// 도형 목록 → 인쇄할 경로. 원은 중심 십자와 지름 글자를 더함
+function ptItems(ents, marks) {
+  const out = []; let skipped = 0;
+  for (const e of ents) {
+    if (e.type === 'text') { const r = (e.rot || 0) * DEG; String(e.s).split('\n').forEach((s, i) => { if (s.trim()) out.push({ text: s, x: e.p.x + Math.sin(r) * 1.5 * e.h * i, y: e.p.y - Math.cos(r) * 1.5 * e.h * i, h: e.h, rot: e.rot || 0 }); }); continue; }
+    const d = entPath(e, D.splinePts); if (!d) { skipped++; continue; }
+    out.push({ d, k: e.pk || 'cut' });
+    if (marks && e.type === 'circle') {
+      const { x, y } = e.c, a = Math.max(1.5, Math.min(e.r * 0.35, 5)), h = 2.2;
+      out.push({ d: [['M', x - a, y], ['L', x + a, y]], k: 'thin' }, { d: [['M', x, y - a], ['L', x, y + a]], k: 'thin' }, { text: 'Ø' + fmt(+(2 * e.r).toFixed(2)), x: e.r > 12 ? x + 1 : x + Math.max(e.r, a) + 0.8, y: e.r > 12 ? y + 1 : y + 0.6, h, rot: 0 });
+    }
+  }
+  return { items: out, skipped };
+}
+// 인쇄할 묶음 → {groups:[{name, items, id}], notes}
+function ptSource(o, ids) {
+  const notes = []; let src = o.src;
+  if (src === 'sketch') {
+    const all = D.getEnts().filter(e => D.layerVisible(e)), S = new Set(ids ? [] : D.getSel()), L = S.size ? all.filter(e => S.has(e.id)) : all; if (!L.length) throw new Error('인쇄할 스케치 도형이 없습니다');
+    const r = ptItems(L, o.marks); if (S.size) notes.push(`스케치에서 고른 도형 ${L.length}개만 인쇄합니다`); if (r.skipped) notes.push(`치수와 해치 ${r.skipped}개는 인쇄하지 않습니다`);
+    if (!r.items.length) throw new Error('인쇄할 스케치 도형이 없습니다'); return { groups: [{ name: '', items: r.items }], notes };
+  }
+  const vis = drawBodies(), sel = vis.filter(b => selSet.has(b.id)), list = ids || (sel.length ? sel : vis); if (!list.length) throw new Error('인쇄할 바디가 없습니다');
+  if (!ids && sel.length) notes.push(`고른 바디 ${sel.length}개만 인쇄합니다`);
+  const sy = src === 'section' ? drawSy(o.sy) : null, key = JSON.stringify([src, o.hidden, sy]), geo = list.map(b => b.geom), hit = ptMemo && ptMemo.key === key && ptMemo.geo.length === geo.length && geo.every((g, i) => g === ptMemo.geo[i]);
+  if (src === 'plate') {
+    const { rows, skip } = nestRows(list); if (!rows.length) throw new Error('두께가 고른 판 바디가 없습니다 — 정면도·평면도처럼 투상을 고르세요');
+    if (skip.length) notes.push(`판이 아닌 바디 ${skip.length}개는 빠집니다`);
+    return { notes, groups: rows.map(r => ({ id: r.id, name: r.name + (r.ids.length > 1 ? ` x${r.ids.length}` : ''), items: ptItems([...r.ents, ...r.extra.map(e => ({ ...e, pk: e.type === 'text' || e.slit ? 'cut' : e.layer === '굽힘 중심' ? 'center' : 'dash' }))], o.marks).items })) };
+  }
+  if (!hit) {
+    const it = list.map(b => ({ geom: b.geom, edges: edgeSegs(b.geom, 25) }));
+    if (sy != null) { const bb = new THREE.Box3(); list.forEach(b => { b.geom.computeBoundingBox(); bb.union(b.geom.boundingBox); }); if (sy < bb.min.y - 1e-6 || sy > bb.max.y + 1e-6) throw new Error(`단면 위치 Y가 바디 밖입니다 (${fmt(bb.min.y)} ~ ${fmt(bb.max.y)})`); }
+    const { views, scale } = drawingViews(it, { views: [src], hidden: o.hidden, sy }), V = views[src], tol = scale * 1e-4, path = (S, k) => chainSegs(S, tol, V.cut ? tol * 10 : tol).map(c => ({ d: [...c.pts.map((p, i) => [i ? 'L' : 'M', p[0], p[1]]), ...(c.closed ? [['Z']] : [])], k }));
+    ptMemo = { key, geo, items: [...path(V.cut ? V.vis.concat(V.cut) : V.vis, 'cut'), ...path(V.hid, 'dash')] };
+  }
+  if (!ptMemo.items.length) throw new Error(src === 'section' ? '단면 위치에 바디가 없습니다' : '가져올 선이 없습니다');
+  return { groups: [{ name: list.length === 1 ? list[0].name : '', items: ptMemo.items }], notes };
+}
+function ptRun(o, ids) {
+  const opt = ptCheck(o), S = ptSource(o, ids), plans = [], warn = []; let total = 0;
+  for (const g of S.groups) {
+    const T = tilePlan(g.items, opt); if (!T) continue; if (T.small) throw new Error('용지에 그릴 자리가 없습니다 — 여백이나 겹치는 폭을 줄이세요');
+    total += T.many ? T.n : T.sheets.length; if (total > TILE_MAX) throw new Error(`${total}장이 필요합니다 — 한 번에 ${TILE_MAX}장까지입니다. 더 큰 용지를 고르거나 바디를 나눠 인쇄하세요`);
+    plans.push({ ...g, T });
+  }
+  if (!plans.length) throw new Error('인쇄할 선이 없습니다');
+  if (plans.some(p => p.T.split)) warn.push('빈 장을 빼면 나머지가 서로 떨어져서 빈 장도 함께 인쇄합니다');
+  return { plans, total, opt, notes: [...S.notes, ...warn] };
+}
+function ptPages(R) { // 모든 장 → [{T, ops, label, name}]
+  let no = 0; const { fx, fy } = R.opt;
+  return R.plans.flatMap(p => p.T.sheets.map(s => ({ T: p.T, label: s.label, name: p.name, ops: sheetOps(p.T, s, { no: ++no, total: R.total, name: p.name, one: '1:1', fx, fy, first: no === 1 }) })));
+}
+function ptGlyphs(s) { // 기본 PDF 글꼴에 없는 글자 → 윤곽 (대문자 높이 1)
+  const o = textOutline(s, 'sans', false); return o.shapes.flatMap(q => [q.outer, ...q.holes]).map(P => P.map(p => [(p[0] - o.left) / o.cap, (o.base - p[1]) / o.cap]));
+}
+const ptPDF = R => pagesPDF(ptPages(R), ptGlyphs);
+const ptBytes = s => { const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+function ptHTML(R) { // 브라우저 인쇄용 문서 (방향이 다른 쪽이 섞이므로 쪽 이름으로 크기를 나눔)
+  const P = ptPages(R), mm = v => +v.toFixed(3) + 'mm', sz = [...new Set(P.map(p => mm(p.T.PW) + ' ' + mm(p.T.PH)))];
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Draftline 1:1</title><style>${sz.map((s, i) => `@page p${i}{size:${s};margin:0}.p${i}{page:p${i};width:${s.split(' ')[0]};height:${s.split(' ')[1]}}`).join('')}@page{margin:0}html,body{margin:0}div{overflow:hidden;break-after:page}div:last-child{break-after:auto}svg{display:block}</style></head><body>${P.map((p, i) => `<div class="p${sz.indexOf(mm(p.T.PW) + ' ' + mm(p.T.PH))}">${sheetSVG(p.T, p.ops, 'c' + i)}</div>`).join('')}</body></html>`;
+}
+function ptMap(p) { // 이어 붙인 모습 (장 테두리와 이름)
+  const T = p.T, W = T.nx * T.sx + T.ov, H = T.ny * T.sy + T.ov, n2 = v => +v.toFixed(2), X = x => n2(x - T.wx(0)), Y = y => n2(T.wy(0) - y), f = Math.min(T.tw, T.th) * 0.16;
+  let s = ''; for (let j = 0; j < T.ny; j++) for (let i = 0; i < T.nx; i++) s += `<rect x="${n2(i * T.sx)}" y="${n2(j * T.sy)}" width="${n2(T.tw)}" height="${n2(T.th)}" class="${T.has(j, i) ? 'ptS' : 'ptE'}"/>`;
+  s += `<path class="ptP" d="${T.its.filter(q => q.d && q.k !== 'thin').map(q => q.d.map(c => c[0] + c.slice(1).map((v, i) => i % 2 ? Y(v) : X(v)).join(' ')).join('')).join('')}"/>`;
+  for (const q of T.sheets) s += `<text x="${n2(q.col * T.sx + T.tw / 2)}" y="${n2(q.row * T.sy + T.th / 2 + f * 0.35)}" font-size="${n2(f)}">${q.label}</text>`;
+  return `<svg class="ptm" viewBox="${n2(-W * 0.01)} ${n2(-H * 0.01)} ${n2(W * 1.02)} ${n2(H * 1.02)}" role="img" aria-label="장을 이어 붙인 모습">${s}</svg>`;
+}
+function openPrint1(src) {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  if (propLocked()) { flash(PROP_LOCK_MSG); return; }
+  const o = ptOpt, body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) && act.dataset.pt, top = xsheet.hidden ? 0 : body.scrollTop, vis = drawBodies();
+  if (src) o.src = src; else if (!o.src || (o.src !== 'sketch' && !vis.length)) o.src = !vis.length ? 'sketch' : nestRows(vis).rows.length ? 'plate' : 'top';
+  let R = null, err = ''; try { R = ptRun(o); } catch (e) { err = String(e && e.message || e); }
+  const inp = (k, l) => `<label>${l} <input data-pt="${k}" value="${esc(o[k])}" autocomplete="off" spellcheck="false"></label>`, sel = (k, l, L) => `<label>${l} <select data-pt="${k}">${opts(L, o[k])}</select></label>`, chk = (k, l) => `<label><input type="checkbox" data-pt="${k}" ${o[k] ? 'checked' : ''}> ${l}</label>`;
+  let h = `<p class="hint">도형을 실제 크기 그대로 용지 여러 장에 나눠 인쇄합니다. 자를 본이나 구멍 뚫을 자리를 재료에 붙여 쓸 수 있습니다.</p>
+    <div class="row stkh">${sel('src', '인쇄할 것', PT_SRC)}${sel('paper', '인쇄 용지', PT_PAPER)}${o.paper === 'custom' ? inp('W', '용지 폭') + inp('H', '용지 높이') : ''}${sel('orient', '용지 방향', PT_OR)}${inp('margin', '용지 여백')}${inp('overlap', '겹치는 폭')}${o.src === 'section' ? inp('sy', '단면 위치 Y') : ''}</div>
+    <div class="row stkh">${o.src === 'plate' || o.src === 'sketch' ? chk('marks', '구멍 중심과 지름 표시') : ''}${['front', 'top', 'right'].includes(o.src) ? chk('hidden', '숨은 선 (파선)') : ''}${chk('mirror', '거울처럼 뒤집어 인쇄')}${chk('skip', '빈 장은 인쇄하지 않기')}</div>
+    <div class="row stkh">${inp('rx', '가로 자를 잰 값')}${inp('ry', '세로 자를 잰 값')}</div>
+    <p class="hint">프린터마다 크기가 조금 다릅니다. 한 장을 인쇄해 100 mm 자를 재고(세로 자는 첫 장 왼쪽), 100이 아니면 그 값을 넣으세요. 그만큼 늘리거나 줄여 인쇄합니다. 자가 50 mm뿐인 작은 용지에서는 잰 값의 두 배를 넣으세요.<br>다시 인쇄한 자가 100 mm이면 맞은 것이니 넣은 값을 그대로 두세요.</p>`;
+  if (err) h += `<p class="hint err" id="ptErr" role="alert">${esc(err)}</p>`;
+  if (R) {
+    h += `<p id="ptInfo"><b>용지 ${R.total}장</b></p>` + R.notes.map(n => `<p class="hint">${n}</p>`).join('');
+    for (const p of R.plans.slice(0, 30)) h += `<div class="nsh"><div class="row stkh">${p.name ? `<b translate="no">${esc(p.name)}</b>` : ''}<span>완성 크기 ${fmt(+p.T.w.toFixed(2))} × ${fmt(+p.T.h.toFixed(2))} mm</span><span>가로 ${p.T.nx}장 × 세로 ${p.T.ny}장</span>${p.T.empty ? `<span>빈 장 ${p.T.empty}장 뺌</span>` : ''}</div>${ptMap(p)}</div>`;
+    if (R.plans.length > 30) h += `<p class="hint">그림은 앞의 30개만 보여 줍니다</p>`;
+    h += `<p class="hint">인쇄 창에서 배율을 <b>100%</b>(실제 크기)로 두고 용지 크기를 위와 같게 고르세요. "용지에 맞춤"을 켜면 크기가 달라집니다. 붙일 때는 이웃한 장의 십자 표시를 겹치거나, 파선을 따라 잘라 맞대세요. PDF는 배율이 바뀌지 않게 저장되어 더 확실합니다.</p>`;
+  }
+  const again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('[data-pt]')) openPrint1(); }, 0);
+  openSheet('실제 크기 인쇄', h, !R ? [] : !D.canDownload ? [['인쇄 문서 복사', () => { const t = ptHTML(R); closeSheet(); D.openText('실제 크기 인쇄', '이 화면에서는 인쇄와 파일 저장이 막혀 있습니다. 글을 복사해 .html 파일로 저장한 뒤 브라우저에서 열어 배율 100%로 인쇄하세요.', t); }, true]] : [['PDF 저장', () => { try { if (download('draftline-1to1.pdf', new Blob([ptBytes(ptPDF(R))], { type: 'application/pdf' }))) flash(`PDF로 ${R.total}장을 저장했습니다`); } catch (e) { flash(String(e && e.message || e)); } }], ['인쇄', () => {
+    const w = window.open('', '_blank'); if (!w) { flash('새 창을 열 수 없습니다 — PDF로 저장해서 인쇄하세요'); return; }
+    w.document.write(ptHTML(R)); w.document.close(); setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 300);
+  }, true]]);
+  body.scrollTop = top; if (key) { const el = body.querySelector(`[data-pt="${key}"]`); if (el) el.focus(); }
+  for (const el of body.querySelectorAll('[data-pt]')) {
+    el.onchange = () => { const k = el.dataset.pt; ptOpt = cleanPrint({ ...ptOpt, [k]: el.type === 'checkbox' ? el.checked : el.value }); if (k === 'sy' && !el.value.trim()) ptOpt.sy = ''; try { localStorage.setItem(PT_KEY, JSON.stringify(ptOpt)); } catch (_) {} again(); };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); el.blur(); } };
+  }
+}
+// 스크립트: 나눈 결과와 (svg·pdf를 켜면) 쪽마다 SVG 글·PDF 글(1바이트 글자)
+function print1Script(o = {}) {
+  const bad = m => { throw new Error('cad.printActual: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {이름: 값, …} 형식이어야 합니다');
+  const { ids, paper, correct, svg, pdf, ...r } = o; for (const k of Object.keys(r)) if (!(k in PT_DEF) || ['W', 'H', 'rx', 'ry'].includes(k)) bad(`모르는 이름 ${k}`);
+  for (const [k, L] of [['src', PT_SRC], ['orient', PT_OR]]) if (r[k] != null && !L.some(q => q[0] === r[k])) bad(`${k}은(는) ${L.map(q => `'${q[0]}'`).join('·')} 가운데 하나입니다`);
+  if (paper != null && !Array.isArray(paper) && !PAPERS[paper]) bad(`paper는 ${Object.keys(PAPERS).map(k => `'${k}'`).join('·')} 또는 [폭, 높이]입니다`); if (correct != null && !(Array.isArray(correct) && correct.length === 2)) bad('correct는 [가로 자를 잰 값, 세로 자를 잰 값]입니다');
+  if (propLocked()) bad(PROP_LOCK_MSG);
+  const L = ids == null ? (r.src === 'sketch' ? null : drawBodies()) : [].concat(ids).map(i => findBody(String(i)) || bad(`바디 ${i}이(가) 없습니다`));
+  const c = cleanPrint({ src: 'plate', ...r, ...(Array.isArray(paper) ? { paper: 'custom', W: paper[0], H: paper[1] } : paper ? { paper } : {}), ...(correct ? { rx: correct[0], ry: correct[1] } : {}) });
+  let R; try { R = ptRun(c, L || []); } catch (e) { bad(e.message); }
+  const rd = v => +v.toFixed(6), P = svg ? ptPages(R) : null;
+  return { pages: R.total, groups: R.plans.map(p => ({ ...(p.id ? { id: p.id } : {}), name: p.name, width: rd(p.T.w), height: rd(p.T.h), cols: p.T.nx, rows: p.T.ny, page: [rd(p.T.PW), rd(p.T.PH)], sheets: p.T.sheets.map(s => s.label) })), notes: R.notes, ...(svg ? { svg: P.map((p, i) => sheetSVG(p.T, p.ops, 'c' + i)) } : {}), ...(pdf ? { pdf: ptPDF(R) } : {}) };
 }
 function export3MF() {
   if (propLocked()) { flash(PROP_LOCK_MSG); return; }
@@ -14424,6 +14561,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   gdt: [{k:'fcf', view, p:[x,y], at:[x,y], sym:'flat'|'par'|'perp'|'pos'|…, tol, dia, mc:'M'|'L', d:['A','B']} | {k:'dat', view, p, at, L:'A'}] = 기하 공차 틀·데이텀 (생략 = 도면 창에서 더한 것)   cad.drawingGdt(목록 | null)
   syms: [{k:'sr', view, p:[x,y], at:[x,y], ra:3.2, par:'Ra'|'Rz', proc:'any'|'mrr'|'nmr'} | {k:'weld', view, p, at, type:'fillet'|'square'|'v'|'bevel', side:'arrow'|'other'|'both', size, len, around, field}] = 표면 거칠기·용접 기호 (생략 = 도면 창에서 더한 것)   cad.drawingSymbols(목록 | null)
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
+cad.printActual({src:'plate'|'front'|'top'|'right'|'section'|'sketch', ids, paper:'A4'|'A3'|'A2'|'A1'|'A0'|'Letter'|'Legal'|'Tabloid'|[폭, 높이], orient:'auto'|'port'|'land', margin, overlap, mirror, hidden, marks, skip, sy, correct:[가로, 세로 자를 잰 값], svg, pdf}) → {pages, groups:[{id, name, width, height, cols, rows, page, sheets}], notes, svg:[…], pdf}  실제 크기로 여러 장에 나눠 인쇄
 cad.nest({W, H, gap, margin, kerf(절단 폭), rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
 cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', washer, n, torque, mu, alpha, muJoint, grip, hole, mat, embed, axial, shear, bend, twist, circle, repeat, target, save}) → {torque, preloadMax, preloadMin, checks, ok, smallest}  볼트 체결 (torque N·m 생략 = 항복의 90%, axial·shear N, bend·twist N·m은 이음 전체 값)   cad.boltJoints() → 저장한 볼트 이음
 cad.shaft({segs:[{L, d, di, kf}] 또는 body:id, loads:[{x, T, F, ang, axial, mass} | {x, T, gear:피치원 지름, pa, helix, ang}], supports:[{x, type:'ball'|'roller'|'plain', C, C0}], locate, rpm, material, surface, gravity, life, reliability, target, maxDeflection, maxSlope, save}) → {checks, supports, maxDeflection, criticalSpeed, twist, ok}  축·베어링 (T N·m, C kN, ang 0 = 위)   cad.shafts() → 저장한 축
@@ -15362,6 +15500,7 @@ function scriptAPI(logf) {
       if (d.symErr) throw new Error('cad.drawing: ' + d.symErr);
       return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), syms: d.syms.map(q => ({ n: q.n, k: q.k, view: q.view, label: q.label, paper: q.tip })), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
     },
+    printActual(o) { sync(); return print1Script(o); }, // 실제 크기 인쇄
     nest(o) { sync(); const r = nestScript(o); if (o && o.sketch) stale = true; return r; }, // 판재 네스팅
     quote(o) { sync(); const r = quoteScript(o); if (o === null || (o && o.save)) stale = true; return r; }, // 제작 견적
     tolStack(o) { const r = stackScript(o); if (o.save) stale = true; return r; }, // 공차 누적: 이어진 치수의 최악·통계 합
@@ -19152,6 +19291,7 @@ function command(c) {
     case 'vbeltcalc': return openCalc(CALC.vbelt);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
+    case 'print1': return openPrint1();
     case 'quote': return openQuote();
     case 'fbox': return openBox();
     case 'enclosure': return openCase();
