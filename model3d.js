@@ -9,6 +9,7 @@ import { makeDrawing, make3MF, drawingViews, chainSegs, DIM_MAX, isoFit, isoZone
 import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
 import { brepBest, writeStep, cleanMesh, STEP_MAX } from './step.js';
+import { qrEncode, qrLoops, QR_LEVELS, QR_MAX } from './qr.js';
 import { stepText, stepScan, stepMesh, stepPlace, STEP_DETAIL } from './stepin.js';
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
 import { MeshBVH } from 'three-mesh-bvh';
@@ -26,8 +27,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', fpanel: '맞물림 판', ecase: '전자 케이스', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', fpanel: '⊞', ecase: '▣', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', fpanel: '맞물림 판', ecase: '전자 케이스', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', qrcode: 'QR 코드', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', fpanel: '⊞', ecase: '▣', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', qrcode: '▚', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -106,6 +107,7 @@ const DEFAULTS = {
   xspring: { d: 20, wd: 2, turns: 10, hook: 'full', hl: 0, rb: 0, left: false, x: 0, y: 0, z: 0, op: 'new', target: '' },
   tspring: { d: 20, wd: 2, turns: 6.25, l1: 30, l2: 30, left: false, x: 0, y: 0, z: 0, op: 'new', target: '' },
   text3d: { txt: 'Draftline', ch: 10, h: 2, font: 'sans', bold: true, align: 'center', side: 'top', sink: false, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  qrcode: { txt: 'https://example.com', sz: 30, h: 0.6, ec: 'M', inv: false, sink: false, hb: 2, mg: 4, side: 'top', rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   mesh: { src: '', fname: '', fext: 'stl', scale: 1, yup: false, fill: false, keep: 100, x: 0, y: 0, z: 0, op: 'new', target: '' },
   place: { moves: {} },
   copy: { body: '', dx: 10, dy: 10, dz: 0 },
@@ -113,7 +115,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'mesh', 'part'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'qrcode', 'mesh', 'part'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -780,6 +782,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'rib') { f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.profiles = []; f.op = 'join'; if (!numOk(f.thick)) f.thick = 3; if (f.mode !== 'norm') f.mode = 'para'; if (!['auto', 'pos', 'neg'].includes(f.side)) f.side = 'auto'; }
   for (const f of feats) if (f.type === 'pattern') { if (!['rect', 'circ', 'path'].includes(f.kind)) f.kind = 'rect'; if (!PAT_AXES.includes(f.axis)) f.axis = 'z'; if (!PLANES[f.plane] && !((f.plane === 'FACE' || isWP(f.plane)) && f.kind === 'path')) f.plane = 'XY'; f.path = (Array.isArray(f.path) ? f.path : []).map(String); f.skip = Array.isArray(f.skip) ? f.skip.join(', ') : String(f.skip ?? ''); f.align = f.align !== false; if (f.dsrc !== 'edge') f.dsrc = 'axes'; for (const k of ['e1', 'e2', 'ae']) f[k] = patLine(f[k]); f.f1 = !!f.f1; f.f2 = !!f.f2; f.grow = numOk(f.grow) ? numV(f.grow) : 0; f.more = (Array.isArray(f.more) ? f.more : []).map(String).filter(x => x !== f.body); if (f.src !== 'feat') f.src = 'body'; f.feats = (Array.isArray(f.feats) ? f.feats : []).map(String); }
   for (const f of feats) if (f.type === 'mesh') { f.src = String(f.src || ''); f.fname = String(f.fname || '').slice(0, 60); if (!(+f.scale > 0)) f.scale = 1; f.yup = !!f.yup; f.fill = !!f.fill; f.keep = isExpr(f.keep) ? f.keep : isFinite(+f.keep) ? Math.min(100, Math.max(1, +f.keep)) : 100; if (!['stl', 'obj', '3mf'].includes(f.fext)) f.fext = 'stl'; }
+  for (const f of feats) if (f.type === 'qrcode') { f.txt = qrTxt(f.txt); if (!QR_LEVELS.includes(f.ec)) f.ec = 'M'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.inv = !!f.inv; f.sink = !!f.sink; if (!numOk(f.rz)) f.rz = 0; }
   for (const f of feats) if (f.type === 'text3d') { f.txt = cleanTxt(f.txt); if (!TEXT_FONTS.some(t => t[0] === f.font)) f.font = 'sans'; if (!TEXT_ALIGN.some(t => t[0] === f.align)) f.align = 'center'; if (!TEXT_BASIS[f.side]) f.side = 'top'; f.bold = !!f.bold; f.sink = !!f.sink; if (!numOk(f.rz)) f.rz = 0; }
   for (const f of feats) if (DRIVES.includes(f.type)) { f.spec = String(f.spec); if (!driveOpts(f.type).some(q => q[0] === f.spec)) f.spec = DEFAULTS[f.type].spec; if (f.type === 'pulley') f.fl = !!f.fl; }
   for (const f of feats) if (f.type === 'mold') { if (!TAPER_DIRS[f.dir] && f.dir !== 'custom') f.dir = 'z'; if (!MOLD_REFS.some(q => q[0] === f.ref)) f.ref = 'auto'; f.keep = f.keep !== false; for (const k of ['dx', 'dy', 'dz', 'h0', 'ms', 'mt', 'mb', 'shrink', 'open']) if (!numOk(f[k])) f[k] = DEFAULTS.mold[k]; }
@@ -2271,9 +2274,10 @@ function toolGeom(f, ents) {
     case 'xspring': case 'tspring': g = wsprGeom(f); break;
     case 'coil': g = coilGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'text3d': g = textGeom(f); g.translate(+f.x, +f.y, +f.z); break;
+    case 'qrcode': g = qrGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'mesh': g = meshGeom(f); g.translate(+f.x, +f.y, +f.z); break;
   }
-  return prep(g, f.type === 'ecase' || MECHS.includes(f.type) || LINKS.includes(f.type));
+  return prep(g, f.type === 'ecase' || f.type === 'qrcode' || MECHS.includes(f.type) || LINKS.includes(f.type));
 }
 // ---- 표준 부품 (볼트·너트·와셔·평기어)
 // ISO 미터 보통 나사: [피치, 육각 맞변, 볼트 머리 높이, 너트 높이, 와셔 안지름, 와셔 바깥지름, 와셔 두께, 소켓 머리 지름, 육각 렌치]
@@ -4920,6 +4924,72 @@ function textInfoText(f) {
   try { const T = textShapes(f); return `글자 ${T.n}개 · 윤곽 고리 ${T.nLoops}개 · 크기 ${+T.W.toFixed(2)} × ${+T.H.toFixed(2)} mm · 글자 넓이 ${+T.A.toFixed(1)} mm²`; }
   catch (e) { return e.message; }
 }
+// ---- QR 코드: 글 → 칸 배열(qr.js) → 켜진 칸(반대로면 꺼진 칸 + 여백)을 이은 윤곽을 h만큼 돋을새김·새김
+// 새 바디면 바탕판(두께 hb, 둘레 여백 mg칸) 위에, 바디 면에 붙일 때는 판 없이 — 면 하나를 갈아 끼워 불리언 없이 만들고(qrGraft) 안 되면 불리언
+const QR_EC = [['L', '낮음 L (7%)'], ['M', '보통 M (15%)'], ['Q', '높음 Q (25%)'], ['H', '가장 높음 H (30%)']];
+const onFace = t => t === 'text3d' || t === 'qrcode'; // 바디의 아무 면에나 놓는 도형
+const qrTxt = s => String(s ?? '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, QR_MAX);
+const qrCache = new Map(), qrTight = new Map(); // 피처 id → 붙인 면에서 'tight' 둘레 4칸이 비어 있지 않음 | 'bad' 코드 자리에 구멍·가장자리가 걸림 (안내용)
+const QR_BAD = '코드 자리에 구멍·가장자리·얇은 살이 있어 일부 칸이 없거나 뚫립니다 — 자리나 크기를 바꾸세요';
+function qrPlan(f) {
+  const txt = qrTxt(f.txt), sz = +f.sz, h = +f.h, mg = +f.mg, hb = f.op && f.op !== 'new' ? 0 : +f.hb;
+  if (!(sz > 0)) throw new Error('QR 코드 크기는 0보다 커야 합니다'); if (!(h > 0)) throw new Error('QR 칸의 높이·깊이는 0보다 커야 합니다');
+  if (!(Number.isInteger(mg) && mg >= 0 && mg <= 20)) throw new Error('QR 둘레 여백은 0 ~ 20 정수(칸 수)여야 합니다'); if (!(hb >= 0)) throw new Error('바탕판 두께는 0 이상이어야 합니다');
+  if (f.sink && hb > 0 && !(h < hb)) throw new Error('새기는 깊이는 바탕판 두께보다 작아야 합니다');
+  const key = [f.ec, !!f.inv, f.inv ? mg : 0, txt].join('|'); let q = qrCache.get(key);
+  if (!q) { const Q = qrEncode(txt, f.ec || 'M'), m = f.inv ? mg : 0, G = Q.N + 2 * m, on = f.inv ? (r, c) => { const y = r - m, x = c - m; return !(y >= 0 && x >= 0 && y < Q.N && x < Q.N && Q.on(y, x)); } : Q.on; q = { Q, G, L: qrLoops(on, G) }; qrCache.set(key, q); while (qrCache.size > 20) qrCache.delete(qrCache.keys().next().value); }
+  const k = sz / q.Q.N, big = o => o.P.map(p => V2(p[0] * k, p[1] * k));
+  return { ...q, k, h, hb, mg, W: sz + 2 * mg * k, outers: q.L.outers.map(o => ({ ...o, V: big(o) })), holes: q.L.holes.map(o => ({ ...o, V: big(o) })) };
+}
+// 바탕 면(바깥 고리 o · 구멍 hs, 높이 z)에서 칸 윤곽을 높이 z1까지 올리거나(z1 > z) 내림
+function qrRelief(K, P, o, hs, z, z1) {
+  const up = z1 > z, lo = Math.min(z, z1), hi = Math.max(z, z1);
+  K.cap(o, [...hs, ...P.outers.filter(q => q.up < 0).map(q => q.V)], z, true);
+  for (const q of P.holes) { K.cap(q.V, q.in.map(i => P.outers[i].V), z, true); K.wall(q.V, lo, hi, !up); }
+  for (const q of P.outers) { K.cap(q.V, q.holes.map(i => P.holes[i].V), z1, true); K.wall(q.V, lo, hi, up); }
+}
+function qrGeom(f) {
+  const P = qrPlan(f), { out, cap, wall } = plateKit(true), a = P.W / 2, B = [V2(-a, -a), V2(a, -a), V2(a, a), V2(-a, a)];
+  if (P.hb > 0) {
+    const o = f.inv ? B.map(v => v.clone().multiplyScalar(1 + 0.2 * P.k / P.W)) : B; cap(o, [], 0, false); wall(o, 0, P.hb, true); qrRelief({ cap, wall }, P, o, [], P.hb, f.sink ? P.hb - P.h : P.hb + P.h);
+  } else {
+    const e = f.op && f.op !== 'new' ? Math.min(0.05, P.h * 0.05) : 0, z0 = f.sink ? -P.h : -e, z1 = f.sink ? e : P.h;
+    for (const q of P.outers) { const H = q.holes.map(i => P.holes[i].V); cap(q.V, H, z0, false); cap(q.V, H, z1, true); wall(q.V, z0, z1, true); for (const c of H) wall(c, z0, z1, false); }
+  }
+  const g = geomFrom(out), F = qrFrame(f); g.applyMatrix4(new THREE.Matrix4().makeBasis(F.x0, F.y0, F.d)); return g;
+}
+function qrFrame(f) { const [X, Y] = (TEXT_BASIS[f.side] || TEXT_BASIS.top).map(q => V3(...q)), d = X.clone().cross(Y), a = (+f.rz || 0) * DEG, c = Math.cos(a), s = Math.sin(a); return { o: V3(+f.x, +f.y, +f.z), d, x0: X.clone().multiplyScalar(c).addScaledVector(Y, s), y0: Y.clone().multiplyScalar(c).addScaledVector(X, -s) }; }
+function qrGraft(base, f) {
+  if (!(f.op === 'join' && !f.sink || f.op === 'cut' && f.sink)) return null;
+  const P = qrPlan(f), F = qrFrame(f), a = P.G * P.k / 2, bvh = bvhOf(base), ray = new THREE.Ray(), s = f.sink ? -1 : 1, reach = P.h * (1 + 1e-6) + 0.02;
+  // 새기는 깊이 안쪽이 비거나(뚫림) 돋을새김 자리에 다른 살이 있으면 불리언으로
+  const note = v => { if (!partDepth) v ? qrTight.set(f.id, v) : qrTight.delete(f.id); }, n = Math.min(P.G, 40); note(''); ray.direction.copy(F.d).multiplyScalar(s);
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) { ray.origin.copy(F.o).addScaledVector(F.x0, (i / n * 2 - 1) * a).addScaledVector(F.y0, (j / n * 2 - 1) * a).addScaledVector(F.d, s * 2e-3); const c = bvh.raycastFirst(ray, THREE.DoubleSide); if (c && c.distance < reach) { note('bad'); return null; } }
+  const fill = (K, out, hs) => {
+    const e = a * (1 + 1e-6) + 1e-4, pin = (x, y, L) => { let w = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const p = L[i], q = L[j]; if ((p.y > y) !== (q.y > y) && x < (q.x - p.x) * (y - p.y) / (q.y - p.y) + p.x) w = !w; } return w; };
+    if (!pin(0, 0, out) || hs.some(L => pin(0, 0, L))) { note('bad'); return false; }
+    for (const L of [out, ...hs]) for (let i = 0; i < L.length; i++) if (segBox(L[i], L[(i + 1) % L.length], e)) { note('bad'); return false; } // 면의 테두리나 구멍이 코드 자리에 걸림
+    const m = P.k * (P.Q.N / 2 + 4) - 1e-3; note([out, ...hs].some(L => L.some((p, i) => segBox(p, L[(i + 1) % L.length], m))) ? 'tight' : '');
+    qrRelief(K, P, out, hs, 0, s * P.h); return true;
+  }, go = g => faceGraft(g, F, F.o, fill);
+  const g = healedGeom(base), r = openEdgesOf(g) ? null : go(g); if (r) return r;
+  try { return go(infillBase(base)); } catch (_) { return null; }
+}
+function segBox(p, q, e) { // 선분이 가운데가 0인 정사각형(반 변 e)에 닿는지
+  let t0 = 0, t1 = 1; for (const k of ['x', 'y']) { const d = q[k] - p[k]; if (Math.abs(d) < 1e-12) { if (Math.abs(p[k]) > e) return false; continue; } let a = (-e - p[k]) / d, b = (e - p[k]) / d; if (a > b) [a, b] = [b, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) return false; } return true;
+}
+function qrInfoText(f) {
+  try {
+    const P = qrPlan(f), q = v => +v.toFixed(2), on = f.op && f.op !== 'new', L = [`QR 버전 ${P.Q.v} · ${P.Q.N} × ${P.Q.N}칸 · 한 칸 ${q(P.k)} mm · 여백까지 ${q(P.W)} mm`];
+    if (P.k < 0.8) L.push('칸이 작아 3D 프린터로는 뭉개질 수 있습니다 — 크기를 키우거나 글을 줄이세요'); if (on && qrTight.get(f.id) === 'bad') L.push(QR_BAD); else if (on ? qrTight.get(f.id) : P.mg < 4) L.push('둘레 여백이 4칸보다 좁으면 잘 안 읽힐 수 있습니다');
+    if (!on && !P.hb && P.outers.length > 1) L.push('바탕판이 없어 칸들이 서로 떨어진 조각이 됩니다');
+    return L.join('. ');
+  } catch (e) { return e.message; }
+}
+function qrSVG(f) { // 미리보기 — 화면을 바로 찍어 읽어 볼 수 있음
+  try { const { Q } = qrPlan(f), m = 4, S = Q.N + 2 * m; let d = ''; for (let r = 0; r < Q.N; r++) for (let c = 0; c < Q.N; c++) if (Q.on(r, c)) { let e = c; while (e + 1 < Q.N && Q.on(r, e + 1)) e++; d += `M${c + m} ${r + m}h${e - c + 1}v1h${c - e - 1}z`; c = e; } return `<svg class="qrp" viewBox="0 0 ${S} ${S}" shape-rendering="crispEdges" role="img" aria-label="QR 코드 미리보기"><path fill="#fff" d="M0 0h${S}v${S}H0z"/><path fill="#000" d="${d}"/></svg>`; } catch (_) { return ''; }
+}
+const QR_HINT = '<p class="hint"><span>미리보기를 휴대폰으로 찍어 글이 맞는지 먼저 확인하세요.</span> <span>한 가지 색으로 만들면 칸이 안 보여 안 읽힙니다 — 칸 높이에서 필라멘트 색을 바꾸거나, 새긴 곳을 어두운 색으로 채우세요.</span> <span>칸이 바탕보다 밝은 색이면 "밝은 칸을 만들기"를 켜세요.</span></p>';
 // ---------------------------------------------------------------- 원통 면에 감아 새기기 (wrap)
 // 글자·스케치 프로파일을 펼친 좌표 (u = 둘레 방향 호 길이, v = 축 방향)로 두고 원통에 감아 돋을새김(결합)·새김(잘라내기)
 const WRAP_SRC = [['text', '글자'], ['sketch', '스케치 프로파일']];
@@ -5382,22 +5452,29 @@ function orGraft(base, pl) {
   try { return orGraftOn(infillBase(base), pl); } catch (_) { return null; } // 구멍 등으로 잘게 나뉜 면은 평면을 정리한 뒤 다시
 }
 function orGraftOn(g, pl) {
+  const ri = pl.sz.di / 2, ro = pl.sz.dg / 2, t = pl.t;
+  return faceGraft(g, pl.cyl, pl.cyl.o.clone().addScaledVector(pl.dir(0.123), (ri + ro) / 2), (K, out, hs) => {
+    const inn = hs.filter(L => L[0].length() < ri), I = ringPts(0, 0, ri, 96), O = ringPts(0, 0, ro, 96);
+    K.cap(out, [...hs.filter(L => !inn.includes(L)), O], 0, true); K.cap(I, inn, 0, true); K.wall(O, -t, 0, false); K.wall(I, -t, 0, true); K.cap(O, [I], -t, true); return true;
+  });
+}
+// 닫힌 메시의 평평한 면 하나를 떼고 새 면으로 갈아 끼움: s = 그 면 위의 한 점, 좌표 틀 {o, d(바깥), x0, y0}, fill(판 도구, 바깥 고리, 구멍 고리들) → 거짓이면 그만둠. 안 되면 null
+function faceGraft(g, fr, s, fill) {
   if (openEdgesOf(g)) return null;
-  const { o, d, x0, y0 } = pl.cyl, a = g.attributes.position.array, nT = a.length / 9, sc = geomScale(g), tol = Math.max(1e-4, sc * 2e-6), vid = new Int32Array(nT * 3), grid = new Map(), rep = [], w2 = 1e-4, hgt = i => (a[i] - o.x) * d.x + (a[i + 1] - o.y) * d.y + (a[i + 2] - o.z) * d.z;
+  const { o, d, x0, y0 } = fr, a = g.attributes.position.array, nT = a.length / 9, sc = geomScale(g), tol = Math.max(1e-4, sc * 2e-6), vid = new Int32Array(nT * 3), grid = new Map(), rep = [], w2 = 1e-4, hgt = i => (a[i] - o.x) * d.x + (a[i + 1] - o.y) * d.y + (a[i + 2] - o.z) * d.z;
   // 거의 같은 자리의 꼭짓점은 하나로 (불리언 결과의 미세한 어긋남)
   for (let i = 0; i < nT * 3; i++) { const x = a[i * 3], y = a[i * 3 + 1], z = a[i * 3 + 2], c = [x, y, z].map(v => Math.floor(v / w2)); let id = -1; for (let k = 0; k < 27 && id < 0; k++) for (const q of grid.get([c[0] + k % 3 - 1, c[1] + (k / 3 | 0) % 3 - 1, c[2] + (k / 9 | 0) - 1].join()) || []) if (Math.abs(rep[q * 3] - x) < w2 && Math.abs(rep[q * 3 + 1] - y) < w2 && Math.abs(rep[q * 3 + 2] - z) < w2) { id = q; break; } if (id < 0) { id = rep.length / 3; rep.push(x, y, z); const s = c.join(); grid.has(s) ? grid.get(s).push(id) : grid.set(s, [id]); } vid[i] = id; }
   const key = i => vid[i / 3], dead = k => { const p = vid[k * 3], q = vid[k * 3 + 1], r = vid[k * 3 + 2]; return p === q || q === r || r === p; }, pos = i => rep.slice(vid[i / 3] * 3, vid[i / 3] * 3 + 3);
   const own = new Map(), cand = []; // 면 위의 삼각형 → 방향 있는 변
   const A = V3(), B = V3(), C = V3(); for (let k = 0; k < nT; k++) { const i = k * 9; if (dead(k) || [0, 3, 6].some(j => Math.abs(hgt(i + j)) > tol)) continue; A.fromArray(a, i); B.fromArray(a, i + 3).sub(A); C.fromArray(a, i + 6).sub(A); if (B.cross(C).dot(d) < -1e-3 * tol) continue; cand.push(k); for (const [p, q] of [[0, 3], [3, 6], [6, 0]]) { const e = key(i + p) + '|' + key(i + q); if (own.has(e)) return null; own.set(e, k); } }
   // 이어진 조각만: 홈 가운데 원에 닿는 삼각형에서 시작
-  const rm = (pl.sz.di + pl.sz.dg) / 4, s = o.clone().addScaledVector(pl.dir(0.123), rm), tri = new THREE.Triangle(), P = V3(); let st = -1, bd = Infinity;
+  const tri = new THREE.Triangle(), P = V3(); let st = -1, bd = Infinity;
   for (const k of cand) { const i = k * 9; tri.a.fromArray(a, i); tri.b.fromArray(a, i + 3); tri.c.fromArray(a, i + 6); tri.closestPointToPoint(s, P); const q = P.distanceToSquared(s); if (q < bd) { bd = q; st = k; } } if (st < 0 || bd > tol * tol * 100) return null;
   const mine = new Set([st]), Q = [st], bnd = new Map(), at = new Map();
   while (Q.length) { const i = Q.pop() * 9; for (const [p, q] of [[0, 3], [3, 6], [6, 0]]) { const kp = key(i + p), kq = key(i + q), n = own.get(kq + '|' + kp); if (n == null) { if (bnd.has(kp)) return null; bnd.set(kp, kq); at.set(kp, pos(i + p)); } else if (!mine.has(n)) { mine.add(n); Q.push(n); } } }
   const back = new Map(), loops = []; while (bnd.size) { const k0 = bnd.keys().next().value, L = []; let k = k0; do { const w = at.get(k), nx = bnd.get(k); if (!w || nx == null) return null; bnd.delete(k); const v = V2((w[0] - o.x) * x0.x + (w[1] - o.y) * x0.y + (w[2] - o.z) * x0.z, (w[0] - o.x) * y0.x + (w[1] - o.y) * y0.y + (w[2] - o.z) * y0.z); back.set(v.x + ',' + v.y, w); L.push(v); k = nx; } while (k !== k0); if (L.length < 3) return null; loops.push(L); }
   const out = loops.filter(L => THREE.ShapeUtils.area(L) > 0), hs = loops.filter(L => THREE.ShapeUtils.area(L) <= 0).map(L => L.reverse()); if (out.length !== 1) return null;
-  const ri = pl.sz.di / 2, ro = pl.sz.dg / 2, inn = hs.filter(L => L[0].length() < ri), I = ringPts(0, 0, ri, 96), O = ringPts(0, 0, ro, 96), K = plateKit(true), t = pl.t;
-  try { K.cap(out[0], [...hs.filter(L => !inn.includes(L)), O], 0, true); K.cap(I, inn, 0, true); } catch (_) { return null; } K.wall(O, -t, 0, false); K.wall(I, -t, 0, true); K.cap(O, [I], -t, true);
+  const K = plateKit(true); try { if (!fill(K, out[0], hs)) return null; } catch (_) { return null; }
   const R = []; for (let k = 0; k < nT; k++) if (!mine.has(k) && !dead(k)) for (const j of [0, 3, 6]) R.push(...pos(k * 9 + j));
   for (let i = 0; i < K.out.length; i += 3) { const [x, y, z] = [K.out[i], K.out[i + 1], K.out[i + 2]], w = z === 0 && back.get(x + ',' + y); if (w) R.push(...w); else R.push(o.x + x * x0.x + y * y0.x + z * d.x, o.y + x * x0.y + y * y0.y + z * d.y, o.z + x * x0.z + y * y0.z + z * d.z); }
   const r = prep(geomFrom(R), true); if (openEdgesOf(r)) return null; r.computeVertexNormals(); r.computeBoundingBox(); healCache.set(r, r); return r;
@@ -6219,7 +6296,7 @@ function runFeature(f, ents, isDraft) {
     if (f.op === 'new' || !bodies.length) { if (f.op === 'cut' || f.op === 'intersect') { if (!bodies.length) throw new Error('잘라내거나 교차할 바디가 없습니다'); } else { const b = newBody(bid); b.geom = g; bodies.push(b); return; } }
     const t = targetOf(f);
     if (isDraft && f.op !== 'join') draftTool = g;
-    t.geom = csg(t.geom, g, f.op);
+    t.geom = (f.type === 'qrcode' && qrGraft(t.geom, f)) || csg(t.geom, g, f.op);
     if (!triCount(t.geom)) throw new Error('결과가 비어 있습니다 — 도구가 바디와 겹치지 않거나 바디 전체를 지웠습니다');
     return;
   }
@@ -7870,6 +7947,7 @@ function fieldDefs(f) {
     case 'sprocket': return [S('spec', '체인 규격', CHAIN_OPTS), N('n', '잇수'), N('h', '이 폭 (0 = 규격)'), N('bore', '축 구멍 지름'), N('hd', '허브 지름'), N('hl', '허브 길이'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'belt': return [S('spec', '벨트 규격', BELT_OPTS), N('n', '첫 풀리 잇수'), N('n2', '둘째 풀리 잇수'), N('nl', '벨트 잇수'), N('h', '벨트 폭'), N('ang', '둘째 바퀴 방향°'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'chain': return [S('spec', '체인 규격', CHAIN_OPTS), N('n', '첫 스프로킷 잇수'), N('n2', '둘째 스프로킷 잇수'), N('nl', '링크 수'), N('ang', '둘째 바퀴 방향°'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'qrcode': return [{ k: 'txt', l: 'QR에 넣을 글·주소', t: 'txt', ph: 'https://example.com', nt: 1 }, N('sz', '코드 크기 (여백 빼고)'), N('h', '칸 높이·깊이'), S('ec', '오류 복원', QR_EC), { k: 'inv', l: '밝은 칸을 만들기 (반대로)', t: 'chk', rr: 1 }, { k: 'sink', l: '새기기 (안쪽으로)', t: 'chk', rr: 1 }, ...(f.op && f.op !== 'new' ? [] : [N('hb', '바탕판 두께 (0 = 없음)')]), N('mg', '둘레 여백 (칸 수)'), S('side', '코드가 보는 쪽', TEXT_SIDES), N('rz', '코드 회전°'), { k: 'qrinfo', t: 'qrinfo' }, ...pos, ...opTarget];
     case 'text3d': return [{ k: 'txt', l: '글자', t: 'txt', ph: 'Draftline', nt: 1 }, N('ch', '글자 높이 (대문자)'), N('h', '두께 (높이·깊이)'), S('font', '글꼴', TEXT_FONTS), { k: 'bold', l: '굵게', t: 'chk', rr: 1 }, S('align', '맞춤', TEXT_ALIGN), S('side', '글자가 보는 쪽', TEXT_SIDES), { k: 'sink', l: '안쪽으로 (새김: 위치에서 안으로)', t: 'chk', rr: 1 }, N('rz', '글자 회전°'), { k: 'textinfo', t: 'textinfo' }, ...pos, ...opTarget];
     case 'mesh': return [N('scale', '배율 (인치 파일이면 25.4)'), { k: 'yup', l: 'Y축이 위인 파일 (세워 놓기)', t: 'chk' }, { k: 'fill', l: '구멍 메우기 (열린 모서리 고리를 막음)', t: 'chk', rr: 1 }, N('keep', '남길 삼각형 % (줄이기)'), { k: 'meshinfo', t: 'meshinfo' }, ...pos, ...opTarget];
     case 'relief': return [N('width', '폭 (mm)'), N('base', '바닥 두께'), N('height', '최대 높이'), { k: 'invert', l: '어두운 곳을 높게', t: 'chk' }, ...pos, ...opTarget];
@@ -7941,7 +8019,8 @@ function renderDialog() {
   for (const d of fieldDefs(f)) {
     const id = 'f-' + d.k;
     if (d.t === 'num') h += `<label for="${id}">${d.l}</label><input id="${id}" data-k="${d.k}"${Object.keys(state.vars || {}).length || isExpr(f[d.k]) ? ' autocomplete="off" spellcheck="false"' : ' inputmode="decimal"'} value="${esc(f[d.k])}">`;
-    else if (d.t === 'txt') h += `<label for="${id}">${d.l}</label><input id="${id}" data-tk="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}"${d.nt ? ' translate="no" autocomplete="off" maxlength="80"' : ''}>`;
+    else if (d.t === 'txt') h += `<label for="${id}">${d.l}</label><input id="${id}" data-tk="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}"${d.nt ? ' translate="no" autocomplete="off" maxlength="' + (f.type === 'qrcode' ? QR_MAX : 80) + '"' : ''}>`;
+    else if (d.t === 'qrinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="qrInfo">${esc(qrInfoText(rv(f)))}</p><div id="qrPrev">${qrSVG(rv(f))}</div>${QR_HINT}<div class="fields" style="margin-top:8px">`;
     else if (d.t === 'textinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="textInfo">${esc(textInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'cthinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="cthInfo"></p><div class="fields" style="margin-top:8px">`;
     else if (d.t === 'wrapinfo') h += `</div><p class="hint" style="margin:10px 0 6px" id="wrapInfo">${esc(wrapInfoText(rv(f)))}</p><div class="fields" style="margin-top:8px">`;
@@ -8099,6 +8178,7 @@ function updateDlgStatus() {
   const bsi = $('#bossInfo'); if (bsi && editing.feat.type === 'boss') { const t = bossInfoText(rv(editing.feat)); if (bsi.dataset.raw !== t) { bsi.dataset.raw = t; bsi.textContent = t; } }
   const cti = $('#cthInfo'); if (cti && (editing.feat.type === 'cthread' || editing.feat.type === 'knurl' || editing.feat.type === 'slot')) { const t = (editing.feat.type === 'slot' ? slotInfoText : editing.feat.type === 'knurl' ? knurlInfoText : threadInfoText)(rv(editing.feat)); if (cti.dataset.raw !== t) { cti.dataset.raw = t; cti.textContent = t; } }
   const wi = $('#wrapInfo'); if (wi && editing.feat.type === 'wrap') wi.textContent = wrapInfoText(rv(editing.feat));
+  const qi = $('#qrInfo'); if (qi && editing.feat.type === 'qrcode') { const q = rv(editing.feat), t = qrInfoText(q), k = [q.txt, q.ec].join('|'), p = $('#qrPrev'); if (qi.dataset.raw !== t) { qi.dataset.raw = t; qi.textContent = t; } if (p && p.dataset.raw !== k) { p.dataset.raw = k; p.innerHTML = qrSVG(q); } }
   const ti = $('#textInfo'); if (ti && editing.feat.type === 'text3d') ti.textContent = textInfoText(rv(editing.feat));
   const sk = $('#f-skip'); if (sk && document.activeElement !== sk) sk.value = editing.feat.skip ?? '';
   panel.querySelectorAll('[data-prof]').forEach(c => { c.checked = editing.feat.profiles.includes(c.dataset.prof); });
@@ -8120,10 +8200,10 @@ function renderPanel() {
     if (placing.type === 'coil') h += `</div><p class="hint" style="margin:10px 0 6px">${esc(coilInfoText(placing.f))}</p><div class="fields">`;
     if (placing.type === 'relief' && placing.f.grid) h += `<label>이미지</label><span class="muted">${placing.f.grid.w}×${placing.f.grid.h} 칸</span>`;
     h += `<label for="p-hole">구멍으로</label><input id="p-hole" data-pf="__hole" type="checkbox" ${placing.hole ? 'checked' : ''} style="width:auto;justify-self:start"></div>
-      <p class="hint" style="margin-top:10px">${placing.type === 'text3d' ? '화면에서 놓을 자리를 클릭하세요. 바디의 면을 누르면 그 면에 글자가 붙습니다 (돋을새김 — 치수 창에서 "안쪽으로"를 켰으면 새김).' : '화면에서 놓을 자리를 클릭하세요. 다른 바디 윗면을 누르면 그 위에 올라갑니다.'}</p><div class="row"><button class="btn" id="placeCancel">취소 (Esc)</button></div></section>`;
+      <p class="hint" style="margin-top:10px">${placing.type === 'qrcode' ? '화면에서 놓을 자리를 클릭하세요. 바디의 면을 누르면 그 면 위에 QR 코드가 생깁니다 — 누른 자리가 코드 가운데이고, 바탕판은 빠집니다.' : placing.type === 'text3d' ? '화면에서 놓을 자리를 클릭하세요. 바디의 면을 누르면 그 면에 글자가 붙습니다 (돋을새김 — 치수 창에서 "안쪽으로"를 켰으면 새김).' : '화면에서 놓을 자리를 클릭하세요. 다른 바디 윗면을 누르면 그 위에 올라갑니다.'}</p><div class="row"><button class="btn" id="placeCancel">취소 (Esc)</button></div></section>`;
     panel.innerHTML = h; return;
   }
-  let h = `<section><h2>도형</h2><div class="shapes"><button class="shape" draggable="true" data-shape="box" title="상자 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 7l7-4 7 4v7l-7 4-7-4z"/><path d="M3 7l7 4 7-4M10 11v7"/></svg><span>상자</span></button><button class="shape" draggable="true" data-shape="cylinder" title="원통 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>원통</span></button><button class="shape" draggable="true" data-shape="sphere" title="구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><ellipse cx="10" cy="10" rx="7" ry="2.5"/></svg><span>구</span></button><button class="shape" draggable="true" data-shape="cone" title="원뿔 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L4 15M10 3l6 12"/><ellipse cx="10" cy="15" rx="6" ry="2"/></svg><span>원뿔</span></button><button class="shape" draggable="true" data-shape="torus" title="토러스 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5"/><ellipse cx="10" cy="9.5" rx="3" ry="1.4"/></svg><span>토러스</span></button><button class="shape" draggable="true" data-shape="wedge" title="쐐기 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 16h14L3 5z"/><path d="M3 5l4-2 10 11"/></svg><span>쐐기</span></button><button class="shape" draggable="true" data-shape="pyramid" title="피라미드 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L3 15l7 2 7-2z"/><path d="M10 3v14"/></svg><span>피라미드</span></button><button class="shape" draggable="true" data-shape="tube" title="튜브 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><ellipse cx="10" cy="5" rx="3" ry="1.1"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>튜브</span></button><button class="shape" draggable="true" data-shape="hemisphere" title="반구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 13a7 7 0 0114 0z"/><ellipse cx="10" cy="13" rx="7" ry="2"/></svg><span>반구</span></button><button class="shape" draggable="true" data-shape="coil" title="스프링 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M5 4h10M5 16h10M15 4L5 7l10 3-10 3 10 3"/></svg><span>스프링</span></button><button class="shape" draggable="true" data-shape="text3d" title="3D 문자 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M4 5V3h12v2M10 3v14M7 17h6"/></svg><span>3D 문자</span></button><button class="shape" data-shape="relief" title="이미지 입체 — 사진의 밝기를 높이로 바꾼 부조(리소페인)"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1"/><circle cx="7.5" cy="8.5" r="1.5"/><path d="M3 14l4-4 3 3 3-3 4 4"/></svg><span>이미지</span></button></div><p class="hint" style="margin-top:6px">누르거나 화면으로 끌어다 놓으면 먼저 치수를 묻습니다. 치수를 입력하고 Enter → 화면을 클릭해 놓습니다 (끌어다 놓았으면 그 자리에 바로).</p></section>`;
+  let h = `<section><h2>도형</h2><div class="shapes"><button class="shape" draggable="true" data-shape="box" title="상자 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 7l7-4 7 4v7l-7 4-7-4z"/><path d="M3 7l7 4 7-4M10 11v7"/></svg><span>상자</span></button><button class="shape" draggable="true" data-shape="cylinder" title="원통 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>원통</span></button><button class="shape" draggable="true" data-shape="sphere" title="구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><ellipse cx="10" cy="10" rx="7" ry="2.5"/></svg><span>구</span></button><button class="shape" draggable="true" data-shape="cone" title="원뿔 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L4 15M10 3l6 12"/><ellipse cx="10" cy="15" rx="6" ry="2"/></svg><span>원뿔</span></button><button class="shape" draggable="true" data-shape="torus" title="토러스 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="10" rx="7.5" ry="4.5"/><ellipse cx="10" cy="9.5" rx="3" ry="1.4"/></svg><span>토러스</span></button><button class="shape" draggable="true" data-shape="wedge" title="쐐기 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 16h14L3 5z"/><path d="M3 5l4-2 10 11"/></svg><span>쐐기</span></button><button class="shape" draggable="true" data-shape="pyramid" title="피라미드 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M10 3L3 15l7 2 7-2z"/><path d="M10 3v14"/></svg><span>피라미드</span></button><button class="shape" draggable="true" data-shape="tube" title="튜브 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="5" rx="6" ry="2.2"/><ellipse cx="10" cy="5" rx="3" ry="1.1"/><path d="M4 5v10c0 1.2 2.7 2.2 6 2.2s6-1 6-2.2V5"/></svg><span>튜브</span></button><button class="shape" draggable="true" data-shape="hemisphere" title="반구 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M3 13a7 7 0 0114 0z"/><ellipse cx="10" cy="13" rx="7" ry="2"/></svg><span>반구</span></button><button class="shape" draggable="true" data-shape="coil" title="스프링 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M5 4h10M5 16h10M15 4L5 7l10 3-10 3 10 3"/></svg><span>스프링</span></button><button class="shape" draggable="true" data-shape="qrcode" title="QR 코드 — 글이나 주소를 부품 면이나 판에"><svg viewBox="0 0 20 20"><path d="M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h2v2h-2zM15 15h2v2h-2zM12 16h1M16 12h1"/></svg><span>QR 코드</span></button><button class="shape" draggable="true" data-shape="text3d" title="3D 문자 — 클릭하거나 화면으로 끌어다 놓기"><svg viewBox="0 0 20 20"><path d="M4 5V3h12v2M10 3v14M7 17h6"/></svg><span>3D 문자</span></button><button class="shape" data-shape="relief" title="이미지 입체 — 사진의 밝기를 높이로 바꾼 부조(리소페인)"><svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="1"/><circle cx="7.5" cy="8.5" r="1.5"/><path d="M3 14l4-4 3 3 3-3 4 4"/></svg><span>이미지</span></button></div><p class="hint" style="margin-top:6px">누르거나 화면으로 끌어다 놓으면 먼저 치수를 묻습니다. 치수를 입력하고 Enter → 화면을 클릭해 놓습니다 (끌어다 놓았으면 그 자리에 바로).</p></section>`;
   h += `<section><h2>브라우저</h2><div class="plist">`;
   h += `<div class="brow"><button class="eye" data-eye="sketch" aria-pressed="${view.sketch}" title="스케치 보이기/숨기기">${view.sketch ? '◉' : '○'}</button><span>스케치 (XY)</span><span class="muted">${regions.length}개 프로파일</span></div>`;
   bodies.forEach((b, i) => {
@@ -8370,11 +8450,12 @@ function quickAdd(type, at, params, hole) {
   f.x = +sn(c.x).toFixed(4); f.y = +sn(c.y).toFixed(4);
   f.z = +((at && at.z ? at.z : 0) + baseZ(type, f)).toFixed(4);
   if (at && at.exact) { f.x = at.x; f.y = at.y; f.z = at.z; }
-  if (type === 'text3d' && at && at.body && findBody(at.body)) { f.op = f.sink ? 'cut' : 'join'; f.target = at.body; }
+  if (onFace(type) && at && at.body && findBody(at.body)) { f.op = f.sink ? 'cut' : 'join'; f.target = at.body; }
   checkpoint(); insertFeat(f);
   if (hole) (state.props['b' + f.id] ||= {}).hole = true;
   if (type === 'mesh' && f.fname) (state.props['b' + f.id] ||= {}).name = f.fname;
   selectOnly(f.op === 'new' ? 'b' + f.id : f.target); persist(); regen();
+  if (type === 'qrcode' && f.op !== 'new') flash(errors[f.id] || (qrTight.get(f.id) === 'bad' && QR_BAD) || (f.op === 'cut' ? '면에 QR 코드를 새겼습니다 — 타임라인에서 고칠 수 있습니다' : '면에 QR 코드를 돋을새김했습니다 — 타임라인에서 고칠 수 있습니다'));
   if (type === 'text3d' && f.op !== 'new') flash(f.op === 'cut' ? '면에 글자를 새겼습니다 — 타임라인에서 고칠 수 있습니다' : '면에 글자를 돋을새김했습니다 — 타임라인에서 고칠 수 있습니다');
 }
 // 규격을 먼저 정하고 화면을 클릭해 놓기
@@ -8394,10 +8475,10 @@ let lastDims = {}; try { lastDims = JSON.parse(localStorage.getItem(DIMS_KEY) ||
 function askDims(type, extra, at) {
   if (editing) cancelEdit(false); if (placing) endPlace(); measureOff();
   const f = { ...clone(DEFAULTS[type]), ...(lastDims[type] || {}), ...(extra || {}), op: 'new' };
-  const defs = fieldDefs({ type, ...f }).filter(d => (d.t === 'num' || d.t === 'chk' || d.k === 'spec' || ((type === 'text3d' || type === 'xspring' || type === 'cam' || LINKS.includes(type)) && (d.t === 'txt' || (d.t === 'sel' && !['op', 'target'].includes(d.k))))) && !['x', 'y', 'z'].includes(d.k));
+  const defs = fieldDefs({ type, ...f }).filter(d => (d.t === 'num' || d.t === 'chk' || d.k === 'spec' || ((onFace(type) || type === 'xspring' || type === 'cam' || LINKS.includes(type)) && (d.t === 'txt' || (d.t === 'sel' && !['op', 'target'].includes(d.k))))) && !['x', 'y', 'z'].includes(d.k));
   let h = `<p class="hint">${at ? '치수를 입력하면 끌어다 놓은 자리에 바로 놓입니다.' : '치수를 입력하고 확인을 누른 뒤, 화면에서 놓을 자리를 클릭하세요.'} 단위 mm · Enter 확인 · Esc 취소</p><div class="fields dimf">`;
   for (const d of defs) h += d.t === 'chk' ? `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" type="checkbox" ${f[d.k] ? 'checked' : ''} style="width:auto;justify-self:start">`
-    : d.t === 'txt' ? `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dmt="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}" translate="no" autocomplete="off" maxlength="${d.k === 'seg' ? 300 : 80}">`
+    : d.t === 'txt' ? `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dmt="${d.k}" placeholder="${esc(d.ph || '')}" value="${esc(f[d.k] ?? '')}" translate="no" autocomplete="off" maxlength="${d.k === 'seg' ? 300 : type === 'qrcode' ? QR_MAX : 80}">`
     : d.t === 'sel' ? `<label for="dm-${d.k}">${d.l}</label><select id="dm-${d.k}" data-dmt="${d.k}">${opts(d.list, f[d.k])}</select>`
     : `<label for="dm-${d.k}">${d.l}</label><input id="dm-${d.k}" data-dm="${d.k}" inputmode="decimal" autocomplete="off" value="${esc(f[d.k])}">`;
   h += `<label for="dm-hole">구멍으로</label><input id="dm-hole" type="checkbox" style="width:auto;justify-self:start"></div>`;
@@ -8408,17 +8489,18 @@ function askDims(type, extra, at) {
   if (type === 'bearing' || WSPR.includes(type) || SHPARTS.includes(type) || MECHS.includes(type)) h += `<p class="hint" id="dmGear">${esc(gearInfoText(rv({ type, ...f })))}</p>`;
   if (GEARS.includes(type)) h += `<p class="hint" id="dmGear">${esc(gearInfoText(rv({ type, ...f })))}</p><p class="hint">놓은 뒤 기어를 고르고 오른쪽 패널의 [짝 기어 만들기]를 누르면 맞물리는 자리에 짝이 생깁니다.</p>`;
   if (type === 'coil') h += `<p class="hint" id="dmCoil">${esc(coilInfoText(rv(f)))}</p>`;
+  if (type === 'qrcode') h += `<p class="hint" id="dmText">${esc(qrInfoText(rv(f)))}</p><div id="dmQr">${qrSVG(rv(f))}</div>${QR_HINT}`;
   if (type === 'text3d') h += `<p class="hint" id="dmText">${esc(textInfoText(rv(f)))}</p><p class="hint">글자 윤곽은 이 브라우저에 깔린 글꼴로 만듭니다. 화면에서 바디 면을 누르면 그 면에 붙습니다 — 돋을새김(결합), "안쪽으로"를 켜면 새김(잘라내기).</p>`;
   if (type === 'mesh') h += `<p class="hint"><span translate="no">${esc(f.fname)}.${esc(f.fext || 'stl')}</span> — 원래 크기 기준: ${esc(meshInfoText({ ...f, scale: 1 }))}</p>`;
   h += `<p class="dlg-err" id="dmErr"></p>`;
   const ok = () => {
     const nf = { ...f }, err = $('#dmErr');
-    for (const el of document.querySelectorAll('[data-dmt]')) nf[el.dataset.dmt] = el.dataset.dmt === 'txt' ? cleanTxt(el.value) : el.value;
+    for (const el of document.querySelectorAll('[data-dmt]')) nf[el.dataset.dmt] = el.dataset.dmt === 'txt' ? (type === 'qrcode' ? qrTxt : cleanTxt)(el.value) : el.value;
     for (const el of document.querySelectorAll('[data-dm]')) {
       if (el.type === 'checkbox') { nf[el.dataset.dm] = el.checked; continue; }
       const v = +el.value.replace(',', '.');
       if (el.value.trim() === '' || !isFinite(v)) { err.textContent = `${el.previousElementSibling.textContent}: 숫자를 입력하세요`; el.focus(); el.select(); return; }
-      if (!['rz', 'ang', ...(type === 'pflange' ? ['fh'] : []), ...(type === 'cam' ? ['e'] : []), ...(LINKS.includes(type) ? ['e', 'px', 'py'] : [])].includes(el.dataset.dm) && (v < 0 || (v === 0 && !['hd', 'hl', 'rb', 'l1', 'l2', ...(type === 'sprocket' ? ['h'] : []), 'r2', 'r1', 'bore', 'beta', 'bl', 'cl', ...(type === 'bevel' ? ['hb'] : [])].includes(el.dataset.dm)))) { err.textContent = `${el.previousElementSibling.textContent}: 0보다 큰 값을 입력하세요`; el.focus(); el.select(); return; }
+      if (!['rz', 'ang', ...(type === 'pflange' ? ['fh'] : []), ...(type === 'cam' ? ['e'] : []), ...(LINKS.includes(type) ? ['e', 'px', 'py'] : [])].includes(el.dataset.dm) && (v < 0 || (v === 0 && !['hd', 'hl', 'rb', 'l1', 'l2', ...(type === 'sprocket' ? ['h'] : []), 'r2', 'r1', 'bore', 'beta', 'bl', 'cl', ...(type === 'bevel' ? ['hb'] : []), ...(type === 'qrcode' ? ['hb', 'mg'] : [])].includes(el.dataset.dm)))) { err.textContent = `${el.previousElementSibling.textContent}: 0보다 큰 값을 입력하세요`; el.focus(); el.select(); return; }
       nf[el.dataset.dm] = v;
     }
     try { toolGeom({ type, ...nf, x: 0, y: 0, z: 0 }, D.getEnts()); } catch (e2) { err.textContent = e2.message; return; }
@@ -8432,7 +8514,7 @@ function askDims(type, extra, at) {
   xsheet.querySelector('.sheet').classList.add('sm');
   const body = $('#xsBody');
   body.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); ok(); } else if (e.key === 'Escape') { e.preventDefault(); closeSheet(); } e.stopPropagation(); };
-  if (type === 'text3d') { let tm = 0; body.oninput = body.onchange = () => { clearTimeout(tm); tm = setTimeout(() => { const q = { ...f }; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); for (const el of body.querySelectorAll('[data-dmt]')) q[el.dataset.dmt] = el.value; const t = $('#dmText'); if (t) t.textContent = textInfoText(q); }, 150); }; }
+  if (onFace(type)) { let tm = 0; body.oninput = body.onchange = () => { clearTimeout(tm); tm = setTimeout(() => { const q = { ...f }; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); for (const el of body.querySelectorAll('[data-dmt]')) q[el.dataset.dmt] = el.value; const t = $('#dmText'), p = $('#dmQr'); if (t) t.textContent = (type === 'qrcode' ? qrInfoText : textInfoText)(q); if (p) p.innerHTML = qrSVG(q); }, 150); }; }
   if (hasGearInfo(type)) body.oninput = body.onchange = () => { const q = { type, ...f }; for (const el of body.querySelectorAll('[data-dmt]')) q[el.dataset.dmt] = el.value; for (const el of body.querySelectorAll('[data-dm]')) q[el.dataset.dm] = el.type === 'checkbox' ? el.checked : +el.value.replace(',', '.'); const t = $('#dmGear'); if (t) t.textContent = gearInfoText(q); const cg = $('#dmCam'); if (cg) cg.innerHTML = (LINKS.includes(type) ? linkGraph : camGraph)(q); };
   if (SHPARTS.includes(type)) { // 규격 ↔ 치수 칸
     const up = body.oninput, F = [...body.querySelectorAll('[data-dm], [data-dmt]')], key = e => e.dataset.dm || e.dataset.dmt;
@@ -8474,7 +8556,7 @@ function updateGhost() {
 function placeAt(e) {
   setNdc(e);
   const hit = ray.intersectObjects(bodyMeshes(), false)[0];
-  if (placing && placing.type === 'text3d') return textPlaceAt(hit);
+  if (placing && onFace(placing.type)) return textPlaceAt(hit);
   const p = hit && hit.face && hit.face.normal.z > 0.7 ? hit.point.clone() : ray.ray.intersectPlane(new THREE.Plane(V3(0, 0, 1), 0), V3());
   if (!p) return null;
   const sn = v => Math.round(v / view.snap) * view.snap; p.x = sn(p.x); p.y = sn(p.y); p.z = Math.max(0, +p.z.toFixed(4));
@@ -13034,6 +13116,7 @@ cad.gearPair(기어id, {n(짝 잇수), rack:true(랙으로), name, color})  맞�
                    당김 스프링 xspring{d(코일 지름), wd(선 지름), turns(몸통 감은 수), hook:'full'|'half', hl(고리 길이, 0 = 자동), rb(고리 굽힘 반지름, 0 = 자동), left}
                    비틀림 스프링 tspring{d, wd, turns, l1(아래 다리), l2(위 다리), left}
                    3D 문자 text{txt:'글자', ch(글자 높이), h(두께), font:'sans'|'serif'|'mono', bold, align:'center'|'left'|'right', side:'top'|'front'|'back'|'right'|'left'|'bottom', sink(안쪽으로 새김), rz(회전°)}
+                   QR 코드 qr{text:'주소나 글', sz(코드 크기), h(칸 높이·깊이), ec:'L'|'M'|'Q'|'H'(오류 복원), inv(밝은 칸을 만들기), sink(새기기), hb(바탕판 두께, 새 바디만), mg(둘레 여백 칸 수), side, rz}   cad.qrInfo(글, {ec}) → {version, modules, level, mode, bytes, rows}
                    + 공통 x, y, z, op:'new'|'join'|'cut'|'intersect', target, hole, color:'#hex', mat, name  → 바디 id
 cad.extrude({ profiles:'all' 또는 ['1'], distance, plane:'XY'|'XZ'|'YZ', offset, dir:'one'|'sym', op })
   면에 스케치: plane:'face', face:[x,y,z,nx,ny,nz] (면 위의 점 + 바깥 법선, 생략 = +Z), origin:'pick'(그 점이 스케치 원점), rot:30(면 안에서 스케치 회전°), follow:false(바디가 바뀌어도 면을 따라가지 않음) — revolve·sweep·loft·rib·경로 패턴도 같음
@@ -13230,6 +13313,7 @@ function scriptAPI(logf) {
     if (p.size != null) { const sd = stdDims(type, p.size, !!p.socket); if (!sd) throw new Error(`${type}.size: M3 ~ M20 규격만 됩니다 (${Object.keys(STD_SIZES).join(', ')})`); Object.assign(f, sd); }
     if (type === 'text3d') { if (p.text != null && p.txt == null) p = { ...p, txt: p.text }; for (const k of STRS) if (p[k] != null) f[k] = k === 'txt' ? cleanTxt(p[k]) : String(p[k]);
       if (f.font && !TEXT_FONTS.some(t => t[0] === f.font)) throw new Error(`text.font: ${TEXT_FONTS.map(t => t[0]).join(', ')}`); if (f.align && !TEXT_ALIGN.some(t => t[0] === f.align)) throw new Error(`text.align: ${TEXT_ALIGN.map(t => t[0]).join(', ')}`); if (f.side && !TEXT_BASIS[f.side]) throw new Error(`text.side: ${Object.keys(TEXT_BASIS).join(', ')}`); }
+    if (type === 'qrcode') { const t = p.text ?? p.txt; if (t != null) f.txt = qrTxt(t); if (p.ec != null) f.ec = String(p.ec).toUpperCase(); if (p.side != null) { f.side = String(p.side); if (!TEXT_BASIS[f.side]) throw new Error(`qrcode.side: ${Object.keys(TEXT_BASIS).join(', ')}`); } if (p.inv != null) f.inv = !!p.inv; for (const k of ['sz', 'mg']) if (p[k] != null) { exprValue(p[k]); f[k] = isExpr(p[k]) ? p[k].trim() : +p[k]; } }
     if (DRIVES.includes(type) && p.spec != null) { f.spec = String(p.spec); driveSpec(f); }
     if (type === 'cam') { if (p.seg != null) f.seg = Array.isArray(p.seg) ? p.seg.map(q => Array.isArray(q) ? q.filter(v => v != null).join(':') : String(q)).join(', ') : String(p.seg); if (p.law != null) f.law = String(p.law); camSegs({ ...DEFAULTS.cam, ...f }); }
     if (LINKS.includes(type) && p.part != null) { f.part = String(p.part); if (!LINK_PARTS[type].some(q => q[0] === f.part)) throw new Error(`${type}.part: 'ground'|'crank'|'coupler'|'out'`); }
@@ -13243,7 +13327,7 @@ function scriptAPI(logf) {
       if (type === 'cring') { if (p.dg != null || p.h != null) { if (p.dg == null || p.h == null) throw new Error('cring: dg와 h는 함께 넣으세요 (둘 다 빼면 지름에 맞는 규격)'); f.spec = ''; } else shaftSync(f, 'd'); } else if (type === 'pkey') f.spec = keySpec(f); else if (type === 'spline') f.spec = splSpec(f); else if (type === 'oring') f.spec = orSpec(f); else if (type === 'pflange') f.spec = pfSpec(f);
       toolGeom(resolveFeat(f, true), D.getEnts()).dispose();
     }
-    if (WSPR.includes(type)) toolGeom(resolveFeat({ ...clone(DEFAULTS[type]), ...f }, true), D.getEnts()).dispose();
+    if (WSPR.includes(type) || type === 'qrcode') toolGeom(resolveFeat({ ...clone(DEFAULTS[type]), ...f }, true), D.getEnts()).dispose();
     const nf = push(f); const id = 'b' + nf.id;
     if (type === 'bearing') nf.spec = bearingName(nf);
     if (f.op === 'new') { props(id, p); return id; }
@@ -14086,7 +14170,8 @@ function scriptAPI(logf) {
     wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
   for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'part') cad[t] = prim(t);
-  cad.text = cad.text3d;
+  cad.text = cad.text3d; cad.qr = cad.qrcode;
+  cad.qrInfo = (text, o = {}) => { const q = qrEncode(qrTxt(text), String(o.ec || 'M').toUpperCase()); return { version: q.v, modules: q.N, level: q.ec, mask: q.mask, mode: q.mode, bytes: q.bytes, rows: Array.from({ length: q.N }, (_, r) => Array.from({ length: q.N }, (_, c) => q.on(r, c) ? 1 : 0).join('')) }; };
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
   const P = (x, y) => ({ x: +x, y: +y });
   const sketch = {
@@ -17439,7 +17524,7 @@ host.addEventListener('drop', ev => {
   const file = ev.dataTransfer.files && ev.dataTransfer.files[0]; if (file) { if (/\.(dxf|svg)$/i.test(file.name || '')) D.importDrawing(file); else if (GV_EXT.test(file.name || '')) gvFile(file); else if (SI_EXT.test(file.name || '')) importStepFile(file); else importMeshFile(file, p || controls.target.clone()); return; }
   const d = ev.dataTransfer.getData('text/plain'); if (!d.startsWith('shape:')) return;
   const type = d.slice(6); if (!DEFAULTS[type] || type === 'mesh') return;
-  if (type === 'text3d') { askDims(type); return; }   // 면을 골라 붙이려면 화면을 클릭해 놓기
+  if (onFace(type)) { askDims(type); return; }   // 면을 골라 붙이려면 화면을 클릭해 놓기
   askDims(type, null, p || controls.target.clone());
 });
 // 타임라인: 칩 누르기 = 편집, 칩·롤백 막대 끌기 = 순서 바꾸기·롤백 (마우스·터치 공통 포인터 이벤트)
