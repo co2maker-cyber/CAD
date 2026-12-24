@@ -13318,6 +13318,112 @@ function vbCalcScript(o) {
   const { k, c } = calcScript(CALC.vbelt, 'vbeltCalc', o), r = cRd;
   return { name: k.name, ok: c.ok, checks: cChecks(c), belt: vbName(c), count: c.Z, neededCount: c.need, length: r(c.L), center: r(c.C), ratio: r(c.q.d2 / c.q.d1), rpm2: r(c.n2), speed: r(c.v), wrap: r(c.wrap), rating: r(c.P0), arcFactor: r(c.Ka), lengthFactor: r(c.KL), perBelt: r(c.Pz), staticTension: r(c.T0), tight: r(c.F1), slack: r(c.F2), shaftLoad: r(c.Fs), span: r(c.t), pushDistance: r(c.t / 64), pushForce: r(c.push), frequency: r(c.hz), bends: r(c.bends), compare: vbCompare(c).map(([s, n, p, z, w]) => ({ belt: `${s}${n}`, perBelt: r(p), count: z, width: r(w) })) };
 }
+// ---------------------------------------------------------------- 이송 나사 계산 (볼나사·사다리꼴 나사)
+// state.leadscrews = [{name, kind, d, P, st, dr, eta, mu, muc, dc, nut, pl, pvl, H, Ca, C0, fw, lh, m, ang, mug, Fe, back, v, ta, S, Lb, mount, sy, sf, nk, Tp, lock}] — 숫자 칸은 변수 수식 가능
+// 나가는 쪽 축 힘 N = Fe + mg(sinθ + μ cosθ) + ma. 사다리꼴 T = N·d2/2·tan(φ ± ρ'), 볼나사 T = N·리드/(2πη), 되밀릴 때 η' = 2 − 1/η. 길이 mm, 힘 N, 토크 N·m
+const LS_KINDS = [['ball', '볼나사'], ['tr', '사다리꼴 나사 (Tr, 30°)']], LS_MOUNTS = [['fp', '한쪽 고정, 한쪽 받침'], ['ff', '양 끝 고정'], ['pp', '양 끝 받침'], ['fo', '한쪽 고정, 한쪽 자유']];
+const LS_END = { ff: [0.5, 4.73004], fp: [0.7, 3.9266], pp: [1, Math.PI], fo: [2, 1.8751] }; // [휨 길이 계수, 첫 떨림 계수]
+const LS_NUTS = { bronze: ['청동 너트 (기름칠)', 10, 0.4], pom: ['플라스틱 너트 (POM 급)', 5, 0.08] }, LS_NUTL = [...Object.entries(LS_NUTS).map(([a, b]) => [a, b[0]]), ['custom', '다른 너트 (값 직접 입력)']]; // [이름, 면압 한계 MPa, pv 한계 MPa·m/s]
+const LS_TR = [[8, 1.5], [10, 2], [12, 3], [14, 3], [16, 4], [18, 4], [20, 4], [24, 5], [28, 5], [32, 6], [36, 6], [40, 7], [50, 8], [60, 9], [70, 10], [80, 10]], LS_BALL = [[8, 2], [10, 2], [12, 4], [16, 5], [16, 10], [20, 5], [20, 10], [25, 5], [25, 10], [32, 5], [32, 10], [40, 5], [40, 10], [50, 10], [63, 10], [80, 10]]; // 흔한 [호칭 지름, 피치(볼나사는 리드)]
+const LS_PRE = { ball: { d: 16, P: 5, v: 150, S: 400, sf: 2 }, tr: { d: 20, P: 4, v: 20, S: 300, sf: 2 } }, LS_DN = 70000, LS_WHIRL = 1.25, LS_G = 9.80665, LS_RHO = 7.85e-6; // 밀도 kg/mm³
+const LS_DEF = { kind: 'ball', ...LS_PRE.ball, st: 1, dr: '', eta: 90, mu: 0.15, muc: 0, dc: 0, nut: 'bronze', pl: 10, pvl: 0.4, H: '', Ca: 7.5, C0: 13.5, fw: 1.2, lh: 20000, m: 50, ang: 0, mug: 0.01, Fe: 0, back: false, ta: 0.2, Lb: '', mount: 'fp', sy: 345, nk: 3, Tp: 0, lock: false };
+const lsRoot = (kind, d, P) => kind === 'tr' ? d - P - 2 * (P < 2 ? 0.15 : P <= 5 ? 0.25 : P <= 12 ? 0.5 : 1) : d - Math.min(0.2 * d, P <= 2.5 ? 1.588 : P <= 4 ? 2.381 : P <= 6 ? 3.175 : d < 30 ? 4.762 : 6.35); // 볼나사는 볼 지름만큼 얇다고 봄
+function leadIn(k) {
+  const opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), ball = k.kind === 'ball', q = { ball, kind: k.kind, mount: k.mount, back: !!k.back, lock: !!k.lock };
+  q.d = cNum(k, 'd', '나사 호칭 지름 (mm)', 0, 500, true); q.P = cNum(k, 'P', ball ? '볼나사 리드 (mm)' : '나사 피치 (mm)', 0, 200, true); q.st = ball ? 1 : cInt(k, 'st', '나사 줄 수', 1, 12); q.dr = opt('dr', '나사 골 지름 (mm)', 500);
+  if (q.dr != null && q.dr >= q.d) throw new Error('나사 골 지름은 호칭 지름보다 작아야 합니다'); if (!ball && q.P > q.d / 2) throw new Error('나사 피치가 지름에 비해 너무 큽니다');
+  if (ball) { q.eta = cNum(k, 'eta', '볼나사 효율 (%)', 20, 99.9) / 100; q.Ca = cNum(k, 'Ca', '기본 동정격하중 Ca (kN)', 0, 1e5, true) * 1e3; q.C0 = cNum(k, 'C0', '기본 정정격하중 C0a (kN)', 0, 1e5, true) * 1e3; q.fw = cNum(k, 'fw', '충격 하중 계수', 1, 5); q.lh = cNum(k, 'lh', '목표 수명 (시간)', 0, 1e7, true); }
+  else { q.mu = cNum(k, 'mu', '나사면 마찰 계수', 0, 1, true); q.H = opt('H', '너트 길이 (mm)', 2000); const N = LS_NUTS[k.nut]; q.pl = N ? N[1] : cNum(k, 'pl', '너트 면압 한계 (MPa)', 0, 1000, true); q.pvl = N ? N[2] : cNum(k, 'pvl', '너트 pv 한계 (MPa·m/s)', 0, 1000, true); }
+  q.muc = cNum(k, 'muc', '받침 면 마찰 계수', 0, 1); q.dc = cNum(k, 'dc', '받침 면 평균 지름 (mm)', 0, 2000); q.Tp = cNum(k, 'Tp', '예압·패킹의 끌림 토크 (N·m)', 0, 1e4);
+  q.m = cNum(k, 'm', '움직일 질량 (kg)', 0, 1e6); q.ang = cNum(k, 'ang', '기울기 (°, 수평 0 · 수직 90)', 0, 90) * DEG; q.mug = cNum(k, 'mug', '안내면 마찰 계수', 0, 2); q.Fe = cNum(k, 'Fe', '나갈 때 밀어내는 힘 (N)', 0, 1e8);
+  q.v = cNum(k, 'v', '이동 속도 (mm/s)', 0, 1e4, true); q.ta = cNum(k, 'ta', '가속 시간 (초)', 0, 1e4, true); q.S = cNum(k, 'S', '이동 거리 (mm)', 0, 2e4, true); q.Lb = opt('Lb', '받침 사이 길이 (mm)', 5e4); if (q.Lb != null && q.Lb < q.S) throw new Error('받침 사이 길이는 이동 거리보다 짧을 수 없습니다');
+  q.sy = cNum(k, 'sy', '나사 항복 강도 (MPa)', 0, 1e4, true); q.sf = cNum(k, 'sf', '강도 안전율', 1, 100); q.nk = cNum(k, 'nk', '휨 안전율', 1, 100); return q;
+}
+const leadLen = q => q.Lb ?? q.S + 6 * q.d; // 비우면 어림: 너트와 양 끝 여유
+function leadSolve(q) {
+  const l = q.P * q.st, dr = q.dr ?? lsRoot(q.kind, q.d, q.P); if (!(dr > 0)) throw new Error('나사 골 지름이 0보다 작아집니다 — 피치를 줄이세요');
+  const dm = q.ball ? q.d : q.d - q.P / 2, ph = Math.atan(l / (Math.PI * dm)), rho = q.ball ? null : Math.atan(q.mu / Math.cos(Math.atan(Math.tan(15 * DEG) * Math.cos(ph)))), L = leadLen(q), n = q.v / l * 60, w = 2 * Math.PI * q.v / l, a = q.v / (1e3 * q.ta);
+  if (rho != null && ph + rho > 80 * DEG) throw new Error('리드와 마찰이 너무 커서 돌릴 수 없는 나사입니다');
+  const col = F => F * q.muc * q.dc / 2e3, up = F => (q.ball ? F * l / (2e3 * Math.PI * q.eta) : F * dm / 2e3 * Math.tan(ph + rho)) + col(F), down = F => (q.ball ? -F * l / (2e3 * Math.PI) * (2 - 1 / q.eta) : F * dm / 2e3 * Math.tan(rho - ph)) + col(F); // 힘을 거슬러 / 힘에 밀려 돌 때, 도는 쪽 +
+  const W = q.m * LS_G, fr = q.mug * W * Math.cos(q.ang), g = W * Math.sin(q.ang), Fa = q.Fe + g + fr, Fb = (q.back ? q.Fe : 0) + g - fr, ma = q.m * a, J = Math.PI / 32 * LS_RHO * q.d ** 4 * L / 1e6, Ja = J * w / q.ta; // Fb = 되돌아올 때도 나가는 쪽을 거스르는 방향이 +
+  const T = (N, dir, s) => (N * dir >= 0 ? up(Math.abs(N)) : down(Math.abs(N))) + q.Tp + s * Ja;
+  const ST = [['ua', Fa + ma, 1, 1], ['uc', Fa, 1, 0], ['ud', Fa - ma, 1, -1], ['da', Fb - ma, -1, 1], ['dc', Fb, -1, 0], ['dd', Fb + ma, -1, -1]].map(([id, N, dir, s]) => ({ id, N, T: T(N, dir, s) }));
+  const [, uc, , , dc] = ST, Fm = Math.max(...ST.map(s => Math.abs(s.N))), Tm = Math.max(...ST.map(s => Math.abs(s.T))), Pc = Math.max(uc.T, dc.T, 0) * w, Pp = Math.max(...ST.map(s => s.T), 0) * w, N0 = (q.back ? q.Fe : 0) + g, hold = Math.max(0, -(down(N0) - col(N0)));
+  const sig = 4 * Fm / (Math.PI * dr * dr), tau = 16e3 * Tm / (Math.PI * dr ** 3), vm = Math.sqrt(sig * sig + 3 * tau * tau), [K, la] = LS_END[q.mount], B = cylCrit(dr, K * L, q.sy), ncr = 60 / (2 * Math.PI) * la * la / L ** 2 * dr / 4 * Math.sqrt(CY_E * 1e6 / (LS_RHO * 1e9)) * 1e3;
+  const row = (id, val, lim, need) => ({ id, val, lim, need, s: val > 0 ? lim / val : Infinity, ok: lim >= val * need * (1 - 1e-9) }), rows = [row('stress', vm, q.sy, q.sf), row('buckle', Fm, B.F, q.nk), row('whirl', n, ncr, LS_WHIRL)];
+  const c = { q, l, dr, dm, ph, rho, L, n, w, a, J, ST, Fa, Fb, Fm, Tm, Pc, Pp, N0, hold, vm, B, ncr, Tu: uc.T, Td: dc.T, lead: l, eff: Fa > 0 ? Fa * l / (2e3 * Math.PI * (up(Fa) + q.Tp)) : null };
+  c.self = !q.ball && ph < rho; // 받침 마찰은 빼고 나사만으로
+  if (q.ball) { c.Fq = Math.cbrt((Math.abs(Fa) ** 3 + Math.abs(Fb) ** 3) / 2); const per = 60 * n / 1e6; c.hrs = c.Fq > 0 ? (q.Ca / (q.fw * c.Fq)) ** 3 / per : Infinity; c.Cn = q.fw * c.Fq * Math.cbrt(per * q.lh); c.dn = q.d * n; rows.push(row('dn', c.dn, LS_DN, 1), { ...row('life', q.lh, c.hrs, 1) }, row('static', Fm, q.C0, q.sf)); }
+  else { c.H = q.H ?? 2 * q.d; c.p = 2 * Fm / (Math.PI * dm * c.H); c.vs = Math.PI * dm * n / Math.cos(ph) / 6e4; c.pv = 2 * Math.max(Math.abs(Fa), Math.abs(Fb)) / (Math.PI * dm * c.H) * c.vs; rows.push(row('press', c.p, q.pl, 1), row('pv', c.pv, q.pvl, 1)); }
+  if (q.lock) rows.push({ id: 'lock', val: ph / DEG, lim: q.ball ? 0 : rho / DEG, need: 1, s: q.ball ? 0 : rho / ph, ok: c.self });
+  return { ...c, rows, ok: rows.every(r => r.ok) };
+}
+const leadCalc = k => leadSolve(leadIn(k));
+// 다른 조건은 그대로 두고 흔한 크기로 바꿔 봄. 볼나사는 정격하중이 제품마다 달라 수명·정하중을 뺀 판정
+function leadBest(k) {
+  const q = leadIn(k), T = []; for (const [d, P] of q.ball ? LS_BALL : LS_TR) { try { const c = leadSolve({ ...q, d, P, dr: null }), R = c.rows.filter(r => !q.ball || r.id !== 'life' && r.id !== 'static'); T.push({ d, P, c, ok: R.every(r => r.ok) }); } catch (_) {} }
+  return { T, best: T.find(r => r.ok) || null };
+}
+const lsName = (q, d, P) => q.ball ? `Ø${d} × ${P}` : `Tr${d}×${q.st > 1 ? `${+(P * q.st).toFixed(3)} P${P}` : P}`;
+function leadRead(ids) { // 둥근 봉 → 호칭 지름과 길이 (나사산을 새긴 봉도 됨)
+  const bad = () => { throw new Error('둥근 나사 봉 바디 하나를 고르세요 (축은 X·Y·Z 방향)'); }; if (ids.length !== 1) bad(); const b = findBody(ids[0]); if (!b) throw new Error('바디를 찾을 수 없습니다');
+  const s = new THREE.Box3().setFromBufferAttribute(b.geom.attributes.position).getSize(V3()).toArray(), V = Math.abs(massProps(b.geom).V); let best = null;
+  for (const i of [0, 1, 2]) { const u = s[(i + 1) % 3], w = s[(i + 2) % 3], f = V / (Math.PI * u * w / 4 * s[i]); if (Math.abs(u / w - 1) < 0.01 && f > 0.6 && f < 1.02 && s[i] > u && (!best || s[i] > best.L)) best = { d: (u + w) / 2, L: s[i] }; }
+  if (!best) bad(); return { d: +best.d.toFixed(2), Lb: +best.L.toFixed(3), dr: '' };
+}
+function leadSVG(c) { // 옆모습: 양 끝 받침, 가운데 너트, 화살표 = 나가는 방향 (길이는 화면에 맞춤)
+  const { q } = c, r = v => +v.toFixed(1), x0 = 90, x1 = 550, y = 62, k = (x1 - x0) / c.L, h = Math.max(12, Math.min(34, q.d * k)), nw = Math.max(34, Math.min(90, (c.H ?? 2.5 * q.d) * k)), xm = 300, p = Math.max(5, Math.min(18, c.l * k)); let th = ''; for (let x = x0 + 14; x < x1 - 14 - p / 2; x += p) if (x + p / 2 < xm - nw / 2 || x > xm + nw / 2) th += `M${r(x)} ${r(y + h / 2)}L${r(x + p / 2)} ${r(y - h / 2)}`;
+  const fix = x => `<path class="shA" d="M${x - 9} ${y - 30}h18v60h-18z"/>`, sup = x => `<path class="shB" d="M${x} ${r(y + h / 2)}l-9 16h18z"/>`, m = q.mount, t = (x, yy, s) => `<text x="${r(x)}" y="${yy}" text-anchor="middle">${esc(s)}</text>`;
+  return `<div class="shg"><figure><figcaption><span>나사 옆모습 — 네모 끝은 고정, 세모 끝은 받침, 화살표는 나가는 방향</span></figcaption><svg viewBox="0 0 640 140" translate="no" aria-hidden="true" id="lsFig"><path class="shS" d="M${x0} ${r(y - h / 2)}H${x1}V${r(y + h / 2)}H${x0}z"/><path class="shL" d="${th}"/>${m === 'pp' ? sup(x0 + 9) : fix(x0)}${m === 'ff' ? fix(x1) : m === 'fo' ? '' : sup(x1 - 9)}<path class="shA" d="M${r(xm - nw / 2)} ${r(y - h / 2 - 12)}h${r(nw)}v${r(h + 24)}h${r(-nw)}z"/><path class="shL" d="M${xm - 20} 18H${xm + 24}M${xm + 18} 14L${xm + 24} 18L${xm + 18} 22"/>${t(xm + 80, 22, `${bjF(q.v)} mm/s`)}${t(200, 118, lsName(q, q.d, q.P))}${t(440, 118, `${bjF(c.L)} mm · ${bjF(c.n)} rpm`)}</svg></figure></div>`;
+}
+CALC.lead = {
+  key: 'leadscrews', pre: 'LS', def: LS_DEF, blank: new Set(['dr', 'H', 'Lb']), sel: { kind: LS_KINDS, mount: LS_MOUNTS, nut: LS_NUTL }, calc: leadCalc, title: '이송 나사 계산', csv: 'draftline-leadscrew.csv', i: 0, msg: '',
+  words: ['계산할 이송 나사', '이송 나사 계산 추가', '이송 나사 계산 이름', '이 이송 나사 계산 지우기', '볼나사나 사다리꼴 나사의 지름·리드와 움직일 무게·속도를 넣으면 돌리는 토크와 동력, 멈췄을 때 밀려 내려오는지, 나사가 휘거나 떨리는지, 수명을 계산합니다. [이송 나사 계산 추가]를 누르세요.', '고른 나사 봉에서 지름·길이 읽기'], read: leadRead,
+  checks: { stress: ['당김과 비틀림을 합친 나사 응력', 'MPa'], buckle: ['나사가 눌려 휘는 힘', 'N'], whirl: ['나사가 휘돌며 떨리는 회전수', 'rpm'], dn: ['지름 × 회전수 (볼이 도는 빠르기)', 'mm·rpm'], life: ['볼나사 목표 수명과 예상 수명', 'h'], static: ['정정격하중까지의 여유', 'N'], press: ['너트 나사산 면압', 'MPa'], pv: ['너트 면압 × 미끄럼 속도', 'MPa·m/s'], lock: ['리드각과 마찰각 (스스로 멈춤)', '°'] },
+  changed(k, f, was) {
+    if (f === 'kind' && was !== k.kind) { for (const p in LS_PRE[k.kind]) if (String(k[p]) === String(LS_PRE[was][p])) k[p] = LS_PRE[k.kind][p]; k.dr = ''; } // 손대지 않은 칸만 그 종류의 시작값으로
+    if (f === 'd' || f === 'P') k.dr = ''; if (f === 'nut' && k.nut === 'custom' && LS_NUTS[was]) [, k.pl, k.pvl] = LS_NUTS[was];
+  },
+  form(k) {
+    const ball = k.kind === 'ball'; let c = null; try { c = leadCalc({ ...k, dr: '', H: '', Lb: '' }); } catch (_) {} const a = f => c ? bjF(f(c)) : '';
+    return [['나사와 너트', [['kind', '이송 나사 종류', LS_KINDS], ['d', '나사 호칭 지름 (mm)'], ['P', ball ? '볼나사 리드 (mm)' : '나사 피치 (mm)'], ...(ball ? [] : [['st', '나사 줄 수']]), ['dr', '나사 골 지름 (mm)', a(c => c.dr)], ...(ball ? [['eta', '볼나사 효율 (%)'], ['Ca', '기본 동정격하중 Ca (kN)'], ['C0', '기본 정정격하중 C0a (kN)']] : [['mu', '나사면 마찰 계수'], ['nut', '너트 재질', LS_NUTL], ['H', '너트 길이 (mm)', a(c => c.H)], ...(k.nut === 'custom' ? [['pl', '너트 면압 한계 (MPa)'], ['pvl', '너트 pv 한계 (MPa·m/s)']] : [])])]],
+      ['움직일 것', [['m', '움직일 질량 (kg)'], ['ang', '기울기 (°, 수평 0 · 수직 90)'], ['mug', '안내면 마찰 계수'], ['Fe', '나갈 때 밀어내는 힘 (N)'], ['v', '이동 속도 (mm/s)'], ['ta', '가속 시간 (초)'], ['S', '이동 거리 (mm)'], ['back', '되돌아올 때도 같은 힘이 버팀', true]]],
+      ['나사 받침', [['mount', '양 끝 받침 방법', LS_MOUNTS], ['Lb', '받침 사이 길이 (mm)', a(c => c.L)], ['muc', '받침 면 마찰 계수'], ['dc', '받침 면 평균 지름 (mm)'], ['Tp', '예압·패킹의 끌림 토크 (N·m)']]],
+      ['이송 나사 목표', [['sy', '나사 항복 강도 (MPa)'], ['sf', '강도 안전율'], ['nk', '휨 안전율'], ...(ball ? [['fw', '충격 하중 계수'], ['lh', '목표 수명 (시간)']] : []), ['lock', '멈추면 스스로 버텨야 함', true]]]];
+  },
+  info(k, c) {
+    const { q } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`.trim()];
+    return [u('가장 큰 토크 (가속 포함)', c.Tm, 'N·m'), u('고르게 나갈 때 토크', c.Tu, 'N·m'), u('고르게 되돌아올 때 토크', c.Td, 'N·m'), u('나사 회전수', c.n, 'rpm'), u('고르게 갈 때 동력', c.Pc, 'W'), u('가장 큰 동력', c.Pp, 'W'), u('나갈 때 축 힘', c.Fa, 'N'), u('되돌아올 때 축 힘', c.Fb, 'N'), u('가장 큰 축 힘', c.Fm, 'N'), ...(c.eff == null ? [] : [u('나갈 때 나사 효율', c.eff * 100, '%')]), u('나사 리드', c.l, 'mm'), u('리드각', c.ph / DEG, '°'), ...(q.ball ? [u('목표 수명에 필요한 동정격하중', c.Cn / 1e3, 'kN'), ['볼나사 예상 수명', c.hrs === Infinity ? '∞' : `${bjF(c.hrs)} h`]] : [u('나사 마찰각', c.rho / DEG, '°'), u('나사면 미끄럼 속도', c.vs, 'm/s')]), u('나사 골 지름', c.dr, 'mm'), u('나사 봉 관성', c.J * 1e4, 'kg·cm²')];
+  },
+  out(k, c) {
+    const { q } = c, B = leadBest(k), ck = this.checks, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, b = B.best, same = b && b.d === q.d && b.P === q.P, near = B.T.reduce((a, r, i) => Math.abs(Math.log(r.d / q.d)) + 0.1 * Math.abs(Math.log(r.P / q.P)) < Math.abs(Math.log(B.T[a].d / q.d)) + 0.1 * Math.abs(Math.log(B.T[a].P / q.P)) ? i : a, 0), ib = b ? B.T.indexOf(b) : near, lo = Math.max(0, Math.min(near, ib) - 2), hi = Math.min(B.T.length, Math.max(near, ib) + 3);
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>이송 나사 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.hold > 0 ? e('lsHold', `${cIt('멈춰 있을 때 나사가 밀려 돌 수 있습니다 — 붙잡아 둘 브레이크 토크', `${bjF(c.hold)} N·m`)}`) : c.N0 > 0 ? `<p class="hint" id="lsHold">마찰만으로 멈춰 있는 나사입니다. 떨림이 있거나 기름이 잘 돌면 조금씩 내려올 수 있으니 사람 위의 짐은 따로 받치세요.</p>` : '') + (c.Td < -1e-9 ? e('lsBrake', '되돌아올 때 짐이 나사를 돌립니다 — 모터가 붙잡으며 내려야 합니다 (토크가 음수).') : '')
+      + (b ? `<p class="hint" id="cBest">${cIt(q.ball ? '수명과 정하중을 빼고 모두 통과하는 가장 작은 흔한 크기' : '모두 통과하는 가장 작은 흔한 크기', lsName(q, b.d, b.P))}${same || q.ball ? '' : ' <button class="btn" id="cUse">이 크기로</button>'}</p>` : e('cBest', '흔한 크기 가운데 통과하는 것이 없습니다 — 속도·길이·받침 방법을 바꾸세요.'))
+      + leadSVG(c) + `<div class="cfgwrap"><table class="xtable" id="lsT"><thead><tr><th>이송 나사 크기</th>${['나사 회전수 (rpm)', '가장 큰 토크 (N·m)', '휨 안전율', '떨림 여유', q.ball ? '필요한 Ca (kN)' : '너트 pv (MPa·m/s)'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${B.T.slice(lo, hi).map(r => `<tr><td translate="no">${r === b ? `<b>${lsName(q, r.d, r.P)}</b>` : lsName(q, r.d, r.P)}</td><td class="n">${bjF(r.c.n)}</td><td class="n">${bjF(r.c.Tm)}</td><td class="n">${bjS(r.c.Fm > 0 ? r.c.B.F / r.c.Fm : Infinity)}</td><td class="n">${bjS(r.c.ncr / r.c.n)}</td><td class="n">${bjF(q.ball ? r.c.Cn / 1e3 : r.c.pv)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, f = v => v == null ? '' : v === Infinity ? '∞' : bjF(v), o = x => x ? '합격' : '불합격', { q } = c;
+    return '\ufeff이송 나사 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [this.checks[r.id][0], f(r.val), f(r.lim), this.checks[r.id][1], f(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c), ...(c.hold > 0 ? [['붙잡아 둘 브레이크 토크', `${bjF(c.hold)} N·m`]] : [])].map(([a, b]) => `${a},${s(b)}`).join('\n')
+      + `\n\n이송 나사 크기,나사 회전수 (rpm),가장 큰 토크 (N·m),휨 안전율,떨림 여유,${q.ball ? '필요한 Ca (kN)' : '너트 pv (MPa·m/s)'},목표 판정\n` + leadBest(k).T.map(r => [lsName(q, r.d, r.P), bjF(r.c.n), bjF(r.c.Tm), f(r.c.Fm > 0 ? r.c.B.F / r.c.Fm : Infinity), f(r.c.ncr / r.c.n), bjF(q.ball ? r.c.Cn / 1e3 : r.c.pv), o(r.ok)].join(',')).join('\n');
+  },
+  use: k => { const b = leadBest(k).best; if (b) { k.d = b.d; k.P = b.P; k.dr = ''; } },
+  hint: k => `<p class="hint">나갈 때는 무게·마찰·밀어내는 힘을 거슬러 가는 쪽, 되돌아올 때는 그 반대쪽입니다. 수직이면 나갈 때가 올라가는 쪽입니다. 토크에는 나사 봉의 관성이 들어 있지만 모터와 커플링의 관성은 없으니, 모터는 [모터] 계산에서 따로 고르세요.</p>`
+    + (k && k.kind === 'tr' ? `<p class="hint">기름칠한 강 나사와 청동 너트의 마찰 계수는 0.1 ~ 0.2쯤이고, 마르면 더 커집니다. 스스로 멈추는지는 마찰이 작을 때가 위험하니 0.1로도 확인하세요. 너트의 면압과 pv 한계는 대표값이라 살 제품의 자료표 값을 넣는 편이 정확합니다. 너트 길이를 비우면 지름의 2배로 봅니다.</p>` : `<p class="hint">Ca와 C0a는 살 볼나사의 자료표 값을 넣으세요 — 같은 크기라도 너트마다 크게 다릅니다. 볼나사는 마찰이 작아 스스로 멈추지 않습니다. 충격 하중 계수는 부드럽게 움직이면 1 ~ 1.2, 보통 1.2 ~ 1.5, 떨림이나 충격이 있으면 1.5 ~ 3을 흔히 씁니다. 수명은 90%가 견디는 시간이고, 나가고 돌아오는 거리가 같다고 봅니다.</p>`)
+    + `<p class="hint">휨과 떨림은 받침 사이 전체 길이로 보는 안전한 쪽 계산이고, 회전수는 떨리기 시작하는 값의 80%까지만 씁니다. 길이를 비우면 이동 거리에 지름의 6배를 더합니다. 골 지름을 비우면 사다리꼴은 규격 식, 볼나사는 볼 크기로 어림합니다. 나사의 피로, 축 끝의 단과 베어링 수명, 위치 정밀도와 열로 늘어나는 양은 보지 않습니다.</p>`,
+};
+CALC.lead.args = { kind: 'kind', d: 'd', pitch: 'P', starts: 'st', root: 'dr', eff: 'eta', mu: 'mu', collarMu: 'muc', collarD: 'dc', nut: 'nut', pressLimit: 'pl', pvLimit: 'pvl', nutLength: 'H', Ca: 'Ca', C0: 'C0', fw: 'fw', life: 'lh', mass: 'm', angle: 'ang', guideMu: 'mug', force: 'Fe', holdForce: 'back', speed: 'v', accel: 'ta', travel: 'S', length: 'Lb', mount: 'mount', yield: 'sy', target: 'sf', buckling: 'nk', drag: 'Tp', selfLock: 'lock' };
+const LS_ONLY = { ball: ['eff', 'Ca', 'C0', 'fw', 'life'], tr: ['starts', 'mu', 'nut', 'pressLimit', 'pvLimit', 'nutLength'] };
+CALC.lead.fix = (q, bad, o) => {
+  const kd = q.kind ||= 'ball'; for (const a of LS_ONLY[kd === 'ball' ? 'tr' : 'ball']) if (o[a] != null) bad(`${a} — kind:'${kd}'에서는 쓰지 않는 항목입니다`);
+  if ('pl' in q || 'pvl' in q) { if ('nut' in q && q.nut !== 'custom') bad('nut — pressLimit·pvLimit와 함께 쓸 수 없습니다'); q.nut = 'custom'; }
+  for (const [a, p] of [['d', 'd'], ['pitch', 'P'], ['speed', 'v'], ['travel', 'S'], ...(kd === 'ball' ? [['Ca', 'Ca'], ['C0', 'C0']] : [])]) if (!(p in q)) bad(`${a} 값을 넣으세요`); if (o.mass == null && o.force == null) bad('mass나 force 값을 넣으세요');
+  for (const p of ['m', 'mug']) if (!(p in q)) q[p] = 0; // 스크립트에서는 적은 것만 셈
+};
+function leadCalcScript(o) {
+  const { k, c } = calcScript(CALC.lead, 'screwCalc', o), { q } = c, r = cRd, b = leadBest(k).best;
+  return { name: k.name, ok: c.ok, checks: cChecks(c), torque: r(c.Tm), torqueOut: r(c.Tu), torqueBack: r(c.Td), holdTorque: r(c.hold), selfLocking: c.self, rpm: r(c.n), power: r(c.Pc), peakPower: r(c.Pp), forceOut: r(c.Fa), forceBack: r(c.Fb), forceMax: r(c.Fm), efficiency: c.eff == null ? null : r(c.eff), lead: r(c.l), leadAngle: r(c.ph / DEG), root: r(c.dr), length: r(c.L), criticalSpeed: r(c.ncr), bucklingForce: r(c.B.F), inertia: r(c.J), states: Object.fromEntries(c.ST.map(s => [s.id, { force: r(s.N), torque: r(s.T) }])), ...(q.ball ? { life: r(c.hrs), neededCa: r(c.Cn / 1e3), dn: r(c.dn) } : { frictionAngle: r(c.rho / DEG), pressure: r(c.p), slide: r(c.vs), pv: r(c.pv) }), smallest: b && { d: b.d, pitch: b.P } };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -14712,6 +14818,7 @@ cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bod
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
 cad.vbeltCalc({section:'A'|'B'|'C'|'D'|'3VX'|'5VX'|'5V'|'8V'|'custom', power(kW), rpm(구동 풀리), KS(충격 계수), d1, d2(구동·피동 풀리 mm), dia:'pitch'|'out', center(mm), belt(번호 — 빼면 알맞은 길이), count(가닥 수 — 빼면 필요한 만큼), rating(가닥당 정격 kW)   custom: rating, mass(kg/m), minD, width   또는 bodies:[구동, 피동], save}) → {checks, belt, count, neededCount, center, perBelt, staticTension(N), shaftLoad, pushDistance, pushForce, frequency(Hz), compare, ok}  V벨트 전동   cad.vbeltCalcs() → 저장한 계산
+cad.screwCalc({kind:'ball'|'tr', d, pitch(볼나사는 리드 mm), speed(mm/s), travel(mm), mass(kg), force(N, 나가는 쪽을 거스름), angle(0 수평 ~ 90 수직), accel(초), guideMu, holdForce(되돌아올 때도 force), mount:'fp'|'ff'|'pp'|'fo', length, root, drag(N·m), collarMu, collarD, yield, target, buckling, selfLock   볼나사: Ca, C0(kN), eff(%), fw, life(시간)   사다리꼴: starts, mu, nut:'bronze'|'pom' 또는 pressLimit·pvLimit, nutLength   또는 bodies:[나사 봉], save}) → {torque, torqueOut, torqueBack, holdTorque(N·m), selfLocking, rpm, power(W), criticalSpeed, bucklingForce, life(시간), neededCa, checks, smallest, ok}  이송 나사   cad.screwCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -15670,6 +15777,8 @@ function scriptAPI(logf) {
     keyCalcs(list) { return calcList('key', 'keyCalcs', list); },
     vbeltCalc(o) { sync(); const r = vbCalcScript(o); if (o.save) stale = true; return r; }, // V벨트: 가닥 수·길이·장력
     vbeltCalcs(list) { return calcList('vbelt', 'vbeltCalcs', list); },
+    screwCalc(o) { sync(); const r = leadCalcScript(o); if (o.save) stale = true; return r; }, // 이송 나사: 토크·동력·휨·위험 회전수·수명
+    screwCalcs(list) { return calcList('lead', 'screwCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -19429,6 +19538,7 @@ function command(c) {
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
     case 'vbeltcalc': return openCalc(CALC.vbelt);
+    case 'screwcalc': return openCalc(CALC.lead);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
