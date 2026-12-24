@@ -13534,6 +13534,123 @@ function leadCalcScript(o) {
   const { k, c } = calcScript(CALC.lead, 'screwCalc', o), { q } = c, r = cRd, b = leadBest(k).best;
   return { name: k.name, ok: c.ok, checks: cChecks(c), torque: r(c.Tm), torqueOut: r(c.Tu), torqueBack: r(c.Td), holdTorque: r(c.hold), selfLocking: c.self, rpm: r(c.n), power: r(c.Pc), peakPower: r(c.Pp), forceOut: r(c.Fa), forceBack: r(c.Fb), forceMax: r(c.Fm), efficiency: c.eff == null ? null : r(c.eff), lead: r(c.l), leadAngle: r(c.ph / DEG), root: r(c.dr), length: r(c.L), criticalSpeed: r(c.ncr), bucklingForce: r(c.B.F), inertia: r(c.J), states: Object.fromEntries(c.ST.map(s => [s.id, { force: r(s.N), torque: r(s.T) }])), ...(q.ball ? { life: r(c.hrs), neededCa: r(c.Cn / 1e3), dn: r(c.dn) } : { frictionAngle: r(c.rho / DEG), pressure: r(c.p), slide: r(c.vs), pv: r(c.pv) }), smallest: b && { d: b.d, pitch: b.P } };
 }
+// ---------------------------------------------------------------- 판금 굽힘·펀칭 힘 계산 (프레스 브레이크·펀치 프레스)
+// state.presscalcs = [{name, kind, mat, t, su, ta, rv, rt, cg, mh, L, V, how, r, b, pd, shape, d, a, w, pl, n, bev, st, ps, pc, sf}] — 숫자 칸은 변수 수식 가능
+// 공중 굽힘 F = (1 + 4t/V)·Rm·L·t²/V (흔한 표의 계수 1.33 ~ 1.6 사이), 펀칭 F = 둘레·t·전단 강도. 길이 mm, 힘 N(화면은 kN)
+const PB_KINDS = [['bend', 'V 다이로 굽히기'], ['punch', '구멍 펀칭·따내기']], PB_SHAPES = [['round', '둥근 구멍 (펀칭)'], ['rect', '네모 구멍 (펀칭)'], ['peri', '다른 모양 (둘레 입력)']];
+const PB_HOW = { air: ['공중 굽힘 (다이 바닥에 안 닿음)', 1, 6, 12, 8], bot: ['바닥 굽힘 (다이에 눌러 붙임)', 5, 5, 12, 6], coin: ['코이닝 (강하게 찍어 누름)', 10, 5, 12, 6] }, PB_HOWL = Object.entries(PB_HOW).map(([a, b]) => [a, b[0]]); // [이름, 힘 배수, V/t 최소·최대·알맞은 값]
+// [이름, 인장 강도, 전단 강도 MPa, 안쪽 반지름 / V %, 갈라지지 않는 최소 반지름 / t, 다이 틈(지름 차) / t %, 최소 구멍 / t] — 대표값
+const PB_MATS = { spcc: ['냉연 강판 (SPCC 급)', 330, 265, 16, 0.5, 20, 1], steel: ['연강 (SS275 급)', 450, 360, 16, 1, 20, 1], ss: ['스테인리스강 (STS304)', 700, 560, 21, 1, 25, 2], al5: ['알루미늄 5052-H32', 230, 140, 13, 1, 15, 0.75], al6: ['알루미늄 6061-T6', 310, 207, 13, 3, 15, 0.75], cu: ['구리 (판, 풀림)', 230, 175, 16, 0.5, 15, 1], brass: ['황동 (판, 반경질)', 370, 260, 16, 1, 15, 1] };
+const PB_MATL = [...Object.entries(PB_MATS).map(([a, b]) => [a, b[0]]), ['custom', '다른 판재 (값 직접 입력)']], PB_CUS = ['su', 'ta', 'rv', 'rt', 'cg', 'mh'];
+const PB_V = [4, 6, 8, 10, 12, 16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 200, 250, 320, 400, 500], PB_T = [0.5, 0.8, 1, 1.2, 1.6, 2, 2.3, 3.2, 4.5, 6, 9, 12, 16, 20, 25], PB_BEV = 0.8, PB_FL = 0.7; // 흔한 V 폭·판 두께, 비스듬한 날의 힘 비율, 가장 짧은 플랜지 / V
+const PB_DEF = { kind: 'bend', mat: 'steel', t: 2, su: 450, ta: 360, rv: 16, rt: 1, cg: 20, mh: 1, L: 1000, V: '', how: 'air', r: '', b: '', pd: 1000, shape: 'round', d: 20, a: 40, w: 20, pl: 100, n: 1, bev: false, st: 10, ps: 2000, pc: 1000, sf: 1.25 };
+function pbIn(k) {
+  const opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), bend = k.kind === 'bend', M = PB_MATS[k.mat], q = { bend, kind: k.kind, mat: k.mat, how: k.how, shape: k.shape, bev: !!k.bev };
+  q.t = cNum(k, 't', '판재 두께 (mm)', 0, 50, true);
+  const use = bend ? ['su', 'rv', 'rt'] : ['ta', 'cg', 'mh'], lab = { su: ['판재 인장 강도 (MPa)', 0, 5000, true], ta: ['판재 전단 강도 (MPa)', 0, 5000, true], rv: ['V 폭에 대한 안쪽 반지름 (%)', 1, 50], rt: ['갈라지지 않는 최소 반지름 (두께의 배수)', 0, 50], cg: ['펀치와 다이의 지름 차 (두께의 %)', 0, 100], mh: ['뚫을 수 있는 최소 구멍 (두께의 배수)', 0, 20] };
+  PB_CUS.forEach((p, i) => { q[p] = M ? M[i + 1] : use.includes(p) ? cNum(k, p, ...lab[p]) : 0; });
+  if (bend) { q.L = cNum(k, 'L', '굽힘선 길이 (mm)', 0, 2e4, true); q.V = opt('V', 'V 다이 폭 (mm)', 2000); q.r = opt('r', bendR(k), 1000); q.b = opt('b', '가장 짧은 플랜지 바깥 길이 (mm)', 1e4); q.pd = cNum(k, 'pd', '다이가 견디는 힘 (kN/m)', 0, 1e6, true); }
+  else {
+    const P = '펀치 가로 (mm)', Q = '펀치 세로 (mm)'; if (q.shape === 'round') { q.d = cNum(k, 'd', '펀치 지름 (mm)', 0, 5000, true); q.per = Math.PI * q.d; q.A = Math.PI * q.d ** 2 / 4; q.min = q.d; }
+    else if (q.shape === 'rect') { q.a = cNum(k, 'a', P, 0, 5000, true); q.w = cNum(k, 'w', Q, 0, 5000, true); q.per = 2 * (q.a + q.w); q.A = q.a * q.w; q.min = Math.min(q.a, q.w); } else { q.per = cNum(k, 'pl', '잘리는 둘레 (mm)', 0, 1e5, true); q.A = q.min = null; }
+    q.n = cInt(k, 'n', '한 번에 뚫는 수', 1, 1000); q.st = cNum(k, 'st', '판을 떼어 내는 힘 (펀칭 힘의 %)', 0, 100) / 100; q.ps = cNum(k, 'ps', '펀치가 견디는 압축 응력 (MPa)', 0, 1e4, true);
+  }
+  q.pc = cNum(k, 'pc', '프레스 용량 (kN)', 0, 1e6, true); q.sf = cNum(k, 'sf', '프레스 용량 여유', 1, 100); return q;
+}
+const bendR = k => k.how === 'air' ? '원하는 안쪽 반지름 (mm)' : '펀치 끝 반지름 (mm)';
+const pbVt = q => q.how === 'air' ? q.r != null ? q.r / (q.rv / 100) : (q.t < 12.7 ? 8 : 10) * q.t : PB_HOW[q.how][4] * q.t, pbNear = (L, v) => L.reduce((a, x) => Math.abs(Math.log(x / v)) < Math.abs(Math.log(a / v)) ? x : a);
+function pbSolve(q) {
+  const row = (id, val, lim, need = 1) => ({ id, val, lim, need, s: val > 0 ? lim / val : Infinity, ok: lim >= val * need * (1 - 1e-9) }), { t } = q; let c;
+  if (q.bend) {
+    const H = PB_HOW[q.how], V = q.V ?? pbNear(PB_V, pbVt(q)), C = 1 + 4 * t / V, f = H[1] * C * q.su * t * t / V, F = f * q.L / 1e3, ri = q.how === 'air' ? q.rv / 100 * V : q.r ?? t, bm = PB_FL * V; // f = N/mm = kN/m
+    c = { V, C, f, F, ri, bm, Fa: F / H[1], Lm: q.pc * 1e3 / q.sf / f, rows: [row('press', F, q.pc, q.sf), row('die', f, q.pd), row('vlo', H[2] * t, V), row('vhi', V, H[3] * t), row('crack', q.rt * t, ri), ...(q.b == null ? [] : [row('flange', bm, q.b)])] };
+  } else {
+    const F1 = q.per * t * q.ta / 1e3, Fp = q.n * F1 * (q.bev ? PB_BEV : 1), Fs = q.st * q.n * F1, F = Fp + Fs, gap = q.cg / 100 * t; // 떼어 내는 힘은 날 모양과 상관없음
+    c = { F1, Fp, Fs, F, gap, sp: q.A ? F1 * 1e3 / q.A : null, nm: Math.floor(q.pc / q.sf / (F / q.n) * (1 + 1e-12)), rows: [row('press', F, q.pc, q.sf), ...(q.A ? [row('small', q.mh * t, q.min), row('punch', F1 * 1e3 / q.A, q.ps)] : [])] };
+  }
+  return { ...c, q, ok: c.rows.every(r => r.ok) };
+}
+const pbCalc = k => pbSolve(pbIn(k));
+// 굽힘: V 폭만 흔한 값으로 바꿔 봄 (알맞은 폭에 가까운 순), 펀칭: 두께만 바꿔 봄 (통과하는 가장 두꺼운 판)
+function pbBest(q) {
+  if (!q.bend) { const T = PB_T.map(t => ({ t, c: pbSolve({ ...q, t }) })); return { T, best: T.filter(r => r.c.ok).pop() || null }; }
+  const vt = pbVt(q), T = PB_V.map(V => ({ V, c: pbSolve({ ...q, V }) })), ok = T.filter(r => r.c.ok); return { T, best: ok.length ? ok.reduce((a, r) => Math.abs(Math.log(r.V / vt)) < Math.abs(Math.log(a.V / vt)) - 1e-9 ? r : a) : null };
+}
+function pbRead(ids) { // 판금 바디 → 굽힘 (두께·가장 긴 굽힘선·가장 짧은 플랜지), 구멍 난 판 → 펀칭 (둘레가 가장 긴 구멍)
+  const bad = () => { throw new Error('판금 바디나 구멍이 있는 평평한 판을 하나 고르세요'); }; if (ids.length !== 1) bad(); const b = findBody(ids[0]); if (!b) bad();
+  const f = calcFeat(ids[0]), r3 = v => +v.toFixed(3), mt = { steel: 'steel', al: 'al5', ss: 'ss', copper: 'cu', brass: 'brass' }[(state.props[b.id] || {}).mat], o = mt ? { mat: mt } : {};
+  if (f && f.type === 'sheet') {
+    const rf = resolveFeat(f, true), E = D.entsFor(state.vars), pl = sheetPlan(rf, E), fps = sheetFlangePlans(rf, E), out = (r, th) => (r + pl.t) * Math.tan(Math.min(th, Math.PI / 2) / 2), B = pl.seg.map((s, i) => s + (i ? out(pl.br, pl.bends[i - 1].th) : 0) + (i < pl.bends.length ? out(pl.br, pl.bends[i].th) : 0));
+    if (pl.bends.length || fps.length) {
+      const L = Math.max(pl.bends.length ? pl.w : 0, ...fps.flatMap(p => p.items.map(it => it.La ?? pl.seg[it.k - 1]))), S = [...(pl.bends.length ? B : []), ...fps.map(p => p.Ls + out(p.r, p.ang * DEG))];
+      return { ...o, kind: 'bend', t: f.thick, L: fps.length ? r3(L) : f.width, b: r3(Math.min(...S)) };
+    }
+  }
+  const p = plateOf(b); if (!p || p.ents.length < 2) bad();
+  const H = p.ents.slice(1).map(e => { const P = nestPts(e); return { e, l: e.type === 'circle' ? TAU * e.r : P.reduce((s, a, i) => s + Math.hypot(a.x - P[(i + 1) % P.length].x, a.y - P[(i + 1) % P.length].y), 0) }; }).sort((a, b) => b.l - a.l)[0], e = H.e, n = { ...o, kind: 'punch', t: r3(p.thick), n: 1 };
+  if (e.type === 'circle') return { ...n, shape: 'round', d: r3(2 * e.r) }; if (e.type === 'rect') return { ...n, shape: 'rect', a: r3(Math.abs(e.a.x - e.b.x)), w: r3(Math.abs(e.a.y - e.b.y)) }; return { ...n, shape: 'peri', pl: r3(H.l) };
+}
+const pbTf = F => `${bjF(F)} kN (${bjF(F / 9.80665)} tf)`;
+function pbSVG(c) { // 단면 그림: 위는 펀치, 가운데 판, 아래 다이 (두께·V 폭·반지름의 비율은 그대로, 펀칭의 틈은 크게 그림)
+  const { q } = c, r = v => +v.toFixed(1), tx = (x, y, s, an = 'middle') => `<text x="${r(x)}" y="${r(y)}" text-anchor="${an}">${esc(s)}</text>`, X = 320, wrap = (t, s) => `<div class="shg"><figure><figcaption><span>${t}</span></figcaption><svg viewBox="0 0 640 210" translate="no" aria-hidden="true" id="pbFig">${s}</svg></figure></div>`, arrow = `<path class="shL" d="M${X} 4V24M${X - 4} 18L${X} 24L${X + 4} 18"/>${tx(X + 12, 16, `${bjF(c.F)} kN`, 'start')}`;
+  if (q.bend) {
+    const h = 80, k = 2 * h / c.V, a = 30 * DEG, cs = Math.cos(a), sn = Math.sin(a), tn = Math.tan(a), Y = 110, tp = Math.min(q.t * k, 40), ri = Math.min(c.ri * k, 70), ro = ri + tp, yo = Y + h * tn, yi = yo - tp / cs, e = 150, To = ro * tn, Ti = ri * tn;
+    const side = (y, R, T, s) => ({ far: [X + s * e, y - e * tn], near: [X + s * T * cs, y - T * sn] }), P = p => `${r(p[0])} ${r(p[1])}`, oL = side(yo, ro, To, -1), oR = side(yo, ro, To, 1), iL = side(yi, ri, Ti, -1), iR = side(yi, ri, Ti, 1);
+    const sheet = `M${P(oL.far)}L${P(oL.near)}A${r(ro)} ${r(ro)} 0 0 0 ${P(oR.near)}L${P(oR.far)}L${P([oR.far[0] - tp * sn, oR.far[1] - tp * cs])}L${P(iR.near)}A${r(ri)} ${r(ri)} 0 0 1 ${P(iL.near)}L${P([oL.far[0] + tp * sn, oL.far[1] - tp * cs])}z`;
+    const tip = yi - ri * (1 / cs - 1), w = 14, pr = Math.max(2, Math.min(ri * 0.8, w));
+    return wrap('굽히는 모습 — 위는 펀치, 가운데는 판, 아래는 V 다이', `<path class="shS" d="M${X - h - 60} ${Y}H${X - h}L${X} ${Y + h}L${X + h} ${Y}H${X + h + 60}V205H${X - h - 60}z"/><path class="shA" d="${sheet}"/><path class="shS" d="M${X - w} 28H${X + w}V${r(tip - pr)}Q${X + w} ${r(tip)} ${X} ${r(tip)}Q${X - w} ${r(tip)} ${X - w} ${r(tip - pr)}z"/>${arrow}<path class="shB" d="M${X - h} ${Y}V200M${X + h} ${Y}V200"/>${tx(X, 202, `V ${bjF(c.V)}`)}${tx(X + h + 90, 60, `t ${bjF(q.t)}`, 'start')}${tx(X - h - 90, 60, `R ${bjF(c.ri)}`, 'end')}`);
+  }
+  const pw = 90, tp = q.min ? Math.max(5, Math.min(40, q.t * pw / q.min)) : 18, g = Math.max(3, Math.min(9, tp * q.cg / 200 * 3)), Y = 100, y1 = Y + tp, L = X - pw / 2, R = X + pw / 2;
+  return wrap('뚫는 모습 — 위는 펀치, 가운데는 판, 아래는 다이 (틈은 크게 그림)', `<path class="shS" d="M90 ${r(y1)}H${r(L - g)}V200H90zM${r(R + g)} ${r(y1)}H550V200H${r(R + g)}z"/><path class="shA" d="M90 ${Y}H${L}V${r(y1)}H90zM${R} ${Y}H550V${r(y1)}H${R}z"/><path class="shA" d="M${L} ${r(Y + tp + 14)}H${R}V${r(Y + 2 * tp + 14)}H${L}z"/><path class="shS" d="M${L} 28H${R}V${q.bev ? `${r(Y + tp / 2 + 8)}L${L} ${r(Y + tp / 2 - 6)}` : `${r(Y + tp / 2)}H${L}`}z"/>${arrow}${tx(X, 62, q.shape === 'round' ? `Ø${bjF(q.d)}` : q.shape === 'rect' ? `${bjF(q.a)} × ${bjF(q.w)}` : `${bjF(q.per)} mm`)}${tx(130, 90, `t ${bjF(q.t)}`)}${tx(X, 198, `${q.shape === 'round' ? 'Ø ' : ''}+ ${bjF(c.gap)}`)}`);
+}
+const PB_BH = ['V 다이 폭 (mm)', '미터당 힘 (kN/m)', '굽힘 힘 (kN)', '안쪽 반지름 (mm)', '가장 짧은 플랜지 (mm)'], PB_PH = ['판재 두께 (mm)', '펀칭 힘 (kN)', '프레스가 낼 힘 (kN)', '가장 작은 구멍 (mm)', '펀치와 다이의 지름 차 (mm)'];
+const pbCells = (q, r) => (q.bend ? [r.V, r.c.f, r.c.F, r.c.ri, r.c.bm] : [r.t, r.c.Fp, r.c.F, q.mh * r.t, r.c.gap]).map(bjF);
+CALC.brake = {
+  key: 'presscalcs', pre: 'PB', def: PB_DEF, blank: new Set(['V', 'r', 'b']), sel: { kind: PB_KINDS, mat: PB_MATL, how: PB_HOWL, shape: PB_SHAPES }, calc: pbCalc, title: '판금 굽힘·펀칭 힘 계산', csv: 'draftline-press-force.csv', i: 0, msg: '',
+  words: ['계산할 판금 가공', '판금 가공 추가', '판금 가공 이름', '이 판금 가공 지우기', '판 두께·재질과 굽힘선 길이를 넣으면 프레스 브레이크가 낼 힘과 알맞은 V 다이 폭을, 구멍 크기를 넣으면 펀칭에 드는 힘과 다이 틈을 계산합니다. [판금 가공 추가]를 누르세요.', '고른 판금·판에서 읽기'], read: pbRead,
+  checks: { press: ['프레스가 낼 힘', 'kN'], die: ['다이 1 m에 걸리는 힘', 'kN/m'], vlo: ['두께에 맞는 가장 좁은 V 폭', 'mm'], vhi: ['두께에 맞는 가장 넓은 V 폭', 'mm'], crack: ['갈라지지 않을 안쪽 반지름', 'mm'], flange: ['V 다이에 걸칠 플랜지 길이', 'mm'], small: ['두께에 맞는 가장 작은 구멍', 'mm'], punch: ['펀치가 눌리는 응력', 'MPa'] },
+  changed(k, f, was) { if (f === 'mat' && k.mat === 'custom' && PB_MATS[was]) PB_CUS.forEach((p, i) => { k[p] = PB_MATS[was][i + 1]; }); },
+  form(k) {
+    const bend = k.kind === 'bend', cus = k.mat === 'custom'; let c = null; try { c = pbCalc({ ...k, V: '', b: '' }); } catch (_) {} const a = f => c ? bjF(f(c)) : '';
+    return [['판재와 가공', [['kind', '가공 방법', PB_KINDS], ['mat', '판재 종류', PB_MATL], ['t', '판재 두께 (mm)'], ...(!cus ? [] : bend ? [['su', '판재 인장 강도 (MPa)'], ['rv', 'V 폭에 대한 안쪽 반지름 (%)'], ['rt', '갈라지지 않는 최소 반지름 (두께의 배수)']] : [['ta', '판재 전단 강도 (MPa)'], ['cg', '펀치와 다이의 지름 차 (두께의 %)'], ['mh', '뚫을 수 있는 최소 구멍 (두께의 배수)']])]],
+      bend ? ['굽힘선과 다이', [['L', '굽힘선 길이 (mm)'], ['how', '굽히는 방식', PB_HOWL], ['V', 'V 다이 폭 (mm)', a(c => c.V)], ['r', bendR(k), a(c => c.ri)], ['b', '가장 짧은 플랜지 바깥 길이 (mm)', '–']]]
+        : ['구멍과 펀치', [['shape', '구멍 모양', PB_SHAPES], ...(k.shape === 'round' ? [['d', '펀치 지름 (mm)']] : k.shape === 'rect' ? [['a', '펀치 가로 (mm)'], ['w', '펀치 세로 (mm)']] : [['pl', '잘리는 둘레 (mm)']]), ['n', '한 번에 뚫는 수'], ['st', '판을 떼어 내는 힘 (펀칭 힘의 %)'], ...(k.shape === 'peri' ? [] : [['ps', '펀치가 견디는 압축 응력 (MPa)']]), ['bev', '날을 비스듬히 간 펀치 (힘 20% 덜 듦)', true]]],
+      ['쓸 프레스', [['pc', '프레스 용량 (kN)'], ['sf', '프레스 용량 여유'], ...(bend ? [['pd', '다이가 견디는 힘 (kN/m)']] : [])]]];
+  },
+  info(k, c) {
+    const { q } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`.trim()];
+    return q.bend ? [['굽힘에 드는 힘', pbTf(c.F)], u('굽힘선 1 m에 드는 힘', c.f, 'kN/m'), u('쓴 V 다이 폭', c.V, 'mm'), u('굽힌 뒤 안쪽 반지름', c.ri, 'mm'), u('다이에 걸칠 가장 짧은 플랜지', c.bm, 'mm'), u('이 프레스로 굽힐 수 있는 길이', c.Lm, 'mm'), u('굽힘 힘 계수', c.C, ''), ...(q.how === 'air' ? [] : [['공중 굽힘으로 할 때의 힘', pbTf(c.Fa)]])]
+      : [['프레스가 낼 힘 모두', pbTf(c.F)], ['뚫는 힘', pbTf(c.Fp)], ['판을 떼어 내는 힘', pbTf(c.Fs)], ['구멍 하나를 뚫는 힘', pbTf(c.F1)], u('구멍 하나의 잘리는 둘레', q.per, 'mm'), u('펀치와 다이의 지름 차', c.gap, 'mm'), ...(q.shape === 'round' ? [u('다이 구멍 지름', q.d + c.gap, 'mm')] : []), ['한 번에 뚫을 수 있는 가장 많은 수', String(c.nm)]];
+  },
+  out(k, c) {
+    const { q } = c, B = pbBest(q), ck = this.checks, b = B.best, x = q.bend ? 'V' : 't', v = q.bend ? c.V : q.t, L = B.T.map(r => r[x]), near = L.indexOf(pbNear(L, v)), ib = b ? B.T.indexOf(b) : near, lo = Math.max(0, Math.min(near, ib) - 2), hi = Math.min(L.length, Math.max(near, ib) + 3), H = q.bend ? PB_BH : PB_PH;
+    const none = q.bend ? '흔한 V 폭 가운데 모두 통과하는 것이 없습니다 — 프레스 용량·반지름·플랜지 길이를 보세요.' : '이 구멍은 흔한 두께의 판에서 모두 불합격입니다 — 프레스 용량이나 한 번에 뚫는 수를 보세요.';
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>판금 가공 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (b ? `<p class="hint" id="cBest">${cIt(q.bend ? '모두 통과하는 알맞은 V 다이 폭' : '이 구멍을 뚫을 수 있는 가장 두꺼운 흔한 판', `${b[x]} mm`)}${q.bend && b.V !== c.V ? ' <button class="btn" id="cUse">이 V 폭으로</button>' : ''}</p>` : `<p class="hint err" id="cBest">${none}</p>`)
+      + pbSVG(c) + `<div class="cfgwrap"><table class="xtable" id="pbT"><thead><tr>${H.map((t, i) => `<th${i ? ' style="text-align:right"' : ''}>${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${B.T.slice(lo, hi).map(r => `<tr>${pbCells(q, r).map((s, i) => `<td${i ? ' class="n"' : ''}>${!i && r === b ? `<b>${s}</b>` : s}</td>`).join('')}<td>${cVd(r.c.ok)}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, f = v => v == null ? '' : v === Infinity ? '∞' : bjF(v), o = x => x ? '합격' : '불합격', { q } = c;
+    return '\ufeff판금 가공 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [this.checks[r.id][0], f(r.val), f(r.lim), this.checks[r.id][1], f(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${a},${s(b)}`).join('\n')
+      + `\n\n${(q.bend ? PB_BH : PB_PH).join(',')},목표 판정\n` + pbBest(q).T.map(r => [...pbCells(q, r), o(r.c.ok)].join(',')).join('\n');
+  },
+  use: k => { const b = pbBest(pbIn(k)).best; if (b && b.V) k.V = b.V; },
+  hint: k => (k && k.kind === 'punch' ? `<p class="hint">뚫는 힘은 잘리는 둘레 × 두께 × 전단 강도입니다. 판을 떼어 내는 힘은 스프링으로 판을 누르는 금형처럼 프레스가 함께 이겨야 하는 것으로 봅니다. 실제로는 뚫는 힘의 5 ~ 10%쯤이고 틈이 좁거나 날이 무디면 커집니다.</p><p class="hint">구멍을 뚫을 때는 펀치가 구멍 크기, 다이가 틈만큼 더 큽니다. 조각을 쓸 때는 반대로 다이를 조각 크기로 만드세요. 펀치 응력은 눌리는 힘만 본 값이라 가늘고 긴 펀치가 휘는 것, 구멍과 판 끝 사이 거리는 보지 않습니다.</p>`
+    : `<p class="hint">힘은 90°쯤으로 굽힐 때의 어림값이고, 제조사 표와 10 ~ 20%쯤 다를 수 있습니다. 공중 굽힘의 안쪽 반지름은 펀치가 아니라 V 폭이 정하므로, 원하는 반지름을 넣으면 거기에 가까운 V 폭을 고릅니다. 바닥 굽힘은 공중 굽힘의 5배, 코이닝은 10배로 봅니다 — 흔히 말하는 범위(3 ~ 5배, 5 ~ 10배)의 큰 쪽입니다.</p><p class="hint">가장 짧은 플랜지는 V 폭의 70%로 봅니다. 더 짧으면 판이 다이 안으로 미끄러집니다. 결 방향과 나란히 굽히면 더 큰 반지름에서도 갈라질 수 있습니다. 되튐과 굽힘 각도, 펀치에 판이 부딪히는지는 보지 않습니다.</p>`)
+    + `<p class="hint">재질 값은 대표값입니다. 같은 이름의 판도 강도가 크게 다르니 성적서 값이 있으면 [다른 판재]로 직접 넣으세요. 프레스와 다이의 한계는 명판과 제조사 자료를 따르세요.</p>`,
+};
+CALC.brake.args = { kind: 'kind', material: 'mat', thickness: 't', tensile: 'su', shear: 'ta', radiusPct: 'rv', minRadius: 'rt', clearance: 'cg', minHole: 'mh', length: 'L', V: 'V', method: 'how', radius: 'r', flange: 'b', dieLimit: 'pd', shape: 'shape', d: 'd', a: 'a', b: 'w', perimeter: 'pl', count: 'n', sheared: 'bev', strip: 'st', punchLimit: 'ps', capacity: 'pc', margin: 'sf' };
+const PB_ONLY = { bend: ['tensile', 'radiusPct', 'minRadius', 'length', 'V', 'method', 'radius', 'flange', 'dieLimit'], punch: ['shear', 'clearance', 'minHole', 'shape', 'd', 'a', 'b', 'perimeter', 'count', 'sheared', 'strip', 'punchLimit'] };
+CALC.brake.fix = (q, bad, o) => {
+  const kd = q.kind ||= 'bend'; for (const a of PB_ONLY[kd === 'bend' ? 'punch' : 'bend']) if (o[a] != null) bad(`${a} — kind:'${kd}'에서는 쓰지 않는 항목입니다`);
+  if (PB_CUS.some(p => p in q) && q.mat !== 'custom') { const M = PB_MATS[q.mat || 'steel']; PB_CUS.forEach((p, i) => { if (!(p in q)) q[p] = M[i + 1]; }); q.mat = 'custom'; } // 적은 값만 그 재질에서 바꿈
+  if (!('t' in q)) bad('thickness 값을 넣으세요'); if (kd === 'bend') { if (!('L' in q)) bad('length 값을 넣으세요'); return; }
+  q.shape ||= 'pl' in q ? 'peri' : 'a' in q || 'w' in q ? 'rect' : 'round'; for (const [a, p] of { round: [['d', 'd']], rect: [['a', 'a'], ['b', 'w']], peri: [['perimeter', 'pl']] }[q.shape]) if (!(p in q)) bad(`${a} 값을 넣으세요`);
+};
+function pbCalcScript(o) {
+  const { k, c } = calcScript(CALC.brake, 'pressCalc', o), { q } = c, r = cRd, b = pbBest(q).best;
+  return { name: k.name, kind: k.kind, ok: c.ok, checks: cChecks(c), force: r(c.F), ...(q.bend ? { perMeter: r(c.f), V: r(c.V), radius: r(c.ri), minFlange: r(c.bm), maxLength: r(c.Lm), factor: r(c.C), airForce: r(c.Fa), bestV: b && b.V } : { punchForce: r(c.Fp), stripForce: r(c.Fs), eachForce: r(c.F1), perimeter: r(q.per), clearance: r(c.gap), punchStress: r(c.sp), maxCount: c.nm, maxThickness: b && b.t }) };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -14930,6 +15047,7 @@ cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또�
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
 cad.vbeltCalc({section:'A'|'B'|'C'|'D'|'3VX'|'5VX'|'5V'|'8V'|'custom', power(kW), rpm(구동 풀리), KS(충격 계수), d1, d2(구동·피동 풀리 mm), dia:'pitch'|'out', center(mm), belt(번호 — 빼면 알맞은 길이), count(가닥 수 — 빼면 필요한 만큼), rating(가닥당 정격 kW)   custom: rating, mass(kg/m), minD, width   또는 bodies:[구동, 피동], save}) → {checks, belt, count, neededCount, center, perBelt, staticTension(N), shaftLoad, pushDistance, pushForce, frequency(Hz), compare, ok}  V벨트 전동   cad.vbeltCalcs() → 저장한 계산
 cad.screwCalc({kind:'ball'|'tr', d, pitch(볼나사는 리드 mm), speed(mm/s), travel(mm), mass(kg), force(N, 나가는 쪽을 거스름), angle(0 수평 ~ 90 수직), accel(초), guideMu, holdForce(되돌아올 때도 force), mount:'fp'|'ff'|'pp'|'fo', length, root, drag(N·m), collarMu, collarD, yield, target, buckling, selfLock   볼나사: Ca, C0(kN), eff(%), fw, life(시간)   사다리꼴: starts, mu, nut:'bronze'|'pom' 또는 pressLimit·pvLimit, nutLength   또는 bodies:[나사 봉], save}) → {torque, torqueOut, torqueBack, holdTorque(N·m), selfLocking, rpm, power(W), criticalSpeed, bucklingForce, life(시간), neededCa, checks, smallest, ok}  이송 나사   cad.screwCalcs() → 저장한 계산
+cad.pressCalc({kind:'bend', thickness, length(mm), material:'spcc'|'steel'|'ss'|'al5'|'al6'|'cu'|'brass', V, method:'air'|'bot'|'coin', radius, flange, dieLimit(kN/m)   kind:'punch', thickness, shape:'round'|'rect'|'peri', d 또는 a·b 또는 perimeter, count, strip(%), sheared, punchLimit(MPa)   같이: capacity(kN), margin, tensile·shear(MPa) 등 재질 값, 또는 bodies:[판금 바디], save}) → {force, perMeter, V, radius, minFlange, maxLength, bestV 또는 punchForce, stripForce, clearance, maxCount, maxThickness, checks, ok}  판금 굽힘·펀칭 힘   cad.pressCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -15898,6 +16016,8 @@ function scriptAPI(logf) {
     vbeltCalcs(list) { return calcList('vbelt', 'vbeltCalcs', list); },
     screwCalc(o) { sync(); const r = leadCalcScript(o); if (o.save) stale = true; return r; }, // 이송 나사: 토크·동력·휨·위험 회전수·수명
     screwCalcs(list) { return calcList('lead', 'screwCalcs', list); },
+    pressCalc(o) { sync(); const r = pbCalcScript(o); if (o.save) stale = true; return r; }, // 판금: 굽힘 힘·V 다이 폭, 펀칭 힘·다이 틈
+    pressCalcs(list) { return calcList('brake', 'pressCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -19659,6 +19779,7 @@ function command(c) {
     case 'keycalc': return openCalc(CALC.key);
     case 'vbeltcalc': return openCalc(CALC.vbelt);
     case 'screwcalc': return openCalc(CALC.lead);
+    case 'presscalc': return openCalc(CALC.brake);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
