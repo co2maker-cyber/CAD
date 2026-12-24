@@ -26,8 +26,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', fpanel: '맞물림 판', ecase: '전자 케이스', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', fpanel: '⊞', ecase: '▣', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', fpanel: '맞물림 판', ecase: '전자 케이스', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', fpanel: '⊞', ecase: '▣', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -63,6 +63,8 @@ const DEFAULTS = {
   slot: { body: '', at: null, kind: 'key', size: 'auto', b: 6, t: 3.5, m: 1.3, dg: 19, len: 0, off: 5, ends: 'round', cnt: 1, snap: true, ang: 0, flip: false, fc: false, ps: 'in', ctr: 'mid', ow: 2.4 },
   oring: { spec: 'P22', d: 21.8, b: 2.4, x: 0, y: 0, z: 0, op: 'new', target: '' },
   pflange: { spec: 'JIS10-50', blind: false, d2: 155, h: 16, pcd: 120, n: 4, hd: 19, rf: 96, fh: 2, d: 60.5, cl: 1, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  hsink: { w: 60, l: 60, hb: 4, h: 25, n: 8, b: 1.5, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
+  psink: { w: 60, l: 60, hb: 4, h: 25, n: 8, n2: 8, d: 4, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   pkey: { spec: '6x6', b: 6, h: 6, l: 20, rd: true, x: 0, y: 0, z: 0, op: 'new', target: '' },
   cring: { inn: false, d: 20, spec: 'auto', dg: 19, h: 1.2, x: 0, y: 0, z: 0, op: 'new', target: '' },
   spline: { spec: '6x23x26', n: 6, d: 23, d2: 26, b: 6, h: 40, hub: false, d3: 39, cl: 0.05, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
@@ -111,7 +113,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'mesh', 'part'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'mesh', 'part'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -2264,7 +2266,7 @@ function toolGeom(f, ents) {
     case 'pulley': case 'sprocket': g = wheelGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'belt': g = beltGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'bearing': g = bearingGeom(f); g.translate(+f.x, +f.y, +f.z); break;
-    case 'pkey': case 'cring': case 'spline': case 'ispline': case 'oring': case 'pflange': g = shaftPartGeom(f); break;
+    case 'pkey': case 'cring': case 'spline': case 'ispline': case 'oring': case 'pflange': case 'hsink': case 'psink': g = shaftPartGeom(f); break;
     case 'chain': g = chainGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'xspring': case 'tspring': g = wsprGeom(f); break;
     case 'coil': g = coilGeom(f); g.translate(+f.x, +f.y, +f.z); break;
@@ -5487,7 +5489,28 @@ function slotInfoText(f) {
 }
 // ---------------------------------------------------------------- 축 부품 (끼우는 것): 평행 키 pkey · 멈춤링 cring · 각형 스플라인 spline · 인벌류트 스플라인 ispline
 // 모두 불리언 없이 닫힌 판. fit = [X 방향, Z 방향] 6개 숫자면 그 방향으로 세움 (축 홈에 맞춰 만들 때 — 없으면 축이 Z)
-const SHPARTS = ['pkey', 'cring', 'spline', 'ispline', 'oring', 'pflange'];
+const SHPARTS = ['pkey', 'cring', 'spline', 'ispline', 'oring', 'pflange', 'hsink', 'psink'];
+// 방열판: 바닥판(뒷면 z = 0) 위에 핀이 +Z로 섬. 가운데가 원점. 판형은 핀이 Y로 길고 맨 바깥 핀이 폭 끝에 딱 맞음, 핀형은 폭·길이를 줄 수로 나눈 칸마다 가운데에 하나
+const HSINKS = ['hsink', 'psink'];
+function hsPlan(f) {
+  const w = +f.w, l = +f.l, hb = +f.hb, h = +f.h, n = +f.n, pin = f.type === 'psink', t = +(pin ? f.d : f.b), n2 = pin ? +f.n2 : 1;
+  if (!(w > 0 && l > 0 && hb > 0 && h > 0 && t > 0)) throw new Error('방열판 치수는 모두 0보다 커야 합니다');
+  if (!Number.isInteger(n) || !Number.isInteger(n2) || n < (pin ? 1 : 2) || n2 < 1 || n > 200 || n2 > 200) throw new Error(pin ? '방열 핀 줄 수는 1 ~ 200 정수여야 합니다' : '방열 핀 수는 2 ~ 200 정수여야 합니다');
+  if (n * n2 > 2500) throw new Error('방열 핀은 2500개까지 만들 수 있습니다');
+  const s = pin ? Math.min(w / n, l / n2) - t : (w - n * t) / (n - 1); if (!(s >= 0.05)) throw new Error('방열 핀끼리 붙습니다 — 핀 수나 두께를 줄이세요');
+  return { w, l, hb, h, n, n2, t, pin, s, area: pin ? w * l + n * n2 * Math.PI * t * h + 2 * hb * (w + l) : w * l + n * 2 * (l + t) * h + 2 * hb * (w + l) };
+}
+function hsGeom(f) {
+  const p = hsPlan(f), { out, cap, wall } = plateKit(true);
+  if (!p.pin) { // 옆모습(X·높이)을 Y로 늘임
+    const P = [V2(-p.w / 2, 0), V2(p.w / 2, 0)], st = p.t + p.s; for (let i = p.n - 1; i >= 0; i--) { const x = -p.w / 2 + i * st, x1 = i === p.n - 1 ? p.w / 2 : x + p.t; if (i < p.n - 1) P.push(V2(x1, p.hb)); P.push(V2(x1, p.hb + p.h), V2(x, p.hb + p.h)); if (i > 0) P.push(V2(x, p.hb)); }
+    cap(P, [], 0, false); cap(P, [], p.l, true); wall(P, 0, p.l, true); const g = geomFrom(out); g.rotateX(Math.PI / 2); g.translate(0, p.l / 2, 0); return prep(g, true);
+  }
+  const X = Array.from({ length: p.n + 1 }, (_, i) => p.w * (i / p.n - 0.5)), Y = Array.from({ length: p.n2 + 1 }, (_, i) => p.l * (i / p.n2 - 0.5)), z = p.hb;
+  for (let i = 0; i < p.n; i++) for (let j = 0; j < p.n2; j++) { const S = [V2(X[i], Y[j]), V2(X[i + 1], Y[j]), V2(X[i + 1], Y[j + 1]), V2(X[i], Y[j + 1])], C = ringPts((X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2, p.t / 2, 24); cap(S, [], 0, false); cap(S, [C], z, true); wall(C, z, z + p.h, true); cap(C, [], z + p.h, true); }
+  wall([...X.slice(0, -1).map(x => V2(x, Y[0])), ...Y.slice(0, -1).map(y => V2(X[p.n], y)), ...X.slice(1).reverse().map(x => V2(x, Y[p.n2])), ...Y.slice(1).reverse().map(y => V2(X[0], y))], 0, z, true);
+  return prep(geomFrom(out), true);
+}
 // 배관 플랜지 [호칭, 바깥지름, 볼트 원 지름, 볼트 수, 구멍 지름, 두께(면 높이 포함), 가스켓 면 지름, 면 높이, 관 바깥지름]
 const PFLANGES = { EN16: ['EN 1092-1 PN16', 'DN', [[15, 95, 65, 4, 14, 16, 45, 2, 21.3], [20, 105, 75, 4, 14, 18, 58, 2, 26.9], [25, 115, 85, 4, 14, 18, 68, 2, 33.7], [32, 140, 100, 4, 18, 18, 78, 2, 42.4], [40, 150, 110, 4, 18, 18, 88, 3, 48.3], [50, 165, 125, 4, 18, 18, 102, 3, 60.3], [65, 185, 145, 8, 18, 18, 122, 3, 76.1], [80, 200, 160, 8, 18, 20, 138, 3, 88.9], [100, 220, 180, 8, 18, 20, 158, 3, 114.3], [125, 250, 210, 8, 18, 22, 188, 3, 139.7], [150, 285, 240, 8, 22, 22, 212, 3, 168.3], [200, 340, 295, 12, 22, 24, 268, 3, 219.1], [250, 405, 355, 12, 26, 26, 320, 3, 273], [300, 460, 410, 12, 26, 28, 378, 4, 323.9]]],
   JIS10: ['JIS B 2220 10K', 'A', [[15, 95, 70, 4, 15, 12, 51, 1, 21.7], [20, 100, 75, 4, 15, 14, 56, 1, 27.2], [25, 125, 90, 4, 19, 14, 67, 1, 34], [32, 135, 100, 4, 19, 16, 76, 2, 42.7], [40, 140, 105, 4, 19, 16, 81, 2, 48.6], [50, 155, 120, 4, 19, 16, 96, 2, 60.5], [65, 175, 140, 4, 19, 18, 116, 2, 76.3], [80, 185, 150, 8, 19, 18, 126, 2, 89.1], [100, 210, 175, 8, 19, 18, 151, 2, 114.3], [125, 250, 210, 8, 23, 20, 182, 2, 139.8], [150, 280, 240, 8, 23, 22, 212, 2, 165.2], [200, 330, 290, 12, 23, 22, 262, 2, 216.3], [250, 400, 355, 12, 25, 24, 324, 2, 267.4], [300, 445, 400, 16, 25, 24, 368, 3, 318.5]]],
@@ -5591,7 +5614,8 @@ function splineGeom(f) {
   return p.hub ? flatSolid(Array.from({ length: 96 }, (_, i) => V2(p.hub.d3 / 2 * Math.cos(TAU * i / 96), p.hub.d3 / 2 * Math.sin(TAU * i / 96))), [L], h) : flatSolid(L, [], h);
 }
 function shaftPartGeom(f) {
-  const g = f.type === 'oring' ? oringGeom(f) : f.type === 'pflange' ? pfGeom(f) : f.type === 'pkey' ? pkeyGeom(f) : f.type === 'cring' ? cringGeom(f) : splineGeom(f);
+  const g = HSINKS.includes(f.type) ? hsGeom(f) : f.type === 'oring' ? oringGeom(f) : f.type === 'pflange' ? pfGeom(f) : f.type === 'pkey' ? pkeyGeom(f) : f.type === 'cring' ? cringGeom(f) : splineGeom(f);
+  if (HSINKS.includes(f.type) && +f.rz) g.rotateZ(+f.rz * DEG);
   if (f.fit) { const X = V3(f.fit[0], f.fit[1], f.fit[2]), Z = V3(f.fit[3], f.fit[4], f.fit[5]); g.applyMatrix4(new THREE.Matrix4().makeBasis(X, V3().crossVectors(Z, X), Z)); }
   g.translate(+f.x, +f.y, +f.z); return g;
 }
@@ -5600,6 +5624,7 @@ function shaftPartInfo(f) {
   try {
     if (f.type === 'oring') { oringGeom(f).dispose(); const k = orOf(orSpec(f)); return `O링 안지름 ${q(+f.d)} × 굵기 ${q(+f.b)} mm` + (k ? ` · JIS B 2401 ${k.name}` : ' · 규격 표에 없는 치수') + ' · 눌리지 않은 모양입니다'; }
     if (f.type === 'pflange') { const p = pfPlan(f), k = PF_LIST.find(x => x.key === pfSpec(f)), bt = [[15.9, 'M14'], [19.1, 'M16'], [22.2, 'M20'], [25.4, 'M24'], [14, 'M12'], [15, 'M12'], [18, 'M16'], [19, 'M16'], [22, 'M20'], [23, 'M20'], [25, 'M22'], [26, 'M24']].find(x => x[0] === p.hd); return (k ? `${k.nm} ${k.size}` : '규격 표에 없는 치수') + ` · ${f.blind ? '막힌 플랜지' : `관 구멍 Ø${q(p.bore)}`} · 플랜지 바깥지름 Ø${q(p.D)} · 볼트 원 Ø${q(p.pcd)} · 볼트 구멍 ${p.n} × Ø${q(p.hd)}` + (bt && k ? ` (${bt[1]})` : ''); }
+    if (HSINKS.includes(f.type)) { const p = hsPlan(f); return `방열 핀 사이 틈 ${q(p.s)} mm · 공기에 닿는 넓이 ${q(p.area / 100)} cm² · 온도는 [방열판] 계산에서 바디를 읽어 어림합니다`; }
     if (f.type === 'pkey') { pkeyGeom(f).dispose(); const k = KEY_TBL.find(t => t[2] === +f.b && t[3] === +f.h); return `평행 키 ${q(+f.b)} × ${q(+f.h)} × ${q(+f.l)} mm` + (k ? ` · DIN 6885 · 축 지름 ${k[0]} ~ ${k[1]} mm · 축 홈 깊이 ${k[4]} · 구멍 홈 깊이 ${k[5]}` : ' · 규격 표에 없는 치수'); }
     if (f.type === 'cring') { const p = cringPlan(f); return `${p.inn ? '구멍용 멈춤링' : '축용 멈춤링'} Ø${q(p.d)}${f.spec === 'auto' ? ` (DIN ${p.inn ? 472 : 471})` : ''} · 홈 지름 Ø${q(p.dg)} · 멈춤링 두께 ${q(p.h)} mm · 홈에 끼워진 상태의 모양입니다`; }
     if (f.type === 'spline') { const p = splinePlan(f), s = splSpec(f); return `${p.hub ? '각형 스플라인 보스' : '각형 스플라인 축'} ${p.n} × ${q(+f.d)} × ${q(+f.d2)} · 이 폭 B ${q(+f.b)} mm` + (s ? ' · ISO 14' : ' · 규격 표에 없는 치수') + (p.hub ? ` · 지름 틈새 ${q(p.hub.cl)} mm` : ''); }
@@ -7833,6 +7858,8 @@ function fieldDefs(f) {
     case 'carrier': return [N('n', '핀 개수'), N('r', '중심에서 핀까지'), N('d', '핀 지름'), N('l', '핀 길이'), N('h', '판 두께'), N('d2', '판 지름'), N('bore', '축 구멍 지름'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'wormwheel': return [N('m', '모듈 (축 방향)'), N('n', '잇수'), N('n2', '웜 줄 수'), N('d', '웜 피치원 지름'), N('h', '이 폭'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, N('bl', '백래시'), { k: 'lay', l: '눕히기', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'bearing': f.spec = bearingName(f); return [S('spec', '베어링 규격', BEAR_OPTS), N('d', '안지름'), N('d2', '바깥지름'), N('h', '폭'), { k: 'seal', l: '양쪽 실드', t: 'chk' }, { k: 'lay', l: '눕히기', t: 'chk' }, { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'hsink': return [N('w', '방열판 폭 X'), N('l', '방열판 길이 Y'), N('hb', '바닥판 두께'), N('h', '방열 핀 높이'), N('n', '방열 핀 수'), N('b', '방열 핀 두께'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
+    case 'psink': return [N('w', '방열판 폭 X'), N('l', '방열판 길이 Y'), N('hb', '바닥판 두께'), N('h', '방열 핀 높이'), N('n', '방열 핀 줄 수 X'), N('n2', '방열 핀 줄 수 Y'), N('d', '방열 핀 지름'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'pkey': return [S('spec', '키 규격', KEY_OPTS), N('b', '키 폭'), N('h', '키 높이'), N('l', '키 길이'), { k: 'rd', l: '양 끝 둥글게', t: 'chk' }, { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'oring': return [S('spec', 'O링 규격', OR_OPTS), N('d', '안지름'), N('b', 'O링 굵기'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'pflange': return [S('spec', '플랜지 규격', PF_OPTS), { k: 'blind', l: '막힌 플랜지', t: 'chk' }, N('d2', '바깥지름'), N('h', '전체 두께'), N('pcd', '볼트 원 지름'), N('n', '볼트 수'), N('hd', '볼트 구멍 지름'), N('rf', '가스켓 면 지름'), N('fh', '가스켓 면 높이'), N('d', '관 바깥지름'), N('cl', '관 틈새 (지름)'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
@@ -8426,7 +8453,7 @@ function openStdPart() {
   const B = (k, name, svg) => `<button class="shape" data-sp="${k}"><svg viewBox="0 0 20 20">${svg}</svg><span>${name}</span></button>`;
   const h = `<p class="hint">규격을 고르고 부품을 누르면 표준 치수가 채워진 치수 창이 열립니다. 기어와 웜은 모듈·잇수로, 풀리·스프로킷·벨트·체인은 치수 창의 벨트·체인 규격과 잇수로, 스프링은 지름과 감은 수로 정합니다.</p>
     <div class="fields" style="margin-bottom:10px"><label for="spSize">규격 (ISO 미터 나사)</label><select id="spSize">${opts(Object.keys(STD_SIZES).map(k => [k, `${k} · 피치 ${STD_SIZES[k][0]}`]), cur)}</select></div>
-    <div class="shapes">${B('bolt', '육각 볼트', '<path d="M4 3h12v4H4zM8 7v10l2 1 2-1V7M8 10h4M8 13h4"/>')}${B('socket', '소켓 볼트', '<path d="M5 3h10v5H5zM8 8v9l2 1 2-1V8M8 11h4M8 14h4M8.5 3v2h3V3"/>')}${B('nut', '육각 너트', '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><circle cx="10" cy="10" r="3.2"/>')}${B('washer', '평와셔', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3.5"/>')}${B('gear', '평기어', '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="1.8"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.2 2.2M13.5 13.5l2.2 2.2M4.3 15.7l2.2-2.2M13.5 6.5l2.2-2.2"/>')}${B('hgear', '헬리컬 기어', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2"/><path d="M8 3l3 4M13.5 4l.5 4.5M17 8.5l-4 3M15.5 15l-4-1.5M10 17l-2-4M4 14.500l3-3M3 8l4.500 1"/>')}${B('rack', '랙 기어', '<path d="M2 16v-5h1l1.500-5h2l1.500 5h1.500l1.500-5h2l1.500 5h1.500l1-3.500h1V16z"/>')}${B('bevel', '베벨 기어', '<path d="M3 15h14l-4-9H7zM3 15v2h14v-2M7.500 6L6 15M10 6v9M12.500 6L14 15"/>')}${B('worm', '웜 나사', '<path d="M6 2h8v16H6zM4.500 5.500l11-2.500M4.500 9.500l11-2.500M4.500 13.500l11-2.500M4.500 17l11-2.500"/>')}${B('wormwheel', '웜 휠', '<circle cx="12.500" cy="10" r="5.500" stroke-dasharray="1.800 1.200"/><circle cx="12.500" cy="10" r="1.800"/><path d="M2 2v16M5 2v16M2 5l3-1.500M2 9l3-1.500M2 13l3-1.500M2 17l3-1.500"/>')}${B('iring', '링 기어', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="5.5" stroke-dasharray="1.800 1.200"/>')}${B('cam', '판 캠', '<path d="M10 2.500c3 0 3.800 3 4.500 5.500a6 6 0 11-9 0C6.200 5.500 7 2.500 10 2.500z"/><circle cx="10" cy="12" r="2"/>')}${B('pflange', '배관 플랜지', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="3"/><circle cx="14" cy="6" r="1"/><circle cx="6" cy="6" r="1"/><circle cx="14" cy="14" r="1"/><circle cx="6" cy="14" r="1"/>')}${B('oring', 'O링', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="5.500"/>')}${B('fourbar', '4절 링크', '<path d="M4 15h12M4 15l2-6 9-4 1 10"/><circle cx="4" cy="15" r="1.6"/><circle cx="16" cy="15" r="1.6"/><circle cx="6" cy="9" r="1.2"/><circle cx="15" cy="5" r="1.2"/>')}${B('slidercrank', '크랭크-슬라이더', '<circle cx="5" cy="13" r="1.6"/><path d="M5 13l2.500-5L15 13M10 17h9"/><path d="M12 10.500h6v5h-6z"/>')}${B('geneva', '제네바', '<path d="M8.500 2h3v5l3.500-3.500 2 2-3.500 3.500H18v3h-4.500l3.500 3.500-2 2-3.500-3.500v4h-3v-4L5 17.500l-2-2L6.500 12H2V9h4.500L3 5.500l2-2L8.500 7z"/>')}${B('ratchet', '래칫', '<path d="M9 5l1.500 2.500 3-.5-.5 3 2.500 1.500-2.500 1.500.5 3-3-.500L9 18l-1.500-2.500-3 .5.5-3L2.500 11.500 5 10l-.5-3 3 .5z"/><circle cx="9" cy="11.500" r="1.500"/><path d="M10.500 5.500L16 3.500"/><circle cx="17" cy="3.500" r="1.200"/>')}${B('pulley', '타이밍 풀리', '<circle cx="10" cy="10" r="7.5" stroke-dasharray="2 1.4"/><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2"/>')}${B('sprocket', '스프로킷', '<path d="M10 2l1.500 3 3-1.500.5 3.300 3.300.5L16.500 10l1.800 3-3.300.5-.5 3.300-3-1.300L10 18l-1.500-2.500-3 1.300L5 13.500 1.700 13 3.500 10 1.700 7 5 6.800l.5-3.300 3 1.500z"/><circle cx="10" cy="10" r="2"/>')}${B('belt', '타이밍 벨트', '<path d="M5 6h10a4 4 0 010 8H5a4 4 0 010-8z"/><path d="M5 8h10a2 2 0 010 4H5a2 2 0 010-4z" stroke-dasharray="1.500 1"/>')}${B('chain', '롤러 체인', '<rect x="1.500" y="7" width="9" height="6" rx="3"/><rect x="9.500" y="7" width="9" height="6" rx="3"/><circle cx="4.500" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="15.500" cy="10" r="1"/>')}${B('pkey', '평행 키', '<path d="M6 6h8a4 4 0 010 8H6a4 4 0 010-8z"/>')}${B('cring', '멈춤링', '<path d="M8 3.500a7 7 0 104 0l-.5 3.500a3.800 3.800 0 11-3 0z"/>')}${B('spline', '각형 스플라인', '<path d="M8.500 2h3v2.500l3 1.500 2-1.300 1.500 2.600-2 1.200v3l2 1.200-1.500 2.600-2-1.300-3 1.500V18h-3v-2.500l-3-1.500-2 1.300L2 12.700l2-1.200v-3L2 7.300l1.500-2.600 2 1.300 3-1.500z"/>')}${B('ispline', '인벌류트 스플라인', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="5" stroke-dasharray="1.600 1"/>')}${B('bearing', '볼 베어링', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="3.2"/><circle cx="10" cy="4.400" r="1.500"/><circle cx="10" cy="15.600" r="1.500"/><circle cx="4.400" cy="10" r="1.500"/><circle cx="15.600" cy="10" r="1.500"/>')}${B('coil', '압축 스프링', '<path d="M5 3h10M5 17h10M15 3L5 6.5l10 3.5-10 3.5L15 17"/>')}${B('xspring', '당김 스프링', '<circle cx="10" cy="3.500" r="2"/><circle cx="10" cy="16.500" r="2"/><path d="M6 6.500l8 1.500M6 8.500l8 1.500M6 10.500l8 1.500M6 12.500l8 1.500M10 5.500L6 6.500M14 14l-4 .5"/>')}${B('tspring', '비틀림 스프링', '<circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="3"/><path d="M8 13h10M13 8v10"/>')}</div>`;
+    <div class="shapes">${B('bolt', '육각 볼트', '<path d="M4 3h12v4H4zM8 7v10l2 1 2-1V7M8 10h4M8 13h4"/>')}${B('socket', '소켓 볼트', '<path d="M5 3h10v5H5zM8 8v9l2 1 2-1V8M8 11h4M8 14h4M8.5 3v2h3V3"/>')}${B('nut', '육각 너트', '<path d="M10 2l7 4v8l-7 4-7-4V6z"/><circle cx="10" cy="10" r="3.2"/>')}${B('washer', '평와셔', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="3.5"/>')}${B('gear', '평기어', '<circle cx="10" cy="10" r="5"/><circle cx="10" cy="10" r="1.8"/><path d="M10 2v3M10 15v3M2 10h3M15 10h3M4.3 4.3l2.2 2.2M13.5 13.5l2.2 2.2M4.3 15.7l2.2-2.2M13.5 6.5l2.2-2.2"/>')}${B('hgear', '헬리컬 기어', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="2"/><path d="M8 3l3 4M13.5 4l.5 4.5M17 8.5l-4 3M15.5 15l-4-1.5M10 17l-2-4M4 14.500l3-3M3 8l4.500 1"/>')}${B('rack', '랙 기어', '<path d="M2 16v-5h1l1.500-5h2l1.500 5h1.500l1.500-5h2l1.500 5h1.500l1-3.500h1V16z"/>')}${B('bevel', '베벨 기어', '<path d="M3 15h14l-4-9H7zM3 15v2h14v-2M7.500 6L6 15M10 6v9M12.500 6L14 15"/>')}${B('worm', '웜 나사', '<path d="M6 2h8v16H6zM4.500 5.500l11-2.500M4.500 9.500l11-2.500M4.500 13.500l11-2.500M4.500 17l11-2.500"/>')}${B('wormwheel', '웜 휠', '<circle cx="12.500" cy="10" r="5.500" stroke-dasharray="1.800 1.200"/><circle cx="12.500" cy="10" r="1.800"/><path d="M2 2v16M5 2v16M2 5l3-1.500M2 9l3-1.500M2 13l3-1.500M2 17l3-1.500"/>')}${B('iring', '링 기어', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="5.5" stroke-dasharray="1.800 1.200"/>')}${B('cam', '판 캠', '<path d="M10 2.500c3 0 3.800 3 4.500 5.500a6 6 0 11-9 0C6.200 5.500 7 2.500 10 2.500z"/><circle cx="10" cy="12" r="2"/>')}${B('pflange', '배관 플랜지', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="3"/><circle cx="14" cy="6" r="1"/><circle cx="6" cy="6" r="1"/><circle cx="14" cy="14" r="1"/><circle cx="6" cy="14" r="1"/>')}${B('hsink', '판형 방열판', '<path d="M2 17v-3h1V4h2v10h2V4h2v10h2V4h2v10h2V4h2v10h1v3z"/>')}${B('psink', '핀 방열판', '<path d="M2 7l6-4h10v10l-4 4H2z"/><circle cx="7" cy="8" r="1.200"/><circle cx="12" cy="8" r="1.200"/><circle cx="7" cy="13" r="1.200"/><circle cx="12" cy="13" r="1.200"/>')}${B('oring', 'O링', '<circle cx="10" cy="10" r="7.5"/><circle cx="10" cy="10" r="5.500"/>')}${B('fourbar', '4절 링크', '<path d="M4 15h12M4 15l2-6 9-4 1 10"/><circle cx="4" cy="15" r="1.6"/><circle cx="16" cy="15" r="1.6"/><circle cx="6" cy="9" r="1.2"/><circle cx="15" cy="5" r="1.2"/>')}${B('slidercrank', '크랭크-슬라이더', '<circle cx="5" cy="13" r="1.6"/><path d="M5 13l2.500-5L15 13M10 17h9"/><path d="M12 10.500h6v5h-6z"/>')}${B('geneva', '제네바', '<path d="M8.500 2h3v5l3.500-3.500 2 2-3.500 3.500H18v3h-4.500l3.500 3.500-2 2-3.500-3.500v4h-3v-4L5 17.500l-2-2L6.500 12H2V9h4.500L3 5.500l2-2L8.500 7z"/>')}${B('ratchet', '래칫', '<path d="M9 5l1.500 2.500 3-.5-.5 3 2.500 1.500-2.500 1.500.5 3-3-.500L9 18l-1.500-2.500-3 .5.5-3L2.500 11.500 5 10l-.5-3 3 .5z"/><circle cx="9" cy="11.500" r="1.500"/><path d="M10.500 5.500L16 3.500"/><circle cx="17" cy="3.500" r="1.200"/>')}${B('pulley', '타이밍 풀리', '<circle cx="10" cy="10" r="7.5" stroke-dasharray="2 1.4"/><circle cx="10" cy="10" r="5.5"/><circle cx="10" cy="10" r="2"/>')}${B('sprocket', '스프로킷', '<path d="M10 2l1.500 3 3-1.500.5 3.300 3.300.5L16.500 10l1.800 3-3.300.5-.5 3.300-3-1.300L10 18l-1.500-2.500-3 1.300L5 13.500 1.700 13 3.500 10 1.700 7 5 6.800l.5-3.300 3 1.500z"/><circle cx="10" cy="10" r="2"/>')}${B('belt', '타이밍 벨트', '<path d="M5 6h10a4 4 0 010 8H5a4 4 0 010-8z"/><path d="M5 8h10a2 2 0 010 4H5a2 2 0 010-4z" stroke-dasharray="1.500 1"/>')}${B('chain', '롤러 체인', '<rect x="1.500" y="7" width="9" height="6" rx="3"/><rect x="9.500" y="7" width="9" height="6" rx="3"/><circle cx="4.500" cy="10" r="1"/><circle cx="10" cy="10" r="1"/><circle cx="15.500" cy="10" r="1"/>')}${B('pkey', '평행 키', '<path d="M6 6h8a4 4 0 010 8H6a4 4 0 010-8z"/>')}${B('cring', '멈춤링', '<path d="M8 3.500a7 7 0 104 0l-.5 3.500a3.800 3.800 0 11-3 0z"/>')}${B('spline', '각형 스플라인', '<path d="M8.500 2h3v2.500l3 1.500 2-1.300 1.500 2.600-2 1.200v3l2 1.200-1.500 2.600-2-1.300-3 1.500V18h-3v-2.500l-3-1.500-2 1.300L2 12.700l2-1.200v-3L2 7.300l1.500-2.600 2 1.300 3-1.500z"/>')}${B('ispline', '인벌류트 스플라인', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="5" stroke-dasharray="1.600 1"/>')}${B('bearing', '볼 베어링', '<circle cx="10" cy="10" r="8"/><circle cx="10" cy="10" r="3.2"/><circle cx="10" cy="4.400" r="1.500"/><circle cx="10" cy="15.600" r="1.500"/><circle cx="4.400" cy="10" r="1.500"/><circle cx="15.600" cy="10" r="1.500"/>')}${B('coil', '압축 스프링', '<path d="M5 3h10M5 17h10M15 3L5 6.5l10 3.5-10 3.5L15 17"/>')}${B('xspring', '당김 스프링', '<circle cx="10" cy="3.500" r="2"/><circle cx="10" cy="16.500" r="2"/><path d="M6 6.500l8 1.500M6 8.500l8 1.500M6 10.500l8 1.500M6 12.500l8 1.500M10 5.500L6 6.500M14 14l-4 .5"/>')}${B('tspring', '비틀림 스프링', '<circle cx="8" cy="8" r="5"/><circle cx="8" cy="8" r="3"/><path d="M8 13h10M13 8v10"/>')}</div>`;
   openSheet('표준 부품', h, [['닫기', closeSheet]]);
   xsheet.querySelector('.sheet').classList.add('sm');
   $('#xsBody').onclick = ev => {
@@ -11162,7 +11189,7 @@ function openCalc(C) {
   on('#cRead', () => { const v = C.read([...selSet]); calcSet(C, () => { const k = cur(), old = { ...k }; Object.assign(k, v); if (C.moved) C.moved(k, old); }); });
   on('#cUse', () => calcSet(C, () => C.use(cur())));
   for (const b of body.querySelectorAll('[data-cim]')) b.onclick = () => { C.msg = ''; calcSet(C, () => Object.assign(cur(), C.imp[+b.dataset.cim].v)); openCalc(C); };
-  on('#cMake', () => { springFeat(cur()); checkpoint(); const id = springMake(cur(), f => { const q = { ...f, id: state.nextFid++ }; insertFeat(q); return q; }); closeSheet(); selSet = new Set([id]); selBody = id; persist(); regen(); setView(); flash('계산한 치수로 스프링을 만들었습니다'); });
+  on('#cMake', () => { const mk = C.make || springMake; if (!C.make) springFeat(cur()); checkpoint(); const id = mk(cur(), f => { const q = { ...f, id: state.nextFid++ }; insertFeat(q); return q; }); closeSheet(); selSet = new Set([id]); selBody = id; persist(); regen(); setView(); flash(C.made || '계산한 치수로 스프링을 만들었습니다'); });
   const sel = body.querySelector('#cSel'); if (sel) sel.onchange = () => { C.i = +sel.value; C.msg = ''; again(); };
   for (const el of body.querySelectorAll('[data-c]')) {
     el.onchange = () => {
@@ -11762,6 +11789,119 @@ CALC.vessel.fix = (q, bad, o) => {
 function vesselCalcScript(o) {
   const { k, c } = calcScript(CALC.vessel, 'vesselCalc', o), b = vesselBest(k);
   return { name: k.name, ok: c.ok, checks: cChecks(c), maxPressure: cRd(c.pmax), weakest: c.weak, burst: cRd(c.burst), collapse: cRd(c.S.pc), waves: c.S.n || null, wall: cRd(c.S.e), headWall: cRd(c.H.e), inner: cRd(c.q.D - 2 * c.q.t), axial: cRd(c.axial), growth: cRd(c.grow), headSag: cRd(c.H.sag), volume: cRd(c.vol), mass: cRd(c.mass), thinHead: c.thin, required: b && { t: b.t, head: b.th } };
+}
+// ---------------------------------------------------------------- 방열판 계산 (계산 창 틀 CALC을 같이 씀)
+// state.sinks = [{name, kind, W, L, tb, H, n, b, d, n2, Q, Ta, Tmax, Rjc, Rtim, sw, sl, mode, V, mat, k, rho, surf, eps}] — 숫자 칸은 변수 수식 가능
+// 자연 대류: 방열 핀이 위아래로 서 있을 때(길이 Y가 위쪽). 바람: 길이 Y 방향으로 불고 모두 핀 사이로 지나감. 뒷면(부품 쪽)은 식지 않는다고 봄. 안쪽 계산은 SI 단위
+const HS_KINDS = [['plate', '판형 방열 핀'], ['pin', '둥근 방열 핀']], HS_MODES = [['nat', '바람 없이 (자연 대류)'], ['fan', '팬 바람 (강제 대류)']], HS_SURF = [['anod', '아노다이징·도장 (방사율 0.85)'], ['bare', '맨 금속 (방사율 0.08)'], ['custom', '방사율 직접 입력']];
+// [이름, 열전도율 W/m·K, 밀도 g/cm³, 바디 재질] — 상온 대표값
+const HS_MATS = { al6063: ['알루미늄 6063 (압출)', 209, 2.7, 'al'], al6061: ['알루미늄 6061', 167, 2.7, 'al'], al1050: ['순알루미늄 1050', 229, 2.7, 'al'], adc12: ['다이캐스팅 알루미늄 ADC12', 96, 2.7, 'al'], cu: ['순구리', 391, 8.96, 'copper'], custom: ['열전도율 직접 입력', 200, 2.7, ''] };
+const HS_DEF = { kind: 'plate', W: 60, L: 60, tb: 4, H: 25, n: 8, b: 1.5, d: 4, n2: 8, Q: 10, Ta: 25, Tmax: 85, Rjc: '', Rtim: '', sw: '', sl: '', mode: 'nat', V: 2, mat: 'al6063', k: 200, rho: 2.7, surf: 'anod', eps: 0.5 }, HS_GAP = 0.5, HS_NMAX = 200;
+// 1기압 공기 [밀도, 동점성 계수, 열전도율, 프란틀 수] (T는 K)
+const hsAir = T => { const mu = 1.458e-6 * T ** 1.5 / (T + 110.4), k = 2.6482e-3 * Math.sqrt(T) / (1 + 245.4 * 10 ** (-12 / T) / T), rho = 352.99 / T; return { rho, nu: mu / rho, k, Pr: mu * 1007 / k }; };
+function sinkIn(k) {
+  const pos = (p, w, hi) => cNum(k, p, w, 0, hi, true), opt = (p, f, d) => k[p] === '' || k[p] == null ? d : f(), pin = k.kind === 'pin', M = HS_MATS[k.mat], cu = k.mat === 'custom';
+  const q = { pin, W: pos('W', '방열판 폭 X (mm)', 5000), L: pos('L', '방열판 길이 Y (mm)', 5000), tb: pos('tb', '바닥판 두께 (mm)', 500), H: pos('H', '방열 핀 높이 (mm)', 2000), n: cInt(k, 'n', pin ? '방열 핀 줄 수 X' : '방열 핀 수', pin ? 1 : 2, HS_NMAX), n2: pin ? cInt(k, 'n2', '방열 핀 줄 수 Y', 1, HS_NMAX) : 1, b: pin ? 0 : pos('b', '방열 핀 두께 (mm)', 500), d: pin ? pos('d', '방열 핀 지름 (mm)', 500) : 0,
+    Q: pos('Q', '부품이 내는 열 (W)', 1e5), Ta: cNum(k, 'Ta', '주위 공기 온도 (°C)', -60, 200), Tmax: cNum(k, 'Tmax', '부품 허용 온도 (°C)', -60, 1000), Rjc: opt('Rjc', () => cNum(k, 'Rjc', '부품 안쪽 열 저항 (K/W)', 0, 1e4), 0), Rtim: opt('Rtim', () => cNum(k, 'Rtim', '접합면 열 저항 (K/W)', 0, 1e4), 0), fan: k.mode === 'fan', V: 0, k: cu ? pos('k', '열전도율 (W/m·K)', 5000) : M[1], rho: cu ? pos('rho', '밀도 (g/cm³)', 30) : M[2], eps: k.surf === 'anod' ? 0.85 : k.surf === 'bare' ? 0.08 : cNum(k, 'eps', '방사율', 0, 1) };
+  if (q.fan) q.V = pos('V', '바람 속도 (m/s)', 100); if (q.pin && !q.fan) throw new Error('둥근 방열 핀은 팬 바람이 있을 때만 계산합니다 — 팬 바람을 고르거나 판형 방열 핀을 쓰세요');
+  if (!(q.Tmax > q.Ta)) throw new Error('부품 허용 온도는 주위 공기 온도보다 높아야 합니다');
+  q.sw = opt('sw', () => pos('sw', '부품 폭 X (mm)', 5000), q.W); q.sl = opt('sl', () => pos('sl', '부품 길이 Y (mm)', 5000), q.L); if (q.sw > q.W * (1 + 1e-9) || q.sl > q.L * (1 + 1e-9)) throw new Error('부품이 방열판보다 클 수 없습니다');
+  sinkFits(q, q.n); return q;
+}
+function sinkFits(q, n) { // 핀이 놓이는지 → 핀 사이 틈 (mm)
+  const s = q.pin ? Math.min(q.W / n, q.L / q.n2) - q.d : (q.W - n * q.b) / (n - 1); if (!(s >= HS_GAP - 1e-9)) throw new Error(`방열 핀 사이 틈이 ${HS_GAP} mm보다 좁습니다 — 핀 수나 두께를 줄이세요`); return s;
+}
+const hsEta = (h, P, A, k, Lc) => { const x = Math.sqrt(h * P / (k * A)) * Lc; return x < 1e-6 ? 1 : Math.tanh(x) / x; };
+// 바닥판 온도 차 dT(K)일 때 나가는 열 (W)
+function sinkFlow(q, n, dT) {
+  const W = q.W / 1e3, L = q.L / 1e3, tb = q.tb / 1e3, H = q.H / 1e3, Ta = q.Ta + 273.15, a = hsAir(Ta + dT / 2);
+  if (q.pin) { // 바람이 핀 줄을 가로지름: Žukauskas의 바둑판 배열 식 + 지나며 데워지는 공기
+    const d = q.d / 1e3, Sx = W / n, Vm = q.V * Sx / (Sx - d), Re = Vm * d / a.nu; if (Re < 1 || Re > 2e5) throw new Error('이 바람과 핀 지름은 계산식의 범위(레이놀즈 수 1 ~ 200000)를 벗어납니다');
+    const N = n * q.n2, C2 = [[1, 0.7], [2, 0.8], [3, 0.86], [4, 0.9], [5, 0.92], [7, 0.95], [10, 0.97], [13, 0.98], [16, 0.99], [20, 1]], j = C2.findIndex(c => c[0] >= q.n2), c2 = j < 0 ? 1 : j === 0 ? 0.7 : C2[j - 1][1] + (C2[j][1] - C2[j - 1][1]) * (q.n2 - C2[j - 1][0]) / (C2[j][0] - C2[j - 1][0]);
+    const Nu = c2 * a.Pr ** 0.36 * (Re < 100 ? 0.9 * Re ** 0.4 : Re < 1000 ? 0.52 * Re ** 0.5 : 0.27 * Re ** 0.63), h = Nu * a.k / d, A1 = Math.PI * d * d / 4, eta = hsEta(h, Math.PI * d, A1, q.k, H + d / 4), G = h * (W * L - N * A1 + eta * N * Math.PI * d * (H + d / 4)), C = 352.99 / Ta * q.V * W * H * 1007;
+    return { Q: C * dT * (1 - Math.exp(-G / C)), Qr: 0, h, eta, Re, C, Vm };
+  }
+  const b = q.b / 1e3, s = sinkFits(q, n) / 1e3, P = 2 * (L + b), A = L * b, Ab = (n - 1) * s * L;
+  if (q.fan) { // Teertstra: 나란한 판 사이로 막 들어온 흐름 ~ 다 자란 흐름
+    const Vm = q.V * W / ((n - 1) * s), Re = Vm * s / a.nu, Rs = Re * s / L, Nu = ((Rs * a.Pr / 2) ** -3 + (0.664 * Math.sqrt(Rs) * a.Pr ** (1 / 3) * Math.sqrt(1 + 3.65 / Math.sqrt(Rs))) ** -3) ** (-1 / 3), h = Nu * a.k / s, eta = hsEta(h, P, A, q.k, H + b / 2);
+    const Dh = 2 * s * H / (s + H), ReD = Vm * Dh / a.nu, x = Math.min(s, H) / Math.max(s, H), fr = 24 * (1 - 1.3553 * x + 1.9467 * x ** 2 - 1.7012 * x ** 3 + 0.9564 * x ** 4 - 0.2537 * x ** 5), f = Math.sqrt(3.44 ** 2 / (L / (Dh * ReD)) + fr * fr) / ReD, sg = (n - 1) * s / W;
+    return { Q: h * dT * (Ab + eta * (n - 1) * 2 * (H + b / 2) * L), Qr: 0, h, eta, Re: ReD, C: 352.99 / Ta * q.V * W * H * 1007, Vm, dp: (4 * f * L / Dh + 0.42 * (1 - sg * sg) + (1 - sg * sg) ** 2) * a.rho * Vm * Vm / 2 };
+  }
+  // Bar-Cohen·Rohsenow: 위아래로 선 나란한 판 사이, 바깥 면은 세운 평판(Churchill–Chu)
+  const gb = 9.81 / (Ta + dT / 2) * dT, al = a.nu / a.Pr, E = gb * s ** 4 / (a.nu * al * L), h = (576 / (E * E) + 2.873 / Math.sqrt(E)) ** -0.5 * a.k / s, eta = hsEta(h, P, A, q.k, H + b / 2);
+  const ho = (0.68 + 0.67 * (gb * L ** 3 / (a.nu * al)) ** 0.25 / (1 + (0.492 / a.Pr) ** (9 / 16)) ** (4 / 9)) * a.k / L, eo = hsEta(ho, P, A, q.k, H + b / 2);
+  const Qc = dT * (h * (Ab + eta * (n - 1) * 2 * (H + b / 2) * L) + ho * (eo * 2 * (H + b / 2) * L + 2 * tb * L));
+  // 복사: 핀 사이는 바깥으로 열린 면만 밖을 보고, 깊은 틈일수록 검은 면에 가까워짐
+  let Qr = 0; if (q.eps > 0) { const Ao = (n - 1) * s * (L + 2 * H), Ai = (n - 1) * (2 * H + s) * L, ea = 1 / (1 + Ao / Ai * (1 / q.eps - 1)), T = Ta + eta * dT; Qr = 5.670374e-8 * (T ** 4 - Ta ** 4) * (Math.min(1, ea) * Ao + q.eps * (2 * L * (H + tb) + 2 * W * tb + n * b * (L + 2 * H))); }
+  return { Q: Qc + Qr, Qr, h, eta, Re: null, C: null };
+}
+function sinkAt(q, n) { // 열 평형이 되는 바닥판 온도 차
+  const s = sinkFits(q, n); let lo = 1e-9, hi = 1500; if (sinkFlow(q, n, hi).Q < q.Q) throw new Error('온도가 1500 °C 넘게 올라갑니다 — 방열판을 키우거나 열을 줄이세요');
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (sinkFlow(q, n, m).Q < q.Q) lo = m; else hi = m; }
+  const F = sinkFlow(q, n, hi), R = hi / q.Q, k = q.k, t = q.tb / 1e3, A = q.W * q.L / 1e6, As = q.sw * q.sl / 1e6, rb = Math.sqrt(A / Math.PI), e = Math.sqrt(As / A), tau = t / rb, bi = 1 / (Math.PI * k * rb * R), lm = Math.PI + 1 / (Math.sqrt(Math.PI) * e), th = Math.tanh(lm * tau), ph = (th + lm / bi) / (1 + lm / bi * th);
+  const Rs = (e * tau + (1 - e) * ph) / (Math.PI * k * rb * e); // Lee: 바닥판 두께를 지나 퍼지는 저항 (부품 가운데가 가장 뜨거움)
+  return { n, s, dT: hi, F, R, Rs, Tb: q.Ta + hi, T: q.Ta + hi + q.Q * (Rs + q.Rtim + q.Rjc) };
+}
+const sinkMax = q => Math.min(HS_NMAX, q.pin ? Math.floor(q.W / (q.d + HS_GAP) + 1e-9) : Math.floor((q.W + HS_GAP) / (q.b + HS_GAP) + 1e-9));
+// 핀 수를 바꿔 가며: 부품 온도 목록, 가장 시원한 것, 합격하는 가장 적은 것
+function sinkScan(q) {
+  const L = []; for (let n = q.pin ? 1 : 2, N = sinkMax(q); n <= N; n++) { try { L.push(sinkAt(q, n)); } catch (_) {} }
+  return { L, cool: L.reduce((a, c) => !a || c.T < a.T - 1e-9 ? c : a, null), few: L.find(c => c.T <= q.Tmax) || null };
+}
+function sinkCalc(k) {
+  const q = sinkIn(k), c = sinkAt(q, q.n), N = q.n * q.n2, A1 = q.pin ? Math.PI * q.d ** 2 / 4 : q.b * q.L, P1 = q.pin ? Math.PI * q.d : 2 * (q.L + q.b), Af = N * (P1 * q.H + A1), Au = q.W * q.L - N * A1 + 2 * q.tb * (q.W + q.L);
+  // 열 해석(면마다 같은 대류 계수)에 넣으면 같은 열 저항이 되는 값
+  const G = h => h * (Au + hsEta(h, P1 / 1e3, A1 / 1e6, q.k, (q.H + A1 / P1) / 1e3) * Af) / 1e6; let lo = 0, hi = 1e6; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (G(m) < 1 / c.R) lo = m; else hi = m; }
+  return { q, ...c, ok: c.T <= q.Tmax, rows: [{ id: 'temp', val: c.T, lim: q.Tmax, ok: c.T <= q.Tmax }, { id: 'res', val: (c.T - q.Ta) / q.Q, lim: (q.Tmax - q.Ta) / q.Q, ok: c.T <= q.Tmax }], need: (q.Tmax - q.Ta) / q.Q - q.Rjc - q.Rtim - c.Rs, heq: hi, area: (Af + Au) / 100, mass: (q.W * q.L * q.tb + N * A1 * q.H) * q.rho / 1000, qmax: q.Q * (q.Tmax - q.Ta) / (c.T - q.Ta) };
+}
+function sinkRead(ids) {
+  const f = ids.length === 1 && calcFeat(ids[0]); if (!f || !HSINKS.includes(f.type)) throw new Error('방열판 바디를 하나 고르세요 — 표준 부품의 판형 방열판·핀 방열판만 읽습니다');
+  const m = matOf(findBody(ids[0]))[0]; return { W: f.w, L: f.l, tb: f.hb, H: f.h, n: f.n, ...(m === 'copper' ? { mat: 'cu' } : {}), ...(f.type === 'psink' ? { kind: 'pin', d: f.d, n2: f.n2, mode: 'fan' } : { kind: 'plate', b: f.b }) };
+}
+function sinkMake(k, put) {
+  const q = sinkIn(k), t = q.pin ? 'psink' : 'hsink', f = { ...clone(DEFAULTS[t]), type: t, w: k.W, l: k.L, hb: k.tb, h: k.H, n: k.n, ...(q.pin ? { d: k.d, n2: k.n2 } : { b: k.b }) }; toolGeom(resolveFeat(f, true), D.getEnts()).dispose();
+  if (bodies.length) f.x = +(sceneBox().max.x + q.W / 2 + 20).toFixed(3); const id = 'b' + put(f).id, m = HS_MATS[k.mat]; state.props[id] = { ...(state.props[id] || {}), ...(m[3] ? { mat: m[3] } : { mat: 'custom', dens: q.rho }) }; return id;
+}
+function sinkSVG(q, c, S) { // 핀 수 ↔ 부품 온도
+  const L = S.L; if (L.length < 2) return ''; const W = 640, a = 56, b = 60, lo = q.Ta, cap = Math.max(q.Tmax, c.T, S.cool.T) + 0.35 * (Math.max(q.Tmax, c.T, S.cool.T) - lo), n0 = L[0].n, n1 = L[L.length - 1].n, r = v => +v.toFixed(1), X = n => a + (W - a - b) * (n - n0) / (n1 - n0), Y = T => 128 - 114 * (Math.min(T, cap) - lo) / (cap - lo), t = (x, y, s, w = 'middle') => `<text x="${r(x)}" y="${r(y)}" text-anchor="${w}">${esc(s)}</text>`;
+  return `<div class="shg"><figure><figcaption><span>방열 핀 수에 따른 부품 온도 (°C, 점선 = 허용 온도)</span></figcaption><svg viewBox="0 0 ${W} 150" translate="no" aria-hidden="true" id="hsFig"><path class="shB" d="M${a} 10V128H${W - b + 14}"/><path class="shB" stroke-dasharray="6 4" d="M${a} ${r(Y(q.Tmax))}H${W - b}"/><path class="shL" d="M${L.map(p => `${r(X(p.n))} ${r(Y(p.T))}`).join('L')}"/><path class="shB" d="M${r(X(c.n))} 128V${r(Y(c.T))}"/><circle class="shD" cx="${r(X(c.n))}" cy="${r(Y(c.T))}" r="4"/>${t(X(c.n) + 7, Y(c.T) - 7, bjF(c.T), X(c.n) > W - b - 40 ? 'end' : 'start')}${t(W - b + 5, Y(q.Tmax) + 4, bjF(q.Tmax), 'start')}${t(a - 6, 131, bjF(lo), 'end')}${t(X(c.n), 144, String(c.n))}${Math.abs(X(n0) - X(c.n)) > 24 ? t(X(n0), 144, String(n0)) : ''}${Math.abs(X(n1) - X(c.n)) > 24 ? t(X(n1), 144, String(n1)) : ''}</svg></figure></div>`;
+}
+CALC.sink = {
+  key: 'sinks', pre: 'HS', def: HS_DEF, blank: new Set(['Rjc', 'Rtim', 'sw', 'sl']), sel: { kind: HS_KINDS, mode: HS_MODES, surf: HS_SURF, mat: Object.entries(HS_MATS).map(([a, b]) => [a, b[0]]) }, calc: sinkCalc, title: '방열판 계산', csv: 'draftline-heatsink.csv', i: 0, msg: '',
+  words: ['계산할 방열판', '방열판 추가', '방열판 이름', '이 방열판 지우기', '방열판의 크기와 핀, 부품이 내는 열을 넣으면 열 저항과 부품 온도를 어림하고 핀 수를 제안합니다. [방열판 추가]를 누르세요.', '고른 방열판에서 읽기'], read: sinkRead,
+  checks: { temp: ['부품 온도', '°C'], res: ['공기까지 전체 열 저항', 'K/W'] },
+  form(k) {
+    const pin = k.kind === 'pin';
+    return [['방열판 치수', [['kind', '방열 핀 모양', HS_KINDS], ['W', '방열판 폭 X (mm)'], ['L', '방열판 길이 Y (mm)'], ['tb', '바닥판 두께 (mm)'], ['H', '방열 핀 높이 (mm)'], ...(pin ? [['d', '방열 핀 지름 (mm)'], ['n', '방열 핀 줄 수 X'], ['n2', '방열 핀 줄 수 Y']] : [['b', '방열 핀 두께 (mm)'], ['n', '방열 핀 수']])]],
+      ['열과 온도', [['Q', '부품이 내는 열 (W)'], ['Ta', '주위 공기 온도 (°C)'], ['Tmax', '부품 허용 온도 (°C)'], ['sw', '부품 폭 X (mm)', String(k.W)], ['sl', '부품 길이 Y (mm)', String(k.L)], ['Rtim', '접합면 열 저항 (K/W)', '0'], ['Rjc', '부품 안쪽 열 저항 (K/W)', '0']]],
+      ['공기와 방열판 재질', [['mode', '식히는 방법', HS_MODES], ...(k.mode === 'fan' ? [['V', '바람 속도 (m/s)']] : [['surf', '방열판 표면', HS_SURF], ...(k.surf === 'custom' ? [['eps', '방사율']] : [])]), ['mat', '방열판 재질', this.sel.mat], ...(k.mat === 'custom' ? [['k', '열전도율 (W/m·K)'], ['rho', '밀도 (g/cm³)']] : [])]]];
+  },
+  info(k, c) {
+    const { q, F } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`];
+    return [u('방열판에서 공기까지 열 저항', c.R, 'K/W'), u('바닥판에서 퍼지는 열 저항', c.Rs, 'K/W'), u('바닥판 온도', c.Tb, '°C'), u('허용 온도까지 견디는 열 (어림)', c.qmax, 'W'), u('방열 핀 사이 틈', c.s, 'mm'), ['방열 핀 효율', `${bjF(F.eta * 100)}%`], u('핀 사이 대류 계수', F.h, 'W/m²·K'), ...(q.fan ? [u('핀 사이 바람 속도', F.Vm, 'm/s'), u('지나가는 바람 양', q.V * q.W * q.H * 3.6e-3, 'm³/h'), u('바람이 데워지는 온도', q.Q / F.C, '°C'), ...(F.dp == null ? [] : [u('바람 압력 손실', F.dp, 'Pa')])] : [['복사로 나가는 열', `${bjF(F.Qr)} W (${bjF(100 * F.Qr / q.Q)}%)`]]), u('열 해석에 넣을 대류 계수', c.heq, 'W/m²·K'), u('공기에 닿는 넓이', c.area, 'cm²'), u('방열판 질량', c.mass, 'g')];
+  },
+  out(k, c) {
+    const { q } = c, S = sinkScan(q), e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, pick = c.ok || S.few ? S.few : S.cool;
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>온도 검사</th><th style="text-align:right">계산값</th><th style="text-align:right">한계값</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id][0]}</td><td class="n">${cLim(r.val, this.checks[r.id][1])}</td><td class="n">${cLim(r.lim, this.checks[r.id][1])}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (S.few ? `<p class="hint" id="cBest">${cIt('합격하는 가장 적은 방열 핀 수', S.few.n)}${q.fan ? '' : ' · ' + cIt('가장 시원한 방열 핀 수', `${S.cool.n} (${bjF(S.cool.T)} °C)`)}${pick.n === q.n ? '' : ' <button class="btn" id="cUse">이 핀 수로</button>'}</p>` : `<p class="hint err" id="cBest"><span>핀 수만 바꿔서는 합격하지 못합니다 — 방열판을 키우거나 바람을 세게 하세요.</span>${q.fan || !S.cool ? '' : ' ' + cIt('가장 시원한 방열 핀 수', `${S.cool.n} (${bjF(S.cool.T)} °C)`)}${q.fan || !pick || pick.n === q.n ? '' : ' <button class="btn" id="cUse">이 핀 수로</button>'}</p>`)
+      + (!q.pin && q.fan && c.F.Re > 2300 ? e('hsTurb', '핀 사이 바람이 빨라 난류가 될 수 있습니다 — 계산은 층류 식이라 실제 온도는 이보다 낮고 압력 손실은 더 클 수 있습니다.') : '') + (c.Rs > 0.5 * c.R ? e('hsSpread', '열이 바닥판에서 퍼지며 막히는 몫이 큽니다 — 바닥판을 두껍게 하거나 구리를 쓰면 좋아집니다.') : '')
+      + sinkSVG(q, c, S) + '<div class="row stkh"><button class="btn" id="cMake">이 치수로 방열판 바디 만들기</button></div>';
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`; return '\ufeff온도 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [this.checks[r.id][0], bjF(r.val), bjF(r.lim), this.checks[r.id][1], r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n') + '\n\n방열 핀 수,부품 온도 (°C)\n' + sinkScan(c.q).L.map(p => `${p.n},${bjF(p.T)}`).join('\n'); },
+  use: k => { const q = sinkIn(k), S = sinkScan(q), p = S.few || S.cool; if (p) k.n = p.n; },
+  make: sinkMake, made: '계산한 치수로 방열판을 만들었습니다',
+  hint: `<p class="hint">바람이 없을 때는 방열 핀이 위아래로 서 있고(길이 Y가 위쪽) 둘레가 트여 있다고 봅니다. 눕히거나 상자 안에 넣으면 더 뜨거워집니다. 핀이 너무 촘촘하면 공기가 지나가지 못해 오히려 뜨거워집니다.</p><p class="hint">팬 바람은 길이 Y 방향으로 불고 모두 핀 사이로 지나간다고 봅니다. 옆으로 새는 바람이 많으면 바람 속도를 낮춰 넣으세요. 팬이 있을 때 복사는 넣지 않습니다.</p><p class="hint">부품은 바닥판 뒷면 가운데에 붙어 있고 뒷면으로는 식지 않는다고 봅니다. 부품 크기를 비우면 뒷면 전체가 고르게 데워집니다. 접합면과 부품 안쪽의 열 저항은 자료표(Rth c-s, Rth j-c)의 값을 넣으세요.</p><p class="hint">식은 Bar-Cohen·Rohsenow(자연 대류), Teertstra(판 사이 바람), Žukauskas(둥근 핀), Lee(퍼짐)의 것을 기억으로 옮긴 어림이고 1기압 기준입니다. 실제 온도와 20 ~ 30%쯤 다를 수 있으니 여유를 두고 시제품으로 재 보세요.</p>`,
+};
+CALC.sink.args = { kind: 'kind', w: 'W', l: 'L', base: 'tb', height: 'H', n: 'n', thick: 'b', d: 'd', rows: 'n2', heat: 'Q', ambient: 'Ta', limit: 'Tmax', Rjc: 'Rjc', Rcs: 'Rtim', sourceW: 'sw', sourceL: 'sl', cooling: 'mode', speed: 'V', material: 'mat', k: 'k', density: 'rho', surface: 'surf', emissivity: 'eps' };
+CALC.sink.fix = (q, bad, o) => {
+  const pin = q.kind === 'pin'; for (const a of pin ? ['thick'] : ['d', 'rows']) if (o[a] != null) bad(`${a} — kind:'${pin ? 'pin' : 'plate'}'에서는 쓰지 않는 항목입니다`);
+  if (o.speed != null && q.mode === 'nat') bad("speed — cooling:'nat'에서는 쓰지 않는 항목입니다"); if (q.mode == null && (pin || o.speed != null)) q.mode = 'fan';
+  if (q.k != null || q.rho != null) { if (o.material != null && o.material !== 'custom') bad('material — 재질 값을 직접 넣을 때는 함께 쓸 수 없습니다'); q.mat = 'custom'; }
+  if (q.eps != null) { if (o.surface != null && o.surface !== 'custom') bad('surface — emissivity와 함께 쓸 수 없습니다'); q.surf = 'custom'; }
+};
+function sinkCalcScript(o, put) {
+  const { k, c } = calcScript(CALC.sink, 'heatsinkCalc', o), S = sinkScan(c.q); let id = null; if (o.make) { try { id = sinkMake(k, put); } catch (e) { throw new Error('cad.heatsinkCalc: ' + e.message); } }
+  return { name: k.name, ok: c.ok, temperature: cRd(c.T), base: cRd(c.Tb), resistance: cRd(c.R), spreading: cRd(c.Rs), needed: cRd(c.need), maxHeat: cRd(c.qmax), gap: cRd(c.s), efficiency: cRd(c.F.eta), h: cRd(c.F.h), hEquivalent: cRd(c.heq), radiation: cRd(c.F.Qr), ...(c.q.fan ? { channelSpeed: cRd(c.F.Vm), airRise: cRd(c.q.Q / c.F.C), pressureDrop: cRd(c.F.dp) } : {}), area: cRd(c.area), mass: cRd(c.mass), fewest: S.few ? S.few.n : null, coolest: S.cool ? { n: S.cool.n, temperature: cRd(S.cool.T) } : null, ...(id ? { body: id } : {}) };
 }
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
@@ -12986,6 +13126,8 @@ cad.weldCalc({type:'fillet'|'butt', shape:'two'|'flat'|'box'|'round'|'c'|'one', 
 cad.pressFit({d, length, hub(허브 바깥지름), bore(축 안지름), fit:'H7/s6' 등 또는 min, max(죔새 µm), torque, force, rpm, tempShaft, tempHub, mu, muPress, rzShaft, rzHub, tempFit, shaftMat·hubMat:'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'fc250'|'fcd450'|'brass'|'bronze' 또는 E1, nu1, yield1, alpha1, density1 (허브는 2), target, targetYield, bodies:[축, 허브], save}) → {checks, interference, effective, pressure, holdForce, holdTorque, pressForce, heatTo, hubGrowth, window, weakestFit, ok}  억지 끼움 (힘 N, 토크 N·m)   cad.pressFits() → 저장한 계산
 cad.beamCalc({shape:'rect'|'round'|'box'|'pipe'|'ibeam'|'channel'|'angle'|'tee', b, h, t, tf, tw, d, rot 또는 bodies:바디 id, length, support:'ss'|'cant'|'prop'|'fix', left, right, extra(받침 자리), P1, x1, P2, x2, P3, x3, w, wEnd, from, to(퍼진 하중), M, xM, gravity, braced, material:'S235'|'S275'|'S355'|'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'brass' 또는 E, nu, yield, density, target, deflection(길이 ÷ 이 값), save}) → {section:{area, Ix, Iy, Wtop, Zx, J, …}, reactions, maxMoment, maxShear, maxDeflection, checks, smallest, ok}  단면 성질·보 (힘 N, 퍼진 하중 N/mm, 모멘트 N·m)   cad.beamCalcs() → 저장한 계산
 cad.vesselCalc({shape:'cyl'|'sphere', d(바깥지름), t, length, head:'ellip'|'toris'|'hemi'|'flat'|'none', headT, depth, crown, knuckle 또는 bodies:바디 id, p(안쪽 압력), test(시험 압력), external(바깥 압력), corrosion, thinning(%), joint(용접 효율), ovality(%), material:'p265'|'a516'|'steel'|'ss'|'al'|'ti'|'cu' 또는 E, nu, yield, tensile, density, target, targetTensile, targetExternal, save}) → {checks, maxPressure, weakest, burst, collapse, required:{t, head}, volume(L), mass(kg), growth, ok}  압력 용기·관 두께 (압력·응력 MPa)   cad.vesselCalcs() → 저장한 계산
+방열판 hsink{w, l(길이 = 핀 방향), hb(바닥판 두께), h(핀 높이), n(핀 수), b(핀 두께)} 핀 방열판 psink{w, l, hb, h, n(줄 수 X), n2(줄 수 Y), d(핀 지름)}, rz, x, y, z, op, target
+cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·rows, 또는 bodies:방열판 바디 id, heat(W), ambient, limit(°C), sourceW, sourceL(부품 크기), Rcs(접합면), Rjc(부품 안쪽), cooling:'nat'|'fan', speed(m/s), material:'al6063'|'al6061'|'al1050'|'adc12'|'cu' 또는 k, density, surface:'anod'|'bare' 또는 emissivity, make(바디 만들기), save}) → {temperature, base, resistance(K/W), spreading, needed, maxHeat, gap, efficiency, hEquivalent(열 해석에 넣을 h), fewest, coolest, pressureDrop(Pa), ok}  방열판 어림   cad.heatsinkCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -13882,6 +14024,8 @@ function scriptAPI(logf) {
     beamCalcs(list) { return calcList('beam', 'beamCalcs', list); },
     vesselCalc(o) { sync(); const r = vesselCalcScript(o); if (o.save) stale = true; return r; }, // 압력 용기·관: 응력·견디는 압력·찌그러짐·필요한 두께
     vesselCalcs(list) { return calcList('vessel', 'vesselCalcs', list); },
+    heatsinkCalc(o) { sync(); const r = sinkCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 방열판: 열 저항·부품 온도·핀 수
+    heatsinkCalcs(list) { return calcList('sink', 'heatsinkCalcs', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
@@ -17629,6 +17773,7 @@ function command(c) {
     case 'pressfit': return openCalc(CALC.press);
     case 'beamcalc': return openCalc(CALC.beam);
     case 'vesselcalc': return openCalc(CALC.vessel);
+    case 'sinkcalc': return openCalc(CALC.sink);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
