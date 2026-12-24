@@ -12465,6 +12465,110 @@ function flowCalcScript(o) {
   const { k, c } = calcScript(CALC.flow, 'pipeFlow', o), b = flowBest(k), { q } = c, r = cRd;
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), speed: r(c.v), Re: r(c.Re), friction: r(c.f), K: r(q.Kf), lossPipe: r(c.pf / 1e3), lossFittings: r(c.pk / 1e3), loss: r(c.loss / 1e3), head: r(c.H), power: { fluid: r(c.Pw), shaft: r(c.Ps), electric: r(c.Pe) }, density: r(q.rho), viscosity: r(q.nu * 1e6), volume: r(c.fill), ...(c.op ? { actual: { flow: r(c.op.Q * 6e4), head: r(flowAt(q, c.op.Q).H), overrun: !!c.op.full } } : {}), ...(c.npsh == null ? {} : { npsh: r(c.npsh) }), smallest: b.d, schedule40: b.sch && { size: b.sch.a, d: b.sch.d } };
 }
+// ---------------------------------------------------------------- 모터·감속기 고르기 계산
+// state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
+// 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
+const MT_LOADS = [['rot', '돌리는 부하 (회전판·관절)'], ['screw', '볼 나사 (곧게 움직임)'], ['belt', '벨트·랙·바퀴 (곧게 움직임)']], MT_RUNS = [['move', '일정한 거리를 되풀이해 움직임'], ['cont', '한 방향으로 계속 돌림']], MT_KINDS = [['servo', '서보 모터'], ['step', '스테핑 모터']], MT_AX = [['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']];
+const MT_DEF = { load: 'screw', m: 50, J: 200, ax: 'z', Te: 0, Tf: 0, lead: 10, ds: 20, Ls: 600, D: 40, Jp: 0.5, mu: 0.01, F: 0, ang: 0, eta: 90, run: 'move', S: 300, tm: 1, ta: '', td: 0.5, back: true, V: 300, i: 1, etg: 90, Jg: 0.1, kind: 'servo', TN: 0.64, Tmax: 1.91, nN: 3000, nmax: 6000, Jm: 0.17, Ts: 1, brk: false, sf: 1.3, rj: 15 };
+// 흔한 3000 rpm 서보 [정격 W, 최고 rpm, 회전자 관성 kg·cm²]. 정격 토크 = 출력 / 각속도, 최대 토크 = 정격의 3배. 관성은 제품마다 다른 대표값
+const MT_STD = [[50, 6000, 0.025], [100, 6000, 0.05], [200, 6000, 0.17], [400, 6000, 0.3], [750, 6000, 1], [1000, 5000, 2], [1500, 5000, 3], [2000, 5000, 4], [3000, 5000, 7], [4000, 5000, 12], [5000, 5000, 17]];
+const MT_RATIOS = [1, 2, 3, 4, 5, 7, 10, 12, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 100, 120, 160, 200], MT_G = 9.80665, MT_RPM = 30 / Math.PI;
+const motorStd = ([P, n, J]) => { const T = P / (3000 / MT_RPM); return { TN: +T.toPrecision(3), Tmax: +(3 * T).toPrecision(3), nN: 3000, nmax: n, Jm: J }; };
+function motorIn(k) {
+  const opt = (p, l, hi, s = 1) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true) * s, rot = k.load === 'rot', q = { rot, kind: k.kind, brk: k.brk, cont: k.run === 'cont', r: 1, eta: 1, Jx: 0, m: 0, G: 0, fr: 0, F: 0 };
+  if (rot) { q.Jx = cNum(k, 'J', '돌리는 부하의 관성 모멘트 (kg·cm²)', 0, 1e9) * 1e-4; q.G = cNum(k, 'Te', '한쪽으로 늘 걸리는 토크 (N·m)', -1e6, 1e6); q.fr = cNum(k, 'Tf', '마찰 토크 (N·m)', 0, 1e6); }
+  else {
+    q.m = cNum(k, 'm', '움직이는 질량 (kg)', 0, 1e6); const a = cNum(k, 'ang', '올라가는 기울기 (°, 90 = 수직)', -90, 90) * DEG; q.G = q.m * MT_G * (Math.abs(a) < 1e-12 ? 0 : Math.sin(a)); q.fr = cNum(k, 'mu', '안내면 마찰 계수', 0, 10) * q.m * MT_G * Math.abs(Math.cos(a)); q.F = cNum(k, 'F', '나아갈 때 미는 힘 (N)', 0, 1e7); q.eta = cNum(k, 'eta', '나사·벨트 효율 (%)', 0, 100, true) / 100;
+    if (k.load === 'screw') { q.r = cNum(k, 'lead', '나사 리드 (mm/회전)', 0, 1000, true) / 1e3 / (2 * Math.PI); q.Jx = 7850 * Math.PI * (cNum(k, 'ds', '나사 지름 (mm)', 0, 1000) / 1e3) ** 4 * cNum(k, 'Ls', '나사 길이 (mm)', 0, 1e5) / 1e3 / 32; }
+    else { q.r = cNum(k, 'D', '풀리·피니언·바퀴 지름 (mm)', 0, 1e5, true) / 2e3; q.Jx = cNum(k, 'Jp', '풀리들의 관성 모멘트 (kg·cm²)', 0, 1e9) * 1e-4; }
+  }
+  q.JL = q.Jx + q.m * q.r ** 2; const out = rot ? 1 / MT_RPM : 1 / (1e3 * q.r); // 부하 속도 → 출력축 rad/s
+  if (q.cont) { q.w = cNum(k, 'V', rot ? '돌리는 속도 (rpm)' : '움직이는 속도 (mm/s)', 0, 1e6, true) * out; q.ta = k.ta === '' || k.ta == null ? 1 : cNum(k, 'ta', '가속 시간 (초)', 0, 1e5, true); }
+  else {
+    const s = cNum(k, 'S', rot ? '돌리는 각 (°)' : '움직이는 거리 (mm)', 0, 1e7, true) * (rot ? DEG : out); q.tm = cNum(k, 'tm', '한 번 움직이는 시간 (초)', 0, 1e5, true); q.ta = k.ta === '' || k.ta == null ? q.tm / 3 : cNum(k, 'ta', '가속 시간 (초)', 0, 1e5, true); q.td = cNum(k, 'td', '움직인 뒤 쉬는 시간 (초)', 0, 1e6); q.back = !!k.back;
+    if (q.ta > q.tm / 2 * (1 + 1e-9)) throw new Error('가속 시간은 움직이는 시간의 절반을 넘을 수 없습니다'); q.w = s / (q.tm - q.ta);
+  }
+  q.i = cNum(k, 'i', '감속비 (1 = 바로 연결)', 0, 1e4, true); q.etg = cNum(k, 'etg', '감속기 효율 (%)', 0, 100, true) / 100; q.Jg = cNum(k, 'Jg', '감속기 관성 (입력축, kg·cm²)', 0, 1e6) * 1e-4;
+  q.Jm = opt('Jm', '모터 회전자 관성 (kg·cm²)', 1e6, 1e-4); q.nmax = opt('nmax', '모터 최고 회전수 (rpm)', 1e6);
+  if (q.kind === 'servo') { q.TN = opt('TN', '모터 정격 토크 (N·m)', 1e6); q.Tmax = opt('Tmax', '모터 최대 토크 (N·m)', 1e6); q.nN = opt('nN', '모터 정격 회전수 (rpm)', 1e6); if (q.TN != null && q.Tmax != null && q.Tmax < q.TN) throw new Error('모터 최대 토크는 정격 토크보다 작을 수 없습니다'); if (q.nN != null && q.nmax != null && q.nmax < q.nN) throw new Error('모터 최고 회전수는 정격 회전수보다 작을 수 없습니다'); }
+  else q.Ts = opt('Ts', '그 회전수에서 내는 토크 (N·m)', 1e6);
+  q.sf = cNum(k, 'sf', '토크 안전율', 1, 100); q.rj = cNum(k, 'rj', '관성비 한계', 0, 1e4, true); return q;
+}
+// 출력축이 각속도 쪽 d(±1), 각가속도 al로 움직일 때 모터 토크. 힘이 거꾸로 흐르면(부하가 모터를 돌리면) 손실이 도와줌
+function motorTorque(q, d, al) {
+  const g = q.i === 1, Fr = (q.m * al * q.r + q.G + q.fr * d + (d > 0 ? q.F : 0)) * q.r, T = (Fr * d > 0 ? Fr / q.eta : Fr * q.eta) + q.Jx * al, e = g ? 1 : q.etg;
+  return (T * d > 0 ? T / e : T * e) / q.i + ((q.Jm || 0) + (g ? 0 : q.Jg)) * al * q.i;
+}
+function motorSolve(q) {
+  const wm = q.w * q.i, n = wm * MT_RPM, a = q.w / q.ta, hold = q.brk ? 0 : Math.abs(q.G * q.r) / q.i * Math.sign(q.G || 1), P = [];
+  const run = d => { P.push({ t: q.ta, T: motorTorque(q, d, d * a), v0: 0, v1: d * wm, d }); if (q.cont) P.push({ t: q.ta, T: motorTorque(q, d, 0), v0: d * wm, v1: d * wm, d }); else { const tc = q.tm - 2 * q.ta; if (tc > 1e-9 * q.tm) P.push({ t: tc, T: motorTorque(q, d, 0), v0: d * wm, v1: d * wm, d }); P.push({ t: q.ta, T: motorTorque(q, d, -d * a), v0: d * wm, v1: 0, d }); if (q.td > 0) P.push({ t: q.td, T: hold, v0: 0, v1: 0, d: 0 }); } };
+  run(1); if (!q.cont && q.back) run(-1);
+  const cyc = P.reduce((s, p) => s + p.t, 0), peak = Math.max(...P.map(p => Math.abs(p.T))), steady = Math.abs(P.find(p => p.v0 && p.v0 === p.v1)?.T ?? motorTorque(q, 1, 0)), rms = q.cont ? steady : Math.sqrt(P.reduce((s, p) => s + p.T ** 2 * p.t, 0) / cyc);
+  const Pmax = Math.max(...P.map(p => p.T * p.d > 0 ? Math.abs(p.T) * wm : 0)), regen = q.cont ? 0 : P.reduce((s, p) => s + (p.T * p.d < 0 ? Math.abs(p.T * (p.v0 + p.v1) / 2) * p.t : 0), 0), fw = q.nN && n > q.nN ? q.nN / n : 1, JL = q.JL / q.i ** 2 + (q.i === 1 ? 0 : q.Jg), ratio = q.Jm ? JL / q.Jm : null;
+  const row = (id, val, lim, need) => ({ id, val, lim, need, s: val == null || lim == null ? null : val > 0 ? lim / val : Infinity, ok: val == null || lim == null ? null : lim / need >= val * (1 - 1e-9) });
+  const rows = q.kind === 'servo' ? [row('peak', peak, q.Tmax == null ? null : q.Tmax * fw, q.sf), row('rms', rms, q.TN == null ? null : q.TN * fw, q.sf)] : [row('pull', peak, q.Ts, q.sf)];
+  rows.push(row('rpm', n, q.nmax, 1), row('inertia', ratio, q.rj, 1));
+  return { q, P, cyc, wm, n, peak, rms, steady, hold: Math.abs(hold), Pmax, regen, fw, JL, ratio, rows, ok: rows.some(r => r.ok === false) ? false : rows.some(r => r.ok == null) ? null : true, margin: Math.min(...rows.map(r => r.s == null ? Infinity : r.s / r.need)) };
+}
+const motorCalc = k => motorSolve(motorIn(k));
+// 다른 값은 그대로 두고 감속비만 / 모터만 바꿔 봄
+function motorBest(k) {
+  const q = motorIn(k), T = MT_RATIOS.map(i => ({ i, c: motorSolve({ ...q, i }) })), good = T.filter(r => r.c.ok), i = good.length ? good.reduce((a, b) => b.c.margin > a.c.margin * (1 + 1e-9) ? b : a).i : null;
+  if (!MT_RATIOS.includes(q.i)) { T.push({ i: q.i, c: motorSolve(q) }); T.sort((a, b) => a.i - b.i); }
+  const std = q.kind !== 'servo' ? undefined : MT_STD.find(s => { const v = motorStd(s); return motorSolve({ ...q, ...v, Jm: v.Jm * 1e-4 }).ok; }) || null; return { T, i, std };
+}
+function motorRead(ids, k) {
+  const L = ids.map(findBody).filter(Boolean); if (!L.length) throw new Error('움직일 바디를 고르세요 — 질량이나 관성 모멘트를 읽습니다');
+  const M = massOf(L), r = v => +v.toPrecision(6); if (!M.I) throw new Error('고른 바디의 질량이 0입니다'); return k.load === 'rot' ? { J: r(M.I[k.ax + k.ax] / 100) } : { m: r(M.m / 1000) };
+}
+function motorSVG(c) { // 한 주기의 회전수와 모터 토크
+  const { q, P, cyc } = c, W = 640, a = 62, b = 14, X = t => a + (W - a - b) * t / cyc, r = v => +v.toFixed(1), t = (x, y, s, w = 'end') => `<text x="${r(x)}" y="${r(y)}" text-anchor="${w}">${esc(s)}</text>`, TN = q.kind === 'servo' && q.TN ? q.TN * c.fw : 0, top = 1.1 * Math.max(c.peak, TN && TN < 3 * c.peak ? TN : 0) || 1, neg = P.some(p => p.T < 0) || P.some(p => p.v1 < 0), Y1 = v => neg ? 38 - 28 * v / c.wm : 66 - 56 * v / c.wm, Y2 = v => neg ? 126 - 40 * v / top : 166 - 80 * v / top;
+  let s = 0, V = `M${a} ${r(Y1(0))}`, A = `M${a} ${r(Y2(0))}`; for (const p of P) { V += `L${r(X(s))} ${r(Y1(p.v0))}L${r(X(s + p.t))} ${r(Y1(p.v1))}`; A += `L${r(X(s))} ${r(Y2(p.T))}H${r(X(s + p.t))}`; s += p.t; } A += `V${r(Y2(0))}`;
+  const ln = y => `<path class="shB" d="M${a} ${r(y)}H${W - b}"/>`, lim = TN && TN <= top ? [TN, ...(neg ? [-TN] : [])].map(v => `<path class="shL" stroke-dasharray="6 4" style="stroke:var(--trc2)" d="M${a} ${r(Y2(v))}H${W - b}"/>`).join('') : '';
+  return `<div class="shg"><figure><figcaption><span>${q.cont ? '돌기 시작할 때' : '한 주기 동안'}</span> — <span>위: 모터 회전수(rpm), 아래: 모터 토크(N·m)</span>${lim ? ' · <span>점선 = 계속 낼 수 있는 토크</span>' : ''}</figcaption><svg viewBox="0 0 ${W} 186" translate="no" aria-hidden="true" id="mtFig">${ln(Y1(0))}${ln(Y2(0))}<path class="shL" d="${V}"/><path class="shA" d="${A}Z"/><path class="shL" d="${A}"/>${lim}${t(a - 6, 14, bjF(c.n))}${t(a - 6, Y1(0) + 4, '0')}${t(a - 6, Y2(c.peak) + 4, bjF(c.peak))}${t(a - 6, Y2(0) + 4, '0')}${t(a, 182, '0 s', 'start')}${t(W - b, 182, q.cont ? '' : `${bjF(cyc)} s`)}</svg></figure></div>`;
+}
+CALC.motor = {
+  key: 'motors', pre: 'MT', def: MT_DEF, blank: new Set(['ta', 'TN', 'Tmax', 'nN', 'nmax', 'Jm', 'Ts']), sel: { load: MT_LOADS, run: MT_RUNS, kind: MT_KINDS, ax: MT_AX }, calc: motorCalc, title: '모터·감속기 고르기', csv: 'draftline-motor.csv', i: 0, msg: '',
+  words: ['계산할 모터', '모터 계산 추가', '모터 계산 이름', '이 모터 계산 지우기', '움직일 것의 무게와 거리·시간을 넣으면 모터에 필요한 토크와 회전수, 알맞은 감속비를 계산합니다. [모터 계산 추가]를 누르세요.', '고른 바디에서 무게 읽기'], read: ids => motorRead(ids, (state.motors || [])[CALC.motor.i] || MT_DEF),
+  checks: { peak: ['최대 토크 (가속할 때)', 'N·m'], rms: ['실효 토크 (계속 돌릴 때 열)', 'N·m'], pull: ['최대 토크와 탈조 토크', 'N·m'], rpm: ['모터 회전수', 'rpm'], inertia: ['관성비 (부하 ÷ 모터)', ''] },
+  form(k) {
+    const rot = k.load === 'rot', c = k.run === 'cont', dt = (() => { try { return bjF(motorIn({ ...k, ta: '' }).ta); } catch (_) { return ''; } })();
+    return [['움직일 부하', [['load', '움직이는 방식', MT_LOADS], ...(rot ? [['J', '돌리는 부하의 관성 모멘트 (kg·cm²)'], ['ax', '바디를 읽을 회전축', MT_AX], ['Te', '한쪽으로 늘 걸리는 토크 (N·m)'], ['Tf', '마찰 토크 (N·m)']] : [['m', '움직이는 질량 (kg)'], ...(k.load === 'screw' ? [['lead', '나사 리드 (mm/회전)'], ['ds', '나사 지름 (mm)'], ['Ls', '나사 길이 (mm)']] : [['D', '풀리·피니언·바퀴 지름 (mm)'], ['Jp', '풀리들의 관성 모멘트 (kg·cm²)']]), ['ang', '올라가는 기울기 (°, 90 = 수직)'], ['mu', '안내면 마찰 계수'], ['F', '나아갈 때 미는 힘 (N)'], ['eta', '나사·벨트 효율 (%)']])]],
+      ['움직임 조건', [['run', '움직임 방식', MT_RUNS], ...(c ? [['V', rot ? '돌리는 속도 (rpm)' : '움직이는 속도 (mm/s)'], ['ta', '가속 시간 (초)', dt]] : [['S', rot ? '돌리는 각 (°)' : '움직이는 거리 (mm)'], ['tm', '한 번 움직이는 시간 (초)'], ['ta', '가속 시간 (초)', dt], ['td', '움직인 뒤 쉬는 시간 (초)'], ['back', '같은 시간으로 되돌아옴 (왕복)', true]])]],
+      ['감속기와 모터', [['i', '감속비 (1 = 바로 연결)'], ['etg', '감속기 효율 (%)'], ['Jg', '감속기 관성 (입력축, kg·cm²)'], ['kind', '모터 종류', MT_KINDS], ...(k.kind === 'servo' ? [['TN', '모터 정격 토크 (N·m)', '–'], ['Tmax', '모터 최대 토크 (N·m)', '–'], ['nN', '모터 정격 회전수 (rpm)', '–']] : [['Ts', '그 회전수에서 내는 토크 (N·m)', '–']]), ['nmax', '모터 최고 회전수 (rpm)', '–'], ['Jm', '모터 회전자 관성 (kg·cm²)', '–'], ['sf', '토크 안전율'], ['rj', '관성비 한계'], ...(c ? [] : [['brk', '멈춰 있을 때 브레이크로 잡음', true]])]]];
+  },
+  info(k, c) {
+    const { q } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`];
+    return [q.rot ? u('부하의 최고 속도', q.w * MT_RPM, 'rpm') : u('부하의 최고 속도', q.w * q.r * 1e3, 'mm/s'), q.rot ? u('부하의 가속도', q.w / q.ta, 'rad/s²') : u('부하의 가속도', q.w * q.r / q.ta, 'm/s²'), u('일정한 속도로 갈 때 토크', c.steady, 'N·m'), ...(q.cont ? [] : [u('멈춰서 버티는 토크', c.hold, 'N·m')]), u('모터가 내는 최대 출력', c.Pmax, 'W'), u('모터 축에서 본 부하 관성', c.JL * 1e4, 'kg·cm²'), ...(q.cont ? [] : [u('한 주기 시간', c.cyc, 's'), u('한 주기에 되돌아오는 에너지', c.regen, 'J')])];
+  },
+  out(k, c) {
+    const { q } = c, B = motorBest(k), ck = this.checks, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, C = CALC.motor, at = B.T.findIndex(r => r.i === q.i), ib = B.i == null ? at : B.T.findIndex(r => r.i === B.i), lo = Math.max(0, Math.min(at, ib) - 2), hi = Math.min(B.T.length, Math.max(at, ib) + 3), F = r => v => { const x = r.c.rows.find(y => y.id === v); return x && x.val != null ? bjF(x.val) : '–'; };
+    C.imp = [{ v: { i: B.i } }, { v: B.std ? motorStd(B.std) : {} }]; const mine = B.std && Object.entries(C.imp[1].v).every(([p, v]) => { try { return Math.abs(exprValue(k[p]) - v) < 1e-9; } catch (_) { return false; } });
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>모터 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${r.s == null ? '–' : bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + `<p class="hint" id="mtNeed">${[...(q.kind === 'servo' ? [['필요한 정격 토크', `≥ ${bjF(c.rms * q.sf / c.fw)} N·m`], ['필요한 최대 토크', `≥ ${bjF(c.peak * q.sf / c.fw)} N·m`]] : [['필요한 탈조 토크', `≥ ${bjF(c.peak * q.sf)} N·m`]]), ['필요한 회전수', `≥ ${bjF(c.n)} rpm`]].map(x => cIt(...x)).join(' · ')}</p>`
+      + (c.ok == null ? `<p class="hint" id="mtBlank">빈 칸이 있어 다 판정하지 못했습니다 — 모터 자료표의 값을 넣으세요.</p>` : B.i == null ? e('cBest', '감속비만 바꿔서는 모두 통과하지 못합니다 — 모터를 키우거나 천천히 움직이세요.') : `<p class="hint" id="cBest">${cIt('이 모터로 가장 여유 있는 감속비', B.i)}${B.i !== q.i ? ' <button class="btn" data-cim="0">이 감속비로</button>' : ''}</p>`)
+      + (B.std === undefined ? '' : B.std ? `<p class="hint" id="mtStd">${cIt('이 감속비에서 통과하는 가장 작은 흔한 서보', `${B.std[0]} W`)}${mine ? '' : ' <button class="btn" data-cim="1">이 모터 값으로</button>'}</p>` : `<p class="hint" id="mtStd">흔한 서보(5 kW까지) 가운데 이 감속비로 통과하는 것이 없습니다.</p>`)
+      + (c.fw < 1 ? e('mtFw', '정격 회전수를 넘습니다 — 빨라진 만큼 토크 한계를 낮춰 판정했습니다. 제조사의 토크-회전수 그림을 확인하세요.') : '') + (!q.cont && !q.brk && Math.abs(q.G) > q.fr ? e('mtFall', '전원이 꺼지면 무게 때문에 저절로 움직일 수 있습니다 — 브레이크가 있는 모터를 고르세요.') : '') + (c.regen > 0 && c.regen / c.cyc > 20 ? e('mtRegen', '멈추거나 내려올 때 되돌아오는 에너지가 많습니다 — 드라이버에 회생 저항이 필요한지 확인하세요.') : '')
+      + motorSVG(c) + `<div class="cfgwrap"><table class="xtable" id="mtT"><thead><tr><th>감속비</th>${['모터 회전수 (rpm)', '최대 토크 (N·m)', ...(q.kind === 'servo' ? ['실효 토크 (N·m)'] : []), '관성비'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${B.T.slice(lo, hi).map(r => { const f = F(r); return `<tr><td class="n">${r.i === q.i ? `<b>${r.i}</b>` : r.i}</td><td class="n">${f('rpm')}</td><td class="n">${f(q.kind === 'servo' ? 'peak' : 'pull')}</td>${q.kind === 'servo' ? `<td class="n">${f('rms')}</td>` : ''}<td class="n">${f('inertia')}</td><td>${cVd(r.c.ok)}</td></tr>`; }).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, f = v => v == null ? '' : v === Infinity ? '∞' : bjF(v), o = r => r.ok == null ? '' : r.ok ? '합격' : '불합격'; return '\ufeff모터 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id][0]), f(r.val), f(r.lim), this.checks[r.id][1], f(r.s), r.need, o(r)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n') + '\n\n감속비,모터 회전수 (rpm),최대 토크 (N·m),실효 토크 (N·m),관성비,목표 판정\n' + motorBest(k).T.map(r => [r.i, bjF(r.c.n), bjF(r.c.peak), bjF(r.c.rms), f(r.c.ratio), o(r.c)].join(',')).join('\n'); },
+  use: () => {},
+  hint: `<p class="hint">고르게 빨라지고, 일정한 속도로 가다가, 같은 시간에 멈추는 사다리꼴 움직임으로 봅니다. 가속 시간을 비우면 움직이는 시간의 1/3(계속 돌릴 때는 1초)입니다. 부드러운 S자 가속은 같은 시간에 최대 토크가 더 큽니다.</p><p class="hint">돌리는 부하에서 무게중심이 축에서 벗어나 있으면 무게(N) × 벗어난 거리(m)를 늘 걸리는 토크에 넣고, 관성 모멘트에도 질량 × 거리²을 더하세요. 바디에서 읽는 값은 바디 자신의 무게중심을 지나는 축 기준입니다.</p><p class="hint">최대 토크는 가속하는 짧은 동안, 실효 토크는 한 주기 전체의 평균 열을 봅니다. 관성비가 크면 멈출 때 흔들리기 쉽습니다 — 정밀하게 멈춰야 하면 5 이하, 보통은 10 ~ 15 이하로 두고 제조사가 권하는 값을 따르세요.</p><p class="hint">스테핑 모터는 자료표의 토크-회전수 그림에서 위에 나온 회전수의 토크를 읽어 넣으세요(멈춤 토크가 아님). 넘으면 걸음을 놓치므로 토크 안전율은 1.5 ~ 2로 두세요.</p><p class="hint">흔한 서보 값은 여러 제품의 대표값(최대 토크 = 정격의 3배)이라 살 때는 제조사 자료로 다시 계산하세요. 감속기 자체의 허용 토크·수명·백래시, 모터 온도, 커플링의 비틀림 떨림은 보지 않습니다.</p>`,
+};
+CALC.motor.args = { load: 'load', mass: 'm', J: 'J', axis: 'ax', constTorque: 'Te', friction: 'Tf', lead: 'lead', screwD: 'ds', screwL: 'Ls', d: 'D', pulleyJ: 'Jp', angle: 'ang', mu: 'mu', force: 'F', eff: 'eta', run: 'run', stroke: 'S', time: 'tm', accel: 'ta', dwell: 'td', back: 'back', speed: 'V', ratio: 'i', gearEff: 'etg', gearJ: 'Jg', motor: 'kind', rated: 'TN', peak: 'Tmax', ratedSpeed: 'nN', maxSpeed: 'nmax', rotorJ: 'Jm', stepTorque: 'Ts', brake: 'brk', target: 'sf', inertiaRatio: 'rj' };
+const MT_ONLY = { rot: ['J', 'axis', 'constTorque', 'friction'], screw: ['lead', 'screwD', 'screwL'], belt: ['d', 'pulleyJ'], lin: ['mass', 'angle', 'mu', 'force', 'eff'], move: ['stroke', 'time', 'dwell', 'back', 'brake'], cont: ['speed'], servo: ['rated', 'peak', 'ratedSpeed'], step: ['stepTorque'] };
+CALC.motor.fix = (q, bad, o) => {
+  const ld = q.load ||= MT_DEF.load, rn = q.run ||= o.speed != null && o.stroke == null ? 'cont' : 'move', kd = q.kind ||= o.stepTorque != null ? 'step' : 'servo', use = [ld, ld === 'rot' ? 'rot' : 'lin', rn, kd];
+  for (const g in MT_ONLY) if (!use.includes(g)) for (const a of MT_ONLY[g]) if (o[a] != null) bad(`${a} — load:'${ld}', run:'${rn}', motor:'${kd}'에서는 쓰지 않는 항목입니다`);
+  if (o.bodies != null) { delete q.m; delete q.J; try { Object.assign(q, motorRead([].concat(o.bodies).map(String), { load: ld, ax: q.ax || MT_DEF.ax })); } catch (e) { bad(e.message); } if (o.mass != null) q.m = o.mass; if (o.J != null) q.J = o.J; }
+  for (const a of [ld === 'rot' ? 'J' : 'mass', ...(rn === 'cont' ? ['speed'] : ['stroke', 'time']), ...(ld === 'screw' ? ['lead'] : ld === 'belt' ? ['d'] : [])]) if (o[a] == null && !(o.bodies != null && (a === 'J' || a === 'mass'))) bad(`${a} 값을 넣으세요`);
+  for (const [a, p] of [['rated', 'TN'], ['peak', 'Tmax'], ['ratedSpeed', 'nN'], ['maxSpeed', 'nmax'], ['rotorJ', 'Jm'], ['stepTorque', 'Ts']]) if (o[a] == null) q[p] = ''; // 스크립트에서는 적은 것만 셈
+  for (const [p, v] of [['ds', 0], ['Ls', 0], ['Jp', 0], ['mu', 0], ['eta', 100], ['td', 0], ['back', false], ['Jg', 0]]) if (!(p in q)) q[p] = v;
+};
+function motorCalcScript(o) {
+  const { k, c } = calcScript(CALC.motor, 'motorCalc', o), b = motorBest(k), { q } = c, r = cRd;
+  return { name: k.name, ok: c.ok, checks: cChecks(c), rpm: r(c.n), peak: r(c.peak), rms: r(c.rms), steady: r(c.steady), hold: r(c.hold), power: r(c.Pmax), loadSpeed: r(q.rot ? q.w * MT_RPM : q.w * q.r * 1e3), loadInertia: r(c.JL * 1e4), inertiaRatio: r(c.ratio), cycle: q.cont ? null : r(c.cyc), regen: r(c.regen), derate: r(c.fw), phases: c.P.map(p => ({ time: r(p.t), torque: r(p.T), rpm0: r(p.v0 * MT_RPM), rpm1: r(p.v1 * MT_RPM) })), bestRatio: b.i, servo: b.std ? { power: b.std[0], ...motorStd(b.std) } : null };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -13714,6 +13818,7 @@ cad.vesselCalc({shape:'cyl'|'sphere', d(바깥지름), t, length, head:'ellip'|'
 방열판 hsink{w, l(길이 = 핀 방향), hb(바닥판 두께), h(핀 높이), n(핀 수), b(핀 두께)} 핀 방열판 psink{w, l, hb, h, n(줄 수 X), n2(줄 수 Y), d(핀 지름)}, rz, x, y, z, op, target
 cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·rows, 또는 bodies:방열판 바디 id, heat(W), ambient, limit(°C), sourceW, sourceL(부품 크기), Rcs(접합면), Rjc(부품 안쪽), cooling:'nat'|'fan', speed(m/s), material:'al6063'|'al6061'|'al1050'|'adc12'|'cu' 또는 k, density, surface:'anod'|'bare' 또는 emissivity, make(바디 만들기), save}) → {temperature, base, resistance(K/W), spreading, needed, maxHeat, gap, efficiency, hEquivalent(열 해석에 넣을 h), fewest, coolest, pressureDrop(Pa), ok}  방열판 어림   cad.heatsinkCalcs() → 저장한 계산
 cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smooth'|'cast' 또는 rough(mm), 또는 bodies:배관 바디 id, elbows, bends, elbows45, tees, branches, gates, globes, checks(부속 수), K, entrance, exit, fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt), temp, flow(L/min), lift(m), pressure(kPa), maxSpeed, maxLoss(kPa), pumpEff, motorEff(%), pumpHead(m), pumpFlow(L/min), npshr, suctionHead, suctionLength, suctionK, surface, vapor, save}) → {speed, Re, friction, loss(kPa), head(m), power(W), actual:{flow, head}, npsh, smallest(안지름), schedule40, checks, ok}  관 압력 손실·펌프   cad.pipeFlows() → 저장한 계산
+cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -14638,6 +14743,8 @@ function scriptAPI(logf) {
     pipeFlow(o) { sync(); const r = flowCalcScript(o); if (o.save) stale = true; return r; }, // 관 흐름: 압력 손실·펌프 양정·동력·관 굵기
     pipeFlows(list) { return calcList('flow', 'pipeFlows', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
+    motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
+    motorCalcs(list) { return calcList('motor', 'motorCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -18388,6 +18495,7 @@ function command(c) {
     case 'vesselcalc': return openCalc(CALC.vessel);
     case 'sinkcalc': return openCalc(CALC.sink);
     case 'pipeflow': return openCalc(CALC.flow);
+    case 'motorcalc': return openCalc(CALC.motor);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
