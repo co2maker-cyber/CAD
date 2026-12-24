@@ -8782,7 +8782,7 @@ function rebuildMeasure() {
   if (cam.on) for (const l of camLines()) gMeasure.add(l);
   if (proj.on) for (const L of proj.hl) { const pts = proj.hlOpen ? L : [...L, L[0]], l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
   if (view.com && !editing && bodies.length) comMarker();
-  if (!editing) { linkTraces(); thickMarker(); surfMarker(); cmMarker(); }
+  if (!editing) { linkTraces(); thickMarker(); surfMarker(); cmMarker(); tipMarker(); }
   if (measure.pts.length === 2) { const g = new THREE.BufferGeometry().setFromPoints(measure.pts); const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: T.accent, depthTest: false })); l.renderOrder = 10; gMeasure.add(l); }
 }
 const sizeAt = p => camera.position.distanceTo(p);
@@ -9302,6 +9302,7 @@ function renderPanel() {
     if (c.skipped) h += `<p class="hint">계산하지 못한 쌍 ${c.skipped}개</p>`;
     h += `<div class="row" style="margin-top:8px"><button class="btn" data-cmd="clash">다시 검사</button><button class="btn" id="clashOff">결과 지우기</button></div></section>`;
   }
+  if (tip.on) h += tipHTML();
   if (proj.on) {
     const sec = proj.what === 'section';
     const guide = proj.what === 'edge' ? '바디 모서리를 클릭하면 그 선(직선·원·원호)이 스케치에 들어갑니다' : sec ? (proj.plane === 'FACE' ? '바디의 평평한 면을 클릭하면 그 면에서 깊이만큼 안쪽을 자른 단면 윤곽이 스케치에 들어갑니다' : '자를 바디를 클릭하거나 [단면 만들기](고른 바디, 없으면 보이는 바디 모두)를 누르면 평면으로 자른 단면 윤곽이 스케치에 들어갑니다') : '바디의 평평한 면을 클릭하면 그 윤곽(바깥과 구멍)이 스케치에 들어갑니다';
@@ -11464,6 +11465,142 @@ function clashFocus(kind, i) {
   const size = Math.max(kind === 'o' ? p.size.length() * 3 : 0, box.isEmpty() ? 20 : box.getSize(V3()).length() * 0.6, 5), dir = camera.position.clone().sub(controls.target).normalize();
   controls.target.copy(at); camera.position.copy(at).addScaledVector(dir, size); camera.near = size / 200; camera.far = size * 100; camera.updateProjectionMatrix(); controls.update();
   rebuildScene(); renderPanel();
+}
+
+// ---------------------------------------------------------------- 넘어짐 검사
+// 모든 바디가 한 덩어리로 붙어 있다고 보고, 무게중심과 바닥에 닿은 점들의 볼록 껍질(받침)로 넘어지는 기울기·미는 힘을 구함
+const G0 = 9.80665;
+const TIP_DOWN = [['-z', '−Z (보통)'], ['z', '+Z (뒤집어서)'], ['-x', '−X'], ['x', '+X'], ['-y', '−Y'], ['y', '+Y']];
+const TIP_DEF = { dir: '-z', mu: '0.4', H: '', want: '10', tol: '0.05', m: '', x: '', y: '', z: '' };
+const TIP_LAB = { mu: '바닥 마찰 계수', H: '미는 높이 (mm)', want: '버텨야 할 기울기°', tol: '닿은 것으로 볼 틈 (mm)', m: '올려 둔 무게 (kg)', x: '무게 자리 X', y: '무게 자리 Y', z: '무게 자리 Z' };
+const TIP_LIM = { mu: [0.01, 5], H: [0, 1e6], want: [0, 80], tol: [0.0001, 10], m: [0, 1e6], x: [-1e6, 1e6], y: [-1e6, 1e6], z: [-1e6, 1e6] };
+const tip = { on: false, ids: null, ...TIP_DEF }; // ids: null = 보이는 바디 모두
+try { const s = JSON.parse(localStorage.getItem('draftline.tip') || '{}'); if (TAPER_DIRS[s.dir]) tip.dir = s.dir; for (const k of ['mu', 'want', 'tol']) if (typeof s[k] === 'string' && s[k].length < 200) tip[k] = s[k]; } catch (_) {}
+const tipSave = () => { try { localStorage.setItem('draftline.tip', JSON.stringify({ dir: tip.dir, mu: tip.mu, want: tip.want, tol: tip.tol })); } catch (_) {} };
+const tipPool = ids => bodies.filter(b => !isHole(b) && !(state.props[b.id] && state.props[b.id].hidden) && (!ids || ids.includes(b.id)));
+// 칸의 글 → 숫자 (빈 칸 = null)
+function tipNums(o) {
+  const q = { dir: o.dir };
+  for (const k of Object.keys(TIP_LIM)) {
+    const s = String(o[k] == null ? '' : o[k]).trim(); if (!s) { q[k] = null; continue; }
+    const v = +exprValue(s), [a, b] = TIP_LIM[k]; if (!(v >= a && v <= b)) throw new Error(`${TIP_LAB[k]}: ${a} ~ ${b} 사이의 값을 넣으세요`); q[k] = v;
+  }
+  for (const k of ['mu', 'want', 'tol']) if (q[k] == null) q[k] = +TIP_DEF[k];
+  if (q.H === 0) throw new Error('미는 높이는 0보다 커야 합니다');
+  if (q.m > 0 && [q.x, q.y, q.z].some(v => v == null)) throw new Error('올려 둔 무게의 자리 X, Y, Z를 모두 넣으세요');
+  return q;
+}
+// 2D 점들의 볼록 껍질 (반시계, 한 직선 위의 점은 뺌)
+function hull2(P) {
+  P = P.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = L => { const h = []; for (const p of L) { while (h.length > 1) { const a = h[h.length - 2], b = h[h.length - 1]; if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-9 * Math.hypot(b[0] - a[0], b[1] - a[1]) * Math.max(1, Math.hypot(p[0] - a[0], p[1] - a[1]))) break; h.pop(); } if (!h.length || Math.hypot(p[0] - h[h.length - 1][0], p[1] - h[h.length - 1][1]) > 1e-7) h.push(p); } return h; };
+  const lo = half(P), up = half(P.reverse()); if (lo.length < 2) return lo; lo.pop(); up.pop(); return [...lo, ...up];
+}
+function tipSolve(list, q) {
+  if (!list.length) throw new Error('검사할 바디가 없습니다');
+  const D = TAPER_DIRS[q.dir].clone().negate(), { x: X, y: Y } = faceBasis(D), r = massOf(list); // D = 위쪽
+  let m = r.m / 1000, c = r.c.clone(); if (!(m > 0)) throw new Error('바디의 무게가 0입니다');
+  if (q.m > 0) { c.multiplyScalar(m).addScaledVector(V3(q.x, q.y, q.z), q.m).multiplyScalar(1 / (m + q.m)); m += q.m; }
+  let lo = Infinity, hi = -Infinity; const p = V3();
+  const each = fn => { for (const b of list) { const a = b.geom.attributes.position.array; for (let i = 0; i < a.length; i += 3) fn(p.set(a[i], a[i + 1], a[i + 2])); } };
+  each(v => { const h = v.dot(D); if (h < lo) lo = h; if (h > hi) hi = h; });
+  const seen = new Map(); each(v => { if (v.dot(D) - lo > q.tol) return; const a = v.dot(X), b = v.dot(Y), k = Math.round(a * 1e5) + ',' + Math.round(b * 1e5); if (!seen.has(k)) seen.set(k, [a, b]); });
+  const hull = hull2([...seen.values()]), g = [c.dot(X), c.dot(Y)], h = c.dot(D) - lo, W = m * G0, top = hi - lo, H = q.H == null ? top : q.H;
+  if (H > top * (1 + 1e-9)) throw new Error('미는 높이가 모델 높이보다 큽니다');
+  let area = 0; hull.forEach((a, i) => { const b = hull[(i + 1) % hull.length]; area += (a[0] * b[1] - a[1] * b[0]) / 2; });
+  // 변마다 무게중심에서 바깥쪽 거리
+  const edges = hull.length < 3 ? [] : hull.map((a, i) => { const b = hull[(i + 1) % hull.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [(b[1] - a[1]) / l, (a[0] - b[0]) / l]; return { n, d: (a[0] - g[0]) * n[0] + (a[1] - g[1]) * n[1] }; });
+  const out = { q, list, D, X, Y, lo, top, hull, g, h, m, W, c, H, area, flat: edges.length > 0, slideF: q.mu * W, slideA: Math.atan(q.mu) / DEG };
+  const worst = edges.reduce((a, e) => !a || e.d < a.d - 1e-9 ? e : a, null);
+  if (!worst || worst.d <= 1e-6) { // 받침이 점·선이거나 무게중심이 받침 밖(가장자리)
+    out.stable = false; let best = null;
+    hull.forEach((a, i) => { const b = hull[(i + 1) % hull.length], e = [b[0] - a[0], b[1] - a[1]], l2 = e[0] ** 2 + e[1] ** 2, t = l2 ? Math.min(1, Math.max(0, ((g[0] - a[0]) * e[0] + (g[1] - a[1]) * e[1]) / l2)) : 0, v = [g[0] - a[0] - t * e[0], g[1] - a[1] - t * e[1]], d = Math.hypot(...v); if (!best || d < best.d) best = { d, v }; });
+    out.over = best.d; out.u = best.d > 1e-6 ? best.v.map(v => v / best.d) : worst ? worst.n : null; return out;
+  }
+  const at = u => { let s = Infinity; for (const e of edges) { const k = e.n[0] * u[0] + e.n[1] * u[1]; if (k > 1e-12) s = Math.min(s, e.d / k); } const F = W * s / H; return { u, s, angle: Math.atan2(s, h) / DEG, F, first: F <= out.slideF ? 'tip' : 'slide' }; };
+  out.stable = true; out.worst = at(worst.n); out.u = worst.n;
+  out.dirs = [0, 1, 2, 3, 4, 5, 6, 7].map(i => at([Math.round(Math.cos(i * Math.PI / 4) * 1e12) / 1e12, Math.round(Math.sin(i * Math.PI / 4) * 1e12) / 1e12])); out.at = at;
+  out.Hc = out.worst.s / q.mu; out.E = W * (Math.hypot(worst.d, h) - h) / 1000; // 가장 낮은 고개를 넘는 데 드는 일 (J)
+  out.ok = out.worst.angle >= q.want - 1e-9; out.wider = Math.max(0, h * Math.tan(q.want * DEG) - worst.d);
+  return out;
+}
+// 바닥 위 방향 → "+X", "+X −Y", 그 밖은 +X에서 잰 각
+function tipDirName(r, u) {
+  const v = r.X.clone().multiplyScalar(u[0]).addScaledVector(r.Y, u[1]).toArray(), a = v.map(Math.abs), mx = Math.max(...a), big = a.map(t => t > 1e-3 * mx);
+  const eq = a.filter((t, i) => big[i]).every(t => Math.abs(t - mx) < 1e-3 * mx); // 축 방향이거나 45°
+  const nm = v.map((t, i) => big[i] ? (t > 0 ? '+' : '−') + 'XYZ'[i] : '').filter(Boolean).join(' ');
+  if (eq) return nm;
+  const ax = w => { const t = w.toArray(), i = t.findIndex(s => Math.abs(s) > 0.5); return (t[i] > 0 ? '+' : '−') + 'XYZ'[i]; };
+  return `${ax(r.X)} → ${ax(r.Y)} ${fmt((Math.atan2(u[1], u[0]) / DEG + 360) % 360)}°`;
+}
+function tipSVG(r) {
+  const P = r.hull, box = new THREE.Box2(); for (const a of [...P, r.g]) box.expandByPoint(new THREE.Vector2(...a));
+  const all = []; for (const b of r.list) { b.geom.computeBoundingBox(); const q = b.geom.boundingBox; for (let i = 0; i < 8; i++) { const v = V3(i & 1 ? q.max.x : q.min.x, i & 2 ? q.max.y : q.min.y, i & 4 ? q.max.z : q.min.z); all.push([v.dot(r.X), v.dot(r.Y)]); } }
+  for (const a of all) box.expandByPoint(new THREE.Vector2(...a));
+  const sz = box.getSize(new THREE.Vector2()), k = 200 / Math.max(sz.x, sz.y, 1e-6), w = sz.x * k + 24, hh = sz.y * k + 24, T2 = a => [(a[0] - box.min.x) * k + 12, (box.max.y - a[1]) * k + 12], S = a => T2(a).map(v => v.toFixed(1)).join(',');
+  const xs = all.map(a => a[0]), ys = all.map(a => a[1]), a0 = T2([Math.min(...xs), Math.max(...ys)]), a1 = T2([Math.max(...xs), Math.min(...ys)]), G = T2(r.g);
+  let e = ''; if (r.stable) { const E = T2([r.g[0] + r.u[0] * r.worst.s, r.g[1] + r.u[1] * r.worst.s]); e = `<path d="M${G.map(v => v.toFixed(1))}L${E.map(v => v.toFixed(1))}" stroke="var(--accent)" stroke-width="2"/><circle cx="${E[0].toFixed(1)}" cy="${E[1].toFixed(1)}" r="3" fill="var(--accent)"/>`; }
+  return `<svg id="tipSvg" viewBox="0 0 ${w.toFixed(1)} ${hh.toFixed(1)}" style="width:100%;max-height:180px;margin-top:8px" role="img" aria-label="위에서 본 받침과 무게중심"><rect x="${a0[0].toFixed(1)}" y="${a0[1].toFixed(1)}" width="${(a1[0] - a0[0]).toFixed(1)}" height="${(a1[1] - a0[1]).toFixed(1)}" fill="none" stroke="var(--muted)" stroke-dasharray="4 3"/>${P.length > 1 ? `<polygon points="${P.map(S).join(' ')}" fill="#3fa34d" fill-opacity=".25" stroke="#3fa34d" stroke-width="2"/>` : `<circle cx="${T2(P[0])[0].toFixed(1)}" cy="${T2(P[0])[1].toFixed(1)}" r="4" fill="#3fa34d"/>`}${e}<circle cx="${G[0].toFixed(1)}" cy="${G[1].toFixed(1)}" r="5" fill="#f0a020"/></svg>`;
+}
+const tipNow = () => tipSolve(tipPool(tip.ids), tipNums(tip));
+function tipHTML() {
+  const num = k => `<label for="tip-${k}">${TIP_LAB[k]}</label><input id="tip-${k}" data-tip="${k}" type="text" inputmode="decimal" value="${esc(tip[k])}"${k === 'H' ? ' placeholder="맨 위"' : ''}>`;
+  let h = `<section id="tipSec"><h2>넘어짐 검사</h2><div class="fields"><label for="tipWho">검사할 바디</label><select id="tipWho">${opts([['all', '보이는 바디 모두'], ['sel', '고른 바디만']], tip.ids ? 'sel' : 'all')}</select>
+    <label for="tipDir">바닥이 있는 쪽</label><select id="tipDir">${opts(TIP_DOWN, tip.dir)}</select>${['mu', 'H', 'want', 'tol', 'm'].map(num).join('')}${String(tip.m).trim() ? ['x', 'y', 'z'].map(num).join('') : ''}</div>`;
+  const off = '<div class="row" style="margin-top:8px"><button class="btn" id="tipOff">검사 끝내기</button></div></section>';
+  let r; try { r = tipNow(); } catch (e) { return h + `<p class="hint err" id="tipErr" style="margin-top:8px">${esc(e.message)}</p>` + off; }
+  const nm = u => `<span translate="no">${tipDirName(r, u)}</span>`, dd = (a, b) => `<dt>${a}</dt><dd>${b}</dd>`, N = v => `${fmtS(v)} N`;
+  if (!r.stable) h += `<p class="hint err" id="tipOut" style="margin-top:8px">${r.over > 1e-6 ? `<b>그대로 두면 넘어집니다</b> <span>무게중심이 받침 밖으로 ${fmtS(r.over)} mm 나가 있습니다.</span>` : r.flat ? '<b>그대로 두면 넘어집니다</b> <span>무게중심이 받침의 가장자리 위에 있습니다.</span>' : '<b>서 있지 못합니다</b> <span>바닥에 점이나 선으로만 닿아 조금만 건드려도 넘어지거나 구릅니다.</span>'}</p>`;
+  else h += `<p class="hint${r.ok ? '' : ' err'}" id="tipOut" style="margin-top:8px"><b>${r.ok ? '정한 기울기를 버팁니다 ✓' : '정한 기울기에서 넘어집니다'}</b>${r.ok ? '' : ` <span>받침을 가장 약한 쪽으로 ${fmtS(r.wider)} mm 넓히거나 무게중심을 낮추세요.</span>`}</p>`;
+  h += tipSVG(r) + '<p class="hint">위에서 본 모습 — 초록: 받침(바닥에 닿은 점을 둘러싼 모양), 주황 점: 무게중심, 점선: 바디의 전체 크기</p>';
+  h += `<dl class="info" style="margin-top:8px">${dd('전체 무게', `${fmtMass(r.m * 1000)} (${N(r.W)})`)}${dd('바닥에서 무게중심까지', `${fmtS(r.h)} mm`)}${dd('받침 넓이', `${fmtS(r.area)} mm²`)}`;
+  if (r.stable) {
+    const w = r.worst; h += `${dd('가장 약한 쪽', nm(w.u))}${dd('넘어지는 기울기', `<b>${fmtS(w.angle)}°</b>`)}${dd('미끄러지는 기울기', `${fmtS(r.slideA)}°`)}${dd('넘기는 힘', `<b>${N(w.F)}</b>`)}${dd('미끄러지는 힘', N(r.slideF))}${dd('밀면 먼저', w.first === 'tip' ? '넘어짐' : '미끄러짐')}${dd('넘기는 데 드는 일', `${fmtS(r.E)} J`)}</dl>`;
+    h += `<p class="hint">${r.Hc >= r.top ? '어느 높이를 밀어도 넘어지기 전에 미끄러집니다.' : `가장 약한 쪽으로는 바닥에서 ${fmtS(r.Hc)} mm보다 위를 밀면 미끄러지기 전에 넘어집니다.`}</p>`;
+    h += `<div class="cfgwrap"><table class="xtable" id="tipT"><tr><th>미는 쪽</th><th>기울기</th><th>넘기는 힘</th><th>먼저</th></tr>${r.dirs.map(d => `<tr><td>${nm(d.u)}</td><td class="n">${fmtS(d.angle)}°</td><td class="n">${N(d.F)}</td><td>${d.first === 'tip' ? '넘어짐' : '미끄러짐'}</td></tr>`).join('')}</table></div>`;
+    if (w.angle < 3) h += '<p class="hint err">둥근 면은 잘게 나뉜 평면으로 계산하므로, 둥근 면으로 선 모델이라면 실제로는 굴러갑니다.</p>';
+  } else h += (r.u ? dd('넘어지는 쪽', nm(r.u)) : '') + '</dl>';
+  return h + '<p class="hint">모든 바디가 한 덩어리로 붙어 있고 바닥은 단단하다고 봅니다. 무게는 바디마다 정한 재질로 셉니다. 천천히 기울이거나 미는 경우이며, 부딪히거나 흔들리는 힘은 넣지 않습니다.</p>' + off;
+}
+// 화면: 받침(초록), 무게중심과 그 아래 바닥 자리(주황), 가장 약한 쪽(화살표)
+function tipMarker() {
+  if (!tip.on || view.explode > 0) return; let r; try { r = tipNow(); } catch (_) { return; }
+  const P = a => r.X.clone().multiplyScalar(a[0]).addScaledVector(r.Y, a[1]).addScaledVector(r.D, r.lo), sz = Math.max(4, sceneBox().getSize(V3()).length()), add = o => { o.renderOrder = 12; o.userData.tip = true; gMeasure.add(o); };
+  const line = (pts, col, loop) => add(new (loop ? THREE.LineLoop : THREE.LineSegments)(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: col, depthTest: false })));
+  if (r.hull.length > 2) { const g = new THREE.BufferGeometry().setFromPoints(r.hull.slice(2).flatMap((_, i) => [r.hull[0], r.hull[i + 1], r.hull[i + 2]].map(P))); add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: '#3fa34d', transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthTest: false }))); }
+  if (r.hull.length > 1) line(r.hull.map(P), '#3fa34d', true);
+  const g0 = P(r.g); for (const [p, k] of [[r.c, 0.012], [g0, 0.007]]) { const s = new THREE.Mesh(new THREE.SphereGeometry(sz * k, 16, 12), new THREE.MeshBasicMaterial({ color: '#f0a020', depthTest: false })); s.position.copy(p); add(s); }
+  line([r.c.clone(), g0], '#f0a020');
+  if (r.u) { const u = r.X.clone().multiplyScalar(r.u[0]).addScaledVector(r.Y, r.u[1]), a = new THREE.ArrowHelper(u, g0, Math.max(sz * 0.08, r.stable ? r.worst.s : r.over), T.accent, sz * 0.03, sz * 0.018); a.traverse(o => { if (o.material) { o.material.depthTest = false; o.renderOrder = 12; } }); a.userData.tip = true; gMeasure.add(a); }
+}
+function runTip() {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  if (!tipPool().length) { flash('검사할 바디가 없습니다'); return; }
+  tip.on = true; const s = tipPool([...selSet]); tip.ids = s.length > 1 ? s.map(b => b.id) : null;
+  rebuildMeasure(); draw(); renderPanel(); const el = $('#tipSec'); if (el) el.scrollIntoView({ block: 'nearest' });
+}
+function tipChange(t) {
+  if (t.id === 'tipWho') { const s = tipPool([...selSet]); if (t.value === 'sel' && !s.length) flash('먼저 검사할 바디를 고르세요'); else tip.ids = t.value === 'sel' ? s.map(b => b.id) : null; }
+  else if (t.id === 'tipDir') tip.dir = t.value;
+  else tip[t.dataset.tip] = t.value.trim().slice(0, 200);
+  tipSave(); rebuildMeasure(); draw(); renderPanel();
+}
+// 스크립트 cad.tipping
+function tipScript(ids, o) {
+  const no = m => { throw new Error('cad.tipping: ' + m); };
+  if (ids != null && !Array.isArray(ids) && typeof ids === 'object') { o = ids; ids = null; } o = o || {};
+  for (const k of Object.keys(o)) if (!['down', 'mu', 'height', 'angle', 'tol', 'load', 'dir'].includes(k)) no(`모르는 항목 ${k}`);
+  const L = ids == null ? null : (Array.isArray(ids) ? ids : [ids]).map(String); for (const i of L || []) if (!findBody(i)) no(`바디 ${i}이(가) 없습니다`);
+  const dir = o.down == null ? '-z' : String(o.down).toLowerCase().replace(/^\+/, ''); if (!TAPER_DIRS[dir]) no('down은 -z, z, -x, x, -y, y 가운데 하나여야 합니다');
+  const w = o.load; if (w != null && !(typeof w === 'object' && w.kg != null && Array.isArray(w.at) && w.at.length === 3)) no('load는 {kg, at:[x, y, z]}로 적으세요');
+  let r, one; try {
+    r = tipSolve(tipPool(L), tipNums({ dir, mu: o.mu, H: o.height, want: o.angle, tol: o.tol, ...(w ? { m: w.kg, x: w.at[0], y: w.at[1], z: w.at[2] } : {}) }));
+    if (o.dir != null) { const a = +exprValue(o.dir); if (!isFinite(a)) throw new Error('dir은 각도여야 합니다'); one = r.stable ? r.at([Math.cos(a * DEG), Math.sin(a * DEG)]) : null; }
+  } catch (e) { no(e.message); }
+  const rd = v => +v.toPrecision(8), vec = u => r.X.clone().multiplyScalar(u[0]).addScaledVector(r.Y, u[1]).toArray().map(v => +v.toFixed(8) + 0), row = d => ({ dir: vec(d.u), angle: rd(d.angle), force: rd(d.F), first: d.first });
+  const out = { stable: r.stable, mass: rd(r.m), weight: rd(r.W), com: r.c.toArray().map(rd), comHeight: rd(r.h), baseArea: rd(r.area), slideAngle: rd(r.slideA), slideForce: rd(r.slideF) };
+  if (!r.stable) return { ...out, outside: rd(r.over), dir: r.u ? vec(r.u) : null };
+  return { ...out, ok: r.ok, ...row(r.worst), energy: rd(r.E), slideBelow: rd(r.Hc), directions: r.dirs.map(row), ...(one ? { at: row(one) } : {}) };
 }
 
 // ---------------------------------------------------------------- 큰 창 (도면 · 부품표 · 스크립트 · 이미지)
@@ -15285,6 +15422,7 @@ cad.curvature(id, {edge: 모서리로 볼 각도°}) → {convexR, concaveR: 가
 cad.compare(a, b, {tol: 허용 오차 mm, fit:'none'|'box'|'fit'}) → 바디 a의 표면을 기준 바디 b와 비교 {max, min: 가장 튀어나온·들어간 거리 mm (+ 밖, − 안), maxAt, minAt, avg, avgAbs, rms, within: 허용 오차 안 넓이 %, back: b 쪽에서 잰 최대, backAt, volumeDiff, shift, rot}   cad.compare(a, b, {at:[x,y,z]}) → {distance, nearest}
 cad.print(id, {dir:'z'|'-z'|'x'|'-x'|'y'|'-y', angle, layer, grid, infill, speed, mat:'pla'|'petg'|'abs'|'nylon'|'tpu', supports, slice}) → 3D 프린팅 준비 {overhang, overhangPct, base, supportVolume, columns, height, layers, volume, grams, minutes, slice:{area, loops}}
 cad.interference([id...] 생략 = 모든 바디, {gap: 틈새 기준 mm, touch}) → {overlaps:[{a,b,volume,center,size,ratio}], near:[{a,b,distance,pa,pb}], contacts:[{a,b,point}], skipped}
+cad.tipping([id...] 생략 = 보이는 바디 모두, {down:'-z', mu, height(미는 높이), angle(버텨야 할 기울기°), tol, load:{kg, at:[x,y,z]}, dir(미는 쪽°)}) → {stable, ok, angle, force, first:'tip'|'slide', dir, com, weight, slideAngle, slideForce, energy, directions}  넘어짐 검사
 cad.modes(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, n: 모드 수 1~8, density:'fast'|'normal'|'fine', with:[id...] 함께 해석}) → {freqs:[Hz], eff:[[X,Y,Z] 유효 질량 %], mass g, elements}  고유 진동수 (계산하는 동안 화면이 멈춤 — 기본 격자 fast)
 cad.buckle(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 누르는 하중면, force: N, dir, dT: 열팽창 °C, n: 좌굴 모양 수 1~6, density (기본 fast), with}) → {factors:[하중 배수], critical:[임계 하중 N], criticalDT, maxStress, yieldSafety, yieldFirst, elements}  선형 좌굴 (계산하는 동안 화면이 멈춤)
 cad.harmonic(id, {fix, load:[[x,y,z,nx,ny,nz]...] 흔들리는 하중면, force: 진폭 N, dir, damping: 감쇠비 % (기본 2), range:[시작, 끝] Hz, at:[Hz...] 자세히 볼 주파수, base:{dir:'x'|'y'|'z', g} 힘 대신 받침 흔들기, probe:[[x,y,z]...], n: 모드 수 1~8 (기본 6), density (기본 fast), with}) → {freqs, static:{disp, stress}, range, reliable: 믿을 만한 상한 Hz, peaks:[{f, disp: 진폭 mm, gain: 정적의 몇 배}], at:[{f, disp, gain, stress MPa, safety, probe:[mm]}], elements}  주파수 응답 (roller·pin·pressure도, 계산하는 동안 화면이 멈춤)
@@ -16261,6 +16399,7 @@ function scriptAPI(logf) {
       if (o.body) { const nb = topoToBody(res, String(o.name || `${list[0].name} 최적화`).slice(0, 60)); out.body = nb.id; out.open = nb.open; }
       return out;
     },
+    tipping(ids, o) { sync(); return tipScript(ids, o); }, // 넘어짐 검사
     interference(ids, o) {
       if (ids != null && !Array.isArray(ids) && typeof ids === 'object') { o = ids; ids = null; }
       o = o || {}; sync();
@@ -19746,6 +19885,7 @@ panel.addEventListener('change', ev => {
   if (t.id === 'camSrc' || t.id === 'camOp' || t.id === 'camSide' || t.id === 'camDir' || t.id === 'camEntry' || t.id === 'camArcs' || t.id === 'camSim' || t.id === 'camBody' || t.id === 'camGapBy' || t.id === 'camZig' || t.id === 'camCross' || t.id === 'camRough' || t.id === 'camHd' || t.id === 'camCyc' || t.id === 'camDref' || t.id === 'camAuto' || t.id === 'camCan' || t.id === 'camStrat' || t.id === 'camTap' || t.id === 'camLh' || t.id === 'camG43' || t.dataset.camr || t.dataset.cam) { camChange(t); return; }
   if (t.id === 'pjWhat') { proj.what = ['edge', 'section'].includes(t.value) ? t.value : 'face'; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'clGap') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v) && v >= 0 && v <= CL_GAP_MAX) { view.clGap = v; persist(); runClash(); } else { flash(`틈새 기준은 0 ~ ${CL_GAP_MAX} mm 숫자여야 합니다`); renderPanel(); } return; }
+  if (t.id === 'tipWho' || t.id === 'tipDir' || t.dataset.tip) { tipChange(t); return; }
   if (t.id === 'clTouch') { view.clTouch = t.checked; persist(); runClash(); return; }
   if (t.id === 'pjOff2') { let v = NaN; try { v = exprValue(t.value); } catch (_) {} if (isFinite(v)) { proj.off = v; rebuildMeasure(); draw(); } else flash('간격은 숫자여야 합니다'); renderPanel(); return; }
   if (t.id === 'pjPlane') { proj.plane = PROJ_PLANES.some(q => q[0] === t.value) || wpOf(t.value) ? t.value : 'XY'; rebuildMeasure(); draw(); renderPanel(); return; }
@@ -19823,6 +19963,7 @@ panel.addEventListener('click', ev => {
     askDims(t.dataset.shape); return;
   }
   if (t.id === 'placeCancel') { endPlace(); return; }
+  if (t.id === 'tipOff') { tip.on = false; rebuildMeasure(); draw(); renderPanel(); return; }
   if (t.id === 'clashOff') { clash = null; rebuildScene(); renderPanel(); return; }
   if (t.id === 'pjUndo') { projectUndo(); return; }
   if (t.id === 'pjSec') { sectionRun(); return; }
@@ -20250,6 +20391,7 @@ function command(c) {
     case 'video': vidDrop(); vid.msg = ''; return openVideo();
     case 'drawing': return openDrawing();
     case 'clash': return runClash();
+    case 'tipping': return runTip();
     case 'tolstack': return openStack();
     case 'boltcalc': return openBolt();
     case 'shaftcalc': return openShaft();
