@@ -15002,6 +15002,7 @@ cad.harmonic(id, {fix, load:[[x,y,z,nx,ny,nz]...] 흔들리는 하중면, force:
 cad.shock(id, {fix, load, force: 펄스의 가장 큰 힘 N, dir, pulse:'half'|'tri'|'rect'|'saw'|'step'|'ramp', duration: 펄스 길이 ms (기본 10), damping: 감쇠비 % (기본 2), total: 계산할 시간 ms (빼면 자동), base:{dir, g} 힘 대신 받침 충격, drop:{height mm, dir, rebound 0~1, stop mm} 떨어뜨림 (멈추는 시간 = duration, 또는 멈추는 거리 stop), probe, n, density, with}) → {freqs, static:{disp, stress}, drop:{speed m/s, g, stop mm}, spectrum:{modes, curve:[{f, gain, g}]}, period: 가장 낮은 고유 주기 ms, peak:{t ms, disp mm, gain: 정적의 몇 배}, stress:{t, value MPa, safety}, probe:[{disp, t}], series:{t, pulse, disp, stress}, elements}  충격·시간 이력 (roller·pin·pressure도, 계산하는 동안 화면이 멈춤)
 cad.stress·cad.buckle·cad.fatigue 공통: roller:[[x,y,z,nx,ny,nz]...] 롤러면 (면에 수직인 방향만 막음, cad.modes도), pin:[[x,y,z(,nx,ny,nz)]...] 핀 지지 (구멍 안쪽·축 옆면 — 반지름 방향만 막음, cad.modes도), pinAxial: true 핀 축 방향도 막기, pressure:[[x,y,z,nx,ny,nz,MPa]...] 압력면 (음수 = 당김), gravity: true | '-z' | {dir, g} 자중 → weight N, pressure N
 cad.stress(id, {fix:[[x,y,z,nx,ny,nz]...] 고정면, load:[[...]] 하중면 (열팽창만이면 생략), force: N, dir, dT: 고르게 온도 변화 °C 또는 thermal:{temp, heat, h, ambient} (열 해석 온도), ref: 기준 온도 °C (기본 20), density (기본 fast), with, probe:[[x,y,z]...]}) → {maxStress, maxDisp, safety, bodies:[{id, maxStress, alpha}], reactions:[{kind, index, force:[X,Y,Z] N, moment N·mm, at}], reactionSum, loadSum, thermal, probe:[{stress, disp}], elements}  정적 응력·열팽창 응력
+cad.stressReport(id, {cad.stress와 같은 조건, title, author, note, target: 목표 안전율 (기본 1.5), maxDisp: 허용 변위 mm, pictures: ['load','vm','disp','risk'] 또는 false, fatigue: true, save: true (파일로 저장)}) → {ok, checks:[{name, value, limit, ok}], maxStress, maxDisp, safety, stressAt, dispAt, html}  정적 해석 보고서
 cad.meshCheck(id, {fix, load, force, … cad.stress와 같은 조건, finest:'normal'|'fine'|'max'(가장 촘촘한 격자), tol:5(허용 오차 %)}) → {ok, verdict:'ok'|'sing'|'more'|'disp', disp:{value, error(%), estimate, ok, state}, stress:{…, at, where:'fix'|'pin'|'edge'|'mat'|'free'}, away:{…, distance}(그 자리 둘레를 뺀 최대 응력), grids:[{elements, size, maxStress, maxDisp, awayStress, volumeError, probe}]}  격자 수렴 검사
 cad.loadCases(id, {fix, roller, pin, density, with} 같이 쓰는 받침, {이름: {load, force, dir, pressure, gravity, dT, thermal, ref}, ...}) → {cases:[{name, maxStress, maxDisp, safety, reactions, ...} 또는 {name, error}], worst: 안전율이 가장 낮은 케이스, maxStress, maxDisp, safety}  하중 케이스 비교
 cad.loadCases(id, 받침, 케이스, {조합 이름: {케이스 이름: 계수, ...}, ...}) → 위의 값 + {combos:[{name, factors, maxStress, maxDisp, safety, reactions, probe, ...}], worstCombo}  하중 조합 (계수를 곱해 더함)
@@ -15841,7 +15842,7 @@ function scriptAPI(logf) {
       let r; try { r = staticInput(list, fix, load, { force, dir, th, dT, tRef: ref, field, ...ex }, (raw && raw.target) || DENS[den][0]); } catch (e) { throw new Error('cad.stress: ' + e.message); }
       const R = solverMain(r.inp, () => {});
       try { checkSpin(r, R); } catch (e) { throw new Error('cad.stress: ' + e.message); }
-      if (raw) Object.assign(raw, { list, r, R, fix, ex }); // 하중 조합·격자 수렴 검사가 씀
+      if (raw) Object.assign(raw, { list, r, R, fix, ex, load, force, dir }); // 하중 조합·격자 수렴 검사가 씀
       return stressOut(list, r, R, o);
     },
     meshCheck(id, o) {
@@ -15862,6 +15863,7 @@ function scriptAPI(logf) {
       return { ok: S.u.st === 'ok' && S.s.st === 'ok', verdict: S.verdict, disp: one(S.u), stress: { ...one(S.s), at: S.at.toArray().map(rd), where: S.why }, away: S.o ? { ...one(S.o), at: S.oAt.toArray().map(rd), distance: rd(plan.d) } : null,
         grids: rows.map(q => q.err ? { size: rd(q.h), error: q.err } : { elements: q.ne, size: rd(q.h), maxStress: rd(q.s.vm), maxDisp: rd(q.u), awayStress: q.o ? rd(q.o.vm) : null, volumeError: rd(q.dv * 100), probe: q.probe }) };
     },
+    stressReport(id, o) { sync(); return reportScript(id, o, cad.stress); }, // 정적 해석 보고서
     loadCases(id, o, cases, combos) {
       o = o || {}; const bad = m => { throw new Error('cad.loadCases: ' + m); };
       if (!cases || typeof cases !== 'object' || Array.isArray(cases) || !Object.keys(cases).length) bad('셋째 인자는 {이름: {load, force, …}} 형식이어야 합니다');
@@ -18942,6 +18944,188 @@ function reactHTML(r) {
     <div class="row" style="margin-top:6px;flex-wrap:wrap"><label class="hint"><input type="checkbox" id="smReact" ${sim.react ? 'checked' : ''}> 반력 화살표 보기</label>${mom.length ? '<button class="btn" id="reactBolt">볼트 체결 계산으로</button><button class="btn" id="reactWeld">용접 강도 계산으로</button>' : ''}</div>
     <p class="hint" style="margin-top:6px">반력은 받침이 바디를 미는 힘입니다(볼트·핀·베어링이 견뎌야 할 힘). 모멘트는 고정면 가운데 둘레입니다. 열팽창만 걸면 건 하중은 0이고 반력끼리 비깁니다.</p></section>`;
 }
+// ---------------------------------------------------------------- 구조 해석 보고서
+// 화면에 있는 정적 해석 결과(조건·결과 표·그림)를 한 문서로. 그림은 지금 보는 방향에서 바디가 다 들어오게 찍고, 문서는 HTML 하나(그림도 안에 듦)라 그대로 보내거나 인쇄할 수 있음
+const RP_KEY = 'draftline.report', RP_W = 1200, RP_H = 800;
+const RP_PICS = [['load', '하중과 받침 자리'], ['vm', '응력 분포'], ['disp', '변위 분포'], ['risk', '무리가 가는 곳']];
+const RP_DEF = { author: '', target: '1.5', load: true, vm: true, disp: true, risk: false, cases: true, conv: true, fat: false };
+let rp = { ...RP_DEF, title: '', note: '', du: '' }; // 제목·비고·허용 변위는 모델마다 다르므로 저장하지 않음
+try { const q = JSON.parse(localStorage.getItem(RP_KEY) || '{}'); for (const k in RP_DEF) if (typeof q[k] === typeof RP_DEF[k]) rp[k] = typeof q[k] === 'string' ? q[k].slice(0, 80) : q[k]; } catch (_) {}
+// 검사 → {target, du(null = 안 봄)} 또는 오류
+function rpCheck(o) {
+  let t, d = null; try { t = +exprValue(o.target); } catch (_) { t = NaN; } if (!(t >= 0.1 && t <= 100)) throw new Error('목표 안전율은 0.1 ~ 100 사이여야 합니다');
+  if (o.du != null && String(o.du).trim() !== '') { try { d = +exprValue(o.du); } catch (_) { d = NaN; } if (!(d > 0 && d <= 1e6)) throw new Error('허용 변위는 0보다 큰 수여야 합니다 — 보지 않으려면 비워 두세요'); }
+  return { target: t, du: d };
+}
+// 고른 평평한 면의 넓이와 넓이 가운데
+function rpFace(fc) {
+  const pos = facePatch(fcBody(fc).geom, fc, geomScale(fcBody(fc).geom)), c = V3(), A = V3(), B = V3(), C = V3(), t = new THREE.Triangle(A, B, C), m = V3(); let w = 0;
+  for (let i = 0; i < pos.length; i += 9) { A.fromArray(pos, i); B.fromArray(pos, i + 3); C.fromArray(pos, i + 6); const a = t.getArea(); c.addScaledVector(t.getMidpoint(m), a); w += a; }
+  return { area: w, c: w ? c.multiplyScalar(1 / w) : faceOf(fc).p.clone() };
+}
+// 그림: {load, vm, disp, risk} = {url, max}. 화면 상태는 끝나면 그대로 되돌림
+function rpShots(kinds) {
+  const r = sim.result, out = {}, ids = new Set(simBodies().map(b => b.id)), groups = [gHelpers, gSketch, gMeasure, gWP, gP3, gGizmo, gGc], size0 = renderer.getSize(V2());
+  const keep = { mode: sim.mode, show: sim.show, react: sim.react, hot: r.hot, disp: view.display, sec: view.section, sel: [selBody, selSet], clash, bg: scene.background, T, vis: groups.map(g => g.visible), gb: gBodies.visible, pos: camera.position.clone(), q: camera.quaternion.clone(), near: camera.near, far: camera.far, asp: camera.aspect, pr: renderer.getPixelRatio() };
+  const dir = keep.pos.clone().sub(controls.target).normalize(), tV = Math.tan(camera.fov * DEG / 2), asp = RP_W / RP_H;
+  try {
+    clash = null; selBody = null; selSet = new Set(); view.display = 'edges'; view.section = false; sim.react = false; T = { ...T, muted: '#5b6670', ink: '#1a2329' }; // 어두운 화면에서도 흰 종이에 맞는 선 색
+    for (const k of kinds) {
+      sim.show = k !== 'load'; r.hot = k === 'disp' ? [] : keep.hot; if (sim.show) { sim.mode = k; buildSimGeom(); }
+      rebuildScene(); scene.background = new THREE.Color('#ffffff'); groups.forEach(g => { g.visible = false; }); gBodies.visible = true;
+      if (k === 'load') { // 표와 짝을 맞추는 이름표
+        const put = (nm, col, at) => { const s = labelSprite(nm, col, r.size * 0.04); s.position.copy(at); gBodies.add(s); };
+        for (const q of r.react.rows) put(q.name, SUP_COL[q.kind], q.c);
+        if (!r.combo) { sim.load.forEach((fc, i) => put('L' + (i + 1), SUP_COL.load, rpFace(fc).c)); sim.prs.forEach((fc, i) => put('P' + (i + 1), SUP_COL.prs, rpFace(fc).c)); }
+      }
+      const boxes = []; // 해석하지 않은 바디는 빼고 화살표·이름표까지 다 들어오게
+      for (const o of gBodies.children) { const id = o.userData.bid || o.userData.bidE; if (id && !ids.has(id)) { o.visible = false; continue; } if (!o.visible) continue; const b = new THREE.Box3().setFromObject(o); if (!b.isEmpty()) boxes.push(b); }
+      const all = new THREE.Box3(); boxes.forEach(b => all.union(b)); const C = all.getCenter(V3()), d = vidDistance(boxes, C, [dir], tV * asp, tV);
+      camera.position.copy(C).addScaledVector(dir, d); camera.lookAt(C); camera.near = d / 200; camera.far = d * 50; camera.aspect = asp; camera.updateProjectionMatrix();
+      renderer.setPixelRatio(1); renderer.setSize(RP_W, RP_H, false); renderer.render(scene, camera);
+      out[k] = { url: renderer.domElement.toDataURL('image/jpeg', 0.88), max: k === 'load' ? 0 : r.legendMax };
+    }
+  } finally {
+    T = keep.T; r.hot = keep.hot; sim.mode = keep.mode; sim.show = keep.show; sim.react = keep.react; view.display = keep.disp; view.section = keep.sec; [selBody, selSet] = keep.sel; clash = keep.clash;
+    camera.position.copy(keep.pos); camera.quaternion.copy(keep.q); camera.near = keep.near; camera.far = keep.far; camera.aspect = keep.asp; camera.updateProjectionMatrix();
+    renderer.setPixelRatio(keep.pr); renderer.setSize(size0.x, size0.y, false); buildSimGeom(); rebuildScene(); scene.background = keep.bg; groups.forEach((g, i) => { g.visible = keep.vis[i]; }); gBodies.visible = keep.gb; resize(); draw();
+  }
+  return out;
+}
+const rpNum = v => v === 0 ? '0' : Math.abs(v) >= 1e6 || Math.abs(v) < 1e-3 ? v.toExponential(2) : String(+v.toPrecision(4)), rpAt = p => `(${[p.x, p.y, p.z].map(fmt).join(', ')})`;
+// 바디마다 응력이 가장 큰 자리, 그리고 변위가 가장 큰 자리 (최대 응력을 셀 때처럼 붙잡힌 절점은 뺌)
+function rpPeaks(r) {
+  const { R, G } = r, nm = R.nm || 1, fx = new Set(r.si.inp.fixed), pin = r.si.inp.pin || [], K = r.parts.map(() => ({ v: -1, g: -1 })), U = { v: -1, g: -1 }; for (let i = 0; i < pin.length; i += 4) fx.add(pin[i]);
+  for (let g = 0; g < R.map.length; g++) {
+    const m = R.map[g]; if (m < 0) continue; const u = Math.hypot(R.U[3 * g], R.U[3 * g + 1], R.U[3 * g + 2]); if (u > U.v) { U.v = u; U.g = g; }
+    if (!fx.has(g)) for (let q = 0; q < nm; q++) { const o = m * nm + q; if (R.cntk[o] && R.NVk[o] > K[q].v) { K[q].v = R.NVk[o]; K[q].g = g; } }
+  }
+  return { K: K.map(q => q.g < 0 ? null : nodePos(G, q.g)), U: U.g < 0 ? null : nodePos(G, U.g) };
+}
+// 판정: 안전율과 (넣었으면) 변위
+function rpJudge(r, c) {
+  const L = [{ k: 'safety', name: '안전율 (항복 ÷ 최대 응력)', val: r.sf, lim: c.target, ok: r.sf >= c.target }];
+  if (c.du != null) L.push({ k: 'disp', name: '최대 변위', val: r.R.maxU, lim: c.du, ok: r.R.maxU <= c.du });
+  return { L, ok: L.every(q => q.ok) };
+}
+// 문서 안쪽 (한국어 — rpDoc이 고른 언어로 바꿈)
+function rpBody(o, shots) {
+  const list = simBodies(), r = sim.result, c = rpCheck(o), J = rpJudge(r, c), pk = rpPeaks(r), nt = s => `<span translate="no">${esc(s)}</span>`, multi = list.length > 1;
+  const tab = (head, rows, cls = '') => `<table${cls ? ` class="${cls}"` : ''}>${head ? `<thead><tr>${head.map(x => `<th>${x}</th>`).join('')}</tr></thead>` : ''}<tbody>${rows.map(q => `<tr${q.b ? ' class="b"' : ''}>${(q.c || q).map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  const kv = rows => tab(null, rows, 'kv'), sfT2 = v => v >= 100 ? '<span>100 이상</span>' : nt(rpNum(v)), sfT = v => v >= 100 ? '<span>100 이상</span>' : nt(fmt(v)), nmB = fc => nt((fcBody(fc) || list[0]).name), dt = new Date(), p2 = v => String(v).padStart(2, '0');
+  let no = 0; const h2 = t => `<h2><span translate="no">${++no}. </span><span>${t}</span></h2>`;
+  let h = `<h1>${o.title.trim() ? nt(o.title.trim()) : `<span>구조 해석 보고서</span> ${nt('— ' + list.map(b => b.name).join(', '))}`}</h1>`;
+  h += `<p class="by"><span>작성 날짜</span> ${nt(`${dt.getFullYear()}-${p2(dt.getMonth() + 1)}-${p2(dt.getDate())}`)}${o.author.trim() ? ` · <span>보고서 작성자</span> ${nt(o.author.trim())}` : ''} · <span>선형 정적 해석</span> ${nt('(Draftline)')}</p>`;
+  h += h2('해석 결과 요약') + `<p class="say ${J.ok ? 'ok' : 'no'}">${J.ok ? '정한 기준을 모두 만족합니다' : r.sf < 1 ? '항복이 예상되어 기준을 만족하지 않습니다' : '정한 기준을 만족하지 않습니다'}</p>`;
+  h += tab(['검사 항목', '계산한 값', '정한 기준', '검사 결과'], J.L.map(q => [`<span>${q.name}</span>`, q.k === 'safety' ? sfT2(q.val) : nt(rpNum(q.val) + ' mm'), nt((q.k === 'safety' ? '≥ ' : '≤ ') + rpNum(q.lim) + (q.k === 'safety' ? '' : ' mm')), `<b class="${q.ok ? 'ok' : 'no'}">${q.ok ? '만족함' : '만족하지 않음'}</b>`]));
+  h += kv([['최대 응력 (폰 미제스)', nt(fmt(r.R.maxVm) + ' MPa')], ['최대 변위', nt(rpNum(r.R.maxU) + ' mm') ], ...(pk.U ? [['최대 변위 자리 (mm)', nt(rpAt(pk.U))]] : [])].map(q => [`<span>${q[0]}</span>`, q[1]]));
+  if (r.R.maxU > 0.02 * r.size) h += `<p class="warn">변형이 부품 크기의 ${fmt(100 * r.R.maxU / r.size)}%로 큽니다 — 작은 변형을 가정한 선형 해석이라 실제와 차이가 날 수 있고, 이 정도로 휘면 기능상 문제일 가능성이 높습니다.</p>`;
+  if (r.react.err >= 0.01) h += `<p class="warn">반력 합계와 건 하중이 ${fmt(100 * r.react.err)}% 어긋납니다 — 계산이 덜 수렴했습니다. 격자나 받침을 바꿔 보세요.</p>`;
+  if (o.note.trim()) h += `<h3>보고서 비고</h3><p class="note" translate="no">${esc(o.note.trim())}</p>`;
+  // 재질
+  h += h2('바디와 재질') + tab(['바디', '재질', '탄성계수 E (MPa)', '푸아송비 ν', '항복강도 (MPa)', '밀도 (g/cm³)', '무게 (g)'], list.map(b => { const M = MECH[simMatKey(b)], rho = simRho(b); return [nt(b.name), `<span>${esc(M.n)}</span>`, nt(M.E.toLocaleString('en-US')), nt(M.nu), nt(M.sy), nt(fmt(rho)), nt(rpNum(Math.abs(massProps(b.geom).V) * rho / 1000))]; }), 'num');
+  if (list.some(simNoMech)) h += `<p class="hint">밀도만 직접 넣은 재질이라 강철 값으로 계산합니다.</p>`;
+  if (multi) h += `<p class="hint">맞닿은 바디는 서로 붙은 것(용접·접착)으로 계산했습니다.</p>`;
+  // 받침·하중
+  const SUPT = { fix: '모든 방향을 막음', rol: '면에 수직인 방향만 막음', pin: sim.pinAx ? '반지름 방향과 축 방향을 막음' : '반지름 방향만 막음' }, src = { fix: sim.fix, rol: sim.rol, pin: sim.pin };
+  h += h2('받침 조건') + tab(['받침 이름', '종류', '바디', '가운데 자리 (mm)', '막는 방향'], r.react.rows.map(q => [`<b translate="no" style="color:${SUP_COL[q.kind]}">${q.name}</b>`, `<span>${SUP_NAME[q.kind]}</span>`, src[q.kind][q.i] ? nmB(src[q.kind][q.i]) : '', nt(rpAt(q.c)), `<span>${SUPT[q.kind]}</span>`]));
+  h += h2('하중 조건');
+  if (r.combo) { const k = lcCombos().find(x => x.name === r.combo); h += kv([['<span>하중 조합</span>', `<b>${nt(r.combo)}</b> = ${lcTerms(k)}`], ...k.terms.map(([n]) => [nt(n), lcDesc(lcCases().find(x => x.name === n))])]); }
+  else {
+    const rows = [];
+    sim.load.forEach((fc, i) => { const f = rpFace(fc); rows.push([`<b translate="no" style="color:${SUP_COL.load}">L${i + 1}</b>`, '<span>힘을 거는 면</span>', nmB(fc), nt(rpAt(f.c)), nt(fmt(f.area)), i ? '<span>위의 힘을 나눠 받음</span>' : `${nt(fmt(+sim.force) + ' N')} · <span>${DIRS.find(d => d[0] === sim.dir)[1]}</span>`]); });
+    sim.prs.forEach((fc, i) => { const f = rpFace(fc); rows.push([`<b translate="no" style="color:${SUP_COL.prs}">P${i + 1}</b>`, '<span>압력을 거는 면</span>', nmB(fc), nt(rpAt(f.c)), nt(fmt(f.area)), nt(`${fmtSmall(fc.v)} MPa (${fmt(fc.v * f.area)} N)`)]); });
+    if (rows.length) h += tab(['하중 이름', '종류', '바디', '가운데 자리 (mm)', '넓이 (mm²)', '하중 크기'], rows);
+    if (sim.load.length > 1) h += `<p class="hint">힘은 고른 하중면 전체에 고르게 나눠 걸립니다.</p>`;
+    const ex = []; if (r.ext.sw) ex.push(['<span>자중</span>', `${nt(fmtSmall(r.ext.sw.W) + ' N')} · <span>${SW_DIRS.find(d => d[0] === r.ext.sw.dir)[1]}</span> · ${nt(fmt(r.ext.sw.g) + ' g')}`]);
+    if (r.th) ex.push(['<span>열팽창</span>', r.th.kind === 'dt' ? nt(`ΔT ${r.th.dT > 0 ? '+' : ''}${fmtDeg(r.th.dT)} °C`) : `<span>열 해석 결과 온도</span> ${nt(`${fmtDeg(r.th.lo)} ~ ${fmtDeg(r.th.hi)} °C`)} · <span>기준 온도 (°C)</span> ${nt(fmtDeg(r.th.ref))}`]); if (ex.length) h += kv(ex);
+  }
+  const fig = k => { const s = shots && shots[k]; if (!s) return ''; const name = RP_PICS.find(q => q[0] === k)[1], g = k === 'vm' || k === 'disp' ? `<svg class="bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="rpG">${[0, 0.25, 0.5, 0.75, 1].map(t => `<stop offset="${t}" stop-color="rgb(${heat(t).map(v => Math.round(v * 255)).join(',')})"/>`).join('')}</linearGradient></defs><rect width="100" height="4" fill="url(#rpG)"/></svg><div class="lg" translate="no"><span>0</span><span>${k === 'vm' ? fmt(s.max) + ' MPa' : fmtSmall(s.max) + ' mm'}</span></div>` : '';
+    const cap = k === 'load' ? (r.combo ? '받침 자리만 보여 줍니다. 이름은 표와 같습니다' : '화살표는 하중 방향이고 이름은 표와 같습니다') : k === 'risk' ? `회색은 항복강도의 ${sim.riskPct}% 미만, 노랑에서 빨강은 그 이상, 보라는 항복을 넘는 곳입니다` : k === 'vm' ? '번호는 응력이 몰린 곳 표의 번호입니다' : '색은 움직인 거리입니다';
+    return `<figure><img src="${s.url}" alt="${name}" width="${RP_W}" height="${RP_H}">${g}<figcaption><b>${name}</b> · <span>${cap}</span>${k === 'load' ? '' : ` · <span>변형 배율</span> ${nt('×' + fmtSmall(sim.scale))}`}</figcaption></figure>`; };
+  h += fig('load');
+  // 격자
+  const G = r.G; h += h2('해석 격자') + kv([['<span>요소 수</span>', nt(r.R.ne.toLocaleString('en-US'))], ['<span>절점 수</span>', nt(r.R.nn.toLocaleString('en-US'))], ['<span>칸 크기 (mm)</span>', nt([G.hx, G.hy, G.hz].map(rpNum).join(' × '))], ['<span>요소 종류</span>', '<span>8절점 육면체 (계단 모양 격자)</span>'], ...(r.combo ? [] : [['<span>반복 계산 수</span>', nt(r.R.it)]])]);
+  const cv = o.conv && !r.combo && cvGet(list), S = cv && cvSum(cv.rows, sim.cvTol / 100);
+  if (S) { const z = S.o && S.why !== 'free';
+    h += `<h3>격자 수렴 검사</h3><p><b>${CV_SAY[S.verdict]}</b> · <span>최대 응력</span> ${nt(`${cvNum(S.s.v)} MPa${S.s.st === 'grow' ? '' : ` (${cvPct(S.s.err)})`}`)} · <span>최대 변위</span> ${nt(`${cvNum(S.u.v)} mm${S.u.st === 'grow' ? '' : ` (${cvPct(S.u.err)})`}`)}${CV_WHY[S.why] ? ` · <span>최대 응력 자리:</span> <span>${CV_WHY[S.why]}</span>` : ''}</p>` + tab(['요소 수', '최대 응력 (MPa)', ...(z ? ['둘레 뺀 응력 (MPa)'] : []), '최대 변위 (mm)'], S.L.map(q => [nt(q.ne.toLocaleString('en-US')), nt(cvNum(q.s.vm)), ...(z ? [nt(cvNum(q.o.vm))] : []), nt(cvNum(q.u))]), 'num'); }
+  // 결과
+  h += h2('응력과 변위') + tab(['바디', '재질', '최대 응력 (MPa)', '최대 응력 자리 (mm)', '항복강도 (MPa)', '안전율', '검사 결과'], r.parts.map((p, i) => ({ b: multi && p === r.worst, c: [nt(p.name), `<span>${esc(p.M.n)}</span>`, nt(fmt(p.maxVm)), pk.K[i] ? nt(rpAt(pk.K[i])) : '', nt(p.M.sy), sfT(p.sf), `<b class="${p.sf >= c.target ? 'ok' : 'no'}">${p.sf >= c.target ? '만족함' : '만족하지 않음'}</b>`] })));
+  h += `<p class="hint">최대 응력은 붙잡힌 절점을 빼고 셉니다. 자리는 변형하기 전의 모델 좌표입니다.</p>` + fig('vm') + fig('disp') + fig('risk');
+  if (r.hot.length) h += `<h3>응력이 몰린 곳</h3>` + tab(['번호', ...(multi ? ['바디'] : []), '자리 (mm)', '응력 (MPa)', '안전율', '짐작한 원인', '줄이는 방법'], r.hot.map((x, i) => [nt(i + 1), ...(multi ? [nt(x.body)] : []), nt(rpAt(x.p)), nt(fmt(x.vm)), sfT(x.sf), `<span>${esc(x.why)}</span>`, `<span>${esc(x.tip)}</span>`]));
+  // 반력
+  const A = r.react, z = (v, top) => nt(Math.abs(v) < top * 1e-5 ? '0' : fmtSmall(v)), row = (nm, v, top, b) => ({ b, c: [nm, z(v.x, top), z(v.y, top), z(v.z, top), z(v.length(), top)] }), nm = q => `<b translate="no" style="color:${SUP_COL[q.kind]}">${q.name}</b> <span>${SUP_NAME[q.kind]}</span>`, mom = A.rows.filter(q => q.kind === 'fix'), mt = Math.max(...mom.map(q => q.M.length()), A.top * r.size * 1e-6);
+  h += h2('받침 반력') + tab(['힘 (N)', 'X', 'Y', 'Z', '크기'], [...A.rows.map(q => row(nm(q), q.F, A.top)), row('<span>반력 합계</span>', A.sum, A.top, true), row('<span>건 하중 합계</span>', A.load, A.top)], 'num');
+  if (mom.length) h += tab(['모멘트 (N·mm)', 'X', 'Y', 'Z', '크기'], mom.map(q => row(nm(q), q.M, mt)), 'num');
+  h += `<p class="hint">반력은 받침이 바디를 미는 힘입니다(볼트·핀·베어링이 견뎌야 할 힘). 모멘트는 고정면 가운데 둘레입니다. 열팽창만 걸면 건 하중은 0이고 반력끼리 비깁니다.</p>`;
+  // 하중 케이스·조합 (푼 것만)
+  if (o.cases) {
+    const Q = [...lcCases().map(k => [k.name, lcDesc(k), lcGet(k, list)]), ...lcCombos().map(k => [k.name, lcTerms(k), k.terms.length ? lcCombo(k, list) : null])], done = Q.filter(q => q[2]);
+    if (done.length) { const ok = q => { const s = 1 / Math.max(1e-12, q[2].R.maxR); return s >= c.target && (c.du == null || q[2].R.maxU <= c.du); };
+      h += h2('하중 케이스 비교') + tab(['케이스 이름', '걸린 하중', '최대 응력 (MPa)', '최대 변위 (mm)', '안전율', '검사 결과'], done.map(q => q[2].err ? [nt(q[0]), q[1], '', '', '', '<b class="no">풀지 못함</b>'] : [nt(q[0]), q[1], nt(fmt(q[2].R.maxVm)), nt(fmtSmall(q[2].R.maxU)), sfT(1 / Math.max(1e-12, q[2].R.maxR)), `<b class="${ok(q) ? 'ok' : 'no'}">${ok(q) ? '만족함' : '만족하지 않음'}</b>`]));
+      if (done.length < Q.length) h += `<p class="hint">아직 풀지 않은 케이스 ${Q.length - done.length}개는 뺐습니다.</p>`; }
+  }
+  if (o.fat) {
+    const q = fatSpec(), F = r.parts.map(p => ({ p, f: fatOf(p.mat, p.maxVm) }));
+    h += h2('피로 수명 어림') + kv([['<span>하중 되풀이</span>', `<span>${FAT_R.find(x => x[0] === (q ? 'spec' : sim.fR))[1]}</span>${!q && sim.fR === 'custom' ? ' ' + nt(sim.fRv) : ''}`], ['<span>표면 계수</span>', nt(fatKs())], ['<span>평균 응력</span>', `<span>${FAT_MEAN.find(x => x[0] === sim.fMean)[1]}</span>`], [q ? '<span>목표 바퀴 수</span>' : '<span>목표 반복 수</span>', nt(fmtSci(q ? q.pass : sim.fN))]])
+      + tab(['바디', q ? '견디는 바퀴 수' : '예상 수명 (반복 수)', '목표에서 피로 안전율'], F.map(x => [nt(x.p.name), nt(x.f ? q ? fatPass(x.f.life, x.f.cyc) : fmtLife(x.f.life) : '—'), x.f ? sfT(x.f.n) : nt('—')]));
+    if (F.some(x => !x.f)) h += `<p class="hint">— 표시한 바디의 재질(유리·고무)은 수명을 어림하지 않습니다.</p>`;
+  }
+  h += h2('해석 방법과 한계') + `<p>작은 정육면체 격자로 근사한 선형 탄성 해석입니다(작은 변형 가정). 곡면·모서리는 계단 모양으로 근사되어 뾰족한 모서리의 응력은 실제보다 크게, 얇은 판의 굽힘 변위는 작게 나올 수 있습니다.</p><p>재질 값은 대표값입니다. 실제 부품은 재료 성적서의 값과 시험으로 확인하세요. 이 문서는 설계 검토용 참고 자료이며 인증이나 안전 승인을 대신하지 않습니다.</p>`;
+  return { html: h, J, pk };
+}
+const RP_CSS = `.rp{box-sizing:border-box;max-width:190mm;margin:0 auto;padding:6mm 5mm;background:#fff;color:#1a2329;font:10.5pt/1.5 -apple-system,"Segoe UI","Apple SD Gothic Neo","Malgun Gothic","Hiragino Sans","Microsoft YaHei",sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact;overflow-wrap:anywhere}.rp *{box-sizing:border-box}.rp h1{font-size:18pt;line-height:1.25;margin:0 0 2mm}.rp h2{font-size:13pt;margin:7mm 0 2mm;padding-bottom:1mm;border-bottom:1.5px solid #1a2329;break-after:avoid}.rp h3{font-size:11pt;margin:4mm 0 1.5mm;break-after:avoid}.rp p{margin:0 0 2mm}.rp .by,.rp .hint,.rp figcaption{color:#56626b;font-size:9pt}.rp th,.rp table [translate=no]{overflow-wrap:normal;word-break:keep-all}.rp td{overflow-wrap:break-word}.rp .note{white-space:pre-wrap}.rp .say{font-size:12pt;font-weight:700}.rp .ok{color:#1d7a3a}.rp .no{color:#b8261d}.rp .warn{border-left:3px solid #c98a12;padding-left:3mm}.rp table{border-collapse:collapse;width:100%;margin:0 0 3mm;font-size:9pt}.rp tr{break-inside:avoid}.rp th,.rp td{border:1px solid #c4ccd2;padding:1mm 1.8mm;text-align:left;vertical-align:top}.rp th{background:#eef1f4;font-weight:600}.rp .num td:not(:first-child),.rp .num th:not(:first-child){text-align:right}.rp .kv td:first-child{width:34%;background:#f6f8f9}.rp .b td{font-weight:700}.rp figure{margin:3mm 0;break-inside:avoid}.rp img{display:block;width:100%;height:auto;max-height:92mm;object-fit:contain;border:1px solid #c4ccd2}.rp .bar{display:block;width:100%;height:3mm;margin-top:1mm}.rp .lg{display:flex;justify-content:space-between;font-size:9pt}@media (max-width:600px){.rp{padding:12px}.rp table{font-size:8pt}.rp th,.rp td{padding:3px 4px}.rp th,.rp td,.rp table [translate=no]{overflow-wrap:anywhere;word-break:normal}}`;
+// 한국어 문서 → 고른 언어 (사용자가 쓴 글과 바디 이름은 translate="no"라 그대로)
+function rpTr(html) {
+  const I = window.DLi18n; if (!I || I.lang === 'ko') return html;
+  const d = new DOMParser().parseFromString(html, 'text/html'), w = d.createTreeWalker(d.body, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) if (!n.parentElement.closest('[translate="no"]')) n.nodeValue = I.tr(n.nodeValue);
+  for (const el of d.querySelectorAll('[alt]')) el.alt = I.tr(el.alt); return d.body.innerHTML;
+}
+function rpDoc(o, shots) {
+  const b = rpBody(o, shots), html = rpTr(b.html), L = window.DLi18n ? DLi18n.lang : 'ko', tmp = new DOMParser().parseFromString(html, 'text/html').querySelector('h1').textContent;
+  return { ...b, body: html, doc: `<!doctype html><html lang="${L === 'zh' ? 'zh-CN' : L}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(tmp)}</title><style>@page{size:A4;margin:12mm 8mm}body{margin:0;background:#fff}${RP_CSS}@media print{.rp{padding:0;max-width:none}}</style></head><body><main class="rp">${html}</main></body></html>` };
+}
+function openReport() {
+  const r = sim.result; if (!r || simKindOf(r) !== 'static' || sim.running) { flash('정적 응력 해석을 먼저 실행하세요'); return; }
+  const shots = rpShots(RP_PICS.map(q => q[0])), chk = (k, l) => `<label><input type="checkbox" data-rp="${k}" ${rp[k] ? 'checked' : ''}> ${l}</label>`, inp = (k, l, ph = '') => `<label>${l} <input data-rp="${k}" value="${esc(rp[k])}" placeholder="${ph}" autocomplete="off" spellcheck="false"></label>`;
+  let D1 = null;
+  openSheet('구조 해석 보고서', `<p class="hint">지금 화면에 있는 해석 결과를 문서 하나로 만듭니다. 그림은 지금 보는 방향에서 찍습니다 — 다른 쪽을 보여 주려면 닫고 모델을 돌린 뒤 다시 여세요.</p>
+    <div class="row stkh">${inp('title', '보고서 제목', '비우면 바디 이름')}${inp('author', '보고서 작성자')}${inp('target', '목표 안전율')}${inp('du', '허용 변위 (mm)', '안 봄')}</div>
+    <label class="rpn">보고서 비고<textarea data-rp="note" rows="3" style="height:64px;min-height:64px" maxlength="4000">${esc(rp.note)}</textarea></label>
+    <div class="row stkh">${RP_PICS.map(q => chk(...q)).join('')}</div><div class="row stkh">${chk('cases', '하중 케이스 비교')}${chk('conv', '격자 수렴 검사')}${chk('fat', '피로 수명 어림')}</div>
+    <p class="hint err" id="rpErr" role="alert" hidden></p><div id="rpView" translate="no"></div>`, !D.canDownload ? [['보고서 글 복사', () => { if (!D1) return; const t = D1.doc; closeSheet(); D.openText('구조 해석 보고서', '이 화면에서는 인쇄와 파일 저장이 막혀 있습니다. 글을 복사해 .html 파일로 저장한 뒤 브라우저에서 여세요.', t); }, true]]
+    : [['HTML로 저장', () => { if (D1 && download('stress-report.html', D1.doc, 'text/html')) flash('보고서를 저장했습니다'); }], ['인쇄', () => {
+      if (!D1) return; const w = window.open('', '_blank'); if (!w) { flash('새 창을 열 수 없습니다 — HTML로 저장해서 인쇄하세요'); return; }
+      w.document.write(D1.doc); w.document.close(); Promise.all([...w.document.images].map(i => i.decode().catch(() => {}))).then(() => setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 100));
+    }, true]]);
+  const body = $('#xsBody'), host1 = $('#rpView'), sh = host1.attachShadow({ mode: 'open' }), er = $('#rpErr'); // 문서 모양이 앱과 섞이지 않게 따로 그림
+  const show = () => {
+    try { D1 = rpDoc(rp, Object.fromEntries(RP_PICS.filter(q => rp[q[0]]).map(q => [q[0], shots[q[0]]]))); er.hidden = true; sh.innerHTML = `<style>:host{display:block}${RP_CSS}</style><div class="rp">${D1.body}</div>`; }
+    catch (e) { D1 = null; er.textContent = String(e && e.message || e); er.hidden = false; sh.innerHTML = ''; }
+    host1.hidden = !D1; $('#xsActs').querySelectorAll('button').forEach(b => { b.disabled = !D1; });
+  };
+  for (const el of body.querySelectorAll('[data-rp]')) {
+    el.onchange = () => { rp[el.dataset.rp] = el.type === 'checkbox' ? el.checked : el.value.slice(0, el.dataset.rp === 'note' ? 4000 : 80); try { localStorage.setItem(RP_KEY, JSON.stringify(Object.fromEntries(Object.keys(RP_DEF).map(k => [k, rp[k]])))); } catch (_) {} show(); };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); el.blur(); } };
+  }
+  show();
+}
+// 스크립트: cad.stress와 같은 조건으로 풀어 보고서 HTML 글까지
+function reportScript(id, o, stress) {
+  const bad = m => { throw new Error('cad.stressReport: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {이름: 값, …} 형식이어야 합니다');
+  const { title = '', author = '', note = '', target = 1.5, maxDisp = '', pictures = ['load', 'vm', 'disp'], fatigue = false, save = false, ...cond } = o, pics = pictures === false ? [] : pictures === true ? RP_PICS.map(q => q[0]) : [].concat(pictures);
+  for (const k of pics) if (!RP_PICS.some(q => q[0] === k)) bad(`pictures는 ${RP_PICS.map(q => `'${q[0]}'`).join('·')} 가운데서 고릅니다`);
+  const q = { ...RP_DEF, title: String(title).slice(0, 80), author: String(author).slice(0, 80), note: String(note).slice(0, 4000), target, du: maxDisp, cases: false, conv: false, fat: !!fatigue }; try { rpCheck(q); } catch (e) { bad(e.message); }
+  const raw = {}; let out; try { out = stress(id, cond, raw); } catch (e) { bad(e.message.replace('cad.stress: ', '')); }
+  const keep = { ...sim }, x = raw.ex; let d;
+  Object.assign(sim, { open: true, kind: 'static', body: raw.list[0].id, with: raw.list.slice(1).map(b => b.id), fix: raw.fix, load: raw.load, rol: x.rol, pin: x.pin, pinAx: x.pinAx, prs: x.prs, sw: !!x.sw, swDir: x.sw ? x.sw.dir : '-z', swG: x.sw ? x.sw.g : 1, force: raw.force, dir: raw.dir, pick: null, disp: null, mode: 'vm', show: true, running: false });
+  try { sim.result = staticResult(raw.list, raw.r, raw.R, 0); sim.scale = sim.result.auto; const shots = pics.length ? rpShots(pics) : null; d = rpDoc(q, shots); }
+  finally { if (sim.disp) for (const g of sim.disp.values()) g.dispose(); Object.assign(sim, keep); rebuildScene(); }
+  if (save) download('stress-report.html', d.doc, 'text/html');
+  const at = p => p && p.toArray().map(v => +v.toFixed(4));
+  return { ok: d.J.ok, checks: d.J.L.map(c => ({ name: c.k, value: +c.val.toPrecision(6), limit: c.lim, ok: c.ok })), maxStress: out.maxStress, maxDisp: out.maxDisp, safety: out.safety, stressAt: d.pk.K.map(at), dispAt: at(d.pk.U), html: d.doc };
+}
 const prsRows = () => sim.prs.map((fc, i) => `<div style="display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:6px;align-items:center;margin-left:16px"><span class="hint" style="min-width:22px">#${i + 1}</span><input data-prv="${i}" value="${esc(String(fc.v))}" aria-label="압력면 ${i + 1} (MPa)"><span class="muted">MPa</span><button class="btn" data-thdel="prs:${i}" title="빼기">✕</button></div>`).join('');
 // 자중 칸
 function swHTML(list) {
@@ -19040,7 +19224,7 @@ function renderSimPanel() {
       <div class="legend"><i style="background:#bcc4cc"></i><span>피로 한도 아래이거나 어림하지 않는 재질</span></div>`
       : `<div style="height:12px;border-radius:3px;margin-top:10px;background:${lg}"></div>
       <div style="display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:3px"><span>0</span><span>${sim.mode === 'disp' ? fmtSmall(r.legendMax) + ' mm' : fmt(r.legendMax) + ' MPa'}</span></div>`}
-    </section>${reactHTML(r)}${fatHTML(r)}<section><h2>무리가 가는 부분</h2>${hotList(r)}
+    <div class="row" style="margin-top:10px"><button class="btn" id="rpGo" title="조건·결과 표·그림을 한 문서로 — 인쇄하거나 HTML로 저장">해석 보고서 만들기</button></div></section>${reactHTML(r)}${fatHTML(r)}<section><h2>무리가 가는 부분</h2>${hotList(r)}
       <label class="hint" for="smScale" style="display:block;margin-top:10px">변형 배율 ×${fmtSmall(sim.scale)} ${sim.scale === r.auto ? '(자동)' : ''}</label>
       <input type="range" id="smScale" min="0" max="${r.auto * 3}" step="${r.auto / 20}" value="${sim.scale}" style="width:100%">
       <div class="row" style="margin-top:6px"><label class="hint"><input type="checkbox" id="smShow" ${sim.show ? 'checked' : ''}> 결과 색 보기</label></div>
@@ -19072,6 +19256,7 @@ panel.addEventListener('click', ev => {
   else if (t.dataset.cvgo) cvGo(t.dataset.cvgo);
   else if (t.id === 'reactBolt') openBolt(true);
   else if (t.id === 'reactWeld') openWeld();
+  else if (t.id === 'rpGo') openReport();
   else if (t.id === 'smCancel') { cancelSolve(); sim.running = false; sim.prog = ''; renderPanel(); }
   else if (t.id === 'smClose') closeSim();
   else if (t.dataset.simmode) { sim.mode = t.dataset.simmode; buildSimGeom(); rebuildScene(); renderPanel(); }
