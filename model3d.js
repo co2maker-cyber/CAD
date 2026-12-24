@@ -28,8 +28,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', psplit: '출력용 분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', flexcut: '휨 무늬', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', pframe: '프로파일 프레임', fpanel: '맞물림 판', ecase: '전자 케이스', hinge: '경첩', jar: '나사 뚜껑 용기', dorg: '서랍 정리함', pegh: '타공판 걸이', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', qrcode: 'QR 코드', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', psplit: '⊟', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', flexcut: '≬', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', pframe: '⧉', fpanel: '⊞', ecase: '▣', hinge: '⋈', jar: '⛃', dorg: '▦', pegh: '⥾', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', qrcode: '▚', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', psplit: '출력용 분할', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', flexcut: '휨 무늬', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', pframe: '프로파일 프레임', fpanel: '맞물림 판', ecase: '전자 케이스', hinge: '경첩', jar: '나사 뚜껑 용기', dorg: '서랍 정리함', pegh: '타공판 걸이', wjoin: '나무 이음', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', qrcode: 'QR 코드', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', psplit: '⊟', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', flexcut: '≬', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', pframe: '⧉', fpanel: '⊞', ecase: '▣', hinge: '⋈', jar: '⛃', dorg: '▦', pegh: '⥾', wjoin: '⊏', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', qrcode: '▚', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -96,6 +96,7 @@ const DEFAULTS = {
   iring: { m: 2, n: 60, n2: 20, h: 8, hb: 6, pa: 20, beta: 0, left: false, dbl: false, bl: 0, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   carrier: { n: 3, r: 40, d: 6, l: 9, h: 4, d2: 96, bore: 8, rz: 0, x: 0, y: 0, z: 0, op: 'new', target: '' },
   part: { src: '', pname: '', pb: '', cfg: '', vals: {}, grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
+  wjoin: { kind: 'dove', lk: 'corner', ta: 18, tb: 18, wa: 100, wb: 60, la: 150, lb: 120, n: 0, ang: 8, pw: 0, lp: 0, ol: 60, tt: 0, tw: 0, tl: 0, dg: 1, gd: 0, stp: 0, off: 0, cl: 0.1, ex: 0, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   pegh: { kind: 'hook', p: 25.4, D: 6.35, T: 6.35, d: 0, br: 0, cl: 0.2, t: 4, bh: 0, dp: 30, hl: 12, aw: 0, ta: 5, n: 1, sp: 30, W: 100, nh: 0, hd: 8, nd: 0, hf: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   dorg: { W: 300, D: 200, H: 0, nx: 6, ny: 4, gp: 0.5, bt: 1, rh: 4, rt: 2, r: 4, bh: 40, w: 1.2, t: 1.2, dw: 1.2, cl: 0.25, bx: 220, by: 220, lip: false, lay: 'on', part: 'base', cx: 0, cy: 0, ca: 1, cb: 1, dx: 1, dy: 1, au: false, grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   jar: { d: 50, h: 40, w: 2, b: 2, lw: 2, lt: 2, p: 4, st: 1, e: 1.2, nt: 1.5, cl: 0.3, ag: 0.5, gn: 24, gd: 1, c: 0.8, grip: 'rib', place: 'side', flush: true, oa: 0, part: 'base', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
@@ -123,7 +124,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'pframe', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'hinge', 'jar', 'dorg', 'pegh', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'qrcode', 'mesh', 'part'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'pframe', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'hinge', 'jar', 'dorg', 'pegh', 'wjoin', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'qrcode', 'mesh', 'part'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -805,6 +806,7 @@ function sanitizeState(d) {
   for (const f of feats) if (LINKS.includes(f.type)) { if (!LINK_PARTS[f.type].some(p => p[0] === f.part)) f.part = 'ground'; f.inv = !!f.inv; f.tr = f.tr !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of linkKeys(f.type)) if (typeof DEFAULTS[f.type][k] === 'number' && !numOk(f[k])) f[k] = DEFAULTS[f.type][k]; }
   for (const f of feats) if (f.type === 'fillet3d') { f.vr = !!f.vr; if (!numOk(f.r2)) f.r2 = 1; f.vpts = String(f.vpts ?? '').slice(0, 200); if (f.vmode !== 'smooth') f.vmode = 'lin'; f.vflip = !!f.vflip; }
   for (const f of feats) if (f.type === 'part') { f.src = String(f.src || ''); f.pname = String(f.pname || '').slice(0, 60); f.pb = String(f.pb || ''); f.cfg = String(f.cfg || '').slice(0, 40); f.vals = cleanVars(f.vals); f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; delete f.pv; for (const k of ['x', 'y', 'z', 'rz']) if (!numOk(f[k])) f[k] = 0; }
+  for (const f of feats) if (f.type === 'wjoin') { if (!WJ_KINDS[f.kind]) f.kind = 'dove'; if (!WJ_LAPS[f.lk]) f.lk = 'corner'; f.part = f.part === 'b' ? 'b' : 'a'; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of WJ_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.wjoin[k]; }
   for (const f of feats) if (f.type === 'pegh') { if (!PG_KINDS[f.kind]) f.kind = 'hook'; for (const k of PG_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.pegh[k]; }
   for (const f of feats) if (f.type === 'dorg') { if (!DG_PARTS[f.part]) f.part = 'base'; f.lay = f.lay === 'side' ? 'side' : 'on'; f.lip = !!f.lip; f.au = !!f.au; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of [...DG_NUM, ...DG_OWN]) if (!numOk(f[k])) f[k] = DEFAULTS.dorg[k]; }
   for (const f of feats) if (f.type === 'jar') { if (!JAR_PARTS[f.part]) f.part = 'base'; f.grip = f.grip === 'none' ? 'none' : 'rib'; f.place = f.place === 'closed' ? 'closed' : 'side'; f.flush = f.flush !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of JAR_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.jar[k]; }
@@ -2278,6 +2280,7 @@ function toolGeom(f, ents) {
     case 'worm': g = wormGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'iring': g = iringGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'part': return partGeom(f);
+    case 'wjoin': g = wjGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'pegh': g = pgGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'dorg': g = dgGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'jar': g = jarGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
@@ -2302,7 +2305,7 @@ function toolGeom(f, ents) {
     case 'qrcode': g = qrGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'mesh': g = meshGeom(f); g.translate(+f.x, +f.y, +f.z); break;
   }
-  return prep(g, f.type === 'ecase' || f.type === 'hinge' || f.type === 'jar' || f.type === 'dorg' || f.type === 'pegh' || f.type === 'qrcode' || MECHS.includes(f.type) || LINKS.includes(f.type));
+  return prep(g, f.type === 'ecase' || f.type === 'wjoin' || f.type === 'hinge' || f.type === 'jar' || f.type === 'dorg' || f.type === 'pegh' || f.type === 'qrcode' || MECHS.includes(f.type) || LINKS.includes(f.type));
 }
 // ---- 표준 부품 (볼트·너트·와셔·평기어)
 // ISO 미터 보통 나사: [피치, 육각 맞변, 볼트 머리 높이, 너트 높이, 와셔 안지름, 와셔 바깥지름, 와셔 두께, 소켓 머리 지름, 육각 렌치]
@@ -3109,7 +3112,7 @@ function fpInfoText(f) {
   try { const P = fpPlan(f), q = v => +v.toFixed(3); return `안쪽 크기 ${P.inner.map(q).join(' × ')} mm · 손가락 X ${q(P.fing[0])} mm × ${P.n[0]}칸 · Y ${q(P.fing[1])} mm × ${P.n[1]}칸 · Z ${q(P.fing[2])} mm × ${P.n[2]}칸` + (f.grp ? ' · 치수를 고치면 이 상자의 판이 모두 함께 바뀝니다' : ''); } catch (e) { return e.message; }
 }
 // 한 판의 치수를 고치면 같은 상자의 다른 판도 같은 값으로
-function fpSync(f) { linkSync(f); hgSync(f); jarSync(f); dgSync(f); if (f.type === 'part' && f.grp) for (const g of state.features) if (g !== f && g.type === 'part' && g.grp === f.grp) for (const k of PART_SYNC) g[k] = clone(f[k]); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
+function fpSync(f) { linkSync(f); hgSync(f); jarSync(f); dgSync(f); wjSync(f); if (f.type === 'part' && f.grp) for (const g of state.features) if (g !== f && g.type === 'part' && g.grp === f.grp) for (const k of PART_SYNC) g[k] = clone(f[k]); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
 // o = {w, d, h, t, fw, lid, inside(치수 = 안쪽 크기), x, y, z} → 판 피처 목록 (수식 문자열 그대로 둠)
 function fpBox(o) {
   const add = (v, k) => isExpr(v) || isExpr(o.t) ? `(${v})+${k}*(${o.t})` : +v + k * +o.t, f = { ...clone(DEFAULTS.fpanel), type: 'fpanel' };
@@ -3426,6 +3429,141 @@ function openHinge(fid) { // fid = 고칠 경첩의 피처 (없으면 새로)
   };
   openSheet(src ? '경첩 고치기' : '경첩 만들기', h, [['취소', closeSheet], [src ? '고친 값으로 바꾸기' : '경첩 만들기', make, true]]); xsheet.querySelector('.sheet').classList.add('ec');
   for (const el of body.querySelectorAll('[data-hg]')) { el.oninput = el.onchange = show; el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); make(); } }; } show(); const w = $('#hg-len'); w.focus(); w.select();
+}
+// ---------------------------------------------------------------- 나무 이음 (wjoin)
+//  부품 하나(part a | b), 같은 grp = 한 이음. 두 판 모두 (u, v, w) 격자 칸을 채운 모양이라 불리언 없이 닫힘 — v 줄만 u에 따라 기울 수 있음(주먹장)
+//  dove 모서리 주먹장 · lap 반턱 · tenon 장부 · slide 홈 끼움. cl = 맞닿는 옆면 사이 틈(면에 수직), ex = 조립 방향으로 벌려 놓은 거리
+const WJ_KINDS = { dove: '주먹장 (모서리)', lap: '반턱 이음', tenon: '장부 이음', slide: '홈 끼움' };
+const WJ_LAPS = { corner: '모서리 (ㄱ자)', tee: '끝과 가운데 (ㅜ자)', cross: '가운데끼리 (십자)', end: '길이로 잇기' };
+const WJ_PARTS = { dove: ['꼬리 판', '핀 판'], lap: ['위 판', '아래 판'], tenon: ['장부 판', '장부 구멍 판'], slide: ['끼우는 판', '홈 판'] };
+const WJ_LAB = {
+  dove: { ta: '꼬리 판 두께', tb: '핀 판 두께', wa: '두 판의 폭', la: '꼬리 판 길이', lb: '핀 판 높이', n: '주먹장 수 (0 = 자동)', ang: '주먹장 기울기°', pw: '핀의 좁은 쪽 폭 (0 = 자동)', lp: '앞에 남길 두께 (0 = 관통)' },
+  lap: { ta: '두 판의 두께', wa: '위 판 폭', wb: '아래 판 폭', la: '위 판 길이', lb: '아래 판 길이', ol: '겹치는 길이', off: '가운데에서 옮김' },
+  tenon: { ta: '장부 판 두께', tb: '장부 구멍 판 두께', wa: '장부 판 폭', wb: '장부 구멍 판 폭', la: '장부 판 길이', lb: '장부 구멍 판 길이', tt: '장부 두께 (0 = 자동)', tw: '장부 폭 (0 = 자동)', tl: '장부 길이 (0 = 자동)', dg: '장부 끝 여유', off: '가운데에서 옮김' },
+  slide: { ta: '끼우는 판 두께', tb: '홈 판 두께', wa: '두 판의 폭', la: '끼우는 판 길이', lb: '홈 판 높이', gd: '끼우는 깊이 (0 = 자동)', ang: '홈 기울기° (0 = 곧은 홈)', stp: '앞에서 막을 길이 (0 = 끝까지)', off: '가운데에서 옮김' },
+};
+const WJ_ANY = { cl: '끼움 틈새', ex: '벌려 놓을 거리' };
+const WJ_NUM = ['ta', 'tb', 'wa', 'wb', 'la', 'lb', 'n', 'ang', 'pw', 'lp', 'ol', 'tt', 'tw', 'tl', 'dg', 'gd', 'stp', 'off', 'cl', 'ex', 'x', 'y', 'z', 'rz'], WJ_KEYS = ['kind', 'lk', ...WJ_NUM];
+function wjFields(f) { // 이 종류에서 쓰는 칸 [키, 라벨]
+  const L = Object.entries({ ...(WJ_LAB[f.kind] || WJ_LAB.dove), ...WJ_ANY }); if (f.kind !== 'lap') return L;
+  return L.filter(([k]) => k === 'ol' ? f.lk === 'end' : k === 'wb' ? f.lk !== 'end' : k === 'off' ? f.lk === 'tee' || f.lk === 'cross' : true);
+}
+// 칸 채우기 → 크기 0인 칸을 뺀 격자 {U, V(줄마다 u 자리별 값), W, on(i, j, k)}
+function wjGrid(U, V, W, occ) {
+  const e = 1e-7, I = [], J = [], K = []; for (let i = 0; i + 1 < U.length; i++) if (U[i + 1] - U[i] > e) I.push(i); for (let j = 0; j + 1 < V.length; j++) if (V[j].some((v, i) => V[j + 1][i] - v > e)) J.push(j); for (let k = 0; k + 1 < W.length; k++) if (W[k + 1] - W[k] > e) K.push(k);
+  const us = [...I, I[I.length - 1] + 1], T = I.map(i => J.map(j => K.map(k => !!occ(i, j, k))));
+  return { U: us.map(i => U[i]), V: [...J, J[J.length - 1] + 1].map(j => us.map(i => V[j][i])), W: [...K, K[K.length - 1] + 1].map(k => W[k]), on: (i, j, k) => !!(T[i] && T[i][j] && T[i][j][k]), n: [I.length, J.length, K.length] };
+}
+const WJ_DIR = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+function wjFace(G, i, j, k, d) { // 칸의 한 면 = 네 점 (바깥에서 보아 반시계)
+  const p = (a, b, c) => [G.U[i + a], G.V[j + b][i + a], G.W[k + c]], s = d % 2 ? 0 : 1;
+  const F = d < 2 ? [p(s, 0, 0), p(s, 1, 0), p(s, 1, 1), p(s, 0, 1)] : d < 4 ? [p(0, s, 0), p(0, s, 1), p(1, s, 1), p(1, s, 0)] : [p(0, 0, s), p(1, 0, s), p(1, 1, s), p(0, 1, s)]; return s ? F : F.reverse();
+}
+function wjPlan(f) {
+  const kind = WJ_KINDS[f.kind] ? f.kind : 'dove', lk = WJ_LAPS[f.lk] ? f.lk : 'corner', q = { kind, lk }, lab = Object.fromEntries(wjFields({ kind, lk }));
+  for (const k of WJ_NUM) { q[k] = +f[k]; if (!isFinite(q[k])) throw new Error('이음 치수는 숫자여야 합니다'); }
+  const r2 = v => +v.toFixed(2), need = (k, a, b, v = q[k]) => { if (!(b >= a - 1e-9 && v >= a - 1e-9 && v <= b + 1e-9)) { if (b < a) throw new Error(`${lab[k]}: 들어갈 자리가 없습니다 — 판을 키우거나 틈새를 줄이세요`); throw new Error(`${lab[k]}: ${Math.ceil(a * 100 - 1e-6) / 100} ~ ${Math.floor(b * 100 + 1e-6) / 100} 사이의 값을 넣으세요`); } return v; };
+  const { ta, wa, cl, ex } = q, h = wa / 2, RAD = Math.PI / 180, flat = (L, m) => L.map(v => Array(m).fill(v)); need('ta', 1, 500); need('wa', 5, 3000); need('cl', 0, 3); need('ex', 0, 5000); let A, B, dir, area, info;
+  if (kind === 'dove') {
+    const tb = need('tb', 1, 500), lp = need('lp', 0, tb - 1), L = tb - lp, la = need('la', L + 1, 10000), lb = need('lb', ta + 1, 10000), a = need('ang', 1, 30) * RAD, s = cl / Math.cos(a), dk = L * Math.tan(a), pw = q.pw ? need('pw', 1 + s, wa) : Math.max(tb / 3, 1 + s), wide = n => (wa - (n + 1) * pw) / n, ok = n => wide(n) - 2 * dk - 2 * s >= 2;
+    if (!Number.isInteger(q.n) || q.n < 0 || q.n > 60) throw new Error(`${lab.n}: 0 ~ 60 사이의 정수를 넣으세요`); let n = q.n || Math.min(60, Math.max(1, Math.round((wa - pw) / (2.2 * tb + pw)))); if (!q.n) while (n > 1 && !ok(n)) n--;
+    if (!ok(n)) throw new Error('주먹장이 들어갈 폭이 모자랍니다 — 수나 기울기를 줄이거나 판을 넓히세요');
+    const TW = wide(n), edge = (g, x) => { const R = [-h]; for (let i = 0; i < n; i++) { const c = -h + pw + TW / 2 + i * (TW + pw), w = TW / 2 - (x > lp ? dk : 0) - g; R.push(c - w, c + w); } R.push(h); return R; }, lines = (g, xs) => { const C = xs.map(x => edge(g, x)); return C[0].map((_, j) => C.map(c => c[j])); }, z = lb - ta;
+    A = wjGrid([lp, tb, lp + la], lines(s, [lp, tb, lp + la]), [z, lb], (i, j) => i === 1 || j % 2 === 1); B = wjGrid([0, lp, tb], lines(0, [0, lp, tb]), [0, z, lb], (i, j, k) => k === 0 || i === 0 || j % 2 === 0);
+    dir = [0, 0, 1]; area = 2 * n * L / Math.cos(a) * ta; info = { n, tail: TW, neck: TW - 2 * dk, pin: pw, len: L };
+  } else if (kind === 'lap') {
+    const end = lk === 'end', zone = end ? need('ol', 2, 3000) : need('wb', 5, 3000), z = [0, ta / 2, ta]; let ux, by; const mid = lk === 'cross';
+    const la = need('la', zone + (mid ? 2 : 1) * (cl + 1), 10000), lb = need('lb', (end ? zone : wa) + (lk === 'tee' || mid ? 2 : 1) * (cl + 1), 10000), off = end || lk === 'corner' ? 0 : need('off', -(lb - wa) / 2 + cl + 1, (lb - wa) / 2 - cl - 1);
+    const x0 = mid ? (zone - la) / 2 : 0; ux = mid ? [x0, -cl, zone + cl, x0 + la] : [0, 0, zone + cl, la];
+    A = wjGrid(ux, flat([-h, h], 4), z, (i, j, k) => k === 1 || i !== 1);
+    if (end) B = wjGrid([zone - lb, -cl, zone], flat([-h, h], 3), z, (i, j, k) => k === 0 || i === 0);
+    else { by = lk === 'corner' ? [-h, -h, h + cl, lb - h] : [-lb / 2 - off, -h - cl, h + cl, lb / 2 - off]; B = wjGrid([0, zone], flat(by, 2), z, (i, j, k) => k === 0 || j !== 1); }
+    dir = [0, 0, 1]; area = zone * wa; info = { half: ta / 2, zone };
+  } else if (kind === 'tenon') {
+    const tb = need('tb', 2 + 2 * cl + 1, 500), wb = need('wb', 5, 3000), dg = need('dg', 0, 50), tt = q.tt ? need('tt', 1, Math.min(ta, tb - 2 - 2 * cl)) : Math.min(ta, Math.max(1, Math.min(ta / 3, tb - 2 - 2 * cl))), tw = q.tw ? need('tw', 1, wa) : wa - 2 * Math.min(wa / 6, 15), tl = q.tl ? need('tl', 1, wb) : wb * 2 / 3, thru = tl >= wb - 1e-6;
+    if (!thru && tl + dg > wb - 1 + 1e-9) throw new Error(`${lab.tl}: ${r2(wb - 1 - dg)} 이하로 하거나 관통하려면 ${r2(wb)}를 넣으세요`);
+    const la = need('la', tl + 1, 10000), lb = need('lb', tw + 2 * cl + 4, 10000), m = (lb - tw) / 2 - cl - 2, off = need('off', -m, m), zc = Math.max(ta, tb) / 2, x = wb - tl;
+    A = wjGrid([x, wb, x + la], flat([-h, -tw / 2, tw / 2, h], 3), [zc - ta / 2, zc - tt / 2, zc + tt / 2, zc + ta / 2], (i, j, k) => i === 1 || (j === 1 && k === 1));
+    B = wjGrid(thru ? [0, 0, wb] : [0, x - dg, wb], flat([-lb / 2 - off, -tw / 2 - cl, tw / 2 + cl, lb / 2 - off], 3), [zc - tb / 2, zc - tt / 2 - cl, zc + tt / 2 + cl, zc + tb / 2], (i, j, k) => i === 0 || j !== 1 || k !== 1);
+    dir = [1, 0, 0]; area = 2 * tl * tw; info = { tt, tw, tl, thru, mortise: [tt + 2 * cl, tw + 2 * cl, thru ? wb : tl + dg] };
+  } else { // slide: (u, v, w) = (x, z, y)
+    const tb = need('tb', 2, 500), gd = q.gd ? need('gd', 0.5, tb - 1) : tb / 3, a = need('ang', 0, 30) * RAD, dk = gd * Math.tan(a), s = cl / Math.cos(a), stp = need('stp', 0, wa - cl - 2), la = need('la', gd + 1, 10000), lb = need('lb', ta + 2 * s + 4, 10000), m = (lb - ta) / 2 - s - 2, off = need('off', -m, m), zc = lb / 2 + off, x = tb - gd, t = ta / 2;
+    if (!(ta - 2 * dk >= Math.max(1, ta * 0.3))) throw new Error('홈 입구가 너무 좁아집니다 — 기울기나 끼우는 깊이를 줄이세요');
+    A = wjGrid([x, tb, x + la], [[-t, -t, -t], [-t, dk - t, dk - t], [t, t - dk, t - dk], [t, t, t]].map(L => L.map(v => v + zc)), [-h, stp ? stp + cl - h : -h, h], (i, j, k) => i === 1 || (j === 1 && k === 1));
+    B = wjGrid([0, x, tb], [[0, 0, 0], [zc - t - s, zc - t - s, zc - t + dk - s], [zc + t + s, zc + t + s, zc + t - dk + s], [lb, lb, lb]], [-h, stp - h, h], (i, j, k) => i === 0 || j !== 1 || k === 0);
+    dir = [0, 0, 1]; area = 2 * gd / Math.cos(a) * (wa - stp - (stp ? cl : 0)); info = { gd, mouth: ta - 2 * dk + 2 * s, straight: a === 0 };
+  }
+  return { q, kind, lk, A, B, dir, ex, area, info, swap: kind === 'slide' };
+}
+function wjGeom(f) {
+  const P = wjPlan(f), G = f.part === 'b' ? P.B : P.A, out = [], e = f.part === 'b' ? [0, 0, 0] : P.dir.map(v => v * P.ex), at = p => { const [u, v, w] = p.map((c, i) => c + e[i]); return P.swap ? [u, w, v] : [u, v, w]; };
+  for (let i = 0; i < G.n[0]; i++) for (let j = 0; j < G.n[1]; j++) for (let k = 0; k < G.n[2]; k++) if (G.on(i, j, k)) WJ_DIR.forEach((d, n) => {
+    if (G.on(i + d[0], j + d[1], k + d[2])) return; let F = wjFace(G, i, j, k, n).map(at); if (P.swap) F = F.reverse(); out.push(...F[0], ...F[1], ...F[2], ...F[0], ...F[2], ...F[3]);
+  });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3)); g.computeVertexNormals(); return g;
+}
+function wjInfoText(f) {
+  try {
+    const P = wjPlan(f), I = P.info, q = v => +v.toFixed(2), S = P.kind === 'dove' ? [`주먹장 ${I.n}개`, `꼬리 끝 폭 ${q(I.tail)} mm, 목 폭 ${q(I.neck)} mm`, `핀의 좁은 쪽 ${q(I.pin)} mm`] : P.kind === 'lap' ? [`두께 절반 ${q(I.half)} mm씩 파냄`] : P.kind === 'tenon' ? [`장부 ${q(I.tt)} × ${q(I.tw)} × ${q(I.tl)} mm`, `장부 구멍 ${I.mortise.map(q).join(' × ')} mm`, I.thru ? '관통 장부' : '막힌 장부'] : [`끼우는 깊이 ${q(I.gd)} mm`, `홈 입구 폭 ${q(I.mouth)} mm`];
+    S.push(`풀 붙는 주된 면 ${q(P.area / 100)} cm²`); if (P.q.cl < 0.05) S.push('틈새가 거의 없어 깎거나 출력하면 안 들어갈 수 있습니다'); if ((P.kind === 'dove' || P.kind === 'slide') && P.q.ang > 15) S.push('기울기가 커서 뾰족한 끝이 결을 따라 떨어지기 쉽습니다'); return S.join(' · ');
+  } catch (e) { return e.message; }
+}
+function wjParts(o) {
+  const f = { ...clone(DEFAULTS.wjoin), type: 'wjoin' }; for (const k of WJ_KEYS) if (o[k] != null) f[k] = o[k];
+  return { plan: wjPlan(resolveFeat(f, true)), feats: ['a', 'b'].map(part => ({ ...f, part })) };
+}
+const wjKin = s => state.features.filter(x => x === s || x.type === 'wjoin' && s.grp && x.grp === s.grp);
+const wjName = (f, no) => { const s = WJ_PARTS[f.kind][f.part === 'b' ? 1 : 0]; return (window.DLi18n ? DLi18n.tr(s) : s) + (no > 1 ? ' ' + no : ''); };
+function wjInsert(B, put) {
+  const no = new Set(state.features.filter(x => x.type === 'wjoin').map(x => x.grp || -x.id)).size + 1, ids = {}; let grp = 0;
+  for (const q of B.feats) { const f = put({ ...q, grp }); if (!grp) grp = f.grp = f.id; ids[q.part] = 'b' + f.id; Object.assign(state.props['b' + f.id] ||= {}, { name: wjName(q, no), mat: 'wood' }); } return ids;
+}
+function wjSync(f) { if (f.type === 'wjoin') for (const g of wjKin(f)) if (g !== f) for (const k of WJ_KEYS) g[k] = f[k]; } // 한 판을 고치면 다른 판도
+function wjSVG(f0) { // 두 판을 떼어 놓은 입체 그림 — 격자 칸을 먼 것부터 그림
+  const Q = wjPlan(f0).q, m = Math.max(Q.ta, Q.tb) * 2.5; let P; // 긴 판은 이음 가까이만
+  try { const z = Q.kind === 'dove' ? [Q.tb, Q.ta] : Q.kind === 'lap' ? Q.lk === 'end' ? [Q.ol, Q.ol] : [Q.wb, Q.wa] : Q.kind === 'tenon' ? [Q.wb, Q.wa] : [Q.tb, Q.ta]; P = wjPlan({ ...Q, off: 0, la: Math.min(Q.la, z[0] + 2 * m), lb: Math.min(Q.lb, z[1] + 2 * m) }); } catch (_) { P = wjPlan(Q); }
+  const cam = Q.kind === 'dove' ? [-0.62, -0.75, 0.62] : Q.kind === 'slide' ? [0.6, 0.55, -0.8] : [0.6, -0.8, 0.6], ln = Math.hypot(cam[0], cam[P.swap ? 2 : 1]), c0 = cam[0], c1 = P.swap ? cam[2] : cam[1], cz = P.swap ? cam[1] : cam[2], L3 = Math.hypot(ln, cz);
+  const pr = (p, e) => { const u = p[0] + e[0], y = (P.swap ? p[2] : p[1]) + e[1], z = (P.swap ? p[1] : p[2]) + e[2]; return [(-c1 * u + c0 * y) / ln, -(z * ln - (c0 * u + c1 * y) / ln * cz) / L3]; };
+  const box = [1e9, 1e9, -1e9, -1e9], n2 = v => +v.toFixed(2), gap = Math.max(Q.ta, Q.tb) * 1.6, ox = Q.kind === 'tenon' ? P.info.tl + gap * 0.6 : Q.kind === 'slide' ? P.info.gd + gap : 0, mv = Q.kind === 'dove' || Q.kind === 'lap' ? [0, 0, Q.ta + gap] : [ox, 0, 0]; let s = '';
+  const draw = (G, e, base) => {
+    const ord = a => { const R = [...Array(G.n[a]).keys()]; return cam[a] < 0 ? R.reverse() : R; }, col = t => `rgb(${base.map(v => Math.round(v * t)).join(',')})`; let o = '';
+    for (const i of ord(0)) for (const j of ord(1)) for (const k of ord(2)) if (G.on(i, j, k)) WJ_DIR.forEach((d, n) => {
+      if (G.on(i + d[0], j + d[1], k + d[2])) return; const F = wjFace(G, i, j, k, n), a = [0, 1, 2].map(t => F[1][t] - F[0][t]), b = [0, 1, 2].map(t => F[3][t] - F[0][t]), N = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; if (N[0] * cam[0] + N[1] * cam[1] + N[2] * cam[2] <= 1e-9) return;
+      const X = F.map(p => pr(p, e)); for (const [x, y] of X) { box[0] = Math.min(box[0], x); box[1] = Math.min(box[1], y); box[2] = Math.max(box[2], x); box[3] = Math.max(box[3], y); }
+      const up = P.swap ? 1 : 2, ax = n >> 1; o += `<path d="M${X.map(p => p.map(n2).join(' ')).join('L')}Z" fill="${col(ax === up ? 1 : ax === 0 ? 0.72 : 0.86)}" stroke="${col(ax === up ? 1 : ax === 0 ? 0.72 : 0.86)}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`;
+      F.forEach((p, t) => { // 같은 평면으로 이어지는 변은 선을 긋지 않음
+        const r = F[(t + 1) % 4], c = [0, 1, 2].map(w => F.reduce((z, y) => z + y[w], 0) / 4), h = [0, 1, 2].map(w => (p[w] + r[w]) / 2 - c[w]), run = Math.abs(p[0] - r[0]) > 1e-9 ? 0 : Math.abs(p[2] - r[2]) > 1e-9 ? 2 : 1, at = 3 - ax - run, m = [i, j, k]; m[at] += h[at] > 0 ? 1 : -1;
+        let same = G.on(...m) && !G.on(m[0] + d[0], m[1] + d[1], m[2] + d[2]); if (same && ax === 1 && at === 0) { const l = j + (n === 2 ? 1 : 0), sl = v => (G.V[l][v + 1] - G.V[l][v]) / (G.U[v + 1] - G.U[v]); same = Math.abs(sl(i) - sl(m[0])) < 1e-9; }
+        if (!same) { const [A, B] = [X[t], X[(t + 1) % 4]]; o += `<path d="M${A.map(n2).join(' ')}L${B.map(n2).join(' ')}" fill="none" stroke="#3d2610" stroke-width="1.1" vector-effect="non-scaling-stroke" stroke-linecap="round"/>`; }
+      });
+    }); return o;
+  };
+  s = draw(P.B, [0, 0, 0], [196, 142, 88]) + draw(P.A, mv, [232, 194, 140]); const v = (box[2] - box[0]) * 0.03 + 1;
+  return `<svg class="nsv" style="max-height:40vh" viewBox="${n2(box[0] - v)} ${n2(box[1] - v)} ${n2(box[2] - box[0] + 2 * v)} ${n2(box[3] - box[1] + 2 * v)}" role="img" aria-label="나무 이음 미리보기">${s}</svg>`;
+}
+function openWoodJoint(fid) { // fid = 고칠 이음의 피처 (없으면 새로)
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; } if (placing) endPlace(); measureOff();
+  const src = fid && state.features.find(x => x.id === fid && x.type === 'wjoin'), kin = src ? wjKin(src) : [], o = { ...DEFAULTS.wjoin, ...(src || lastDims.wjoin || {}) }, body = () => $('#xsBody'), ex = ' autocomplete="off" spellcheck="false"'; if (!WJ_KINDS[o.kind]) o.kind = 'dove'; if (!WJ_LAPS[o.lk]) o.lk = 'corner';
+  const sel = (k, l, L) => `<label for="wj-${k}">${l}</label><select id="wj-${k}" data-wjs="${k}">${opts(Object.entries(L), o[k])}</select>`, inp = ([k, l]) => `<label for="wj-${k}">${l}</label><input id="wj-${k}" data-wj="${k}" value="${esc(o[k])}"${ex}>`;
+  const html = () => { const L = wjFields(o), size = ['ta', 'tb', 'wa', 'wb', 'la', 'lb'], how = { dove: '꼬리 판을 핀 판 위에서 내려 끼웁니다.', lap: '위 판을 아래 판에 덮어 붙입니다. 잡아당기는 힘은 풀이나 나사가 버팁니다.', tenon: '장부 판을 장부 구멍 판의 옆면으로 밀어 넣습니다. 장부 길이를 장부 구멍 판 폭과 같게 하면 관통합니다.', slide: '끼우는 판을 뒤쪽에서 홈을 따라 밀어 넣습니다. 기울기가 있으면 잡아당겨도 빠지지 않습니다.' }[o.kind];
+    return `<p class="hint">두 판을 잇는 모양을 깎아 넣은 판 두 장을 만듭니다. 단위 mm · 치수 칸은 변수 수식 가능</p><div class="ecw"><div><div class="fields dimf">${sel('kind', '나무 이음 종류', WJ_KINDS)}${o.kind === 'lap' ? sel('lk', '반턱 자리', WJ_LAPS) : ''}</div>
+    <h3>판 크기</h3><div class="fields dimf">${L.filter(e => size.includes(e[0])).map(inp).join('')}</div><h3>이음 모양</h3><div class="fields dimf">${L.filter(e => !size.includes(e[0])).map(inp).join('')}</div></div>
+    <div><div id="wjView"></div><p class="hint" id="wjInfo"></p><p class="dlg-err" id="wjErr"></p><p class="hint">${how}</p><p class="hint">그림은 두 판을 떼어 놓은 모양이고 긴 판은 이음 가까이만 그립니다. 끼움 틈새는 맞닿는 옆면 사이의 틈입니다.</p><p class="hint">안쪽 모서리는 각지게 만듭니다. 라우터나 CNC로 깎으면 날 반지름만큼 둥글게 남으니 끌로 다듬으세요. 이음이 버티는 힘은 계산하지 않습니다.</p></div></div>`; };
+  const keep = () => { for (const el of body().querySelectorAll('[data-wj]')) o[el.dataset.wj] = stkStr(el.value); };
+  const show = () => { const err = $('#wjErr'), info = $('#wjInfo'), vw = $('#wjView'); try { const q = {}; for (const el of body().querySelectorAll('[data-wj]')) { const v = stkStr(el.value); if (v === '') throw new Error(`${el.previousElementSibling.textContent}: 숫자를 입력하세요`); exprValue(v); q[el.dataset.wj] = isExpr(v) ? v : +v; }
+      for (const k of WJ_NUM) if (!(k in q) && !numOk(o[k])) o[k] = DEFAULTS.wjoin[k]; const B = wjParts({ ...o, ...q }); err.textContent = ''; info.textContent = wjInfoText(resolveFeat(B.feats[0], true)); vw.innerHTML = wjSVG(resolveFeat(B.feats[0], true)); return B; } catch (e) { err.textContent = e.message; info.textContent = ''; vw.innerHTML = ''; return null; } };
+  const make = () => {
+    const B = show(); if (!B) return; const F = B.feats[0]; let L; checkpoint();
+    if (src) { const old = kin.map(x => wjName(x, 1)); for (const k of WJ_KEYS) src[k] = F[k]; if (!src.grp) src.grp = src.id; wjSync(src); kin.forEach((x, i) => { const p = (state.props['b' + x.id] ||= {}); if (!p.name || p.name.startsWith(old[i])) p.name = wjName(x, 1) + (p.name || '').slice(old[i].length); }); L = kin.map(x => 'b' + x.id); }
+    else { lastDims.wjoin = Object.fromEntries(WJ_KEYS.filter(k => !['x', 'y', 'z', 'rz'].includes(k)).map(k => [k, F[k]])); try { localStorage.setItem(DIMS_KEY, JSON.stringify(lastDims)); } catch (_) {}
+      if (bodies.length) { const lo = Math.min(P0(B.plan.A), P0(B.plan.B)), x = +(sceneBox().max.x - lo + 20).toFixed(3); for (const f of B.feats) f.x = x; } L = Object.values(wjInsert(B, p => insertFeat({ ...p, id: state.nextFid++ }))); }
+    closeSheet(); persist(); regen(); selSet = new Set(L.filter(id => findBody(id))); selBody = [...selSet].pop() || null; regen(); if (!src) setView(); flash(src ? '이음을 고쳤습니다' : '이음을 낸 판 두 장을 만들었습니다');
+  }, P0 = G => G.U[0];
+  const bind = () => {
+    for (const el of body().querySelectorAll('[data-wj]')) { el.oninput = el.onchange = show; el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); make(); } }; }
+    for (const el of body().querySelectorAll('[data-wjs]')) el.onchange = () => { keep(); o[el.dataset.wjs] = el.value; const id = el.id; body().innerHTML = html(); bind(); $('#' + id).focus(); }; show();
+  };
+  openSheet(src ? '나무 이음 고치기' : '나무 이음 만들기', html(), [['취소', closeSheet], [src ? '고친 값으로 바꾸기' : '이음 만들기', make, true]]); xsheet.querySelector('.sheet').classList.add('ec'); bind(); $('#wj-kind').focus();
 }
 // ---------------------------------------------------------------- 나사 뚜껑 용기 (jar)
 //  부품 하나(part base 통 | lid 뚜껑), 같은 grp = 한 용기, 원점 = 통 바닥 가운데. 두 부품 모두 (z, 반지름) 고리를 이은 회전체라 불리언 없이 닫힘
@@ -3931,7 +4069,7 @@ function openLib() {
   $('#lbIn').onclick = () => $('#lbFile').click(); $('#lbFile').onchange = async () => { const f = $('#lbFile').files[0]; if (!f) return; const txt = await f.text(); again(() => { U.ask = ''; U.del = null; const r = libRead(txt); libSay(`부품 ${r.add}개를 더했습니다` + (r.same ? ` · 이미 있는 것 ${r.same}개` : '') + (r.bad ? ` · 읽지 못한 것 ${r.bad}개` : ''), !r.add && !!r.bad); }); };
 }
 const exprSafe = v => { try { return exprValue(v); } catch (_) { return NaN; } };
-const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'hinge' || t === 'jar' || t === 'dorg' || t === 'pegh' || WSPR.includes(t) || SHPARTS.includes(t) || t === 'carrier' || t === 'cam' || MECHS.includes(t) || LINKS.includes(t) || t === 'fpanel' || t === 'ecase' || GEARS.includes(t) || DRIVES.includes(t);
+const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'hinge' || t === 'jar' || t === 'dorg' || t === 'pegh' || t === 'wjoin' || WSPR.includes(t) || SHPARTS.includes(t) || t === 'carrier' || t === 'cam' || MECHS.includes(t) || LINKS.includes(t) || t === 'fpanel' || t === 'ecase' || GEARS.includes(t) || DRIVES.includes(t);
 function gearInfoText(f) {
   if (f.type === 'bearing') return bearingInfoText(f);
   if (WSPR.includes(f.type)) return wsprInfo(f);
@@ -3940,7 +4078,7 @@ function gearInfoText(f) {
   if (MECHS.includes(f.type)) return mechInfoText(f);
   if (LINKS.includes(f.type)) return linkInfoText(f);
   if (f.type === 'fpanel') return fpInfoText(f);
-  if (f.type === 'hinge') return hgInfoText(f); if (f.type === 'jar') return jarInfoText(f); if (f.type === 'dorg') return dgInfoText(f); if (f.type === 'pegh') return pgInfoText(f);
+  if (f.type === 'hinge') return hgInfoText(f); if (f.type === 'jar') return jarInfoText(f); if (f.type === 'dorg') return dgInfoText(f); if (f.type === 'pegh') return pgInfoText(f); if (f.type === 'wjoin') return wjInfoText(f);
   if (f.type === 'ecase') return ecInfoText(f);
   if (DRIVES.includes(f.type)) return driveInfoText(f);
   const q = v => +v.toFixed(3);
@@ -8795,6 +8933,7 @@ function fieldDefs(f) {
     case 'worm': return [N('m', '모듈 (축 방향)'), N('n', '나사 줄 수'), N('d', '피치원 지름'), N('l', '나사부 길이'), N('bore', '축 구멍 지름'), N('pa', '압력각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, N('bl', '백래시'), { k: 'lay', l: '눕히기', t: 'chk' }, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'iring': return [N('m', '모듈 (이 직각)'), N('n', '잇수'), N('n2', '안쪽 기어 잇수'), N('h', '이 폭'), N('hb', '테 두께'), N('pa', '압력각°'), N('beta', '나선각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, { k: 'dbl', l: '헤링본', t: 'chk' }, N('bl', '백래시'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'part': return [{ k: 'partvals', t: 'partvals' }, ...pos, N('rz', '돌리기°'), ...opTarget];
+    case 'wjoin': return [S('kind', '나무 이음 종류', Object.entries(WJ_KINDS)), ...(f.kind === 'lap' ? [S('lk', '반턱 자리', Object.entries(WJ_LAPS))] : []), ...wjFields(f).map(([k, l]) => N(k, l.replace(/ \(0 = .*\)$/, ''))), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'pegh': return [...['p', 'D', 'T', ...(PG_OWN[f.kind] || PG_OWN.hook), 't', 'bh', 'd', 'br', 'cl'].map(k => N(k, PG_LAB[k])), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'dorg': return [N('W', '서랍 안쪽 폭 X'), N('D', '서랍 안쪽 깊이 Y'), N('H', '서랍 안쪽 높이 (0 = 안 따짐)'), N('gp', '서랍 둘레 틈'), ...(f.part === 'bin' ? [N('dx', '이 상자 속 칸 수 X'), N('dy', '이 상자 속 칸 수 Y')] : []), N('bh', '상자 높이'), N('w', '상자 벽 두께'), N('t', '상자 바닥 두께'), N('dw', '칸막이 두께'), N('r', '칸 모서리 반지름'), N('bt', '밑면 두께 (0 = 뚫림)'), N('rh', '끼움 깊이'), N('rt', '격자 살 윗폭'), N('cl', '끼움 틈새'), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'jar': return [N('d', '입구 안지름'), N('h', '속 깊이'), N('w', '통 벽 두께'), N('b', '통 바닥 두께'), N('c', '바깥 모서리 깎기'), N('p', '나사 피치'), N('e', '나사산 높이'), N('nt', '잠기는 바퀴 수'), N('st', '나사 줄 수'), N('cl', '나사 틈새'), N('ag', '뚜껑 아래 틈'), N('lw', '뚜껑 벽 두께'), N('lt', '뚜껑 윗면 두께'), ...(f.grip === 'none' ? [] : [N('gn', '세로 골 수'), N('gd', '세로 골 깊이')]), ...(f.place === 'closed' ? [N('oa', '뚜껑을 연 각°')] : []), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
@@ -9111,9 +9250,10 @@ function renderPanel() {
     if (!editing && b.fits && b.fits.length) h += `<p class="hint" style="margin:10px 0 6px">홈에 끼울 부품 — 지금 홈의 자리와 치수에 맞춰 새 바디로 만듭니다.</p>` + b.fits.map(q => { const sf = state.features.find(x => x.id === q.fid); return `<div class="row" style="margin-top:6px"><button class="btn" data-fitf="${q.fid}">${sf ? esc(featChip(sf)) + ' — ' : ''}${q.ow ? 'O링 만들기' : q.key ? '키 만들기' : '멈춤링 만들기'}</button></div>`; }).join('');
     if (src && PRIMS.includes(src.type)) {
       h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}"${Object.keys(state.vars || {}).length ? ' autocomplete="off"' : ' inputmode="decimal"'} value="${esc(src[d.k])}">`).join('') + `</div>`;
-      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel' || src.type === 'ecase' || src.type === 'hinge' || src.type === 'jar' || src.type === 'dorg' || src.type === 'pegh' || WSPR.includes(src.type) || SHPARTS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
+      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel' || src.type === 'ecase' || src.type === 'hinge' || src.type === 'jar' || src.type === 'dorg' || src.type === 'pegh' || src.type === 'wjoin' || WSPR.includes(src.type) || SHPARTS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
       if (src.type === 'pframe') h += '<div class="row" style="margin-top:8px"><button class="btn" id="pfCsv">자를 목록 CSV</button></div>';
       if (src.type === 'part') h += partHTML(src);
+      if (src.type === 'wjoin') h += `<div class="row" style="margin-top:8px"><button class="btn" id="wjEdit">이음 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 두 판이 함께 바뀝니다.</p>`;
       if (src.type === 'pegh') h += `<div class="row" style="margin-top:8px"><button class="btn" id="pgEdit">걸이 고치기</button></div>`;
       if (src.type === 'dorg') h += `<div class="row" style="margin-top:8px"><button class="btn" id="dgEdit">정리함 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 바닥판과 상자가 모두 함께 바뀝니다.</p>`;
       if (src.type === 'jar') h += `<div class="row" style="margin-top:8px"><button class="btn" id="jarEdit">용기 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 통과 뚜껑이 함께 바뀝니다.</p>`;
@@ -15077,6 +15217,7 @@ cad.mechInfo(id, [각도, …]) → {step, moveAngle, dwellAngle, crank, wheelRa
 cad.planetary(선 기어 id, {n(유성 잇수), count(유성 개수), hb(링 테 두께), bore(유성 축 구멍), carrier:false(캐리어 없이)}) → {planets, ring, carrier, ringTeeth, center, ratio}  유성 기어 세트
 cad.enclosure({board:[폭, 깊이, 두께], holes:[[x, y]…](나사 자리, 생략 = 네 모서리에서 inset 안쪽), inset, screw:'M2.5', below, above(기판 아래·위 공간), gap, wall, floor, radius, close:'screw' 또는 'press', countersink, fit, vent:'none|lid|floor|both', slot, rib, area(%), cuts:[{side:'front|back|left|right', at, w, h 또는 d(지름), up}], flip(뚜껑을 옆에), pcb:true(기판 모형), x, y, z}) → {base, lid, pcb, outer, inner, screw:{size, length, count, bite}, slots}  전자 케이스
 cad.jar({d(입구 안지름), depth(속 깊이), wall, bottom, lidWall, lidTop, pitch, threadH(나사산 높이), turns(잠기는 바퀴 수), starts(나사 줄 수), clearance(나사 틈새), gap(뚜껑 아래 틈), grip:'rib'(세로 골) 또는 'none', ribs, ribDepth, chamfer, flush:false(통을 입구 굵기로), place:'side'(뚜껑을 옆에 뒤집어) 또는 'closed'(통에 씌워), open(뚜껑을 연 각), x, y, z, rz}) → {base, lid, capacity(mL), lead, diameter, height, openTurns}  나사 뚜껑 용기
+cad.woodJoint({kind:'dovetail'(주먹장)·'lap'(반턱)·'tenon'(장부)·'dado'(홈 끼움), tA, tB(판 두께), wA, wB(판 폭), lenA, lenB(판 길이), clearance(끼움 틈새), apart(벌려 놓을 거리), dovetail: count(0 = 자동), angle, pin(핀의 좁은 쪽 폭), front(앞에 남길 두께) · lap: form:'corner'·'tee'·'cross'·'end', overlap(겹치는 길이), offset · tenon: tenonT, tenonW, tenonL(wB와 같으면 관통), endGap(장부 끝 여유), offset · dado: depth(끼우는 깊이), angle(0 = 곧은 홈), stop(앞에서 막을 길이), offset, x, y, z, rz}) → {a, b, area(풀 붙는 주된 면 cm²), 종류마다 정해진 치수}  나무 이음
 cad.pegHook({kind:'hook'(고리)·'shelf'(선반)·'bin'(통), pitch(구멍 가운데 간격), hole(구멍 지름), board(타공판 두께), pin(핀 굵기, 0 = 자동), bend(핀 굽힘 반지름, 0 = 자동), clearance, t(뒤판·벽 두께), height(몸통 높이, 0 = 자동), depth(앞으로 나온 길이), 고리: lip(턱 높이), hooks(개수), spacing, hookWidth, hookT · 선반: width, lip(0 = 없음), holes(공구 구멍 개수), holeD · 통: width, dividers, front(앞벽 높이), x, y, z, rz}) → {id, pin, pinRows, holes:[[x, z]…], size, behind(판 뒤로 나온 길이)}  타공판 걸이
 cad.organizer({drawer:[안쪽 폭, 깊이, 높이(생략 = 안 따짐)], cells:[X, Y], bins:'2x1*3, 1x2/2x1'(가로 칸 x 세로 칸, / 뒤 속 칸, * 뒤 개수), fill:false(빈 칸을 1x1로 채우지 않음), height(상자 높이), wall, floor, divider(칸막이 두께), radius, lip:true(쌓는 턱), base(바닥판 밑면 두께, 0 = 뚫림), depth(끼움 깊이), rib(격자 살 윗폭), clearance, margin(서랍 둘레 틈), bed:[출력판 X, Y], place:'on'(끼워 놓기) 또는 'side'(뒤에 늘어놓기), x, y, z, rz}) → {base:[id…], bins:[{id, cell, cells, inner}], pitch, height, stackStep, layers, free}  서랍 정리함
 cad.hinge({kind:'print'(핀이 붙어 있음) 또는 'pin'(핀을 따로), length, width(축에서 판 끝까지), t, knuckles(홀수), knuckleD, pinD, clearance(핀 둘레 틈새), gap(마디 사이 틈), pinFit, radius, screws(판마다 나사 수), screwD, countersink, angle(벌린 각, 180 = 펼침), joint:false(관절 없이), x, y, z, rz}) → {a, b, pin, joint, knuckle, closedGap, open}  경첩 — cad.joint(joint, 각도)로 돌리기
@@ -15573,6 +15714,14 @@ function scriptAPI(logf) {
       for (const [k, v] of Object.entries(o)) { if (['flush', 'mat', 'color'].includes(k)) continue; if (k === 'grip') { if (!JAR_GRIPS.some(s => s[0] === v)) bad('grip은 rib 또는 none이어야 합니다'); q.grip = v; } else if (k === 'place') { if (!JAR_PLACES.some(s => s[0] === v)) bad('place는 side 또는 closed여야 합니다'); q.place = v; } else if (Object.hasOwn(K, k)) q[K[k]] = numOrExpr(v, 'jar.' + k); else bad(`모르는 항목: ${k}`); }
       let B; try { B = jarParts(q); } catch (e) { bad(e.message); } const P = B.plan, ids = jarInsert(B, push), r6 = v => +v.toFixed(6); for (const k in ids) props(ids[k], { mat: o.mat, color: o.color });
       return { base: ids.base, lid: ids.lid, capacity: r6(P.vol / 1000), lead: r6(P.lead), diameter: r6(2 * P.Ro), height: r6(P.H), openTurns: r6(P.turns) };
+    },
+    woodJoint(o = {}) { // 나무 이음 — 이음을 낸 판 두 장
+      const bad = m => { throw new Error('cad.woodJoint: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {kind, tA, tB, …} 형식이어야 합니다');
+      const KD = { dovetail: 'dove', lap: 'lap', tenon: 'tenon', dado: 'slide' }, kind = Object.hasOwn(KD, o.kind ?? 'dovetail') ? KD[o.kind ?? 'dovetail'] : bad('kind는 dovetail, lap, tenon, dado 가운데 하나여야 합니다'), lk = o.form ?? 'corner'; if (o.form != null && (kind !== 'lap' || !Object.hasOwn(WJ_LAPS, lk))) bad(kind !== 'lap' ? 'form — 이 종류에서는 쓰지 않는 항목입니다' : 'form은 corner, tee, cross, end 가운데 하나여야 합니다');
+      const K = { tA: 'ta', tB: 'tb', wA: 'wa', wB: 'wb', lenA: 'la', lenB: 'lb', clearance: 'cl', apart: 'ex', count: 'n', angle: 'ang', pin: 'pw', front: 'lp', overlap: 'ol', offset: 'off', tenonT: 'tt', tenonW: 'tw', tenonL: 'tl', endGap: 'dg', depth: 'gd', stop: 'stp', x: 'x', y: 'y', z: 'z', rz: 'rz' }, own = new Set([...wjFields({ kind, lk }).map(e => e[0]), 'x', 'y', 'z', 'rz']), q = { kind, lk };
+      for (const [k, v] of Object.entries(o)) { if (['kind', 'form', 'mat', 'color'].includes(k)) continue; if (!Object.hasOwn(K, k)) bad(`모르는 항목: ${k}`); if (!own.has(K[k])) bad(`${k} — 이 종류에서는 쓰지 않는 항목입니다`); q[K[k]] = numOrExpr(v, 'woodJoint.' + k); }
+      let B; try { B = wjParts(q); } catch (e) { bad(e.message); } const ids = wjInsert(B, push), I = B.plan.info, r6 = v => typeof v === 'number' ? +v.toFixed(6) : Array.isArray(v) ? v.map(r6) : v; for (const k in ids) props(ids[k], { mat: o.mat, color: o.color });
+      const M = { n: 'count', tail: 'tail', neck: 'neck', pin: 'pin', len: 'tailLength', half: 'halfDepth', zone: 'overlap', tt: 'tenonT', tw: 'tenonW', tl: 'tenonL', thru: 'through', mortise: 'mortise', gd: 'depth', mouth: 'mouth', straight: 'straight' }, R = { a: ids.a, b: ids.b, area: r6(B.plan.area / 100) }; for (const k in I) R[M[k]] = r6(I[k]); return R;
     },
     pegHook(o = {}) { // 타공판 걸이 — 고리·선반·통
       const bad = m => { throw new Error('cad.pegHook: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {kind, pitch, hole, board, …} 형식이어야 합니다');
@@ -16229,7 +16378,7 @@ function scriptAPI(logf) {
     },
     wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
-  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'hinge' && t !== 'jar' && t !== 'dorg' && t !== 'pegh' && t !== 'part') cad[t] = prim(t);
+  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'hinge' && t !== 'jar' && t !== 'dorg' && t !== 'pegh' && t !== 'wjoin' && t !== 'part') cad[t] = prim(t);
   cad.text = cad.text3d; cad.qr = cad.qrcode;
   cad.qrInfo = (text, o = {}) => { const q = qrEncode(qrTxt(text), String(o.ec || 'M').toUpperCase()); return { version: q.v, modules: q.N, level: q.ec, mask: q.mask, mode: q.mode, bytes: q.bytes, rows: Array.from({ length: q.N }, (_, r) => Array.from({ length: q.N }, (_, c) => q.on(r, c) ? 1 : 0).join('')) }; };
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
@@ -19713,6 +19862,7 @@ panel.addEventListener('click', ev => {
   if (t.id === 'ptUpd' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); try { if (f) partUpdate(f); } catch (e) { flash(e.message); } return; }
   if (t.id === 'pgEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openPegboard(f.id); return; }
   if (t.id === 'dgEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openOrganizer(f.id); return; }
+  if (t.id === 'wjEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openWoodJoint(f.id); return; }
   if (t.id === 'jarEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openJar(f.id); return; }
   if (t.id === 'hgEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openHinge(f.id); return; }
   if (t.id === 'ecEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openCase(f.id); return; }
@@ -20126,6 +20276,7 @@ function command(c) {
     case 'enclosure': return openCase();
     case 'hingemaker': return openHinge();
     case 'jarmaker': return openJar();
+    case 'woodjoint': return openWoodJoint();
     case 'organizer': return openOrganizer();
     case 'pegboard': return openPegboard();
     case 'mylib': libSay(''); libUI.ask = ''; libUI.del = null; return openLib();
