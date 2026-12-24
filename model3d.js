@@ -12337,6 +12337,134 @@ function sinkCalcScript(o, put) {
   const { k, c } = calcScript(CALC.sink, 'heatsinkCalc', o), S = sinkScan(c.q); let id = null; if (o.make) { try { id = sinkMake(k, put); } catch (e) { throw new Error('cad.heatsinkCalc: ' + e.message); } }
   return { name: k.name, ok: c.ok, temperature: cRd(c.T), base: cRd(c.Tb), resistance: cRd(c.R), spreading: cRd(c.Rs), needed: cRd(c.need), maxHeat: cRd(c.qmax), gap: cRd(c.s), efficiency: cRd(c.F.eta), h: cRd(c.F.h), hEquivalent: cRd(c.heq), radiation: cRd(c.F.Qr), ...(c.q.fan ? { channelSpeed: cRd(c.F.Vm), airRise: cRd(c.q.Q / c.F.C), pressureDrop: cRd(c.F.dp) } : {}), area: cRd(c.area), mass: cRd(c.mass), fewest: S.few ? S.few.n : null, coolest: S.cool ? { n: S.cool.n, temperature: cRd(S.cool.T) } : null, ...(id ? { body: id } : {}) };
 }
+// ---------------------------------------------------------------- 관 압력 손실·펌프 계산
+// state.pipeflows = [{name, di, L, mat, eps, n90 … K, ent, exit, fluid, temp, rho, nu, Q, dz, dp, vmax, dpmax, eta, etm, H0, Qm, npshr, hs, Ls, Ks, pa, pv}] — 숫자 칸은 변수 수식 가능
+// 안지름이 고른 관 하나를 가득 채워 흐르는 정상 흐름. 마찰은 다르시-바이스바흐(층류 64/Re, 난류 콜브룩), 부속은 K값. 안쪽 계산은 SI 단위
+const PL_G = 9.80665;
+// [이름, 안쪽 거칠기 mm] — 새 관의 대표값
+const PL_MATS = { steel: ['강관 (새것)', 0.045], galv: ['아연 도금 강관', 0.15], rust: ['녹슨 강관', 1], ss: ['스테인리스 관', 0.015], smooth: ['동관·플라스틱 관 (매끈함)', 0.0015], cast: ['주철관', 0.26], custom: ['거칠기 직접 입력', 0.045] };
+const PL_FLUIDS = [['water', '물 (온도로 계산)'], ['vg32', '유압유 VG32'], ['vg46', '유압유 VG46'], ['vg68', '유압유 VG68'], ['air', '공기 (1기압 근처)'], ['custom', '밀도·점도 직접 입력']];
+const PL_OIL = { vg32: [32, 5.4], vg46: [46, 6.8], vg68: [68, 8.7] }; // 40 °C와 100 °C 동점성 계수 cSt
+// 부속 하나의 K (나사·플랜지 이음의 흔한 값)
+const PL_FITS = [['n90', '직각 엘보 수', 0.9], ['nb', '완만한 굽힘 수 (90°로 셈)', 0.3], ['n45', '45° 엘보 수', 0.4], ['nt', '티 수 (곧게 지나감)', 0.6], ['ntb', '티 수 (옆으로 꺾임)', 1.8], ['ngt', '게이트·볼 밸브 수 (다 연 것)', 0.2], ['ngl', '글로브 밸브 수 (다 연 것)', 10], ['nck', '체크 밸브 수', 2.5]];
+// 스케줄 40 강관 [호칭 A, 안지름 mm]
+const PL_SCH = [[6, 6.83], [8, 9.25], [10, 12.53], [15, 15.8], [20, 20.93], [25, 26.64], [32, 35.05], [40, 40.89], [50, 52.5], [65, 62.71], [80, 77.93], [100, 102.26], [125, 128.19], [150, 154.05], [200, 202.72], [250, 254.51], [300, 303.23]];
+const PL_DEF = { di: 26.64, L: 20, mat: 'steel', eps: 0.045, n90: 4, nb: 0, n45: 0, nt: 0, ntb: 0, ngt: 1, ngl: 0, nck: 0, K: 0, ent: true, exit: true, fluid: 'water', temp: 20, rho: 1000, nu: 1, Q: 40, dz: 5, dp: 0, vmax: 2, dpmax: '', eta: 60, etm: 85, H0: '', Qm: '', npshr: '', hs: 0, Ls: 1, Ks: 0, pa: 101.3, pv: '' };
+// 유체 [밀도 kg/m³, 동점성 계수 m²/s, 증기압 Pa]
+function flowFluid(k) {
+  if (k.fluid === 'custom') return { rho: cNum(k, 'rho', '유체 밀도 (kg/m³)', 0, 3e4, true), nu: cNum(k, 'nu', '동점성 계수 (cSt = mm²/s)', 0, 1e6, true) * 1e-6, pv: 0 };
+  if (k.fluid === 'water') {
+    const T = cNum(k, 'temp', '유체 온도 (°C)', 0, 100), rho = (999.83952 + 16.945176 * T - 7.9870401e-3 * T ** 2 - 46.170461e-6 * T ** 3 + 105.56302e-9 * T ** 4 - 280.54253e-12 * T ** 5) / (1 + 16.879850e-3 * T); // Kell
+    const mu = T < 20 ? 10 ** (1301 / (998.333 + 8.1855 * (T - 20) + 0.00585 * (T - 20) ** 2) - 1.30233) : 1.002 * 10 ** ((1.3272 * (20 - T) - 0.001053 * (T - 20) ** 2) / (T + 105)); // mPa·s
+    return { rho, nu: mu * 1e-3 / rho, pv: 133.322 * 10 ** (8.07131 - 1730.63 / (233.426 + T)) };
+  }
+  if (k.fluid === 'air') { const a = hsAir(cNum(k, 'temp', '유체 온도 (°C)', -60, 200) + 273.15); return { rho: a.rho, nu: a.nu, pv: null }; }
+  const T = cNum(k, 'temp', '유체 온도 (°C)', -20, 120), [a, b] = PL_OIL[k.fluid], W = v => Math.log10(Math.log10(v + 0.7)), x = t => Math.log10(t + 273.15), m = (W(a) - W(b)) / (x(100) - x(40)); // 점도-온도 직선 (ASTM D341)
+  return { rho: 870 - 0.65 * (T - 15), nu: (10 ** 10 ** (W(a) - m * (x(T) - x(40))) - 0.7) * 1e-6, pv: 0 };
+}
+function flowIn(k) {
+  const opt = (p, f) => k[p] === '' || k[p] == null ? null : f(), F = flowFluid(k), d = cNum(k, 'di', '관 안지름 (mm)', 0, 1e4, true) / 1e3;
+  const q = { d, L: cNum(k, 'L', '관 전체 길이 (m)', 0, 1e6), eps: (k.mat === 'custom' ? cNum(k, 'eps', '안쪽 거칠기 (mm)', 0, 100) : PL_MATS[k.mat][1]) / 1e3, ...F, air: k.fluid === 'air', Q: cNum(k, 'Q', '보낼 유량 (L/min)', 0, 1e8, true) / 6e4, dz: cNum(k, 'dz', '올려 보낼 높이 (m)', -1e4, 1e4), dp: cNum(k, 'dp', '끝에서 더 필요한 압력 (kPa)', -1e6, 1e6) * 1e3, vmax: cNum(k, 'vmax', '유속 한계 (m/s)', 0, 1000, true), dpmax: opt('dpmax', () => cNum(k, 'dpmax', '압력 손실 한계 (kPa)', 0, 1e6, true) * 1e3), eta: cNum(k, 'eta', '펌프 효율 (%)', 0, 100, true) / 100, etm: cNum(k, 'etm', '모터 효율 (%)', 0, 100, true) / 100 };
+  q.Kf = PL_FITS.reduce((s, [p, l, K]) => s + K * cNum(k, p, l, 0, 1e4), 0) + cNum(k, 'K', '그 밖의 K 합', 0, 1e6) + (k.ent ? 0.5 : 0) + (k.exit ? 1 : 0);
+  q.H0 = opt('H0', () => cNum(k, 'H0', '펌프 최대 양정 (m)', 0, 1e5, true)); q.Qm = opt('Qm', () => cNum(k, 'Qm', '펌프 최대 유량 (L/min)', 0, 1e8, true) / 6e4);
+  if ((q.H0 == null) !== (q.Qm == null)) throw new Error('펌프 최대 양정과 최대 유량은 함께 넣으세요');
+  q.npshr = opt('npshr', () => cNum(k, 'npshr', '펌프가 요구하는 NPSH (m)', 0, 1000, true));
+  if (q.npshr != null) {
+    if (q.air) throw new Error('공기에는 흡입 검사(NPSH)를 쓰지 않습니다 — 요구 NPSH 칸을 비우세요');
+    q.hs = cNum(k, 'hs', '펌프보다 높은 물탱크 수면 (m)', -1000, 1000); q.Ls = cNum(k, 'Ls', '흡입 쪽 관 길이 (m)', 0, 1e6); q.Ks = cNum(k, 'Ks', '흡입 쪽 부속 K 합', 0, 1e6) + (k.ent ? 0.5 : 0); q.pa = cNum(k, 'pa', '수면을 누르는 압력 (kPa, 절대압)', 0, 1e5) * 1e3; q.pv = opt('pv', () => cNum(k, 'pv', '증기압 (kPa, 절대압)', 0, 1e5) * 1e3) ?? q.pv;
+    if (q.Ls > q.L * (1 + 1e-9)) throw new Error('흡입 쪽 관 길이는 관 전체 길이에 들어 있어야 합니다 — 전체 길이보다 길 수 없습니다');
+    if (q.Ks > q.Kf + 1e-9) throw new Error('흡입 쪽 부속 K 합이 전체 부속의 K 합보다 클 수 없습니다 — 흡입 쪽 부속도 위에 넣으세요');
+  }
+  return q;
+}
+// 마찰 계수. 2300 ~ 4000은 층류와 난류 값을 잇는 어림
+function flowF(Re, r) {
+  if (Re <= 2300) return 64 / Re; if (Re < 4000) { const a = 64 / 2300; return a + (flowF(4000, r) - a) * (Re - 2300) / 1700; }
+  let x = -1.8 * Math.log10((r / 3.7) ** 1.11 + 6.9 / Re); for (let i = 0; i < 50; i++) { const n = -2 * Math.log10(r / 3.7 + 2.51 * x / Re); if (Math.abs(n - x) < 1e-13) { x = n; break; } x = n; } return 1 / (x * x);
+}
+// 유량 Q (m³/s) → 유속·레이놀즈 수·손실 (Pa)
+function flowAt(q, Q) {
+  const v = 4 * Q / (Math.PI * q.d ** 2); if (!(v > 0)) return { v: 0, Re: 0, f: 0, pf: 0, pk: 0, loss: 0, H: q.dz + q.dp / (q.rho * PL_G) };
+  const Re = v * q.d / q.nu, f = flowF(Re, q.eps / q.d), u = q.rho * v * v / 2, pf = f * q.L / q.d * u, pk = q.Kf * u; return { v, Re, f, pf, pk, loss: pf + pk, H: q.dz + (q.dp + pf + pk) / (q.rho * PL_G) };
+}
+const flowPump = (q, Q) => q.H0 * (1 - (Q / q.Qm) ** 2);
+function flowOp(q) { // 펌프 곡선과 관의 곡선이 만나는 유량. full = 펌프 최대 유량을 넘음
+  const g = Q => flowPump(q, Q) - flowAt(q, Q).H; if (g(0) <= 0) return { Q: 0 }; if (g(q.Qm) >= 0) return { Q: q.Qm, full: true };
+  let lo = 0, hi = q.Qm; for (let i = 0; i < 70; i++) { const m = (lo + hi) / 2; if (g(m) > 0) lo = m; else hi = m; } return { Q: lo };
+}
+function flowNpsh(q, Q) { const s = flowAt(q, Q); return q.hs + (q.pa - q.pv) / (q.rho * PL_G) - (s.v ? (s.f * q.Ls / q.d + q.Ks) * s.v ** 2 / (2 * PL_G) : 0); }
+function flowSolve(q) {
+  const S = flowAt(q, q.Q), op = q.H0 == null ? null : flowOp(q), Qn = Math.max(q.Q, op ? op.Q : 0), npsh = q.npshr == null ? null : flowNpsh(q, Qn), rows = [{ id: 'speed', val: S.v, lim: q.vmax, ok: S.v <= q.vmax }];
+  if (q.dpmax != null) rows.push({ id: 'loss', val: S.loss / 1e3, lim: q.dpmax / 1e3, ok: S.loss <= q.dpmax });
+  if (op) rows.push({ id: 'flow', val: op.Q * 6e4, lim: q.Q * 6e4, ok: op.Q >= q.Q * (1 - 1e-9), min: true });
+  if (npsh != null) rows.push({ id: 'npsh', val: npsh, lim: q.npshr + 0.5, ok: npsh >= q.npshr + 0.5, min: true });
+  return { q, ...S, op, Qn, npsh, rows, ok: rows.every(r => r.ok) };
+}
+function flowCalc(k) {
+  const c = flowSolve(flowIn(k)), { q } = c, H = Math.max(0, c.H), Pw = q.rho * PL_G * H * q.Q;
+  return { ...c, need: H, free: c.H <= 0, Pw, Ps: Pw / q.eta, Pe: Pw / q.eta / q.etm, fill: Math.PI * q.d ** 2 / 4 * q.L * 1e3, swing: c.Re > 2300 && c.Re < 4000, thin: q.air && c.loss > 0.1 * 101325 };
+}
+// 다른 조건은 그대로 두고 안지름만 바꿔: 스케줄 40 표와, 모두 통과하는 가장 가는 안지름 (0.1 mm 걸음)
+function flowBest(k) {
+  const q = flowIn(k), at = mm => flowSolve({ ...q, d: mm / 1e3 }), T = PL_SCH.map(([a, d]) => ({ a, d, c: at(d) })); let d = null;
+  for (let hi = 0.1; hi < 1.02e4; hi *= 1.02) if (at(hi).ok) { let lo = hi / 1.02, h = hi; while (h - lo > 1e-3) { const m = (lo + h) / 2; if (at(m).ok) h = m; else lo = m; } for (let i = Math.ceil(h * 10 - 1e-6); i / 10 <= hi * 1.05 + 0.1; i++) if (at(i / 10).ok) { d = i / 10; break; } break; }
+  return { T, d, sch: T.find(r => r.c.ok) || null };
+}
+function flowRead(ids) {
+  const P = ids.map(calcFeat).filter(f => f && f.type === 'pipe'), r = v => +v.toPrecision(7), M = { steel: 'steel', ss: 'ss', copper: 'smooth', brass: 'smooth', abs: 'smooth', pla: 'smooth', petg: 'smooth', nylon: 'smooth' }, mat = id => { const m = M[matOf(findBody(id))[0]]; return m ? { mat: m } : {}; };
+  if (!ids.length) throw new Error('관 바디를 고르세요 — 3D 스케치로 만든 배관이나 곧은 관을 읽습니다');
+  if (P.length !== ids.length) { if (ids.length > 1) throw new Error('여러 개를 함께 읽을 때는 3D 스케치로 만든 배관만 고르세요'); const v = vesselRead(ids); if (v.shape !== 'cyl') throw new Error('공 모양 용기는 읽을 수 없습니다 — 관을 고르세요'); return { di: r(v.D - 2 * v.t), L: r(v.L / 1e3), n90: 0, nb: 0, n45: 0, ...mat(ids[0]) }; }
+  let di = null, L = 0, n90 = 0, nb = 0, n45 = 0;
+  for (const f0 of P) {
+    const f = resolveFeat(f0, true), c = pipePlan(f); if (!(c.t > 0)) throw new Error('속이 찬 봉입니다 — 벽 두께가 있는 배관을 고르세요'); const d = r(c.d - 2 * c.t); if (di != null && Math.abs(di - d) > 1e-6) throw new Error('고른 배관들의 안지름이 서로 다릅니다 — 안지름이 같은 것끼리 계산하세요');
+    di = d; L += c.L; const w = p3By(f.p3); if (w.kind === 'spline') { let a = 0; for (let i = c.closed ? 0 : 1, n = c.P.length; i < (c.closed ? n : n - 1); i++) { const A = c.P[(i + n - 1) % n], B = c.P[i], C = c.P[(i + 1) % n]; a += V3().subVectors(B, A).angleTo(V3().subVectors(C, B)); } nb += a / (Math.PI / 2); continue; }
+    for (let i = c.closed ? 0 : 1, n = c.V.length; i < (c.closed ? n : n - 1); i++) { const A = c.V[(i + n - 1) % n], B = c.V[i], C = c.V[(i + 1) % n], th = V3().subVectors(B, A).angleTo(V3().subVectors(C, B)) / DEG; if (th < 1e-4) continue; const R = exprValue(w.pts[i][3] === '' ? w.br : w.pts[i][3]); if (R > 0) nb += th / 90; else if (th > 67.5) n90++; else n45++; }
+  }
+  return { di, L: r(L / 1e3), n90, nb: +nb.toFixed(3), n45, ...mat(ids[0]) };
+}
+function flowSVG(c) { // 유량 ↔ 양정: 관이 요구하는 양정과 펌프 곡선
+  const { q, op } = c, W = 640, a = 56, b = 60, Qx = Math.max(1.5 * q.Q, op ? Math.min(q.Qm, 3 * Math.max(q.Q, op.Q)) : 0), N = 60, S = Array.from({ length: N + 1 }, (_, i) => { const Q = Qx * i / N; return [Q, flowAt(q, Q).H, op && Q <= q.Qm ? flowPump(q, Q) : null]; }), top = 1.15 * Math.max(c.H, op ? q.H0 : 0, c.H <= 0 ? 0.1 : 0), lo = Math.min(0, S[0][1]), r = v => +v.toFixed(1), X = Q => a + (W - a - b) * Q / Qx, Y = H => 128 - 114 * (H - lo) / (top - lo), t = (x, y, s, w = 'middle') => `<text x="${r(x)}" y="${r(y)}" text-anchor="${w}">${esc(s)}</text>`;
+  const line = i => { const A = []; for (let j = 0; j < S.length; j++) { const [Q, H] = [S[j][0], S[j][i]]; if (H == null) break; if (H > top) { const p = S[j - 1]; if (p) A.push([p[0] + (Q - p[0]) * (top - p[i]) / (H - p[i]), top]); break; } A.push([Q, H]); } return A.map(p => `${r(X(p[0]))} ${r(Y(p[1]))}`).join('L'); };
+  const near = op && Math.abs(X(op.Q) - X(q.Q)) < 70;
+  return `<div class="shg"><figure><figcaption><span>유량(L/min)에 따른 양정(m) — 실선 = 관이 요구하는 양정, 점선 = 펌프 곡선</span></figcaption><svg viewBox="0 0 ${W} 150" translate="no" aria-hidden="true" id="plFig"><path class="shB" d="M${a} 10V128H${W - b + 14}"/>${lo < 0 ? `<path class="shB" d="M${a} ${r(Y(0))}H${W - b + 14}"/>` : ''}<path class="shL" d="M${line(1)}"/>${op ? `<path class="shL" stroke-dasharray="6 4" style="stroke:var(--trc2)" d="M${line(2)}"/>` : ''}<path class="shB" d="M${r(X(q.Q))} 128V${r(Y(c.H))}"/><circle class="shD" cx="${r(X(q.Q))}" cy="${r(Y(c.H))}" r="4"/>${t(X(q.Q) - 7, Y(c.H) - 7, `${bjF(c.H)} m`, 'end')}${op && op.Q > 0 ? `<circle class="shD" cx="${r(X(op.Q))}" cy="${r(Y(flowAt(q, op.Q).H))}" r="4" style="fill:var(--trc2)"/>${near ? '' : t(X(op.Q), 144, bjF(op.Q * 6e4))}` : ''}${t(X(q.Q), 144, bjF(q.Q * 6e4))}${t(a - 6, Y(0) + 3, '0', 'end')}${t(a - 6, 16, bjF(top), 'end')}${lo < 0 ? t(a - 6, 131, bjF(lo), 'end') : ''}</svg></figure></div>`;
+}
+CALC.flow = {
+  key: 'pipeflows', pre: 'PL', def: PL_DEF, blank: new Set(['dpmax', 'H0', 'Qm', 'npshr', 'pv']), sel: { mat: Object.entries(PL_MATS).map(([a, b]) => [a, b[0]]), fluid: PL_FLUIDS }, calc: flowCalc, title: '관 압력 손실·펌프 계산', csv: 'draftline-pipeflow.csv', i: 0, msg: '',
+  words: ['계산할 배관', '배관 계산 추가', '배관 계산 이름', '이 배관 계산 지우기', '관의 안지름·길이·부속과 유량을 넣으면 압력 손실과 필요한 펌프의 양정·출력, 알맞은 관 굵기를 계산합니다. [배관 계산 추가]를 누르세요.', '고른 배관에서 읽기'], read: flowRead,
+  checks: { speed: ['관 속 유속', 'm/s'], loss: ['관과 부속의 압력 손실', 'kPa'], flow: ['이 펌프로 흐르는 유량', 'L/min'], npsh: ['흡입 쪽에 남는 NPSH (여유 0.5 m)', 'm'] },
+  form(k) {
+    return [['관과 부속', [['di', '관 안지름 (mm)'], ['L', '관 전체 길이 (m)'], ['mat', '관 안쪽 면', this.sel.mat], ...(k.mat === 'custom' ? [['eps', '안쪽 거칠기 (mm)']] : []), ...PL_FITS.map(([p, l]) => [p, l]), ['K', '그 밖의 K 합'], ['ent', '탱크에서 관으로 들어감 (K 0.5)', true], ['exit', '관에서 탱크로 나감 (K 1)', true]]],
+      ['유체와 유량', [['fluid', '흐르는 유체', PL_FLUIDS], ...(k.fluid === 'custom' ? [['rho', '유체 밀도 (kg/m³)'], ['nu', '동점성 계수 (cSt = mm²/s)']] : [['temp', '유체 온도 (°C)']]), ['Q', '보낼 유량 (L/min)'], ['dz', '올려 보낼 높이 (m)'], ['dp', '끝에서 더 필요한 압력 (kPa)'], ['vmax', '유속 한계 (m/s)'], ['dpmax', '압력 손실 한계 (kPa)', '–']]],
+      ['펌프', [['eta', '펌프 효율 (%)'], ['etm', '모터 효율 (%)'], ['H0', '펌프 최대 양정 (m)', '–'], ['Qm', '펌프 최대 유량 (L/min)', '–'], ...(k.fluid === 'air' && k.npshr === '' ? [] : [['npshr', '펌프가 요구하는 NPSH (m)', '–']]), ...(k.npshr === '' ? [] : [['hs', '펌프보다 높은 물탱크 수면 (m)'], ['Ls', '흡입 쪽 관 길이 (m)'], ['Ks', '흡입 쪽 부속 K 합'], ['pa', '수면을 누르는 압력 (kPa, 절대압)'], ['pv', '증기압 (kPa, 절대압)', (() => { try { return bjF(flowFluid(k).pv / 1e3); } catch (_) { return ''; } })()]])]]];
+  },
+  info(k, c) {
+    const { q } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`];
+    return [['필요한 펌프 양정', `${bjF(c.need)} m (${bjF(c.need * q.rho * PL_G / 1e3)} kPa)`], u('곧은 관의 마찰 손실', c.pf / 1e3, 'kPa'), u('부속의 손실', c.pk / 1e3, 'kPa'), u('유체에 주는 동력', c.Pw, 'W'), u('펌프 축 동력', c.Ps, 'W'), u('모터가 쓰는 전기', c.Pe, 'W'), ['레이놀즈 수', bjF(c.Re)], ['마찰 계수', bjF(c.f)], ['모든 부속의 K 합', bjF(q.Kf)], u('유체의 밀도', q.rho, 'kg/m³'), u('유체의 동점성 계수', q.nu * 1e6, 'cSt'), u('관을 채우는 양', c.fill, 'L'), ...(c.op && c.op.Q > 0 ? [u('이 펌프로 흐를 때 양정', flowAt(q, c.op.Q).H, 'm')] : [])];
+  },
+  out(k, c) {
+    const { q } = c, B = flowBest(k), e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, i0 = B.T.findIndex(r => r.d >= q.d * 1e3 - 1e-6), i1 = B.sch ? B.T.indexOf(B.sch) : -1, ks = i0 < 0 ? B.T.length - 1 : i0, from = Math.max(0, Math.min(ks, i1 < 0 ? ks : i1) - 2), to = Math.min(B.T.length, Math.max(ks, i1) + 3), same = B.sch && Math.abs(B.sch.d - q.d * 1e3) < 1e-6;
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>흐름 검사</th><th style="text-align:right">계산값</th><th style="text-align:right">한계값</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id][0]}</td><td class="n">${cLim(r.val, this.checks[r.id][1])}</td><td class="n">${r.min ? '≥' : '≤'} ${cLim(r.lim, this.checks[r.id][1])}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (B.d == null ? e('cBest', '관 굵기만 바꿔서는 모두 통과하지 못합니다 — 펌프나 흡입 조건을 바꾸세요.') : `<p class="hint" id="cBest">${cIt('모두 통과하는 가장 가는 안지름', `${B.d} mm`)}${B.sch ? ' · ' + cIt('알맞은 스케줄 40 강관', `${B.sch.a}A (${B.sch.d} mm)`) : ''}${B.sch && !same ? ' <button class="btn" id="cUse">이 강관 안지름으로</button>' : ''}</p>`)
+      + (c.free ? e('plFree', '낙차나 압력만으로 이 유량보다 많이 흐를 수 있어 펌프가 없어도 됩니다 — 유량은 밸브로 줄여야 합니다.') : '') + (c.swing ? e('plSwing', '층류와 난류 사이라 흐름이 오락가락합니다 — 압력 손실은 두 값을 이은 어림입니다.') : '') + (c.thin ? e('plAir', '공기의 압력 손실이 대기압의 10%를 넘습니다 — 공기가 부풀어 실제 손실은 이보다 큽니다.') : '')
+      + (c.op && c.op.Q === 0 ? e('plDead', '펌프의 최대 양정이 높이와 압력 차이보다 작아 흐르지 못합니다.') : '') + (c.op && c.op.full ? e('plFull', '펌프의 최대 유량까지 흐릅니다 — 관의 저항이 작아 펌프가 무리할 수 있으니 밸브로 줄이거나 작은 펌프를 쓰세요.') : '')
+      + flowSVG(c) + `<div class="cfgwrap"><table class="xtable" id="plT"><thead><tr><th>스케줄 40 강관</th>${['관 안지름', '관 속 유속', '압력 손실', '필요한 양정'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${B.T.slice(from, to).map(r => `<tr><td translate="no">${r.a}A</td><td class="n">${r.d} mm</td><td class="n">${bjF(r.c.v)} m/s</td><td class="n">${bjF(r.c.loss / 1e3)} kPa</td><td class="n">${bjF(Math.max(0, r.c.H))} m</td><td>${cVd(r.c.ok)}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`; return '\ufeff흐름 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id][0]), bjF(r.val), bjF(r.lim), this.checks[r.id][1], r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n') + '\n\n스케줄 40 강관,관 안지름 (mm),관 속 유속 (m/s),압력 손실 (kPa),필요한 양정 (m),목표 판정\n' + flowBest(k).T.map(r => [r.a + 'A', r.d, bjF(r.c.v), bjF(r.c.loss / 1e3), bjF(Math.max(0, r.c.H)), r.c.ok ? '합격' : '불합격'].join(',')).join('\n'); },
+  use: k => { const b = flowBest(k); if (b.sch) k.di = b.sch.d; },
+  hint: `<p class="hint">안지름이 고른 관 하나를 유체가 가득 채워 일정하게 흐른다고 봅니다. 갈라지는 관은 갈래마다 따로 계산하세요. 돌아오는 순환 배관이면 높이를 0으로 두고 탱크 칸 두 개를 끄세요.</p><p class="hint">올려 보낼 높이는 받는 쪽 수면(또는 나가는 끝)에서 퍼 올리는 쪽 수면을 뺀 값입니다. 끝에서 더 필요한 압력에는 노즐·샤워기처럼 끝에서 쓰는 압력을 넣으세요.</p><p class="hint">유속 한계는 물이면 1 ~ 3 m/s, 펌프로 빨아들이는 쪽은 1 m/s 안팎, 유압유 압력 쪽은 3 ~ 5 m/s, 공기 덕트는 5 ~ 10 m/s를 흔히 씁니다. 빠르면 시끄럽고 밸브를 닫을 때 충격이 커집니다.</p><p class="hint">펌프 자료표의 최대 양정(유량 0일 때)과 최대 유량(양정 0일 때)을 넣으면 두 점을 잇는 포물선으로 실제 흐를 유량을 어림합니다. 요구 NPSH를 넣으면 펌프 입구에서 물이 끓는지(캐비테이션)도 봅니다. 물이 펌프보다 낮으면 수면 높이를 음수로 넣고, 흡입 쪽 관과 부속은 전체 길이와 부속에도 함께 넣으세요.</p><p class="hint">마찰은 다르시-바이스바흐 식과 콜브룩 식, 부속은 흔히 쓰는 K값입니다. 거칠기와 K는 제품마다 달라 손실이 20 ~ 30%쯤 다를 수 있으니 펌프는 여유를 두고 고르세요. 압축되는 기체의 긴 관, 수격(워터 해머), 점도가 변하는 유체(슬러리·페인트)는 계산하지 않습니다.</p>`,
+};
+CALC.flow.args = { d: 'di', length: 'L', pipe: 'mat', rough: 'eps', elbows: 'n90', bends: 'nb', elbows45: 'n45', tees: 'nt', branches: 'ntb', gates: 'ngt', globes: 'ngl', checks: 'nck', K: 'K', entrance: 'ent', exit: 'exit', fluid: 'fluid', temp: 'temp', density: 'rho', viscosity: 'nu', flow: 'Q', lift: 'dz', pressure: 'dp', maxSpeed: 'vmax', maxLoss: 'dpmax', pumpEff: 'eta', motorEff: 'etm', pumpHead: 'H0', pumpFlow: 'Qm', npshr: 'npshr', suctionHead: 'hs', suctionLength: 'Ls', suctionK: 'Ks', surface: 'pa', vapor: 'pv' };
+CALC.flow.fix = (q, bad, o) => {
+  if (o.rough != null) { if (o.pipe != null && o.pipe !== 'custom') bad('pipe — rough와 함께 쓸 수 없습니다'); q.mat = 'custom'; }
+  if (o.density != null || o.viscosity != null) { if (o.fluid != null && o.fluid !== 'custom') bad('fluid — density·viscosity와 함께 쓸 수 없습니다'); if (o.density == null || o.viscosity == null) bad('density와 viscosity는 함께 넣으세요'); if (o.temp != null) bad('temp — 밀도와 점도를 직접 넣을 때는 쓰지 않습니다'); q.fluid = 'custom'; }
+  if (o.npshr == null) for (const a of ['suctionHead', 'suctionLength', 'suctionK', 'surface', 'vapor']) if (o[a] != null) bad(`${a} — npshr와 함께 넣으세요`);
+  for (const a of ['d', 'length']) if (o[a] == null && o.bodies == null) bad(`${a}를 넣거나 bodies에 배관 바디 id를 넣으세요`); if (o.flow == null) bad('flow — 유량(L/min)을 넣으세요');
+  for (const p of ['ngt', 'n90', 'dz']) if (!(p in q)) q[p] = 0; for (const p of ['ent', 'exit']) if (!(p in q)) q[p] = false; // 스크립트에서는 적은 것만 셈
+};
+function flowCalcScript(o) {
+  const { k, c } = calcScript(CALC.flow, 'pipeFlow', o), b = flowBest(k), { q } = c, r = cRd;
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), speed: r(c.v), Re: r(c.Re), friction: r(c.f), K: r(q.Kf), lossPipe: r(c.pf / 1e3), lossFittings: r(c.pk / 1e3), loss: r(c.loss / 1e3), head: r(c.H), power: { fluid: r(c.Pw), shaft: r(c.Ps), electric: r(c.Pe) }, density: r(q.rho), viscosity: r(q.nu * 1e6), volume: r(c.fill), ...(c.op ? { actual: { flow: r(c.op.Q * 6e4), head: r(flowAt(q, c.op.Q).H), overrun: !!c.op.full } } : {}), ...(c.npsh == null ? {} : { npsh: r(c.npsh) }), smallest: b.d, schedule40: b.sch && { size: b.sch.a, d: b.sch.d } };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -13585,6 +13713,7 @@ cad.beamCalc({shape:'rect'|'round'|'box'|'pipe'|'ibeam'|'channel'|'angle'|'tee',
 cad.vesselCalc({shape:'cyl'|'sphere', d(바깥지름), t, length, head:'ellip'|'toris'|'hemi'|'flat'|'none', headT, depth, crown, knuckle 또는 bodies:바디 id, p(안쪽 압력), test(시험 압력), external(바깥 압력), corrosion, thinning(%), joint(용접 효율), ovality(%), material:'p265'|'a516'|'steel'|'ss'|'al'|'ti'|'cu' 또는 E, nu, yield, tensile, density, target, targetTensile, targetExternal, save}) → {checks, maxPressure, weakest, burst, collapse, required:{t, head}, volume(L), mass(kg), growth, ok}  압력 용기·관 두께 (압력·응력 MPa)   cad.vesselCalcs() → 저장한 계산
 방열판 hsink{w, l(길이 = 핀 방향), hb(바닥판 두께), h(핀 높이), n(핀 수), b(핀 두께)} 핀 방열판 psink{w, l, hb, h, n(줄 수 X), n2(줄 수 Y), d(핀 지름)}, rz, x, y, z, op, target
 cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·rows, 또는 bodies:방열판 바디 id, heat(W), ambient, limit(°C), sourceW, sourceL(부품 크기), Rcs(접합면), Rjc(부품 안쪽), cooling:'nat'|'fan', speed(m/s), material:'al6063'|'al6061'|'al1050'|'adc12'|'cu' 또는 k, density, surface:'anod'|'bare' 또는 emissivity, make(바디 만들기), save}) → {temperature, base, resistance(K/W), spreading, needed, maxHeat, gap, efficiency, hEquivalent(열 해석에 넣을 h), fewest, coolest, pressureDrop(Pa), ok}  방열판 어림   cad.heatsinkCalcs() → 저장한 계산
+cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smooth'|'cast' 또는 rough(mm), 또는 bodies:배관 바디 id, elbows, bends, elbows45, tees, branches, gates, globes, checks(부속 수), K, entrance, exit, fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt), temp, flow(L/min), lift(m), pressure(kPa), maxSpeed, maxLoss(kPa), pumpEff, motorEff(%), pumpHead(m), pumpFlow(L/min), npshr, suctionHead, suctionLength, suctionK, surface, vapor, save}) → {speed, Re, friction, loss(kPa), head(m), power(W), actual:{flow, head}, npsh, smallest(안지름), schedule40, checks, ok}  관 압력 손실·펌프   cad.pipeFlows() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -14506,6 +14635,8 @@ function scriptAPI(logf) {
     vesselCalcs(list) { return calcList('vessel', 'vesselCalcs', list); },
     heatsinkCalc(o) { sync(); const r = sinkCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 방열판: 열 저항·부품 온도·핀 수
     heatsinkCalcs(list) { return calcList('sink', 'heatsinkCalcs', list); },
+    pipeFlow(o) { sync(); const r = flowCalcScript(o); if (o.save) stale = true; return r; }, // 관 흐름: 압력 손실·펌프 양정·동력·관 굵기
+    pipeFlows(list) { return calcList('flow', 'pipeFlows', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
@@ -18256,6 +18387,7 @@ function command(c) {
     case 'beamcalc': return openCalc(CALC.beam);
     case 'vesselcalc': return openCalc(CALC.vessel);
     case 'sinkcalc': return openCalc(CALC.sink);
+    case 'pipeflow': return openCalc(CALC.flow);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'quote': return openQuote();
