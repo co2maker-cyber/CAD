@@ -12128,7 +12128,7 @@ function calcClean(C, v) {
     return o;
   });
 }
-function calcRename(sub) { for (const C of Object.values(CALC)) for (const k of state[C.key] || []) for (const p in C.def) if (!C.sel[p] && !(C.raw && C.raw[p]) && !(C.ids && C.ids.has(p)) && typeof C.def[p] !== 'boolean' && isExpr(k[p])) k[p] = sub(k[p]); }
+function calcRename(sub) { for (const C of Object.values(CALC)) for (const k of state[C.key] || []) for (const p in C.def) if (!C.sel[p] && !(C.raw && C.raw[p]) && !(C.ids && C.ids.has(p)) && typeof C.def[p] !== 'boolean' && isExpr(k[p]) || C.txt && C.txt.includes(p) && k[p]) k[p] = sub(k[p]); }
 const calcName = C => { let i = 1; while ((state[C.key] || []).some(k => k.name === C.pre + i)) i++; return C.pre + i; };
 function calcSet(C, fn) { checkpoint(); const L = state[C.key] ||= []; fn(L); if (!L.length) delete state[C.key]; persist(); }
 const cLim = (v, u) => v == null ? '–' : v === Infinity ? '∞' : `${bjF(v)} ${u}`, cVd = o => o == null ? '–' : o ? '<b class="stok">합격</b>' : '<b class="stke">불합격</b>';
@@ -12168,7 +12168,7 @@ function openCalc(C) {
     el.onchange = () => {
       const f = el.dataset.c, k = cur(); C.msg = '';
       if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) C.msg = '계산 이름이 비어 있습니다'; else if (state[C.key].some(q => q !== k && q.name === n)) C.msg = '같은 이름의 계산이 이미 있습니다'; else calcSet(C, () => { k.name = n; }); }
-      else calcSet(C, () => { const was = k[f]; if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f] || C.ids && C.ids.has(f)) k[f] = el.value; else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } if (C.changed) C.changed(k, f, was); });
+      else calcSet(C, () => { const was = k[f]; if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f] || C.ids && C.ids.has(f)) k[f] = el.value; else if (C.raw && C.raw[f]) k[f] = C.raw[f](el.value) || C.def[f]; else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } if (C.changed) C.changed(k, f, was); });
       again();
     };
     el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT' && el.type !== 'checkbox') { e.preventDefault(); el.blur(); } };
@@ -12277,18 +12277,22 @@ function weldCalc(k) {
 // 같은 조건에서 모든 검사를 통과하는 가장 작은 각장 (0.5 mm 걸음, 목 두께 3 mm 이상)
 function weldSmallest(k) { if (k.type === 'butt') return null; for (let z = 4.5; z <= 40; z += 0.5) { try { if (weldCalc({ ...k, leg: z }).ok) return z; } catch (_) { /* 이 각장으로는 길이가 모자람 */ } } return null; }
 // 정적 해석의 고정면 반력 → 이음이 받는 힘. Z = 바디가 뻗은 쪽(면 법선의 반대), Y = 면 안에서 모델 위쪽(윗면·아랫면이면 모델 Y). 자리는 면의 가로 × 세로 상자 가운데
+function faceHolesIn(g, o, ex, n) { // 아무 방향의 평평한 면: 바깥 법선이 +Z, ex가 X가 되게 옮긴 뒤 둥근 구멍 찾기 (면 고리는 불리언 이음에서 빠지는 구멍이 있음)
+  const m = new THREE.Matrix4().makeBasis(ex, V3().crossVectors(n, ex), n).setPosition(o).invert(), h = g.clone().applyMatrix4(m); h.computeBoundingBox(); h.computeBoundingSphere();
+  return camFaceHoles({ geom: h }, [0, 0, 0, 0, 0, 1]).holes.map(c => ({ x: c.x, y: c.y, r: c.d / 2 }));
+}
 function weldReactions() {
   const A = sim.result && sim.result.react; if (!A) return [];
   const ax = v => { for (const [i, s] of ['X', 'Y', 'Z'].entries()) if (Math.abs(v.getComponent(i)) > 0.9999) return (v.getComponent(i) > 0 ? '+' : '−') + s; return `(${v.toArray().map(x => fmt(+x.toFixed(2))).join(', ')})`; };
   return A.rows.filter(q => q.kind === 'fix' && q.n).map(q => {
-    const ez = q.n.clone().negate(), ey = Math.abs(q.n.z) > 0.999 ? V3(0, 1, 0) : V3(0, 0, 1).addScaledVector(q.n, -q.n.z).normalize(), ex = V3().crossVectors(ey, ez), F = q.F.clone().negate(), M = q.M.clone().negate(), out = {};
+    const ez = q.n.clone().negate(), ey = Math.abs(q.n.z) > 0.999 ? V3(0, 1, 0) : V3(0, 0, 1).addScaledVector(q.n, -q.n.z).normalize(), ex = V3().crossVectors(ey, ez), F = q.F.clone().negate(), M = q.M.clone().negate(), out = {}; let holes = [], round = false;
     try { // 고정면의 바깥 윤곽 크기
       const fc = sim.fix[q.i], x = fcBody(fc), g = x && x.geom, R = g && faceRegion(g, fc, simSizeOf([x]));
-      if (R) { const U = [], W = []; for (const p of R.outer) { const w = R.o.clone().addScaledVector(R.u, p.x).addScaledVector(R.v, p.y).sub(q.c); U.push(w.dot(ex)); W.push(w.dot(ey)); } const u0 = Math.min(...U), u1 = Math.max(...U), w0 = Math.min(...W), w1 = Math.max(...W), c = ex.clone().multiplyScalar((u0 + u1) / 2).addScaledVector(ey, (w0 + w1) / 2); M.sub(c.cross(F)); out.b = +(u1 - u0).toFixed(3); out.h = +(w1 - w0).toFixed(3); if (Math.abs(out.b - out.h) < 1e-3) out.D = out.b; }
+      if (R) { const U = [], W = []; for (const p of R.outer) { const w = R.o.clone().addScaledVector(R.u, p.x).addScaledVector(R.v, p.y).sub(q.c); U.push(w.dot(ex)); W.push(w.dot(ey)); } const u0 = Math.min(...U), u1 = Math.max(...U), w0 = Math.min(...W), w1 = Math.max(...W), c = ex.clone().multiplyScalar((u0 + u1) / 2).addScaledVector(ey, (w0 + w1) / 2); M.sub(c.cross(F)); out.b = +(u1 - u0).toFixed(3); out.h = +(w1 - w0).toFixed(3); if (Math.abs(out.b - out.h) < 1e-3) out.D = out.b; const at = p => { const w = R.o.clone().addScaledVector(R.u, p.x).addScaledVector(R.v, p.y).sub(q.c); return V2(w.dot(ex) - (u0 + u1) / 2, w.dot(ey) - (w0 + w1) / 2); }; round = !!camRound(R.outer.map(at)); const o = R.o.clone().sub(q.c); holes = faceHolesIn(g, R.o, ex, q.n).map(h => ({ x: h.x + o.dot(ex) - (u0 + u1) / 2, y: -h.y + o.dot(ey) - (w0 + w1) / 2, r: h.r })); }
     } catch (_) { /* 크기를 못 읽으면 힘만 */ }
     const mt = Math.max(A.top * sim.result.size, 1e-300), z = (v, top) => Math.abs(v) < top * 1e-4 ? 0 : +v.toPrecision(5);
     Object.assign(out, { N: z(F.dot(ez), A.top), Vx: z(F.dot(ex), A.top), Vy: z(F.dot(ey), A.top), Mx: z(M.dot(ex), mt) / 1000, My: z(M.dot(ey), mt) / 1000, Mz: z(M.dot(ez), mt) / 1000, px: 0, py: 0, pz: 0 });
-    return { name: q.name, ax: [ax(ex), ax(ey)], v: out };
+    return { name: q.name, ax: [ax(ex), ax(ey)], v: out, holes, round };
   });
 }
 function weldSVG(c) {
@@ -12331,6 +12335,150 @@ function weldCalcScript(o) {
   if (o && o.bodies != null) throw new Error('cad.weldCalc: ' + '모르는 항목: bodies');
   const { k, c } = calcScript(CALC.weld, 'weldCalc', o);
   return { name: k.name, ok: c.ok, checks: cChecks(c), throat: cRd(c.a), length: cRd(c.L), sigmaPerp: cRd(c.hot.s), tauPerp: cRd(c.hot.u), tauPar: cRd(c.hot.v), at: [cRd(c.hot.x), cRd(c.hot.y)], moments: [c.Mx, c.My, c.Mz].map(v => cRd(v / 1000)), warnings: Object.keys(c.warn).filter(w => c.warn[w]), smallestLeg: weldSmallest(k) };
+}
+// ---------------------------------------------------------------- 볼트 배치 계산 (볼트 여러 개에 나뉘는 힘 — 계산 창 틀 CALC을 같이 씀)
+// state.boltgroups = [{name, way, lay, nx, ny, sx, sy, rim, n, D, a0, pts, plate, W, H, Dp, size, grade, head, joint, wash, hole, tq, mu, al, muj, grip, mat, E, pg, fz, t, pm, fu, gm, N, Vx, Vy, px, py, pz, Mx, My, Mz, rep, sf}] — 숫자 칸은 변수 수식 가능
+// 이음 면이 XY, Z는 부재가 뻗은 쪽, 원점 = 판 가운데. 힘·모멘트의 부호는 용접 계산과 같음. 판은 휘지 않는다고 봄
+const BG_WAYS = [['grip', '조여서 마찰로 버팀'], ['bear', '볼트가 직접 버팀 (전단·지압)']], BG_LAYS = [['grid', '가로 × 세로 줄'], ['circle', '볼트 원'], ['list', '좌표 직접 입력']], BG_PLATES = [['rect', '네모 판'], ['round', '둥근 판']];
+const BG_MAX = 60, BG_DEF = { way: 'grip', lay: 'grid', nx: 2, ny: 2, sx: 100, sy: 100, rim: false, n: 6, D: 120, a0: 0, pts: '-50, -50; 50, -50; 50, 50; -50, 50', plate: 'rect', W: '', H: '', Dp: '', size: 'M12', grade: '8.8', head: 'hex', joint: 'nut', wash: true, hole: '', tq: '', mu: 0.12, al: 1.6, muj: 0.12, grip: 20, mat: 'steel', E: 205000, pg: 490, fz: 8, t: 10, pm: 'S235', fu: 360, gm: 1.25, N: 0, Vx: 0, Vy: 5000, px: 0, py: 0, pz: 0, Mx: 0, My: 0, Mz: 0, rep: false, sf: 1.5 };
+const bgPts = v => (Array.isArray(v) ? v.map(p => Array.isArray(p) ? p.join(', ') : String(p)).join('; ') : String(v ?? '')).trim().slice(0, 4000);
+function bgSplit(s, sep) { const L = ['']; let d = 0; for (const c of s) { if (c === '(') d++; else if (c === ')') d--; if (c === sep && !d) L.push(''); else L[L.length - 1] += c; } return L.map(x => x.trim()); } // 괄호 안의 쉼표는 나누지 않음
+function bgWhere(k) { // 볼트 자리 [[x, y], …]
+  const P = [], lim = n => { if (n > BG_MAX) throw new Error(`볼트는 ${BG_MAX}개까지 계산합니다`); };
+  if (k.lay === 'grid') {
+    const nx = cInt(k, 'nx', '가로 볼트 수', 1, BG_MAX), ny = cInt(k, 'ny', '세로 볼트 수', 1, BG_MAX), sx = nx > 1 ? cNum(k, 'sx', '가로 간격 (mm)', 0, 1e5, true) : 0, sy = ny > 1 ? cNum(k, 'sy', '세로 간격 (mm)', 0, 1e5, true) : 0;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (!k.rim || !i || !j || i === nx - 1 || j === ny - 1) P.push([(i - (nx - 1) / 2) * sx, (j - (ny - 1) / 2) * sy]);
+  } else if (k.lay === 'circle') {
+    const n = cInt(k, 'n', '볼트 원의 볼트 수', 1, BG_MAX), R = cNum(k, 'D', '볼트 원 지름 (mm)', 0, 1e5, true) / 2, a = cNum(k, 'a0', '첫 볼트의 각도 (°)', -360, 360) * DEG;
+    for (let i = 0; i < n; i++) P.push([R * Math.cos(a + TAU * i / n), R * Math.sin(a + TAU * i / n)]);
+  } else {
+    const L = bgSplit(bgPts(k.pts), ';').filter(s => s); if (!L.length) throw new Error('볼트 좌표를 "x, y; x, y" 꼴로 넣으세요'); lim(L.length);
+    L.forEach((s, i) => { const q = bgSplit(s, ','); if (q.length !== 2) throw new Error(`볼트 ${i + 1}의 좌표는 "x, y" 꼴이어야 합니다`); P.push(q.map(v => { const x = stkNum(stkStr(v), `볼트 ${i + 1}의 좌표`); if (Math.abs(x) > 1e5) throw new Error(`볼트 ${i + 1}의 좌표가 너무 큽니다`); return x; })); });
+  }
+  lim(P.length); return P.map(p => p.map(v => Math.abs(v) < 1e-9 ? 0 : v));
+}
+// 조여 붙은 판: 볼트 무리의 중심 둘레로 고르게 기울어짐 (눌리는 쪽은 −)
+function bgLinear(P, c, N, Mx, My) {
+  let a = 0, b = 0, d = 0; for (const [x, y] of P) { a += (x - c[0]) ** 2; b += (x - c[0]) * (y - c[1]); d += (y - c[1]) ** 2; }
+  const mx = Mx - N * c[1], my = -(My + N * c[0]), tr = a + d, det = a * d - b * b, m = Math.hypot(mx, my), n = P.length, tiny = 1e-7 * Math.max(Math.abs(Mx), Math.abs(My), Math.abs(N) * Math.sqrt(tr / n), 1e-9); let p = 0, q = 0; // my = Σ T·(x − cx), mx = Σ T·(y − cy)
+  if (m > tiny) {
+    if (det > 1e-9 * tr * tr) { p = (d * my - b * mx) / det; q = (a * mx - b * my) / det; }
+    else { const w = 0.5 * Math.atan2(2 * b, a - d), ux = Math.cos(w), uy = Math.sin(w); if (!(tr > 0) || Math.abs(-uy * my + ux * mx) > Math.max(tiny, 1e-6 * m)) throw new Error('볼트가 한 줄이라 판을 꺾는 모멘트를 받지 못합니다 — 줄을 늘리거나 힘의 자리를 맞추세요'); const s = (ux * my + uy * mx) / tr; p = s * ux; q = s * uy; }
+  }
+  return P.map(([x, y]) => N / n + p * (x - c[0]) + q * (y - c[1]));
+}
+// 조이지 않은 판: 볼트는 당기기만, 판 가장자리는 누르기만 함. 휘지 않는 판의 세 움직임(뜸·두 기울기)을 에너지가 가장 작은 곳에서 찾음 (아래로 볼록이라 답이 하나)
+function bgContact(P, edge, N, Mx, My) {
+  const S = Math.max(...edge.map(e => Math.hypot(...e))), F = Math.max(Math.abs(N), Math.hypot(Mx, My) / S); if (!(F > 0)) return P.map(() => 0);
+  const A = [...P.map(p => [p, 1]), ...edge.map(p => [p, -1])].map(([p, s]) => ({ r: [1, p[1] / S, -p[0] / S], s, k: s > 0 ? 1 : 1e5 })), L = [N / F, Mx / S / F, My / S / F]; let u = [0, 0, 0];
+  const on = (q, u) => Math.max(0, q.s * (q.r[0] * u[0] + q.r[1] * u[1] + q.r[2] * u[2])), en = u => A.reduce((t, q) => t + q.k * on(q, u) ** 2 / 2, 0) - L[0] * u[0] - L[1] * u[1] - L[2] * u[2];
+  const solve3 = (H, g) => { const M = H.map((r, i) => [...r, g[i]]); for (let i = 0; i < 3; i++) { let p = i; for (let j = i + 1; j < 3; j++) if (Math.abs(M[j][i]) > Math.abs(M[p][i])) p = j; [M[i], M[p]] = [M[p], M[i]]; for (let j = 0; j < 3; j++) if (j !== i) { const f = M[j][i] / M[i][i]; for (let c = i; c < 4; c++) M[j][c] -= f * M[i][c]; } } return M.map((r, i) => r[3] / r[i]); };
+  for (let it = 0; it < 400; it++) {
+    const g = L.map(v => -v), H = [[1e-9, 0, 0], [0, 1e-9, 0], [0, 0, 1e-9]]; for (const q of A) { const f = on(q, u); if (!(f > 0)) continue; for (let i = 0; i < 3; i++) { g[i] += q.k * f * q.s * q.r[i]; for (let j = 0; j < 3; j++) H[i][j] += q.k * q.r[i] * q.r[j]; } }
+    if (Math.hypot(...g) < 1e-8) return P.map((_, i) => on(A[i], u) * F);
+    const d = solve3(H, g.map(v => -v)), gd = d.reduce((t, v, i) => t + v * g[i], 0), e0 = en(u); let s = 1; while (s > 1e-14 && en(u.map((v, i) => v + s * d[i])) > e0 + 1e-4 * s * gd + 1e-15) s /= 2; u = u.map((v, i) => v + s * d[i]);
+  }
+  throw new Error('볼트에 나뉘는 힘을 찾지 못했습니다 — 볼트 자리와 판 크기를 확인하세요');
+}
+function bgCalc(k) {
+  const f = (p, w) => cNum(k, p, w, -1e9, 1e9), at = (p, w) => cNum(k, p, w, -1e6, 1e6), P = bgWhere(k), n = P.length, d = +k.size.slice(1), d0 = k.hole === '' ? BJ_DW[k.size][2] : cNum(k, 'hole', '구멍 지름 (mm)', 0, 1000, true), want = cNum(k, 'sf', '목표 안전율', 0, 100, true), round = k.plate === 'round'; if (d0 < d) throw new Error('구멍 지름이 볼트 지름보다 작습니다');
+  const N = f('N', '당기는 힘 (N)'), Vx = f('Vx', '가로 힘 (N)'), Vy = f('Vy', '세로 힘 (N)'), rx = at('px', '힘 자리 X (mm)'), ry = at('py', '힘 자리 Y (mm)'), rz = at('pz', '이음 면에서 힘까지 거리 (mm)');
+  const Mx = 1000 * f('Mx', '가로축 둘레 모멘트 (N·m)') + ry * N - rz * Vy, My = 1000 * f('My', '세로축 둘레 모멘트 (N·m)') + rz * Vx - rx * N, M0 = 1000 * f('Mz', '비트는 모멘트 (N·m)');
+  const c = [0, 1].map(i => P.reduce((s, p) => s + p[i], 0) / n), Mz = M0 + (rx - c[0]) * Vy - (ry - c[1]) * Vx, J = P.reduce((s, p) => s + (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2, 0);
+  if (!(Math.hypot(N, Vx, Vy) > 0) && !(Math.hypot(Mx, My, M0) > 0)) throw new Error('이음이 받는 힘이나 모멘트를 넣으세요');
+  // 판 크기 (빈 칸 = 구멍 가운데에서 끝까지 구멍 지름의 1.5배)
+  const far = g => 2 * (Math.max(...P.map(g)) + 1.5 * d0), dim = (p, l, g) => k[p] === '' ? far(g) : cNum(k, p, l, 0, 1e5, true), W = round ? 0 : dim('W', '판 가로 (mm)', p => Math.abs(p[0])), H = round ? 0 : dim('H', '판 세로 (mm)', p => Math.abs(p[1])), Dp = round ? dim('Dp', '판 지름 (mm)', p => Math.hypot(...p)) : 0;
+  const e = Math.min(...P.map(p => round ? Dp / 2 - Math.hypot(...p) : Math.min(W / 2 - Math.abs(p[0]), H / 2 - Math.abs(p[1])))); let gap = Infinity; for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) gap = Math.min(gap, Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]));
+  if (gap <= d0) throw new Error('볼트 구멍끼리 겹칩니다 — 간격을 넓히세요'); if (e <= d0 / 2) throw new Error('볼트 구멍이 판 밖으로 나갑니다 — 판을 키우거나 볼트 자리를 옮기세요');
+  // 면을 따라 미는 힘: 고르게 나눈 몫 + 비틀림(볼트 중심에서 먼 만큼)
+  const z = Math.abs(Mz) > 1e-9 * (Math.abs(M0) + Math.hypot(Vx, Vy) * Math.max(1, Math.abs(rx), Math.abs(ry))) ? Mz : 0; if (z && !(J > 0)) throw new Error('볼트가 하나면 비트는 힘을 받지 못합니다 — 볼트를 늘리거나 힘의 자리를 맞추세요');
+  const V = P.map(([x, y]) => [Vx / n - (z ? z * (y - c[1]) / J : 0), Vy / n + (z ? z * (x - c[0]) / J : 0)]), grip = k.way === 'grip', edge = round ? Array.from({ length: 72 }, (_, i) => [Dp / 2 * Math.cos(TAU * i / 72), Dp / 2 * Math.sin(TAU * i / 72)]) : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [a * W / 2, b * H / 2]);
+  const top = Math.max(Math.hypot(N, Vx, Vy), ...V.map(v => Math.hypot(...v)), Math.hypot(Mx, My) / Math.max(W, H, Dp)), cut = v => Math.abs(v) < 1e-7 * top ? 0 : v, T = (grip ? bgLinear(P, c, N, Mx, My) : bgContact(P, edge, N, Mx, My)).map(cut), Q = V.map(v => cut(Math.hypot(...v)));
+  let each, lim = null, B = null;
+  if (grip) {
+    const [, E, pg] = BJ_MATS[k.mat], b = { ...BJ_DEF, ...Object.fromEntries(['size', 'grade', 'head', 'joint', 'wash', 'hole', 'tq', 'mu', 'al', 'muj', 'grip', 'mat', 'fz', 'rep', 'sf'].map(p => [p, k[p]])), E: k.mat === 'custom' ? k.E : E, pg: k.mat === 'custom' ? k.pg : pg, n: 1, Mb: 0, Mt: 0, D: '' };
+    each = P.map((_, i) => { const r = boltCalc({ ...b, Fa: T[i], Fs: Q[i] }); B ||= r; return r.rows; });
+  } else { // EN 1993-1-8 표 3.4: 나사산이 전단면에 있음, 끝·간격은 가장 좁은 값을 두 방향에 모두 씀
+    const g = BJ_GRADES[k.grade], fub = d > 16 && g.length > 2 ? g[2] : g[0], As = boltThread(k.size).As, t = cNum(k, 't', '얇은 쪽 판 두께 (mm)', 0, 1000, true), fu = k.pm === 'custom' ? cNum(k, 'fu', '판 인장 강도 (MPa)', 0, 1e4, true) : WD_MATS[k.pm][2], gm = cNum(k, 'gm', '재료 부분 계수 γM2', 1, 5), av = ['4.6', '5.6', '8.8'].includes(k.grade) ? 0.6 : 0.5;
+    const ab = Math.min(e / (3 * d0), gap / (3 * d0) - 0.25, fub / fu, 1), k1 = Math.max(0, Math.min(2.8 * e / d0 - 1.7, 1.4 * gap / d0 - 1.7, 2.5)), dm = BJ_DW[k.size][k.head === 'socket' ? 1 : 0];
+    lim = { v: av * fub * As / gm, t: 0.9 * fub * As / gm, b: k1 * Math.max(0, ab) * fu * d * t / gm, p: 0.6 * Math.PI * dm * t * fu / gm }; const row = (id, val, l) => ({ id, val, lim: l, s: val > 0 ? l / val : Infinity, need: want });
+    each = P.map((_, i) => [row('shear', Q[i], lim.v), row('bear', Q[i], lim.b), row('tens', T[i], lim.t), row('pull', T[i], lim.p), { id: 'comb', val: null, lim: null, s: T[i] > 0 && Q[i] > 0 ? 1 / (Q[i] / lim.v + T[i] / (1.4 * lim.t)) : Infinity, need: want }]);
+  }
+  const rows = [], use = []; // use = 볼트마다 하중에 대한 여유 (조임이 거의 정하는 볼트 응력·면압은 불합격일 때만 넣음)
+  each.forEach((R, i) => { use[i] = Infinity; for (const r of R) { if (r.id !== 'tight' && (!['work', 'press'].includes(r.id) || r.s < r.need)) use[i] = Math.min(use[i], r.s / r.need); if (r.s === Infinity) continue; const o = rows.find(q => q.id === r.id), v = { ...r, need: r.need, ok: r.s >= r.need * (1 - 1e-9), i }; if (!o) rows.push(v); else if (r.s < o.s * (1 - 1e-9)) Object.assign(o, v); } });
+  const ord = Object.keys(BG_ROWS); rows.sort((a, b) => ord.indexOf(a.id) - ord.indexOf(b.id)); const hot = use.reduce((m, v, i) => v < use[m] * (1 - 1e-9) ? i : m, 0);
+  return { grip, round, P, n, c, d, d0, W, H, Dp, e, gap, N, Vx, Vy, Mx, My, Mz: z, T, Q, V, use, hot, rows, lim, B, ok: rows.every(r => r.ok), warn: { edge: e < 1.2 * d0 - 1e-9, gap: gap < 2.2 * d0 - 1e-9 } };
+}
+const BG_ROWS = { ...BJ_ROWS, shear: ['볼트가 잘리는 힘', 'N'], bear: ['구멍 벽이 눌리는 힘 (지압)', 'N'], tens: ['볼트가 늘어나는 힘', 'N'], pull: ['머리가 판을 뚫는 힘', 'N'], comb: ['잘림과 당김을 합친 검사', ''] };
+function bgSmallest(k) { for (const size of Object.keys(BJ_DW)) { try { if (bgCalc({ ...k, size, tq: '', hole: '' }).ok) return size; } catch (_) { /* 이 규격으로는 자리가 모자람 */ } } return null; }
+// 구멍 지름 → 그 구멍에 들어가는 가장 큰 규격
+const bgSize = d => Object.keys(BJ_DW).filter(s => +s.slice(1) < d - 0.05).pop() || 'M3';
+// 둥근 구멍 [{x, y, r}] 가운데 같은 지름이 가장 많은 묶음 → 볼트 자리 칸
+function bgFromHoles(L) {
+  const G = []; for (const h of L) { const g = G.find(g => Math.abs(g[0].r - h.r) < 0.02); if (g) g.push(h); else G.push([h]); } const g = G.sort((a, b) => b.length - a.length || a[0].r - b[0].r)[0]; if (!g) return null; if (g.length > BG_MAX) throw new Error(`볼트는 ${BG_MAX}개까지 계산합니다`);
+  const r = v => +v.toFixed(3) || 0, d = +(2 * g[0].r).toFixed(2); return { lay: 'list', pts: bgPts(g.sort((a, b) => Math.abs(a.y - b.y) > 0.01 ? a.y - b.y : a.x - b.x).map(h => [r(h.x), r(h.y)])), hole: d, size: bgSize(d) };
+}
+function bgRead(ids) {
+  const bad = () => { throw new Error('볼트 구멍이 있는 평평한 판을 하나 고르세요'); }; if (ids.length !== 1) bad(); const b = findBody(ids[0]), p = b && plateOf(b); if (!p) bad();
+  const O = p.ents[0], cir = O.type === 'circle', U = nestPts(O).map(q => q.x), Z = nestPts(O).map(q => q.y), x1 = Math.min(...U), x2 = Math.max(...U), y1 = Math.min(...Z), y2 = Math.max(...Z), x0 = cir ? O.c.x : (x1 + x2) / 2, y0 = cir ? O.c.y : (y1 + y2) / 2, v = bgFromHoles(p.ents.slice(1).filter(e => e.type === 'circle').map(e => ({ x: e.c.x - x0, y: e.c.y - y0, r: e.r }))); if (!v) bad(); const r = v => +v.toFixed(3);
+  return { ...v, t: r(p.thick), ...(cir ? { plate: 'round', Dp: r(2 * O.r) } : { plate: 'rect', W: r(x2 - x1), H: r(y2 - y1) }) };
+}
+// 고정면 반력 + 그 면의 둥근 구멍 → 힘과 볼트 자리
+function bgReactions() {
+  return weldReactions().map(q => { const { N, Vx, Vy, Mx, My, Mz, px, py, pz, b, h } = q.v, v = { N, Vx, Vy, Mx, My, Mz, px, py, pz }; let H = null; try { H = q.holes && bgFromHoles(q.holes); } catch (_) { /* 구멍이 너무 많으면 힘만 */ } if (H) Object.assign(v, H, q.round ? { plate: 'round', Dp: b } : { plate: 'rect', W: b, H: h }); return { ...q, v, n: H ? bgSplit(H.pts, ';').length : 0 }; });
+}
+function bgImport() {
+  const C = CALC.group; if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; } C.msg = ''; C.imp = null; let L = []; try { L = bgReactions(); if (!L.length) throw new Error('고정면 반력이 없습니다 — [해석] 창에서 정적 응력을 먼저 계산하세요'); C.imp = L; } catch (e) { C.msg = e.message; }
+  calcSet(C, S => { if (!S.length) S.push(calcClean(C, [{ name: calcName(C) }])[0]); C.i = Math.max(0, Math.min(C.i, S.length - 1)); if (L.length === 1) Object.assign(S[C.i], L[0].v); }); openCalc(C);
+}
+function bgSVG(c) { // 이음 면: 판, 볼트 번호, 볼트가 받는 미는 힘(화살표)
+  const w = c.round ? c.Dp : c.W, h = c.round ? c.Dp : c.H, s = Math.min(420 / w, 210 / h), X = x => +(320 + x * s).toFixed(1), Y = y => +(135 - y * s).toFixed(1), tx = (x, y, m, z = 'middle') => `<text x="${+x.toFixed(1)}" y="${+y.toFixed(1)}" text-anchor="${z}">${esc(m)}</text>`, qm = Math.max(...c.Q), x1 = 320 + w * s / 2, y1 = 135 - h * s / 2;
+  const bolts = c.P.map((p, i) => { const r = Math.max(3.5, c.d0 / 2 * s), q = c.Q[i], [vx, vy] = c.V[i], L = q > 0 ? 34 * q / qm : 0; let a = ''; if (L > 5) { const ux = vx / q, uy = -vy / q, ex = X(p[0]) + ux * L, ey = Y(p[1]) + uy * L, g = v => +v.toFixed(1); a = `<path class="shL" d="M${X(p[0])} ${Y(p[1])}L${g(ex)} ${g(ey)}M${g(ex - 6 * ux + 3.5 * uy)} ${g(ey - 6 * uy - 3.5 * ux)}L${g(ex)} ${g(ey)}L${g(ex - 6 * ux - 3.5 * uy)} ${g(ey - 6 * uy + 3.5 * ux)}"/>`; }
+    return `<circle class="${i === c.hot ? 'shD' : 'shB'}" cx="${X(p[0])}" cy="${Y(p[1])}" r="${+r.toFixed(1)}"/>${a}${tx(X(p[0]) - r - 3, Y(p[1]) - r - 1, i + 1, 'end')}`; }).join('');
+  return `<div class="shg"><figure><figcaption><span>이음 면에서 본 볼트와 미는 힘 (채운 원 = 가장 무리하는 볼트)</span></figcaption><svg viewBox="0 0 640 270" translate="no" aria-hidden="true" id="bgFig">${c.round ? `<circle class="shS" cx="320" cy="135" r="${+(w * s / 2).toFixed(1)}"/>` : `<rect class="shS" x="${X(-w / 2)}" y="${Y(h / 2)}" width="${+(w * s).toFixed(1)}" height="${+(h * s).toFixed(1)}"/>`}<path class="shB" d="M${320 - w * s / 2 - 12} 135H${x1 + 14}M320 ${135 + h * s / 2 + 12}V${y1 - 12}"/>${tx(x1 + 20, 139, 'X', 'start')}${tx(328, y1 - 8, 'Y', 'start')}${tx(320 - w * s / 2 - 18, 139, c.round ? `Ø${bjF(w)}` : `${bjF(w)} × ${bjF(h)}`, 'end')}${bolts}</svg></figure></div>`;
+}
+const BG_TH = ['볼트 번호', 'X (mm)', 'Y (mm)', '당기는 힘 (N)', '전단 힘 (N)', '목표 대비 여유'], bgCells = (c, i) => [i + 1, bjF(c.P[i][0]), bjF(c.P[i][1]), bjF(c.T[i]), bjF(c.Q[i]), c.use[i] === Infinity ? '–' : bjS(c.use[i])];
+CALC.group = {
+  key: 'boltgroups', pre: 'BG', def: BG_DEF, blank: new Set(['W', 'H', 'Dp', 'hole', 'tq']), raw: { pts: bgPts }, txt: ['pts'], sel: { way: BG_WAYS, lay: BG_LAYS, plate: BG_PLATES, size: Object.keys(BJ_DW).map(s => [s, s]), grade: Object.keys(BJ_GRADES).map(s => [s, s]), head: BJ_HEADS, joint: BJ_JOINTS, mat: Object.entries(BJ_MATS).map(([a, b]) => [a, b[0]]), pm: Object.entries(WD_MATS).map(([a, b]) => [a, b[0]]) }, calc: bgCalc, title: '볼트 배치 계산', csv: 'draftline-bolt-group.csv', i: 0, msg: '', imp: null,
+  words: ['계산할 볼트 배치', '볼트 배치 추가', '볼트 배치 이름', '이 볼트 배치 지우기', '볼트 자리와 이음이 받는 힘·모멘트를 넣으면 볼트마다 나뉘는 힘과 가장 무리하는 볼트의 안전율을 계산합니다. [볼트 배치 추가]를 누르세요.', '고른 판의 구멍에서 읽기'], read: bgRead, checks: BG_ROWS,
+  acts: [['받침 반력에서 가져오기', () => bgImport()]],
+  after() { return this.imp ? `<div id="cImp"><p class="hint">누르면 그 고정면의 반력이 들어갑니다. 그 면에 둥근 구멍이 있으면 볼트 자리와 판 크기도 함께 들어갑니다.</p>${this.imp.map((q, i) => `<div class="row stkh"><button class="btn" data-cim="${i}" translate="no">${q.name}</button><span class="hint">${[...(q.n ? [cIt('면의 볼트 구멍', q.n)] : []), cIt('가로 X = 모델의', q.ax[0]), cIt('세로 Y = 모델의', q.ax[1])].join(' · ')}</span></div>`).join('')}</div>` : ''; },
+  form(k) {
+    const S = this.sel, g = k.way === 'grip', num = (p, l, ph) => [p, l, ph]; let c = null; try { c = bgCalc({ ...k, W: '', H: '', Dp: '', hole: '', tq: '' }); } catch (_) {} const a = f => c ? bjF(f(c)) : ' ';
+    return [['볼트 자리와 판', [['way', '힘을 버티는 방법', BG_WAYS], ['lay', '볼트 놓는 방법', BG_LAYS], ...(k.lay === 'grid' ? [['nx', '가로 볼트 수'], ['ny', '세로 볼트 수'], ['sx', '가로 간격 (mm)'], ['sy', '세로 간격 (mm)'], ['rim', '가운데는 비우고 둘레에만 놓음', true]] : k.lay === 'circle' ? [['n', '볼트 원의 볼트 수'], ['D', '볼트 원 지름 (mm)'], ['a0', '첫 볼트의 각도 (°)']] : [['pts', '볼트 좌표 (x, y; x, y …)']]), ['plate', '판 모양', BG_PLATES], ...(k.plate === 'round' ? [num('Dp', '판 지름 (mm)', a(c => c.Dp))] : [num('W', '판 가로 (mm)', a(c => c.W)), num('H', '판 세로 (mm)', a(c => c.H))])]],
+      ['이음이 받는 힘', [['N', '당기는 힘 (N)'], ['Vx', '가로 힘 (N)'], ['Vy', '세로 힘 (N)'], ['pz', '이음 면에서 힘까지 거리 (mm)'], ['px', '힘 자리 X (mm)'], ['py', '힘 자리 Y (mm)'], ['Mx', '가로축 둘레 모멘트 (N·m)'], ['My', '세로축 둘레 모멘트 (N·m)'], ['Mz', '비트는 모멘트 (N·m)'], ['sf', '목표 안전율'], ...(g ? [['rep', '축 힘이 되풀이됨 (없음 ↔ 최대)', true]] : [])]],
+      ['볼트와 조임', [['size', '볼트 규격', S.size], ['grade', '강도 등급', S.grade], ['head', '머리 모양', BJ_HEADS], num('hole', '구멍 지름 (mm)', String(BJ_DW[k.size][2])), ...(g ? [['joint', '이음 방식', BJ_JOINTS], num('tq', '조임 토크 (N·m)', a(c => c.B.T90)), ['mu', '나사 마찰 계수'], ['al', '조임 계수'], ['wash', '머리·너트 밑에 평와셔', true]] : [])]],
+      ['물린 부품', g ? [['grip', '물린 두께 (mm)'], ['mat', '물린 부품 재질', S.mat], ...(k.mat === 'custom' ? [['E', '탄성 계수 (MPa)'], ['pg', '허용 면압 (MPa)']] : []), ['muj', '이음면 마찰 계수'], ['fz', '내려앉음 (µm)']] : [['t', '얇은 쪽 판 두께 (mm)'], ['pm', '판 강종', S.pm], ...(k.pm === 'custom' ? [['fu', '판 인장 강도 (MPa)']] : []), ['gm', '재료 부분 계수 γM2']]]];
+  },
+  info(k, c) {
+    const xy = p => `${bjF(p[0])}, ${bjF(p[1])}`; return [['가장 무리하는 볼트', `#${c.hot + 1} (${xy(c.P[c.hot])})`], ['볼트 수', String(c.n)], ['볼트 무리의 중심 (X, Y)', xy(c.c.map(v => Math.abs(v) < 1e-9 ? 0 : v))], ['판 가운데의 모멘트 X / Y', [c.Mx, c.My].map(v => bjF(v / 1000)).join(' / ') + ' N·m'], ['볼트 중심을 비트는 모멘트', `${bjF(c.Mz / 1000)} N·m`], ['판 끝까지 가장 짧은 거리', `${bjF(c.e)} mm`], ...(c.n > 1 ? [['볼트 사이 가장 짧은 거리', `${bjF(c.gap)} mm`]] : []), ...(c.grip ? [['조임 토크', `${bjF(c.B.T)} N·m`], ['체결력', `${bjF(c.B.Fmin)} ~ ${bjF(c.B.Fmax)} N`]] : [])];
+  },
+  out(k, c) {
+    const R = BG_ROWS, s = bgSmallest(k), e = (id, t) => `<p class="hint err" id="${id}">${t}</p>`;
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>볼트 검사</th>${['볼트 번호', '계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${R[r.id][0]}</td><td class="n">${r.id === 'tight' ? '–' : r.i + 1}</td><td class="n">${cLim(r.val, R[r.id][1])}</td><td class="n">${cLim(r.lim, R[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (s ? `<p class="hint" id="cBest">${cIt('이 조건을 모두 통과하는 가장 작은 규격', s)}${s !== k.size ? ' <button class="btn" id="cUse">이 규격으로</button>' : ''}</p>` : `<p class="hint err" id="cBest">M20까지 모두 통과하는 규격이 없습니다 — 볼트를 늘리거나 간격을 넓히고 강도 등급을 올리세요.</p>`)
+      + (c.warn.edge ? e('bgEdge', '볼트가 판 끝에 너무 가깝습니다 — 구멍 지름의 1.2배 이상 띄우세요.') : '') + (c.warn.gap ? e('bgGap', '볼트 사이가 너무 좁습니다 — 구멍 지름의 2.2배 이상 띄우세요.') : '')
+      + bgSVG(c) + `<div class="cfgwrap"><table class="xtable" id="bgT"><thead><tr>${BG_TH.map((t, i) => `<th${i ? ' style="text-align:right"' : ''}>${t}</th>`).join('')}</tr></thead><tbody>${c.P.map((_, i) => `<tr>${bgCells(c, i).map((v, j) => `<td${j ? ' class="n"' : ''}>${i === c.hot ? `<b>${v}</b>` : v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, f = v => v == null ? '' : bjF(v);
+    return '\ufeff볼트 검사,볼트 번호,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [BG_ROWS[r.id][0], r.id === 'tight' ? '' : r.i + 1, f(r.val), f(r.lim), BG_ROWS[r.id][1], f(r.s), r.need, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + `\n\n${BG_TH.join(',')}\n` + c.P.map((_, i) => bgCells(c, i).join(',')).join('\n');
+  },
+  use: k => { const s = bgSmallest(k); if (s) Object.assign(k, { size: s, tq: '', hole: '' }); },
+  hint: k => `<p class="hint">X는 가로, Y는 세로, Z는 부재가 뻗은 쪽이고 원점은 판 가운데입니다. 힘은 부재가 이음을 미는 값입니다. 브래킷처럼 힘이 떨어져 있으면 거리와 자리를 넣으세요 — 모멘트로 바꿔 더합니다. 목표 대비 여유가 1 이상이면 합격입니다.</p>`
+    + (k && k.way === 'bear' ? `<p class="hint">조이는 힘을 믿지 않는 이음입니다. 미는 힘은 볼트 중심에서 먼 만큼 나누고, 판이 꺾이면 눌리는 쪽 가장자리를 받침으로 볼트가 당겨진다고 봅니다. 한계값은 EN 1993-1-8의 식이고 나사산이 잘리는 면에 있다고 보며, 구멍 벽은 가장 좁은 끝 거리와 간격으로 봅니다.</p>` : `<p class="hint">조임으로 판이 떨어지지 않는 이음입니다. 당기는 힘은 볼트 중심에서 먼 만큼 고르게 기울어 나뉘고, 눌리는 쪽 볼트는 −로 나옵니다. 볼트마다 [볼트 체결 계산]과 같은 식으로 검사하고 가장 나쁜 값을 보여 줍니다. 미끄러짐도 볼트 하나씩 보므로 실제보다 안전한 쪽입니다.</p>`)
+    + `<p class="hint">판은 휘지 않는다고 봅니다. 얇은 판은 휘면서 볼트를 더 당기므로(지렛대 힘) 판 두께가 볼트 지름보다 얇으면 여유를 크게 두세요. 판 자체의 굽힘, 구멍 사이가 한 덩어리로 찢어지는 것, 콘크리트에 박은 앵커는 보지 않습니다.</p>`,
+};
+CALC.group.args = { way: 'way', nx: 'nx', ny: 'ny', sx: 'sx', sy: 'sy', rim: 'rim', count: 'n', circle: 'D', angle: 'a0', points: 'pts', plate: 'plate', w: 'W', h: 'H', plateD: 'Dp', size: 'size', grade: 'grade', head: 'head', joint: 'joint', washer: 'wash', hole: 'hole', torque: 'tq', mu: 'mu', tightening: 'al', muJoint: 'muj', grip: 'grip', material: 'mat', E: 'E', pressure: 'pg', settle: 'fz', thick: 't', steel: 'pm', tensile: 'fu', gammaM2: 'gm', N: 'N', Vx: 'Vx', Vy: 'Vy', x: 'px', y: 'py', z: 'pz', Mx: 'Mx', My: 'My', Mz: 'Mz', repeat: 'rep', target: 'sf' };
+const BG_ONLY = { grip: ['joint', 'washer', 'torque', 'mu', 'tightening', 'muJoint', 'grip', 'material', 'E', 'pressure', 'settle', 'repeat'], bear: ['steel', 'tensile', 'gammaM2'] }, BG_LAY = { list: ['points'], circle: ['count', 'circle', 'angle'], grid: ['nx', 'ny', 'sx', 'sy', 'rim'] };
+CALC.group.fix = (q, bad, o) => {
+  if (!('Vy' in q)) q.Vy = 0; const w = q.way ||= 'grip'; for (const a of BG_ONLY[w === 'grip' ? 'bear' : 'grip']) if (o[a] != null) bad(`${a} — way:'${w}'에서는 쓰지 않는 항목입니다`);
+  const L = Object.keys(BG_LAY).filter(t => BG_LAY[t].some(a => o[a] != null)); if (L.length > 1) bad('points, circle, nx·ny 가운데 한 가지로만 자리를 정하세요'); if (L.length) q.lay = L[0]; else if (o.bodies == null) bad('볼트 자리(points, circle 또는 nx·ny)를 넣으세요');
+  if ('Dp' in q && !('W' in q) && !('H' in q)) q.plate ||= 'round'; if (['E', 'pg'].some(p => p in q)) q.mat = 'custom'; if ('fu' in q) q.pm = 'custom';
+};
+function boltGroupScript(o) {
+  const { k, c } = calcScript(CALC.group, 'boltGroup', o), r = cRd;
+  return { name: k.name, way: k.way, ok: c.ok, checks: Object.fromEntries(c.rows.map(q => [q.id, { value: r(q.val), limit: r(q.lim), safety: r(q.s), need: q.need, ok: q.ok, ...(q.id === 'tight' ? {} : { bolt: q.i + 1 }) }])), worst: c.hot + 1, center: c.c.map(r), plate: c.round ? [r(c.Dp)] : [r(c.W), r(c.H)], edge: r(c.e), spacing: c.n > 1 ? r(c.gap) : null, moments: [c.Mx, c.My, c.Mz].map(v => r(v / 1000)), bolts: c.P.map((p, i) => ({ x: r(p[0]), y: r(p[1]), tension: r(c.T[i]), shear: r(c.Q[i]), margin: r(c.use[i]) })), ...(c.grip ? { torque: r(c.B.T) } : { limits: { shear: r(c.lim.v), bearing: r(c.lim.b), tension: r(c.lim.t), pullThrough: r(c.lim.p) } }), warnings: Object.keys(c.warn).filter(w => c.warn[w]), smallest: bgSmallest(k) };
 }
 // ---------------------------------------------------------------- 억지 끼움 계산 (계산 창 틀 CALC을 같이 씀)
 // state.pressfits = [{name, d, L, Do, di, fit, dmin, dmax, Rz1, Rz2, F, T, rpm, T1, T2, mu, mue, Ts, ss, sf, m1, m2, E1 …}] — 숫자 칸은 변수 수식 가능
@@ -15035,6 +15183,7 @@ cad.shaft({segs:[{L, d, di, kf}] 또는 body:id, loads:[{x, T, F, ang, axial, ma
 cad.gearCalc({m, z1, z2, width, pa, helix, herringbone 또는 bodies:[기어 id, 짝 id], torque, rpm, KA, KHb, Qv 또는 Kv, life, hb1, hb2 또는 bendLimit1, contactLimit1, E1, nu1, …2, target, targetContact, save}) → {checks, tangential, radial, axial, contactRatio, YF, YS, smallestModule, ok}  기어 강도 (torque N·m)   cad.gearCalcs() → 저장한 계산
 cad.springCalc({wire, coil, turns, free, L1, L2, ends:'cg'|'c'|'og'|'o' 또는 bodies:스프링 id, seat:'flat'|'one'|'pin'|'free', guided, material, repeat, peened, freq, rate, target, save, make}) → {checks, rate, F1, F2, solidLength, solidForce, frequency, turnsForRate, body, ok}  압축 스프링 (make = 바디 만들기)   cad.springCalcs() → 저장한 계산
   당김 스프링: cad.springCalc({kind:'ext', wire, coil, turns, hook:'full'|'half', hookLength, hookBend, initial(처음 장력 N), y1, y2(늘인 거리), …}) → {rate, initial, initialRange, F1, F2, free, …}   비틀림 스프링: {kind:'tors', wire, coil, turns, leg1, leg2, angle1, angle2(비튼 각°), pin(봉 지름), rateTorsion, …} → {rate(N·mm/°), M1, M2, innerWound, legAngle, …}   재료 직접 입력: G, E, density, shear, bend, tensile
+cad.boltGroup({way:'grip'(조여서 마찰)|'bear'(볼트가 직접 버팀), 자리: points:[[x, y], …] 또는 circle(볼트 원 지름), count, angle 또는 nx, ny, sx, sy, rim(둘레만), plate:'rect'|'round', w, h 또는 plateD, size:'M12', grade:'8.8', head:'hex'|'socket', hole, N, Vx, Vy(N), x, y, z(힘 자리), Mx, My, Mz(N·m), target   grip: joint:'nut'|'tap', washer, torque, mu, tightening, muJoint, grip(물린 두께), material, settle, repeat   bear: thick, steel:'S235' 등 또는 tensile, gammaM2   또는 bodies:[구멍 난 판], save}) → {bolts:[{x, y, tension, shear, margin}], worst(볼트 번호), checks, moments, edge, spacing, smallest, ok}  볼트 배치   cad.boltGroups() → 저장한 계산
 cad.weldCalc({type:'fillet'|'butt', shape:'two'|'flat'|'box'|'round'|'c'|'one', leg, thick, b, h, d, craters, N, Vx, Vy, Mx, My, Mz, x, y, z(힘 자리), material:'S235'|'S275'|'S355'|'S420'|'S460'|'ss304' 또는 yield, tensile, betaW, gammaM2, target, repeat, cycles, ratio, detail, detailShear, gammaMf, save}) → {checks, throat, length, sigmaPerp, tauPerp, tauPar, at, moments, smallestLeg, warnings, ok}  용접 강도 (힘 N, 모멘트 N·m)   cad.weldCalcs() → 저장한 계산
 cad.pressFit({d, length, hub(허브 바깥지름), bore(축 안지름), fit:'H7/s6' 등 또는 min, max(죔새 µm), torque, force, rpm, tempShaft, tempHub, mu, muPress, rzShaft, rzHub, tempFit, shaftMat·hubMat:'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'fc250'|'fcd450'|'brass'|'bronze' 또는 E1, nu1, yield1, alpha1, density1 (허브는 2), target, targetYield, bodies:[축, 허브], save}) → {checks, interference, effective, pressure, holdForce, holdTorque, pressForce, heatTo, hubGrowth, window, weakestFit, ok}  억지 끼움 (힘 N, 토크 N·m)   cad.pressFits() → 저장한 계산
 cad.beamCalc({shape:'rect'|'round'|'box'|'pipe'|'ibeam'|'channel'|'angle'|'tee', b, h, t, tf, tw, d, rot 또는 bodies:바디 id, length, support:'ss'|'cant'|'prop'|'fix', left, right, extra(받침 자리), P1, x1, P2, x2, P3, x3, w, wEnd, from, to(퍼진 하중), M, xM, gravity, braced, material:'S235'|'S275'|'S355'|'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'brass' 또는 E, nu, yield, density, target, deflection(길이 ÷ 이 값), save}) → {section:{area, Ix, Iy, Wtop, Zx, J, …}, reactions, maxMoment, maxShear, maxDeflection, checks, smallest, ok}  단면 성질·보 (힘 N, 퍼진 하중 N/mm, 모멘트 N·m)   cad.beamCalcs() → 저장한 계산
@@ -15997,6 +16146,8 @@ function scriptAPI(logf) {
     springCalcs(list) { return calcList('spring', 'springCalcs', list); },
     weldCalc(o) { sync(); const r = weldCalcScript(o); if (o.save) stale = true; return r; }, // 용접 이음: 목 응력·안전율·피로·필요한 각장
     weldCalcs(list) { return calcList('weld', 'weldCalcs', list); },
+    boltGroup(o) { sync(); const r = boltGroupScript(o); if (o.save) stale = true; return r; }, // 볼트 배치: 볼트마다 나뉘는 힘과 가장 무리하는 볼트
+    boltGroups(list) { return calcList('group', 'boltGroups', list); },
     pressFit(o) { sync(); const r = pressFitScript(o); if (o.save) stale = true; return r; }, // 억지 끼움: 접촉 압력·미끄러짐·항복·끼우는 힘
     pressFits(list) { return calcList('press', 'pressFits', list); },
     beamCalc(o) { sync(); const r = beamCalcScript(o); if (o.save) stale = true; return r; }, // 단면 성질·보: 반력·모멘트·처짐·응력
@@ -18941,7 +19092,7 @@ function reactHTML(r) {
   return `<section><h2>받침 반력</h2><div class="cfgwrap"><table class="xtable" id="reactT">${head('힘 (N)')}<tbody>${A.rows.map(q => row(nm(q), q.F, A.top)).join('')}${row('반력 합계', A.sum, A.top, ' style="font-weight:600"')}${row('건 하중 합계', A.load, A.top)}</tbody></table></div>
     ${A.err < 0.01 ? `<p class="hint" style="margin-top:6px">반력 합계와 건 하중이 서로 맞습니다.</p>` : `<p class="dlg-err">반력 합계와 건 하중이 ${fmt(100 * A.err)}% 어긋납니다 — 계산이 덜 수렴했습니다. 격자나 받침을 바꿔 보세요.</p>`}
     ${mom.length ? `<div class="cfgwrap" style="margin-top:10px"><table class="xtable" id="reactM">${head('모멘트 (N·mm)')}<tbody>${mom.map(q => row(nm(q), q.M, mt)).join('')}</tbody></table></div>` : ''}
-    <div class="row" style="margin-top:6px;flex-wrap:wrap"><label class="hint"><input type="checkbox" id="smReact" ${sim.react ? 'checked' : ''}> 반력 화살표 보기</label>${mom.length ? '<button class="btn" id="reactBolt">볼트 체결 계산으로</button><button class="btn" id="reactWeld">용접 강도 계산으로</button>' : ''}</div>
+    <div class="row" style="margin-top:6px;flex-wrap:wrap"><label class="hint"><input type="checkbox" id="smReact" ${sim.react ? 'checked' : ''}> 반력 화살표 보기</label>${mom.length ? '<button class="btn" id="reactBolt">볼트 체결 계산으로</button><button class="btn" id="reactGroup">볼트 배치 계산으로</button><button class="btn" id="reactWeld">용접 강도 계산으로</button>' : ''}</div>
     <p class="hint" style="margin-top:6px">반력은 받침이 바디를 미는 힘입니다(볼트·핀·베어링이 견뎌야 할 힘). 모멘트는 고정면 가운데 둘레입니다. 열팽창만 걸면 건 하중은 0이고 반력끼리 비깁니다.</p></section>`;
 }
 // ---------------------------------------------------------------- 구조 해석 보고서
@@ -19256,6 +19407,7 @@ panel.addEventListener('click', ev => {
   else if (t.dataset.cvgo) cvGo(t.dataset.cvgo);
   else if (t.id === 'reactBolt') openBolt(true);
   else if (t.id === 'reactWeld') openWeld();
+  else if (t.id === 'reactGroup') bgImport();
   else if (t.id === 'rpGo') openReport();
   else if (t.id === 'smCancel') { cancelSolve(); sim.running = false; sim.prog = ''; renderPanel(); }
   else if (t.id === 'smClose') closeSim();
@@ -19953,6 +20105,7 @@ function command(c) {
     case 'shaftcalc': return openShaft();
     case 'gearcalc': return openCalc(CALC.gear);
     case 'springcalc': return openCalc(CALC.spring);
+    case 'boltgroup': CALC.group.imp = null; return openCalc(CALC.group);
     case 'weldcalc': CALC.weld.imp = null; return openCalc(CALC.weld);
     case 'pressfit': return openCalc(CALC.press);
     case 'beamcalc': return openCalc(CALC.beam);
