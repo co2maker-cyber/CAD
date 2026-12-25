@@ -29,8 +29,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', psplit: '출력용 분할', bset: '볼트 세트', srail: '계단 난간', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', flexcut: '휨 무늬', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', pframe: '프로파일 프레임', axfan: '프로펠러·팬', impeller: '임펠러', cchain: '케이블 체인', volute: '달팽이 케이스', flywheel: '플라이휠', stair: '곧은 계단', sstair: '나선 계단', tstair: '꺾인 계단', dspring: '접시 스프링', lspring: '판스프링', vpanel: '보로노이 판', vtube: '보로노이 통', fpanel: '맞물림 판', ecase: '전자 케이스', hinge: '경첩', jar: '나사 뚜껑 용기', dorg: '서랍 정리함', pegh: '타공판 걸이', wjoin: '나무 이음', coupl: '축이음', ujoint: '유니버설 조인트', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', qrcode: 'QR 코드', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', psplit: '⊟', bset: '╪', srail: '╫', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', flexcut: '≬', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', pframe: '⧉', axfan: '✣', impeller: '✺', cchain: '⛓', volute: '@', flywheel: '⊙', stair: '▟', sstair: '◔', tstair: '▙', dspring: '⏣', lspring: '⌣', vpanel: '⬡', vtube: '⏣', fpanel: '⊞', ecase: '▣', hinge: '⋈', jar: '⛃', dorg: '▦', pegh: '⥾', wjoin: '⊏', coupl: '⧓', ujoint: '⊹', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', qrcode: '▚', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', psplit: '출력용 분할', bset: '볼트 세트', srail: '계단 난간', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', flexcut: '휨 무늬', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', pframe: '프로파일 프레임', axfan: '프로펠러·팬', impeller: '임펠러', cchain: '케이블 체인', volute: '달팽이 케이스', flywheel: '플라이휠', stair: '곧은 계단', sstair: '나선 계단', tstair: '꺾인 계단', dspring: '접시 스프링', lspring: '판스프링', vpanel: '보로노이 판', vtube: '보로노이 통', fpanel: '맞물림 판', ecase: '전자 케이스', hinge: '경첩', jar: '나사 뚜껑 용기', bcase: '책장', dorg: '서랍 정리함', pegh: '타공판 걸이', wjoin: '나무 이음', coupl: '축이음', ujoint: '유니버설 조인트', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', qrcode: 'QR 코드', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', psplit: '⊟', bset: '╪', srail: '╫', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', flexcut: '≬', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', pframe: '⧉', axfan: '✣', impeller: '✺', cchain: '⛓', volute: '@', flywheel: '⊙', stair: '▟', sstair: '◔', tstair: '▙', dspring: '⏣', lspring: '⌣', vpanel: '⬡', vtube: '⏣', fpanel: '⊞', ecase: '▣', hinge: '⋈', jar: '⛃', bcase: '☷', dorg: '▦', pegh: '⥾', wjoin: '⊏', coupl: '⧓', ujoint: '⊹', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', qrcode: '▚', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -115,6 +115,7 @@ const DEFAULTS = {
   ujoint: { kw: true, da: 20, db: 20, bc: 0, la: 0, lb: 0, D: 0, am: 45, ang: 30, phi: 0, dp: 0, ew: 0, t: 0, cl: 0.1, pf: 0.05, sg: 0.3, c: 1, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   wjoin: { kind: 'dove', lk: 'corner', ta: 18, tb: 18, wa: 100, wb: 60, la: 150, lb: 120, n: 0, ang: 8, pw: 0, lp: 0, ol: 60, tt: 0, tw: 0, tl: 0, dg: 1, gd: 0, stp: 0, off: 0, cl: 0.1, ex: 0, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   pegh: { kind: 'hook', p: 25.4, D: 6.35, T: 6.35, d: 0, br: 0, cl: 0.2, t: 4, bh: 0, dp: 30, hl: 12, aw: 0, ta: 5, n: 1, sp: 30, W: 100, nh: 0, hd: 8, nd: 0, hf: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
+  bcase: { W: 900, D: 300, H: 1800, t: 18, rows: '5, 4', cols: '', h1: 0, ss: 0, tp: 'over', gd: 6, cl: 0.2, bk: 'inset', tb: 6, kh: 80, ks: 30, bm: 'ply', ld: 30, sw: 2440, sh: 1220, kf: 3, gr: true, part: 'left', ci: 0, ri: 0, grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   dorg: { W: 300, D: 200, H: 0, nx: 6, ny: 4, gp: 0.5, bt: 1, rh: 4, rt: 2, r: 4, bh: 40, w: 1.2, t: 1.2, dw: 1.2, cl: 0.25, bx: 220, by: 220, lip: false, lay: 'on', part: 'base', cx: 0, cy: 0, ca: 1, cb: 1, dx: 1, dy: 1, au: false, grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   jar: { d: 50, h: 40, w: 2, b: 2, lw: 2, lt: 2, p: 4, st: 1, e: 1.2, nt: 1.5, cl: 0.3, ag: 0.5, gn: 24, gd: 1, c: 0.8, grip: 'rib', place: 'side', flush: true, oa: 0, part: 'base', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   hinge: { kind: 'print', len: 60, lw: 25, t: 3, kd: 8, n: 5, pd: 4, cl: 0.3, ag: 0.4, pf: 0.05, r: 3, ns: 2, sd: 3.5, csk: true, ang: 180, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
@@ -141,7 +142,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'axfan', 'impeller', 'volute', 'cchain', 'flywheel', 'stair', 'sstair', 'tstair', 'dspring', 'lspring', 'vpanel', 'vtube', 'pframe', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'hinge', 'jar', 'dorg', 'pegh', 'wjoin', 'coupl', 'ujoint', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'qrcode', 'mesh', 'part'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'axfan', 'impeller', 'volute', 'cchain', 'flywheel', 'stair', 'sstair', 'tstair', 'dspring', 'lspring', 'vpanel', 'vtube', 'pframe', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'hinge', 'jar', 'bcase', 'dorg', 'pegh', 'wjoin', 'coupl', 'ujoint', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'qrcode', 'mesh', 'part'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -830,6 +831,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'ujoint') { if (!UJ_PARTS[f.part]) f.part = 'a'; f.kw = f.kw !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of UJ_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.ujoint[k]; }
   for (const f of feats) if (f.type === 'wjoin') { if (!WJ_KINDS[f.kind]) f.kind = 'dove'; if (!WJ_LAPS[f.lk]) f.lk = 'corner'; f.part = f.part === 'b' ? 'b' : 'a'; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of WJ_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.wjoin[k]; }
   for (const f of feats) if (f.type === 'pegh') { if (!PG_KINDS[f.kind]) f.kind = 'hook'; for (const k of PG_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.pegh[k]; }
+  for (const f of feats) if (f.type === 'bcase') { if (!Object.hasOwn(BK_PARTS, f.part)) f.part = 'left'; for (const k of ['ci', 'ri', 'grp']) f[k] = Number.isInteger(f[k]) && f[k] > 0 ? f[k] : 0; f.rows = String(f.rows ?? '').slice(0, 100); f.cols = String(f.cols ?? '').slice(0, 200); f.tp = f.tp === 'in' ? 'in' : 'over'; if (!BK_BACKS.some(b => b[0] === f.bk)) f.bk = 'inset'; if (!Object.hasOwn(BK_MATS, f.bm)) f.bm = 'ply'; f.gr = f.gr !== false; for (const k of BK_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.bcase[k]; }
   for (const f of feats) if (f.type === 'dorg') { if (!DG_PARTS[f.part]) f.part = 'base'; f.lay = f.lay === 'side' ? 'side' : 'on'; f.lip = !!f.lip; f.au = !!f.au; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of [...DG_NUM, ...DG_OWN]) if (!numOk(f[k])) f[k] = DEFAULTS.dorg[k]; }
   for (const f of feats) if (f.type === 'jar') { if (!JAR_PARTS[f.part]) f.part = 'base'; f.grip = f.grip === 'none' ? 'none' : 'rib'; f.place = f.place === 'closed' ? 'closed' : 'side'; f.flush = f.flush !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of JAR_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.jar[k]; }
   for (const f of feats) if (f.type === 'hinge') { if (!HG_PARTS[f.part]) f.part = 'a'; f.kind = f.kind === 'pin' ? 'pin' : 'print'; f.csk = f.csk !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of HG_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.hinge[k]; }
@@ -2306,6 +2308,7 @@ function toolGeom(f, ents) {
     case 'ujoint': g = ujGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'wjoin': g = wjGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'pegh': g = pgGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
+    case 'bcase': g = bkGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'dorg': g = dgGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'jar': g = jarGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'hinge': g = hgGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
@@ -2329,7 +2332,7 @@ function toolGeom(f, ents) {
     case 'qrcode': g = qrGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'mesh': g = meshGeom(f); g.translate(+f.x, +f.y, +f.z); break;
   }
-  return prep(g, f.type === 'volute' || STAIRS.includes(f.type) || FSPRINGS.includes(f.type) || VOROS.includes(f.type) || f.type === 'ecase' || f.type === 'wjoin' || f.type === 'coupl' || f.type === 'ujoint' || f.type === 'hinge' || f.type === 'jar' || f.type === 'dorg' || f.type === 'pegh' || f.type === 'qrcode' || MECHS.includes(f.type) || LINKS.includes(f.type));
+  return prep(g, f.type === 'volute' || STAIRS.includes(f.type) || FSPRINGS.includes(f.type) || VOROS.includes(f.type) || f.type === 'ecase' || f.type === 'wjoin' || f.type === 'coupl' || f.type === 'ujoint' || f.type === 'hinge' || f.type === 'jar' || f.type === 'bcase' || f.type === 'dorg' || f.type === 'pegh' || f.type === 'qrcode' || MECHS.includes(f.type) || LINKS.includes(f.type));
 }
 // ---- 표준 부품 (볼트·너트·와셔·평기어)
 // ISO 미터 보통 나사: [피치, 육각 맞변, 볼트 머리 높이, 너트 높이, 와셔 안지름, 와셔 바깥지름, 와셔 두께, 소켓 머리 지름, 육각 렌치]
@@ -3136,7 +3139,7 @@ function fpInfoText(f) {
   try { const P = fpPlan(f), q = v => +v.toFixed(3); return `안쪽 크기 ${P.inner.map(q).join(' × ')} mm · 손가락 X ${q(P.fing[0])} mm × ${P.n[0]}칸 · Y ${q(P.fing[1])} mm × ${P.n[1]}칸 · Z ${q(P.fing[2])} mm × ${P.n[2]}칸` + (f.grp ? ' · 치수를 고치면 이 상자의 판이 모두 함께 바뀝니다' : ''); } catch (e) { return e.message; }
 }
 // 한 판의 치수를 고치면 같은 상자의 다른 판도 같은 값으로
-function fpSync(f) { linkSync(f); hgSync(f); jarSync(f); dgSync(f); wjSync(f); cplSync(f); ujSync(f); voluteSync(f); if (f.type === 'part' && f.grp) for (const g of state.features) if (g !== f && g.type === 'part' && g.grp === f.grp) for (const k of PART_SYNC) g[k] = clone(f[k]); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
+function fpSync(f) { linkSync(f); hgSync(f); jarSync(f); bkSync(f); dgSync(f); wjSync(f); cplSync(f); ujSync(f); voluteSync(f); if (f.type === 'part' && f.grp) for (const g of state.features) if (g !== f && g.type === 'part' && g.grp === f.grp) for (const k of PART_SYNC) g[k] = clone(f[k]); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
 // o = {w, d, h, t, fw, lid, inside(치수 = 안쪽 크기), x, y, z} → 판 피처 목록 (수식 문자열 그대로 둠)
 function fpBox(o) {
   const add = (v, k) => isExpr(v) || isExpr(o.t) ? `(${v})+${k}*(${o.t})` : +v + k * +o.t, f = { ...clone(DEFAULTS.fpanel), type: 'fpanel' };
@@ -4132,6 +4135,145 @@ function openPegboard(fid) { // fid = 고칠 걸이의 피처 (없으면 새로)
   };
   openSheet(src ? '타공판 걸이 고치기' : '타공판 걸이 만들기', html(), [['취소', closeSheet], [src ? '고친 값으로 바꾸기' : '걸이 만들기', make, true]]); xsheet.querySelector('.sheet').classList.add('ec'); bind(); show(); $('#pg-kind').focus();
 }
+// ---------------------------------------------------------------- 책장 (bcase)
+//  판 하나 = 바디 하나 (part + 열 ci + 줄 ri), 같은 grp = 한 책장. 원점 = 바닥 가운데, 앞 = −Y. D = 뒤판까지 넣은 깊이
+//  판마다 상자(box)와 파낼 상자들(cuts: 끼움 홈·뒤판 턱)로 적고, wjGrid 칸으로 쌓아 불리언 없이 닫힘. 선반은 홈 바닥 쪽 면에 얹히고 틈새는 위와 양 끝에 둠
+//  자를 크기 = 상자 크기 (끼우는 길이까지 들어 있음). 판재 나누기 bkPack = 끝에서 끝까지 곧게 자르는 배치(테이블 톱)
+const BK_PARTS = { left: '책장 왼쪽 옆판', right: '책장 오른쪽 옆판', top: '책장 윗판', bottom: '책장 밑판', back: '책장 뒤판', kick: '책장 걸레받이', div: '책장 세로 칸막이', shelf: '책장 선반' };
+const BK_CUT = { left: '책장 옆판', right: '책장 옆판' }; // 자를 목록에서 한 줄로 묶는 이름
+const BK_TOPS = [['over', '옆판 위'], ['in', '옆판 사이']], BK_BACKS = [['inset', '옆판 턱에 넣기'], ['over', '뒤에 덧대기'], ['none', '뒤판 없음']];
+const BK_MATS = { ply: ['합판', 7000, 0.6], mdf: ['MDF', 3000, 0.75], pb: ['파티클보드', 2500, 0.65], pine: ['소나무 판', 9000, 0.5], oak: ['참나무 판', 11000, 0.7] }; // [이름, 휨 탄성 계수 MPa, 밀도 g/cm³] — 흔한 어림값
+const BK_LAB = { W: '바깥 폭 X', D: '바깥 깊이 Y', H: '바깥 높이 Z', t: '판재 두께', h1: '맨 아래 칸 높이 (0 = 똑같이)', ss: '선반을 앞에서 들일 거리', gd: '끼움 홈 깊이 (0 = 맞댐)', cl: '홈 틈새', tb: '책장 뒤판 두께', kh: '걸레받이 높이 (0 = 없음)', ks: '걸레받이를 들일 거리', ld: '선반에 올릴 무게 (kg/m)', sw: '사 올 판재 길이', sh: '사 올 판재 폭', kf: '톱날 두께' };
+const BK_NUM = [...Object.keys(BK_LAB), 'x', 'y', 'z', 'rz'], BK_KEYS = [...BK_NUM, 'rows', 'cols', 'tp', 'bk', 'bm', 'gr'], BK_OWN = ['part', 'ci', 'ri'], BKN_MAX = 150;
+const bkList = v => String(v ?? '').split(/[,;\s]+/).filter(Boolean);
+function bkPlan(f) {
+  const q = {}, lim = (k, a, b) => { if (!(q[k] >= a - 1e-9 && q[k] <= b + 1e-9)) throw new Error(`${BK_LAB[k].replace(/ \(.*\)$/, '')}: ${Math.ceil(a * 10 - 1e-6) / 10} ~ ${Math.floor(b * 10 + 1e-6) / 10} 사이의 값을 넣으세요`); };
+  for (const k of BK_NUM) { q[k] = +f[k]; if (!isFinite(q[k])) throw new Error('책장 치수는 숫자여야 합니다'); }
+  const tp = f.tp === 'in' ? 'in' : 'over', bk = BK_BACKS.some(b => b[0] === f.bk) ? f.bk : 'inset', bm = Object.hasOwn(BK_MATS, f.bm) ? f.bm : 'ply', { W, D, H, t, gd, cl, kh, ks, ss, h1 } = q, r1 = v => +v.toFixed(1);
+  lim('W', 100, 6000); lim('H', 100, 4000); lim('D', 50, 1500); lim('t', 3, 60); if (bk !== 'none') lim('tb', 2, Math.min(t, D / 3)); if (kh) lim('kh', 10, H / 2);
+  if (gd) lim('gd', 1, t / 3); lim('cl', 0, gd ? Math.min(1, gd / 2) : 1); lim('ld', 0, 500); lim('sw', 200, 6000); lim('sh', 100, 6000); lim('kf', 0, 10);
+  const e = gd ? cl / 2 : 0, tb = bk === 'none' ? 0 : q.tb, y0 = -D / 2, y1 = y0 + D - tb, dp = y1 - y0, x0 = -W / 2 + t, x1 = W / 2 - t, zb = kh + t, zt = H - t, rb = t / 2; if (kh) lim('ks', 0, dp - t - 1); lim('ss', 0, dp / 2);
+  const rows = bkList(f.rows).map(v => /^\d+$/.test(v) ? +v : NaN); if (!rows.length || rows.length > 12 || rows.some(n => !(n >= 1 && n <= 20))) throw new Error('선반 칸 수는 5, 4처럼 세로 열마다 1 ~ 20의 정수를 쉼표로 나눠 적으세요 (12열까지)');
+  const nc = rows.length, wide = x1 - x0 - (nc - 1) * t, C = bkList(f.cols); if (C.length && C.length !== nc) throw new Error(`세로 열은 ${nc}개인데 열 폭은 ${C.length}개입니다 — 수를 맞추거나 비워 두세요`);
+  const fix = Array.from({ length: nc }, (_, i) => { const v = C[i]; if (v == null || v === '*') return 0; if (!(isFinite(+v) && +v > 0)) throw new Error('열 폭은 300, *처럼 적으세요 — * 는 남는 폭을 나눠 가짐'); return +v; }), sum = fix.reduce((a, v) => a + v, 0), free = fix.filter(v => !v).length;
+  if (!free && Math.abs(sum - wide) > 0.05) throw new Error(`열 폭을 모두 더하면 ${r1(wide)} mm여야 합니다 — 지금은 ${r1(sum)} mm. 한 열을 * 로 적으면 남는 폭이 들어갑니다`);
+  const cw = fix.map(v => v || (wide - sum) / free); if (cw.some(v => !(v >= 40))) throw new Error('세로 열이 너무 좁습니다 — 열마다 40 mm 이상이 되게 하세요');
+  let x = x0; const cols = cw.map((w, i) => { const a = x, n = rows[i], all = zt - zb - (n - 1) * t, low = h1 > 0 && n > 1 ? h1 : all / n, c = n > 1 ? (all - low) / (n - 1) : all; x += w + t; return { a, b: a + w, w, n, low, c, zs: Array.from({ length: n - 1 }, (_, k) => zb + low + k * (c + t)) }; });
+  if (h1 < 0) lim('h1', 0, H); if (cols.some(q => !(Math.min(q.low, q.c) >= 40))) throw new Error('선반 칸이 너무 낮습니다 — 칸마다 40 mm 이상이 되게 칸 수나 맨 아래 칸 높이를 줄이세요');
+  const P = { ...q, tp, bk, bm, gr: f.gr !== false, tb, e, y0, y1, dp, x0, x1, zb, zt, rb, cols, nc }, L = P.parts = [], up = t + cl, yf = ss > 0 ? y0 + ss - e : y0; // yf = 선반 홈의 앞 끝
+  const put = (part, box, cuts = [], ci = 0, ri = 0) => L.push({ part, ci, ri, box, cuts }), g = gd > 0, shelfCut = (xa, xb, c) => c.zs.map(z => [xa, xb, yf, y1, z, z + up]);
+  for (const [part, s] of [['left', -1], ['right', 1]]) {
+    const X = (d, w) => s < 0 ? [x0 - d, x0 - d + w] : [x1 + d - w, x1 + d], c = cols[s < 0 ? 0 : nc - 1], cuts = []; // 안쪽 면에서 d 깊이부터 w만큼
+    if (g) cuts.push([...X(gd, gd), y0, y1, kh, kh + up], ...(tp === 'in' ? [[...X(gd, gd), y0, y1, zt, H]] : []), ...shelfCut(...X(gd, gd), c)); if (bk === 'inset') cuts.push([...X(rb, rb), y1, D / 2, kh, H]);
+    put(part, [...X(t, t), y0, bk === 'over' ? y1 : D / 2, 0, tp === 'over' ? zt : H], cuts);
+  }
+  const din = cols.slice(1).map(c => [c.a - t - e, c.a + e]), xa = x0 - (g ? gd - e : 0), xb = x1 + (g ? gd - e : 0); // 칸막이가 끼는 홈의 x
+  put('bottom', [xa, xb, y0, y1, kh, zb], g ? din.map(d => [...d, y0, y1, zb - gd, zb]) : []);
+  put('top', tp === 'over' ? [-W / 2, W / 2, y0, bk === 'inset' ? D / 2 : y1, zt, H] : [xa, xb, y0, y1, zt, H], g ? din.map(d => [...d, y0, y1, zt, zt + gd]) : []);
+  if (kh) put('kick', [x0, x1, y0 + ks, y0 + ks + t, 0, kh]);
+  cols.slice(1).forEach((c, i) => put('div', [c.a - t, c.a, y0, y1, zb - gd, zt + (g ? gd - cl : 0)], g ? [...shelfCut(c.a - t, c.a - t + gd, cols[i]), ...shelfCut(c.a - gd, c.a, c)] : [], i + 1));
+  cols.forEach((c, i) => c.zs.forEach((z, k) => put('shelf', [c.a - (g ? gd - e : 0), c.b + (g ? gd - e : 0), y0 + ss, y1, z, z + t], [], i + 1, k + 1)));
+  if (bk === 'inset') put('back', [x0 - rb + cl / 2, x1 + rb - cl / 2, y1, D / 2, kh, tp === 'over' ? zt - cl : H]); if (bk === 'over') put('back', [-W / 2, W / 2, y1, D / 2, kh, H]);
+  if (L.length > BKN_MAX) throw new Error(`책장 판은 ${BKN_MAX}장까지입니다 — 칸 수를 줄이세요`);
+  return P;
+}
+const bkPiece = (P, f) => { const r = P.parts.find(p => p.part === f.part && p.ci === +f.ci && p.ri === +f.ri); if (!r) throw new Error('지금 치수에는 없는 판입니다 — [책장 고치기]에서 다시 만드세요'); return r; };
+function bkGeom(f) {
+  const { box: B, cuts } = bkPiece(bkPlan(f), f), ax = i => { const L = [B[i], B[i + 1]]; for (const c of cuts) for (const v of [c[i], c[i + 1]]) if (v > B[i] + 1e-6 && v < B[i + 1] - 1e-6) L.push(v); L.sort((a, b) => a - b); return L.filter((v, k) => !k || v - L[k - 1] > 1e-6); };
+  const U = ax(0), V = ax(2), W = ax(4), mid = (L, i) => (L[i] + L[i + 1]) / 2, out = [];
+  const G = wjGrid(U, V.map(v => U.map(() => v)), W, (i, j, k) => { const p = [mid(U, i), mid(V, j), mid(W, k)]; return !cuts.some(c => p.every((v, a) => v > c[2 * a] && v < c[2 * a + 1])); });
+  for (let i = 0; i < G.n[0]; i++) for (let j = 0; j < G.n[1]; j++) for (let k = 0; k < G.n[2]; k++) if (G.on(i, j, k)) WJ_DIR.forEach((d, n) => { if (G.on(i + d[0], j + d[1], k + d[2])) return; const F = wjFace(G, i, j, k, n); out.push(...F[0], ...F[1], ...F[2], ...F[0], ...F[2], ...F[3]); });
+  const g = geomFrom(out); if (cuts.length) { const F = new THREE.BoxGeometry(B[1] - B[0], B[3] - B[2], B[5] - B[4]).toNonIndexed(); F.userData.note = '끼움 홈과 턱은 빼고 자를 크기만'; g.userData.flat = F; } return g; // 네스팅은 홈을 파기 전 판을 씀
+}
+// 자를 크기: l = 나뭇결 방향 길이 (선반·윗판·밑판은 가로, 옆판·칸막이·뒤판은 세로)
+const bkSize = p => { const [a, b, c, d, e, f] = p.box, X = b - a, Y = d - c, Z = f - e, r = v => +v.toFixed(1); return ['left', 'right', 'div'].includes(p.part) ? [r(Z), r(Y), r(X)] : p.part === 'back' ? [r(Z), r(X), r(Y)] : p.part === 'kick' ? [r(X), r(Z), r(Y)] : [r(X), r(Y), r(Z)]; };
+function bkRows(P) { // 같은 이름·같은 크기를 묶은 자를 목록
+  const L = []; for (const p of P.parts) { const n = BK_CUT[p.part] || BK_PARTS[p.part], [l, w, t] = bkSize(p), r = L.find(q => q.name === n && q.l === l && q.w === w && q.t === t); if (r) r.n++; else L.push({ name: n, l, w, t, n: 1 }); }
+  const o = Object.values(BK_PARTS); o[0] = o[1] = BK_CUT.left; L.sort((a, b) => o.indexOf(a.name) - o.indexOf(b.name)); L.forEach((r, i) => { r.no = i + 1; }); return L;
+}
+// 판재에 나눠 담기: 놓을 때마다 남은 네모를 둘로 곧게 가름. 순서·가르는 법을 바꿔 가며 가장 적은 장수, 그다음 마지막 장을 가장 적게 쓰는 것
+function bkPack(items, SW, SH, kf, turn) {
+  const fit = (a, b) => a <= SW + 1e-6 && b <= SH + 1e-6, big = items.filter(p => !(fit(p.l, p.w) || turn && fit(p.w, p.l))), L = items.filter(p => !big.includes(p)); let best = null;
+  const keys = [p => p.l * p.w, p => Math.max(p.l, p.w) * 1e4 + Math.min(p.l, p.w), p => p.w * 1e4 + p.l, p => p.l * 1e4 + p.w];
+  for (const key of keys) for (const rule of [0, 1, 2]) for (const pick of [0, 1]) {
+    const S = [];
+    for (const p of [...L].sort((a, b) => key(b) - key(a))) {
+      let m = null; const seek = s => S[s].free.forEach((r, i) => { for (const [a, b, rot] of turn && p.l !== p.w ? [[p.l, p.w, 0], [p.w, p.l, 1]] : [[p.l, p.w, 0]]) if (a <= r.w + 1e-6 && b <= r.h + 1e-6) { const u = r.w - a, v = r.h - b, c = pick ? r.w * r.h - a * b : Math.min(u, v); if (!m || c < m.c - 1e-9) m = { s, i, a, b, rot, c }; } });
+      for (let s = 0; s < S.length && !m; s++) seek(s); if (!m) { S.push({ free: [{ x: 0, y: 0, w: SW, h: SH }], items: [], used: 0 }); seek(S.length - 1); }
+      const T = S[m.s], r = T.free[m.i], u = r.w - m.a - kf, v = r.h - m.b - kf, along = rule === 0 ? u < v : rule === 1 ? u >= v : true; // along = 가로로 끝까지 자름
+      T.items.push({ p, x: r.x, y: r.y, w: m.a, h: m.b }); T.used += m.a * m.b; T.free.splice(m.i, 1);
+      if (u > 1e-6) T.free.push({ x: r.x + m.a + kf, y: r.y, w: u, h: along ? m.b : r.h }); if (v > 1e-6) T.free.push({ x: r.x, y: r.y + m.b + kf, w: along ? r.w : m.a, h: v });
+    }
+    const last = S.length ? S[S.length - 1].used : 0; if (!best || S.length < best.S.length || S.length === best.S.length && last < best.last - 1e-6) best = { S, last };
+  }
+  return { sheets: best.S.map(s => ({ items: s.items, used: s.used / (SW * SH) })), big };
+}
+function bkCalc(P) { // 자를 목록 · 판재 장수 · 무게 · 가장 많이 처지는 선반
+  const rows = bkRows(P), [, E, rho] = BK_MATS[P.bm], ts = [...new Set(rows.map(r => r.t))].sort((a, b) => b - a), stock = ts.map(t => ({ t, ...bkPack(rows.filter(r => r.t === t).flatMap(r => Array.from({ length: r.n }, () => r)), P.sw, P.sh, P.kf, !P.gr) }));
+  const vol = P.parts.reduce((s, p) => s + bkVol(p), 0), wide = P.cols.filter(c => c.n > 1).reduce((a, c) => Math.max(a, c.w), 0), b = P.dp - P.ss, I = b * P.t ** 3 / 12, w = P.ld * 9.80665e-3 + b * P.t * rho * 9.80665e-6, sag = 5 * w * wide ** 4 / (384 * E * I);
+  return { rows, stock, area: rows.reduce((s, r) => s + r.l * r.w * r.n, 0) / 1e6, kg: vol * rho / 1e6, wide, sag, max: w > 0 ? Math.cbrt(384 * E * I / (1500 * w)) : 0, soft: wide > 0 && sag > wide / 300 };
+}
+const bkVol = p => { // 파낸 상자끼리는 겹치지 않음
+  const v = (a, b) => [0, 2, 4].reduce((s, i) => s * Math.max(0, Math.min(a[i + 1], b[i + 1]) - Math.max(a[i], b[i])), 1); return v(p.box, p.box) - p.cuts.reduce((s, c) => s + v(p.box, c), 0);
+};
+function bkInfoText(f) { try { const P = bkPlan(f), p = bkPiece(P, f), [l, w, t] = bkSize(p); return [`자를 크기 ${l} × ${w} × ${t} mm`, p.cuts.length ? `홈·턱 ${p.cuts.length}곳` : ''].filter(Boolean).join(' · '); } catch (e) { return e.message; } }
+function bkSumText(P, K) {
+  const q = v => +v.toFixed(1), u = L => [...new Set(L.map(q))].join(' / ');
+  return [`판 ${P.parts.length}장`, `칸 안쪽 폭 ${u(P.cols.map(c => c.w))} mm`, `칸 높이 ${u(P.cols.flatMap(c => c.n > 1 ? [c.low, c.c] : [c.c]))} mm`, `선반 깊이 ${q(P.dp - P.ss)} mm`, `무게 약 ${q(K.kg)} kg`, K.wide ? `가장 긴 선반의 처짐 약 ${+K.sag.toFixed(2)} mm` : ''].filter(Boolean).join(' · ');
+}
+function bkWarn(P, K) {
+  const W = []; if (K.soft) W.push(`선반이 눈에 띄게 처질 수 있습니다 — 칸 폭을 ${Math.floor(K.max / 10) * 10} mm 이하로 하거나 판을 두껍게 하세요`); if (P.H > 4 * P.D) W.push('높이가 깊이의 4배를 넘어 앞으로 넘어지기 쉽습니다 — 벽에 고정하세요');
+  if (K.stock.some(s => s.big.length)) W.push('사 올 판재보다 큰 판이 있습니다 — 판재 크기를 키우거나 나뭇결 맞추기를 끄세요'); return W;
+}
+function bkParts(o) {
+  const f = { ...clone(DEFAULTS.bcase), type: 'bcase' }; for (const k of BK_KEYS) if (o[k] != null) f[k] = o[k]; f.rows = String(f.rows).slice(0, 100); f.cols = String(f.cols).slice(0, 200);
+  const plan = bkPlan(resolveFeat(f, true)); return { plan, f, feats: plan.parts.map(({ part, ci, ri }) => ({ ...f, part, ci, ri })) };
+}
+const bkKin = s => state.features.filter(x => x === s || x.type === 'bcase' && s.grp && x.grp === s.grp), bkName = f => (window.DLi18n ? DLi18n.tr(BK_PARTS[f.part]) : BK_PARTS[f.part]) + (f.part === 'shelf' ? ` ${f.ci}-${f.ri}` : f.part === 'div' ? ` ${f.ci}` : '');
+const bkMat = bm => bm === 'ply' ? { mat: 'wood' } : { mat: 'custom', dens: BK_MATS[bm][2] }; // 합판 = 재질 '나무'와 같은 밀도
+function bkInsert(L, put, grp = 0) { return L.map(q => { const f = put({ ...q, grp }); if (!grp) grp = f.grp = f.id; Object.assign(state.props['b' + f.id] ||= {}, { name: bkName(f), color: '#c9a06c', ...bkMat(f.bm) }); return 'b' + f.id; }); }
+function bkSync(f) { if (f.type === 'bcase') for (const g of bkKin(f)) if (g !== f) for (const k of BK_KEYS) g[k] = f[k]; }
+// 고친 책장을 지금 판에 맞춤: 같은 자리의 판은 바디를 이어 쓰고, 없어진 판은 빼고, 모자라면 새로 넣음
+function bkApply(kin, feats) {
+  const grp = kin[0].grp || kin[0].id, left = new Set(kin), own = new Map(), P = g => state.props['b' + g.id] ||= {}, names = new Set(kin.filter(g => P(g).name === bkName(g))), was = bkMat(kin[0].bm), mats = new Set(kin.filter(g => P(g).mat === was.mat && P(g).dens === was.dens));
+  for (const K of [BK_OWN, ['part']]) for (const q of feats) if (!own.has(q)) for (const g of left) if (K.every(k => g[k] === q[k])) { own.set(q, g); left.delete(g); break; }
+  for (const [q, g] of own) { for (const k of [...BK_KEYS, ...BK_OWN]) g[k] = q[k]; g.grp = grp; if (names.has(g)) P(g).name = bkName(g); if (mats.has(g)) { delete P(g).dens; Object.assign(P(g), bkMat(g.bm)); } }
+  if (left.size) { const n = rollN(), cut = state.features.slice(0, n).filter(x => left.has(x)).length; state.features = state.features.filter(x => !left.has(x)); if (state.roll != null) setRoll(n - cut); }
+  const add = bkInsert(feats.filter(q => !own.has(q)), p => insertFeat({ ...p, id: state.nextFid++ }), grp); return [...[...own.values()].map(g => 'b' + g.id), ...add];
+}
+const bkCSV = f => { const P = bkPlan(f), K = bkCalc(P); return '\ufeff번호,판 이름,길이 (mm),폭 (mm),두께 (mm),개수\n' + K.rows.map(r => [r.no, r.name, r.l, r.w, r.t, r.n].join(',')).join('\n') + '\n\n판재 두께 (mm),판재 길이 (mm),판재 폭 (mm),장수,판재보다 큰 판\n' + K.stock.map(s => [s.t, P.sw, P.sh, s.sheets.length, s.big.length].join(',')).join('\n') + '\n'; };
+function bkSVG(P) { // 앞에서 본 모습 (뒤판은 뺌)
+  const n = v => +v.toFixed(2), m = Math.max(P.W, P.H) * 0.02, fs = Math.max(P.W, P.H) * 0.03, cls = { left: 1, right: 1, top: 1, bottom: 1, div: 4, shelf: 2, kick: 3 };
+  const s = P.parts.filter(p => cls[p.part]).map(p => { const [a, b, , , c, d] = p.part === 'shelf' ? [P.cols[p.ci - 1].a, P.cols[p.ci - 1].b, 0, 0, p.box[4], p.box[5]] : p.part === 'div' ? [p.box[0], p.box[1], 0, 0, P.zb, P.zt] : p.part === 'left' || p.part === 'right' ? p.box : [Math.max(p.box[0], p.part === 'top' && P.tp === 'over' ? -P.W / 2 : P.x0), Math.min(p.box[1], p.part === 'top' && P.tp === 'over' ? P.W / 2 : P.x1), 0, 0, p.box[4], p.box[5]]; return `<g class="nsP nsc${cls[p.part]}"><path d="M${n(a)} ${n(-c)}H${n(b)}V${n(-d)}H${n(a)}Z"/></g>`; }).join('');
+  const t = P.cols.map(c => { const z = [P.zb, ...c.zs.map(v => v + P.t)], h = [c.low, ...c.zs.map(() => c.c)]; return z.map((v, i) => h[i] > fs * 1.1 && c.w > fs * 3 ? `<text x="${n((c.a + c.b) / 2)}" y="${n(-v - h[i] / 2)}" font-size="${n(fs)}">${+c.w.toFixed(1)} × ${+h[i].toFixed(1)}</text>` : '').join(''); }).join('');
+  return `<svg class="nsv" style="max-height:44vh" viewBox="${n(-P.W / 2 - m)} ${n(-P.H - m)} ${n(P.W + 2 * m)} ${n(P.H + 2 * m)}" role="img" aria-label="책장 앞모습 미리보기">${s}<g class="nsP">${t}</g></svg>`;
+}
+function bkCutHTML(P, K) {
+  const n = v => +v.toFixed(2), tb = `<div style="overflow-x:auto"><table class="xtable"><thead><tr><th>번호</th><th>판 이름</th><th>길이</th><th>폭</th><th>두께</th><th>개수</th></tr></thead><tbody>${K.rows.map(r => `<tr><td>${r.no}</td><td>${r.name}</td><td class="n">${r.l}</td><td class="n">${r.w}</td><td class="n">${r.t}</td><td class="n">${r.n}</td></tr>`).join('')}</tbody></table></div>`;
+  return tb + K.stock.map((s, i) => `<p class="hint" style="margin:10px 0 4px">두께 ${s.t} mm 판재 ${P.sw} × ${P.sh} mm ${s.sheets.length}장</p>` + s.sheets.map(q => `<svg class="nsv" style="max-height:30vh;margin-bottom:8px" viewBox="${n(-P.sw * 0.01)} ${n(-P.sw * 0.01)} ${n(P.sw * 1.02)} ${n(P.sh + P.sw * 0.02)}" role="img" aria-label="판재 자르는 그림"><rect class="nsS" x="0" y="0" width="${P.sw}" height="${P.sh}"/>${q.items.map(r => `<g class="nsP nsc${(r.p.no - 1) % 5 + 1}"><path d="M${n(r.x)} ${n(r.y)}h${n(r.w)}v${n(r.h)}h${n(-r.w)}Z"/><text x="${n(r.x + r.w / 2)}" y="${n(r.y + r.h / 2)}" font-size="${n(Math.min(P.sw * 0.035, r.h * 0.7, r.w * 0.6))}">${r.p.no}</text></g>`).join('')}</svg>`).join('')).join('');
+}
+function openBookcase(fid) { // fid = 고칠 책장의 피처 (없으면 새로)
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; } if (placing) endPlace(); measureOff();
+  const src = fid && state.features.find(x => x.id === fid && x.type === 'bcase'), kin = src ? bkKin(src) : [], o = { ...DEFAULTS.bcase, ...(src || lastDims.bcase || {}) }, body = $('#xsBody'), ex = ' autocomplete="off" spellcheck="false"', ID = k => 'bkc-' + (/[A-Z]/.test(k) ? k + k : k);
+  const inp = k => `<label for="${ID(k)}">${BK_LAB[k]}</label><input id="${ID(k)}" data-bkc="${k}" value="${esc(o[k])}"${ex}>`, txt = (k, l) => `<label for="${ID(k)}">${l}</label><input id="${ID(k)}" data-bkc="${k}" value="${esc(o[k])}"${ex}>`, sel = (k, l, L) => `<label for="${ID(k)}">${l}</label><select id="${ID(k)}" data-bkc="${k}">${opts(L, o[k])}</select>`;
+  const h = `<p class="hint">폭·높이·칸 수로 책장이나 선반장을 짜고 자를 판 목록을 만듭니다. 단위 mm · 치수 칸은 변수 수식 가능</p><div class="ecw"><div><h3>크기와 칸</h3><div class="fields dimf">${['W', 'H', 'D', 't'].map(inp).join('')}${txt('rows', '열마다 칸 수')}${txt('cols', '열 폭 (빈칸 = 똑같이)')}${inp('h1')}${inp('ss')}</div>
+    <h3>짜는 방법</h3><div class="fields dimf">${sel('tp', '책장 윗판 자리', BK_TOPS)}${inp('gd')}${inp('cl')}${sel('bk', '뒤판 붙이기', BK_BACKS)}${inp('tb')}${inp('kh')}${inp('ks')}</div>
+    <h3>판재와 무게</h3><div class="fields dimf">${sel('bm', '판재 종류', Object.entries(BK_MATS).map(([k, v]) => [k, v[0]]))}${inp('ld')}${inp('sw')}${inp('sh')}${inp('kf')}<label for="bkc-gr">나뭇결 맞추기</label><input id="bkc-gr" data-bkc="gr" type="checkbox" ${o.gr !== false ? 'checked' : ''} style="width:auto;justify-self:start"></div></div>
+    <div><div id="bkView"></div><p class="hint" id="bkInfo"></p><p class="dlg-err" id="bkWarn"></p><p class="dlg-err" id="bkErr"></p><p class="hint">열마다 칸 수는 왼쪽부터 쉼표로 나눠 적습니다. 5, 4 = 두 열, 왼쪽 5칸과 오른쪽 4칸. 열 폭은 300, *처럼 적고 * 는 남는 폭을 가집니다.</p><h3>자를 판 목록</h3><div id="bkCuts"></div>
+    <p class="hint">길이는 나뭇결 방향이고 홈에 끼우는 길이까지 들어 있습니다. 그림은 끝에서 끝까지 곧게 자르는 순서로 나눈 것이라 더 적은 장수가 나올 수도 있습니다.</p><p class="hint">처짐은 양 끝을 얹은 판에 무게가 고르게 실렸다고 본 어림값이고, 오래 두면 더 처집니다. 판재 종류의 값도 흔한 어림값입니다. 나사·풀·홈이 버티는 힘은 계산하지 않습니다.</p></div></div>`;
+  const read = () => { const q = {}; for (const el of body.querySelectorAll('[data-bkc]')) { const k = el.dataset.bkc; if (el.type === 'checkbox') q[k] = el.checked; else if (el.tagName === 'SELECT' || k === 'rows' || k === 'cols') q[k] = el.value.trim(); else { const v = stkStr(el.value); if (v === '') throw new Error(`${el.previousElementSibling.textContent}: 숫자를 입력하세요`); exprValue(v); q[k] = isExpr(v) ? v : +v; } } return q; };
+  const show = () => { const set = (a, b, c, d, e) => { $('#bkView').innerHTML = a; $('#bkInfo').textContent = b; $('#bkWarn').textContent = c; $('#bkCuts').innerHTML = d; $('#bkErr').textContent = e; };
+    try { const q = read(), B = bkParts({ ...q, x: o.x, y: o.y, z: o.z, rz: o.rz }), K = bkCalc(B.plan); set(bkSVG(B.plan), bkSumText(B.plan, K), bkWarn(B.plan, K).join(' · '), bkCutHTML(B.plan, K), ''); return { B, q }; } catch (e) { set('', '', '', '', e.message); return null; } };
+  const make = () => {
+    const R = show(); if (!R) return; const { B, q } = R; let L; checkpoint();
+    if (src) L = bkApply(kin, B.feats);
+    else { lastDims.bcase = { ...q }; try { localStorage.setItem(DIMS_KEY, JSON.stringify(lastDims)); } catch (_) {}
+      if (bodies.length) { const x = +(sceneBox().max.x + B.plan.W / 2 + 50).toFixed(3); for (const f of B.feats) f.x = x; } L = bkInsert(B.feats, p => insertFeat({ ...p, id: state.nextFid++ })); }
+    closeSheet(); persist(); regen(); selSet = new Set(L.filter(id => findBody(id))); selBody = [...selSet].pop() || null; regen(); if (!src) setView(); flash(src ? '책장을 고쳤습니다' : '책장을 만들었습니다');
+  };
+  openSheet(src ? '책장·선반장 고치기' : '책장·선반장 만들기', h, [['취소', closeSheet], [src ? '고친 값으로 바꾸기' : '책장 만들기', make, true]]); xsheet.querySelector('.sheet').classList.add('ec');
+  for (const el of body.querySelectorAll('[data-bkc]')) { el.oninput = el.onchange = show; el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); make(); } }; } show(); const w = $('#bkc-WW'); w.focus(); w.select();
+}
 // ---------------------------------------------------------------- 내 부품 라이브러리
 // 저장한 부품 = 고른 바디를 만드는 데 필요한 피처·스케치·변수·구성·평면만 모은 작은 모델(sub). 넣으면 피처 'part' 하나가 바디 하나가 되고, 부품 안 모델을 따로 계산해 옮겨 놓음.
 // sub는 피처 밖 partStore에 두고 피처는 키(src)만 가짐 (메시와 같은 방식) — 모델이 부품 사본을 들고 다녀서 라이브러리를 지우거나 고쳐도 모델은 그대로
@@ -4326,7 +4468,7 @@ function openLib() {
   $('#lbIn').onclick = () => $('#lbFile').click(); $('#lbFile').onchange = async () => { const f = $('#lbFile').files[0]; if (!f) return; const txt = await f.text(); again(() => { U.ask = ''; U.del = null; const r = libRead(txt); libSay(`부품 ${r.add}개를 더했습니다` + (r.same ? ` · 이미 있는 것 ${r.same}개` : '') + (r.bad ? ` · 읽지 못한 것 ${r.bad}개` : ''), !r.add && !!r.bad); }); };
 }
 const exprSafe = v => { try { return exprValue(v); } catch (_) { return NaN; } };
-const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'hinge' || t === 'jar' || t === 'dorg' || t === 'pegh' || t === 'wjoin' || t === 'coupl' || t === 'ujoint' || WSPR.includes(t) || SHPARTS.includes(t) || t === 'carrier' || t === 'cam' || MECHS.includes(t) || LINKS.includes(t) || t === 'fpanel' || t === 'ecase' || t === 'srail' || GEARS.includes(t) || DRIVES.includes(t);
+const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'hinge' || t === 'jar' || t === 'bcase' || t === 'dorg' || t === 'pegh' || t === 'wjoin' || t === 'coupl' || t === 'ujoint' || WSPR.includes(t) || SHPARTS.includes(t) || t === 'carrier' || t === 'cam' || MECHS.includes(t) || LINKS.includes(t) || t === 'fpanel' || t === 'ecase' || t === 'srail' || GEARS.includes(t) || DRIVES.includes(t);
 function gearInfoText(f) {
   if (f.type === 'bearing') return bearingInfoText(f);
   if (WSPR.includes(f.type)) return wsprInfo(f);
@@ -4335,7 +4477,7 @@ function gearInfoText(f) {
   if (MECHS.includes(f.type)) return mechInfoText(f);
   if (LINKS.includes(f.type)) return linkInfoText(f);
   if (f.type === 'fpanel') return fpInfoText(f);
-  if (f.type === 'hinge') return hgInfoText(f); if (f.type === 'jar') return jarInfoText(f); if (f.type === 'dorg') return dgInfoText(f); if (f.type === 'pegh') return pgInfoText(f); if (f.type === 'wjoin') return wjInfoText(f); if (f.type === 'coupl') return cplInfoText(f); if (f.type === 'ujoint') return ujInfoText(f);
+  if (f.type === 'hinge') return hgInfoText(f); if (f.type === 'jar') return jarInfoText(f); if (f.type === 'bcase') return bkInfoText(f); if (f.type === 'dorg') return dgInfoText(f); if (f.type === 'pegh') return pgInfoText(f); if (f.type === 'wjoin') return wjInfoText(f); if (f.type === 'coupl') return cplInfoText(f); if (f.type === 'ujoint') return ujInfoText(f);
   if (f.type === 'ecase') return ecInfoText(f);
   if (DRIVES.includes(f.type)) return driveInfoText(f);
   const q = v => +v.toFixed(3);
@@ -10003,6 +10145,7 @@ function fieldDefs(f) {
     case 'ujoint': return [...Object.entries(UJ_FIELDS).map(([k, l]) => N(k, l.replace(/ \(0 = .*\)$/, ''))), { k: 'kw', l: '키홈', t: 'chk' }, ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'wjoin': return [S('kind', '나무 이음 종류', Object.entries(WJ_KINDS)), ...(f.kind === 'lap' ? [S('lk', '반턱 자리', Object.entries(WJ_LAPS))] : []), ...wjFields(f).map(([k, l]) => N(k, l.replace(/ \(0 = .*\)$/, ''))), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'pegh': return [...['p', 'D', 'T', ...(PG_OWN[f.kind] || PG_OWN.hook), 't', 'bh', 'd', 'br', 'cl'].map(k => N(k, PG_LAB[k])), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
+    case 'bcase': return [...['W', 'D', 'H', 't', 'h1', 'ss', 'gd', 'cl', ...(f.bk === 'none' ? [] : ['tb']), 'kh', 'ks'].map(k => N(k, BK_LAB[k].replace(/ \(.*\)$/, ''))), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'dorg': return [N('W', '서랍 안쪽 폭 X'), N('D', '서랍 안쪽 깊이 Y'), N('H', '서랍 안쪽 높이 (0 = 안 따짐)'), N('gp', '서랍 둘레 틈'), ...(f.part === 'bin' ? [N('dx', '이 상자 속 칸 수 X'), N('dy', '이 상자 속 칸 수 Y')] : []), N('bh', '상자 높이'), N('w', '상자 벽 두께'), N('t', '상자 바닥 두께'), N('dw', '칸막이 두께'), N('r', '칸 모서리 반지름'), N('bt', '밑면 두께 (0 = 뚫림)'), N('rh', '끼움 깊이'), N('rt', '격자 살 윗폭'), N('cl', '끼움 틈새'), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'jar': return [N('d', '입구 안지름'), N('h', '속 깊이'), N('w', '통 벽 두께'), N('b', '통 바닥 두께'), N('c', '바깥 모서리 깎기'), N('p', '나사 피치'), N('e', '나사산 높이'), N('nt', '잠기는 바퀴 수'), N('st', '나사 줄 수'), N('cl', '나사 틈새'), N('ag', '뚜껑 아래 틈'), N('lw', '뚜껑 벽 두께'), N('lt', '뚜껑 윗면 두께'), ...(f.grip === 'none' ? [] : [N('gn', '세로 골 수'), N('gd', '세로 골 깊이')]), ...(f.place === 'closed' ? [N('oa', '뚜껑을 연 각°')] : []), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'hinge': return [N('len', '경첩 길이'), N('lw', '판 폭 (축에서 끝까지)'), N('t', '경첩 판 두께'), N('r', '판 모서리 반지름'), N('ang', '벌린 각°'), N('n', '마디 수 (홀수)'), N('kd', '마디 바깥지름'), N('pd', '핀 지름'), N('cl', '핀 둘레 틈새'), N('ag', '마디 사이 틈'), ...(f.kind === 'pin' ? [N('pf', '핀 끼움 틈')] : []), N('ns', '판마다 나사 수'), N('sd', '나사 지름'), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
@@ -10337,7 +10480,7 @@ function renderPanel() {
     if (!editing && src && src.type === 'srail') h += `<p class="hint" style="margin:10px 0 6px">${esc(shaftPartInfo(rv(src)))}</p>`;
     if (src && PRIMS.includes(src.type)) {
       h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}"${Object.keys(state.vars || {}).length ? ' autocomplete="off"' : ' inputmode="decimal"'} value="${esc(src[d.k])}">`).join('') + `</div>`;
-      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel' || src.type === 'ecase' || src.type === 'hinge' || src.type === 'jar' || src.type === 'dorg' || src.type === 'pegh' || src.type === 'wjoin' || src.type === 'coupl' || src.type === 'ujoint' || WSPR.includes(src.type) || SHPARTS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
+      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel' || src.type === 'ecase' || src.type === 'hinge' || src.type === 'jar' || src.type === 'bcase' || src.type === 'dorg' || src.type === 'pegh' || src.type === 'wjoin' || src.type === 'coupl' || src.type === 'ujoint' || WSPR.includes(src.type) || SHPARTS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
       if (src.type === 'impeller') h += '<div class="row" style="margin-top:8px"><button class="btn" id="volMake">달팽이 케이스 만들기</button></div><p class="hint" style="margin-top:6px">이 임펠러를 감싸는 통과 덮개를 만듭니다. 뒤에 임펠러 치수를 바꾸면 케이스는 따라 바뀌지 않습니다.</p>';
       if (src.type === 'volute') h += (volKin(src).length < 2 ? `<div class="row" style="margin-top:8px"><button class="btn" id="volMake">${src.part === 'cover' ? '짝이 되는 통 만들기' : '짝이 되는 덮개 만들기'}</button></div>` : '<p class="hint" style="margin-top:6px">치수를 고치면 통과 덮개가 함께 바뀝니다.</p>');
       if (src.type === 'pframe') h += '<div class="row" style="margin-top:8px"><button class="btn" id="pfCsv">자를 목록 CSV</button></div>';
@@ -10346,6 +10489,7 @@ function renderPanel() {
       if (src.type === 'ujoint') h += `<div class="row" style="margin-top:8px"><button class="btn" id="ujEdit">유니버설 조인트 고치기</button></div><p class="hint" style="margin-top:6px">치수나 각을 고치면 조인트의 부품이 모두 함께 바뀝니다.</p>`;
       if (src.type === 'wjoin') h += `<div class="row" style="margin-top:8px"><button class="btn" id="wjEdit">이음 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 두 판이 함께 바뀝니다.</p>`;
       if (src.type === 'pegh') h += `<div class="row" style="margin-top:8px"><button class="btn" id="pgEdit">걸이 고치기</button></div>`;
+      if (src.type === 'bcase') h += `<div class="row" style="margin-top:8px"><button class="btn" id="bkEdit">책장 고치기</button><button class="btn" id="bkCsv">자를 판 CSV</button></div><p class="hint" style="margin-top:6px">치수를 고치면 책장의 판이 모두 함께 바뀝니다.</p>`;
       if (src.type === 'dorg') h += `<div class="row" style="margin-top:8px"><button class="btn" id="dgEdit">정리함 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 바닥판과 상자가 모두 함께 바뀝니다.</p>`;
       if (src.type === 'jar') h += `<div class="row" style="margin-top:8px"><button class="btn" id="jarEdit">용기 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 통과 뚜껑이 함께 바뀝니다.</p>`;
       if (src.type === 'hinge') h += `<div class="row" style="margin-top:8px"><button class="btn" id="hgEdit">경첩 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 두 판과 핀이 함께 바뀝니다.</p>`;
@@ -16285,7 +16429,7 @@ function nestPart(b) {
   }
   const fl = b.geom.userData.flat, p = plateOf(fl ? { ...b, geom: fl } : b); if (!p) return null;
   const sl = slitLines(p.ents); if (sl) return { ents: sl.ents, extra: sl.lines, thick: p.thick, note: `칼집 ${sl.lines.length}개는 선 하나로 자름` + (fl ? ' · 펼친 모양' : '') };
-  return { ents: p.ents, extra: [], thick: p.thick, note: p.rough ? '두께가 조금 고르지 않음 — 두께 가운데 단면의 윤곽을 씀' : '' };
+  return { ents: p.ents, extra: [], thick: p.thick, note: fl && fl.userData.note || p.rough ? fl && fl.userData.note || '두께가 조금 고르지 않음 — 두께 가운데 단면의 윤곽을 씀' : '' };
 }
 // 보이는 솔리드 바디 → 배치할 부품 줄 (같은 모양·두께·재질은 한 줄)
 function nestRows(only) {
@@ -17449,6 +17593,7 @@ cad.coupling({kind:'flange'(플랜지)·'jaw'(죠와 스파이더), shaftA, shaf
 cad.ujoint({shaftA, shaftB(축 지름), key:false(키홈 없이), boreClearance(축 구멍 여유), lenA, lenB(허브 길이), od(바깥지름), maxAngle(꺾을 수 있어야 하는 각), angle(지금 꺾은 각), turn(축 A를 돌린 각), pin(핀 지름), earW, earT(귀 폭·두께), clearance(귀 구멍 틈새), pinFit(블록 구멍 틈새), sideGap(블록 옆 틈), chamfer, x, y, z, rz}) → {a, b, block, pins:[4], od, length, pin, pinL, contactAngle(서로 닿는 각), outTurn(축 B가 돈 각), speed:[가장 느림, 가장 빠름](축 A에 대한 비), …}  유니버설 조인트 — 길이·지름은 생략하거나 0이면 자동
 cad.woodJoint({kind:'dovetail'(주먹장)·'lap'(반턱)·'tenon'(장부)·'dado'(홈 끼움), tA, tB(판 두께), wA, wB(판 폭), lenA, lenB(판 길이), clearance(끼움 틈새), apart(벌려 놓을 거리), dovetail: count(0 = 자동), angle, pin(핀의 좁은 쪽 폭), front(앞에 남길 두께) · lap: form:'corner'·'tee'·'cross'·'end', overlap(겹치는 길이), offset · tenon: tenonT, tenonW, tenonL(wB와 같으면 관통), endGap(장부 끝 여유), offset · dado: depth(끼우는 깊이), angle(0 = 곧은 홈), stop(앞에서 막을 길이), offset, x, y, z, rz}) → {a, b, area(풀 붙는 주된 면 cm²), 종류마다 정해진 치수}  나무 이음
 cad.pegHook({kind:'hook'(고리)·'shelf'(선반)·'bin'(통), pitch(구멍 가운데 간격), hole(구멍 지름), board(타공판 두께), pin(핀 굵기, 0 = 자동), bend(핀 굽힘 반지름, 0 = 자동), clearance, t(뒤판·벽 두께), height(몸통 높이, 0 = 자동), depth(앞으로 나온 길이), 고리: lip(턱 높이), hooks(개수), spacing, hookWidth, hookT · 선반: width, lip(0 = 없음), holes(공구 구멍 개수), holeD · 통: width, dividers, front(앞벽 높이), x, y, z, rz}) → {id, pin, pinRows, holes:[[x, z]…], size, behind(판 뒤로 나온 길이)}  타공판 걸이
+cad.bookcase({width, depth, height, t(판 두께), rows:[5, 4](열마다 칸 수), cols:[300, '*'](열 폭, * = 남는 폭), first(맨 아래 칸 높이), setback(선반을 앞에서 들일 거리), top:'over'(옆판 위)·'in'(사이), groove(끼움 홈 깊이, 0 = 맞댐), clearance, back:'inset'·'over'·'none', backT, kick(걸레받이 높이), kickIn, board:'ply'·'mdf'·'pb'·'pine'·'oak', load(선반 무게 kg/m), sheet:[길이, 폭], kerf(톱날), grain, x, y, z, rz}) → {ids, left, right, top, bottom, back, kick, dividers, shelves, cells, cutList, sheets, weight(kg), sag(mm), warnings}  책장·선반장
 cad.organizer({drawer:[안쪽 폭, 깊이, 높이(생략 = 안 따짐)], cells:[X, Y], bins:'2x1*3, 1x2/2x1'(가로 칸 x 세로 칸, / 뒤 속 칸, * 뒤 개수), fill:false(빈 칸을 1x1로 채우지 않음), height(상자 높이), wall, floor, divider(칸막이 두께), radius, lip:true(쌓는 턱), base(바닥판 밑면 두께, 0 = 뚫림), depth(끼움 깊이), rib(격자 살 윗폭), clearance, margin(서랍 둘레 틈), bed:[출력판 X, Y], place:'on'(끼워 놓기) 또는 'side'(뒤에 늘어놓기), x, y, z, rz}) → {base:[id…], bins:[{id, cell, cells, inner}], pitch, height, stackStep, layers, free}  서랍 정리함
 cad.hinge({kind:'print'(핀이 붙어 있음) 또는 'pin'(핀을 따로), length, width(축에서 판 끝까지), t, knuckles(홀수), knuckleD, pinD, clearance(핀 둘레 틈새), gap(마디 사이 틈), pinFit, radius, screws(판마다 나사 수), screwD, countersink, angle(벌린 각, 180 = 펼침), joint:false(관절 없이), x, y, z, rz}) → {a, b, pin, joint, knuckle, closedGap, open}  경첩 — cad.joint(joint, 각도)로 돌리기
 cad.savePart(이름, id 또는 [id…], {origin:'base'(바닥 가운데)|'model'(모델 원점), replace:true(같은 이름 바꾸기)}) → {name, bodies, size, volume, vars, configs}  내 부품 라이브러리에 저장
@@ -18012,6 +18157,13 @@ function scriptAPI(logf) {
       for (const [k, v] of Object.entries(o)) { if (['kind', 'mat', 'color'].includes(k)) continue; if (!Object.hasOwn(K, k)) bad(`모르는 항목: ${k}`); if (!any.includes(K[k]) && !PG_OWN[kind].includes(K[k])) bad(`${k} — 이 종류에서는 쓰지 않는 항목입니다`); q[K[k]] = numOrExpr(v, 'pegHook.' + k); }
       let B; try { B = pgFeat(q); } catch (e) { bad(e.message); } const P = B.plan, r6 = v => +v.toFixed(6), f = push(B.f), id = 'b' + f.id; (state.props[id] ||= {}).name = pgName(f); props(id, { mat: o.mat, color: o.color });
       return { id, pin: r6(P.d), pinRows: P.rk ? 2 : 1, holes: P.xs.flatMap(x => (P.rk ? [P.zh, P.zh - P.rk * P.p] : [P.zh]).map(z => [r6(x), r6(z)])), size: [r6(P.W), r6(P.dp), r6(P.bh)], behind: r6(P.back) };
+    },
+    bookcase(o = {}) { // 책장·선반장 — 판마다 바디 하나와 자를 목록
+      const bad = m => { throw new Error('cad.bookcase: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {width, depth, height, rows, …} 형식이어야 합니다');
+      const K = { width: 'W', depth: 'D', height: 'H', t: 't', first: 'h1', setback: 'ss', groove: 'gd', clearance: 'cl', backT: 'tb', kick: 'kh', kickIn: 'ks', load: 'ld', kerf: 'kf', x: 'x', y: 'y', z: 'z', rz: 'rz' }, E = { top: ['tp', BK_TOPS.map(v => v[0])], back: ['bk', BK_BACKS.map(v => v[0])], board: ['bm', Object.keys(BK_MATS)] }, q = {};
+      for (const [k, v] of Object.entries(o)) { if (k === 'mat' || k === 'color') continue; if (k === 'rows' || k === 'cols') q[k] = Array.isArray(v) ? v.join(', ') : String(v ?? ''); else if (k === 'grain') q.gr = !!v; else if (k === 'sheet') { if (!Array.isArray(v) || v.length !== 2) bad('sheet는 숫자 배열이어야 합니다'); q.sw = numOrExpr(v[0], 'bookcase.sheet'); q.sh = numOrExpr(v[1], 'bookcase.sheet'); } else if (Object.hasOwn(E, k)) { if (!E[k][1].includes(v)) bad(`${k}는 ${E[k][1].join(', ')} 가운데 하나여야 합니다`); q[E[k][0]] = v; } else if (Object.hasOwn(K, k)) q[K[k]] = numOrExpr(v, 'bookcase.' + k); else bad(`모르는 항목: ${k}`); }
+      let B; try { B = bkParts(q); } catch (e) { bad(e.message); } const P = B.plan, C = bkCalc(P), r3 = v => +v.toFixed(3), ids = bkInsert(B.feats, push), at = p => ids.filter((_, i) => B.feats[i].part === p); if (o.mat != null || o.color != null) for (const id of ids) props(id, { mat: o.mat, color: o.color });
+      return { ids, left: at('left')[0], right: at('right')[0], top: at('top')[0], bottom: at('bottom')[0], back: at('back')[0] || null, kick: at('kick')[0] || null, dividers: at('div'), shelves: P.cols.map((_, i) => ids.filter((_, j) => B.feats[j].part === 'shelf' && B.feats[j].ci === i + 1)), cells: P.cols.map(c => ({ width: r3(c.w), heights: Array.from({ length: c.n }, (_, i) => r3(i ? c.c : c.low)) })), cutList: C.rows.map(r => ({ no: r.no, name: r.name, length: r.l, width: r.w, t: r.t, count: r.n })), sheets: C.stock.map(s => ({ t: s.t, count: s.sheets.length, tooBig: s.big.length })), weight: r3(C.kg), sag: C.wide ? r3(C.sag) : null, warnings: bkWarn(P, C) };
     },
     organizer(o = {}) { // 서랍 정리함 — 격자 바닥판과 끼우는 상자
       const bad = m => { throw new Error('cad.organizer: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {drawer, cells, bins, …} 형식이어야 합니다');
@@ -18694,7 +18846,7 @@ function scriptAPI(logf) {
     },
     wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
-  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'hinge' && t !== 'jar' && t !== 'dorg' && t !== 'pegh' && t !== 'wjoin' && t !== 'coupl' && t !== 'ujoint' && t !== 'part') cad[t] = prim(t);
+  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'hinge' && t !== 'jar' && t !== 'bcase' && t !== 'dorg' && t !== 'pegh' && t !== 'wjoin' && t !== 'coupl' && t !== 'ujoint' && t !== 'part') cad[t] = prim(t);
   cad.text = cad.text3d; cad.qr = cad.qrcode;
   cad.qrInfo = (text, o = {}) => { const q = qrEncode(qrTxt(text), String(o.ec || 'M').toUpperCase()); return { version: q.v, modules: q.N, level: q.ec, mask: q.mask, mode: q.mode, bytes: q.bytes, rows: Array.from({ length: q.N }, (_, r) => Array.from({ length: q.N }, (_, c) => q.on(r, c) ? 1 : 0).join('')) }; };
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
@@ -22179,6 +22331,8 @@ panel.addEventListener('click', ev => {
   }
   if (t.id === 'ptUpd' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); try { if (f) partUpdate(f); } catch (e) { flash(e.message); } return; }
   if (t.id === 'pgEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openPegboard(f.id); return; }
+  if (t.id === 'bkEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openBookcase(f.id); return; }
+  if (t.id === 'bkCsv' && selBody) { const f = state.features.find(x => 'b' + x.id === selBody && x.type === 'bcase'); if (f) try { D.openText('자를 판 CSV', '판마다 자를 크기와 개수, 두께마다 필요한 판재 장수입니다.', bkCSV(rv(f)), 'draftline-cutlist.csv'); } catch (e) { flash(e.message); } return; }
   if (t.id === 'dgEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openOrganizer(f.id); return; }
   if (t.id === 'cplEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openCoupling(f.id); return; }
   if (t.id === 'ujEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openUJoint(f.id); return; }
@@ -22614,6 +22768,7 @@ function command(c) {
     case 'couplingmaker': return openCoupling();
     case 'ujointmaker': return openUJoint();
     case 'organizer': return openOrganizer();
+    case 'bookcase': return openBookcase();
     case 'pegboard': return openPegboard();
     case 'mylib': libSay(''); libUI.ask = ''; libUI.del = null; return openLib();
     case 'explode': return animateExplode(view.explode > 0 ? 0 : 1);
