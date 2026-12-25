@@ -266,11 +266,18 @@ function grow(S, s, P, V, sid) {
   }
   const c = rate(S, set, P, V); return c && (!last || c.area >= last.area * 0.999) ? c : last;
 }
+function tubeRows(S, set, P, V) { // 관 둘레로 두 줄뿐이면 점 셋을 지나는 원은 늘 있으므로(통 + 완만한 원뿔), 줄 길이가 고르고 휜 양이 작을 때만 토러스로 봄
+  const R = []; for (const i of set) { if (P[i].w < (S.rough ? WIDE : THIN)) continue; const a = Math.asin(Math.max(-1, Math.min(1, dot(P[i].n, S.a)))); let r = R.find(x => Math.abs(x.a - a) < S.step2 * 0.3); if (!r) { R.push(r = { a, l: 0 }); if (R.length > 2) return true; }
+    let lo = Infinity, hi = -Infinity; for (const v of P[i].vs) { const w = sub(V[v], S.o), h = dot(w, S.a), q = h * Math.cos(a) - len(add(w, S.a, -h)) * Math.sin(a) * (dot(P[i].n, sub(add(w, S.a, -h), [0, 0, 0])) < 0 ? -1 : 1); lo = Math.min(lo, q); hi = Math.max(hi, q); } r.l = Math.max(r.l, hi - lo); }
+  return R.length === 2 && Math.abs(R[0].l / R[1].l - 1) < 0.05 && S.r * (1 - Math.cos(S.step2 / 2)) < 0.2;
+}
 function rate(S, set, P, V) {
   let area = 0; for (const i of set) area += P[i].area;
   // 잘리지 않은 조각(꼭짓점이 모두 곡면 위)이 절반은 되어야 함 — 우연히 꺾인 면 몇 개를 곡면으로 잘못 보지 않게
   let n = 0, m = 0; const lim = S.rough ? 4.5e-3 : 2e-3 + 0.02 * S.sag; for (const i of set) if (P[i].w > (S.rough ? WIDE : THIN)) { n++; let q = 0; for (const v of P[i].vs) if (Math.abs(surfEval(S, V[v]).f) < lim) q++; if (q === P[i].vs.length || (S.rough && q > 2)) m++; }
   if (n < 4 || m < 3 || m < n * (S.rough ? 0.55 : 0.4) || S.step > 16.5 * RAD) return null;
+  if (S.k === 'tor' && !tubeRows(S, set, P, V)) return null;
+  if (S.k === 'cone' && set.size * S.step < 6) { let all = true, mx = 0; for (const i of set) { let at = false; for (const v of P[i].vs) { if (dist(V[v], S.o) < 5e-3) at = true; else mx = Math.max(mx, Math.abs(surfEval(S, V[v]).f)); } if (!at) all = false; } if (all && mx > 0.25 * S.sag) return null; } // 한 점에서 퍼지는 부채꼴(네모 → 원)은 기운 원뿔이라 곧은 원뿔에 맞지 않음
   return { S, set, area };
 }
 // 넓힌 조각 모두로 다시 맞춤
