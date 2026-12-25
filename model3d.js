@@ -14174,7 +14174,7 @@ function openCalc(C) {
   on('#cRead', () => { const v = C.read([...selSet]); calcSet(C, () => { const k = cur(), old = { ...k }; Object.assign(k, v); if (C.moved) C.moved(k, old); }); });
   on('#cUse', () => calcSet(C, () => C.use(cur())));
   for (const b of body.querySelectorAll('[data-cim]')) b.onclick = () => { C.msg = ''; calcSet(C, () => Object.assign(cur(), C.imp[+b.dataset.cim].v)); openCalc(C); };
-  on('#cMake', () => { const mk = C.make || springMake; if (!C.make) springFeat(cur()); checkpoint(); const id = mk(cur(), f => { const q = { ...f, id: state.nextFid++ }; insertFeat(q); return q; }); closeSheet(); selSet = new Set([id]); selBody = id; persist(); regen(); setView(); flash(C.made || '계산한 치수로 스프링을 만들었습니다'); });
+  on('#cMake', () => { const mk = C.make || springMake; if (!C.make) springFeat(cur()); checkpoint(); const id = mk(cur(), f => { const q = { ...f, id: state.nextFid++ }; insertFeat(q); return q; }); closeSheet(); const L = [].concat(id); selSet = new Set(L); selBody = L.at(-1); persist(); regen(); setView(); flash(C.made || '계산한 치수로 스프링을 만들었습니다'); });
   const sel = body.querySelector('#cSel'); if (sel) sel.onchange = () => { C.i = +sel.value; C.msg = ''; again(); };
   for (const el of body.querySelectorAll('[data-c]')) {
     el.onchange = () => {
@@ -14777,6 +14777,171 @@ CALC.beam.fix = (q, bad, o) => {
 function beamCalcScript(o) {
   const { k, c } = calcScript(CALC.beam, 'beamCalc', o), S = c.S;
   return { name: k.name, ok: c.ok, checks: cChecks(c), section: { area: cRd(S.A), Ix: cRd(S.Ix), Iy: cRd(S.Iy), Ixy: cRd(S.Ixy), I1: cRd(S.I1), I2: cRd(S.I2), angle: cRd(S.th), Wtop: cRd(S.Wt), Wbottom: cRd(S.Wb), Wy: cRd(S.Wy), Zx: cRd(S.Zp), rx: cRd(S.rx), ry: cRd(S.ry), J: cRd(S.J), shearArea: cRd(S.As), top: cRd(S.top), bottom: cRd(S.bot) }, reactions: c.sup.map(s => ({ x: cRd(s.x), force: cRd(s.R), ...(s.fix ? { moment: cRd((s.x ? -1 : 1) * s.M / 1000) } : {}) })), maxMoment: cRd(c.pM.M / 1000), momentAt: cRd(c.pM.x), maxShear: cRd(c.pV.V), maxDeflection: cRd(c.dm), deflectionAt: cRd(c.pY.x), mass: cRd(c.mass), uplift: c.lift, lateralRisk: c.ltb, varies: k.shape === 'body' && k.vary, smallest: beamSmallest(k) };
+}
+// ---------------------------------------------------------------- 트러스 계산 (계산 창 틀 CALC을 같이 씀)
+// state.trusses = [{name, form, L, H, h2, n, nd, mb, sp, W, on, ld, grav, cs, cD, cb, ch, ct, same, ws, wD, wb, wh, wt, mat, E, nu, fy, rho, K, lb, sf, dr}] — 숫자 칸은 변수 수식 가능
+// 평면 트러스: 막대 끝은 모두 핀, 힘은 마디에만. 길이 mm, 힘 N(아래·오른쪽이 +, 막대는 당기면 +), 응력 MPa. 막대 무리 0 = 바깥(위·아래·빗면), 1 = 안쪽
+const TRS_FORMS = [['warren', '와렌 (빗막대만)'], ['pratt', '프랫 (가운데로 내려가는 빗막대)'], ['howe', '하우 (가운데로 올라가는 빗막대)'], ['gable', '박공 지붕'], ['cant', '벽에 붙인 내민 틀'], ['custom', '마디와 막대를 직접 (스케치·바디에서 읽기)']];
+const TRS_SECS = [['pipe', '원관 (둥근 관)'], ['box', '각관 (네모 관)'], ['angle', 'ㄱ형강 (앵글)'], ['round', '둥근 봉']], TRS_ON = [['top', '위쪽 마디들'], ['bot', '아래쪽 마디들']];
+// 흔한 치수 [지름 또는 변, 두께] — 작은 것부터
+const TRS_STD = { pipe: [[21.3, 2.3], [26.9, 2.3], [33.7, 2.6], [42.4, 2.6], [48.3, 3.2], [60.3, 3.2], [76.1, 3.2], [88.9, 4], [114.3, 4.5], [139.7, 5], [168.3, 5], [219.1, 6.3], [273, 8]], box: [[20, 2], [25, 2], [30, 2], [40, 2], [40, 3], [50, 3], [60, 3], [80, 4], [100, 4], [125, 5], [150, 6], [200, 8], [250, 10]], angle: [[25, 3], [30, 3], [40, 4], [50, 5], [60, 6], [75, 6], [90, 8], [100, 10], [130, 12], [150, 15], [200, 20]], round: [6, 8, 10, 12, 16, 20, 25, 30, 36, 40, 50, 60, 80, 100].map(d => [d]) };
+const TRS_DEF = { form: 'pratt', L: 6000, H: 1000, h2: '', n: 6, nd: '', mb: '', sp: '', W: 20000, on: 'top', ld: '', grav: true, cs: 'box', cD: 60.3, cb: 50, ch: 50, ct: 3, same: false, ws: 'box', wD: 42.4, wb: 40, wh: 40, wt: 2, mat: 'S275', E: 205000, nu: 0.29, fy: 345, rho: 7.85, K: 1, lb: '', sf: 1.5, dr: 300 };
+const TRS_NMAX = 150, TRS_MMAX = 400, trsTxt = v => String(v ?? '').slice(0, 20000), trsSplit = s => trsTxt(s).split(/[;\n]/).map(t => t.trim()).filter(Boolean), trsR = v => +v.toFixed(3);
+const trsNum = (s, l) => { const v = s.trim() === '' ? NaN : +s; if (!isFinite(v)) throw new Error(`${l}: 숫자를 읽을 수 없습니다 — ${s.trim().slice(0, 30) || '?'}`); return v; };
+const trsNode = (s, N, l) => { const i = trsNum(s, l); if (!Number.isInteger(i) || i < 1 || i > N) throw new Error(`${l}: 마디 번호는 1 ~ ${N}입니다`); return i - 1; };
+// 모양 → 마디 N [x, y], 막대 B [i, j, 무리], 받침 S [마디, x 막음, y 막음], 위·아래 마디
+function trsShape(k) {
+  if (k.form === 'custom') {
+    const l1 = '마디 자리', l2 = '막대 목록', l3 = '받침 목록', N = trsSplit(k.nd).map(t => { const p = t.split(','); if (p.length !== 2) throw new Error(`${l1}: x, y 두 값이어야 합니다 — ${t.slice(0, 30)}`); return p.map(v => { const x = trsNum(v, l1); if (Math.abs(x) > 1e7) throw new Error(`${l1}: 값이 너무 큽니다`); return x; }); });
+    if (N.length < 2) throw new Error('마디와 막대가 없습니다 — 스케치에 선을 긋고 [스케치나 바디에서 읽기]를 누르거나 직접 적으세요'); if (N.length > TRS_NMAX) throw new Error(`마디는 ${TRS_NMAX}개까지입니다`);
+    const B = trsSplit(k.mb).map(t => { const m = /^(\d+)\s*-\s*(\d+)\s*(w?)$/i.exec(t); if (!m) throw new Error(`${l2}: 1-2 모양으로 적으세요 — ${t.slice(0, 30)}`); return [trsNode(m[1], N.length, l2), trsNode(m[2], N.length, l2), m[3] ? 1 : 0]; });
+    const S = trsSplit(k.sp).map(t => { const m = /^(\d+)\s*:\s*(xy|x|y)$/i.exec(t); if (!m) throw new Error(`${l3}: 1:xy 모양으로 적으세요 — ${t.slice(0, 30)}`); const d = m[2].toLowerCase(); return [trsNode(m[1], N.length, l3), d.includes('x'), d.includes('y')]; });
+    if (new Set(S.map(s => s[0])).size < S.length) throw new Error('받침 목록: 같은 마디를 두 번 적었습니다'); return { N, B, S, top: [], bot: [] };
+  }
+  const L = cNum(k, 'L', '트러스 길이 (mm)', 0, 1e6, true), H = cNum(k, 'H', '트러스 높이 (mm)', 0, 1e6, true), n = cInt(k, 'n', '트러스 칸 수', k.form === 'gable' || k.form === 'pratt' || k.form === 'howe' ? 2 : 1, 60), d = L / n, N = [], B = [], bot = [], top = [], add = (x, y, T) => { N.push([x, y]); T.push(N.length - 1); };
+  for (let i = 0; i <= n; i++) add(i * d, 0, bot); for (let i = 0; i < n; i++) B.push([bot[i], bot[i + 1], 0]);
+  if (k.form === 'warren') { for (let i = 0; i < n; i++) { add((i + 0.5) * d, H, top); B.push([bot[i], top[i], 1], [top[i], bot[i + 1], 1]); if (i) B.push([top[i - 1], top[i], 0]); } }
+  else if (k.form === 'cant') {
+    const h2 = k.h2 === '' ? H : cNum(k, 'h2', '끝 높이 (mm)', 0, 1e6), tip = !(h2 > 1e-6 * H); for (let i = 0; i < n + (tip ? 0 : 1); i++) add(i * d, H + (h2 - H) * i / n, top); if (tip) top.push(bot[n]); // 끝 높이 0 = 뾰족한 끝
+    for (let i = 0; i < n; i++) { B.push([top[i], top[i + 1], 0]); if (i < n - 1 || !tip) B.push([top[i], bot[i + 1], 1]); if (top[i + 1] !== bot[i + 1]) B.push([bot[i + 1], top[i + 1], 1]); }
+    return { N, B, S: [[bot[0], true, true], [top[0], true, true]], top, bot: bot.slice(), wall: true };
+  } else {
+    if (k.form === 'gable' && n % 2) throw new Error('박공 지붕의 칸 수는 짝수여야 합니다'); const y = i => k.form === 'gable' ? H * (1 - Math.abs(2 * i / n - 1)) : H, down = k.form === 'pratt';
+    top.push(bot[0]); for (let i = 1; i < n; i++) add(i * d, y(i), top); top.push(bot[n]);
+    for (let i = 0; i < n; i++) B.push([top[i], top[i + 1], 0]); for (let i = 1; i < n; i++) B.push([bot[i], top[i], 1]);
+    for (let i = 1; i < n - 1; i++) { const left = i + 0.5 < n / 2 || i + 0.5 === n / 2; B.push(left === down ? [top[i], bot[i + 1], 1] : [bot[i], top[i + 1], 1]); }
+  }
+  return { N, B, S: [[bot[0], true, true], [bot[n], false, true]], top: k.form === 'warren' ? top : top.slice(), bot };
+}
+const trsCache = new Map(), trsPre = (g, f) => { try { return f(); } catch (e) { throw new Error(`${g ? '안쪽 막대' : '바깥 막대'} — ${e.message}`); } };
+function trsSec(k, g) { // 막대 단면의 넓이와 가장 작은 회전 반지름
+  const p = g && !k.same ? 'w' : 'c', q = { shape: k[p + 's'], b: k[p + 'b'], h: k[p + 'h'], t: k[p + 't'], D: k[p + 'D'], rot: 0, brace: false }; for (const a of ['b', 'h', 't', 'D']) if (isExpr(q[a])) q[a] = trsPre(g, () => exprValue(q[a]));
+  const key = JSON.stringify(q); let r = trsCache.get(key); if (!r) { const s = trsPre(g, () => beamSection(q)); r = { A: s.A, r: s.rmin }; if (trsCache.size > 200) trsCache.clear(); trsCache.set(key, r); } return r;
+}
+const trsMat = k => k.mat === 'custom' ? { E: cNum(k, 'E', '탄성 계수 (MPa)', 0, 1e7, true), fy: cNum(k, 'fy', '항복 강도 (MPa)', 0, 1e5, true), rho: cNum(k, 'rho', '밀도 (g/cm³)', 0, 30) } : (([, E, , fy, rho]) => ({ E, fy, rho }))(BM_MATS[k.mat]);
+// 누르는 막대가 견디는 힘의 비율: EN 1993-1-1 좌굴 곡선 c (α 0.49)
+const trsChi = (la, M) => { const b = la / (Math.PI * Math.sqrt(M.E / M.fy)); if (b <= 0.2) return 1; const f = 0.5 * (1 + 0.49 * (b - 0.2) + b * b); return Math.min(1, 1 / (f + Math.sqrt(f * f - b * b))); };
+function trsCalc(k, geo) {
+  const G = geo || trsShape(k), { N, B, S } = G, nn = N.length, M = trsMat(k), sf = cNum(k, 'sf', '목표 안전율', 0, 100, true), dr = k.dr === '' ? null : cNum(k, 'dr', '처짐 한계 (길이 ÷ 이 값)', 1, 1e5), K = cNum(k, 'K', '휘는 길이 계수', 0.5, 3), lb = k.lb === '' ? 0 : cNum(k, 'lb', '바깥 막대의 옆 받침 간격 (mm)', 0, 1e6);
+  if (!B.length) throw new Error('트러스에 막대가 없습니다'); if (B.length > TRS_MMAX) throw new Error(`막대는 ${TRS_MMAX}개까지입니다`); if (!S.length) throw new Error('받침이 없습니다 — 움직이지 않게 받칠 마디를 적으세요');
+  const seen = new Set(), use = new Uint8Array(nn), sec = [trsSec(k, 0), B.some(b => b[2]) ? trsSec(k, 1) : null], size = Math.max(...[0, 1].map(a => Math.max(...N.map(p => p[a])) - Math.min(...N.map(p => p[a]))));
+  const mem = B.map(([a, b, g], i) => { const w = `막대 ${a + 1}-${b + 1}`; if (a === b) throw new Error(`${w}: 두 끝이 같은 마디입니다`); const id = Math.min(a, b) + ',' + Math.max(a, b); if (seen.has(id)) throw new Error(`${w}: 두 번 적었습니다`); seen.add(id); use[a] = use[b] = 1; const x = N[b][0] - N[a][0], y = N[b][1] - N[a][1], l = Math.hypot(x, y); if (!(l > size * 1e-7)) throw new Error(`${w}: 길이가 0입니다`); return { no: i + 1, a, b, g, l, c: x / l, s: y / l, A: sec[g].A, r: sec[g].r }; });
+  const alone = use.indexOf(0); if (alone >= 0) throw new Error(`마디 ${alone + 1}에 이어진 막대가 없습니다`);
+  // 하중 F (x 오른쪽, y 위). 하중 화살표는 자중을 뺀 P
+  const P = new Float64Array(2 * nn), F = new Float64Array(2 * nn), custom = k.form === 'custom', W = custom || k.W === '' ? 0 : cNum(k, 'W', '고르게 누르는 힘의 합계 (N)', -1e9, 1e9);
+  if (W) { const T = G[k.on], x = T.map(i => N[i][0]), w = x.map((v, i) => ((x[i + 1] ?? v) - (x[i - 1] ?? v)) / 2), t = w.reduce((a, b) => a + b, 0); T.forEach((i, j) => { P[2 * i + 1] -= t > 0 ? W * w[j] / t : W / T.length; }); }
+  for (const t of trsSplit(k.ld)) { const l = '마디 하중', m = /^(\d+)\s*:\s*([^,:]+)(?:,([^,:]+))?$/.exec(t); if (!m) throw new Error(`${l}: 3: 5000 또는 3: 5000, 200 모양으로 적으세요 — ${t.slice(0, 30)}`); const i = trsNode(m[1], nn, l), d = trsNum(m[2], l), r = m[3] == null ? 0 : trsNum(m[3], l); if (Math.max(Math.abs(d), Math.abs(r)) > 1e9) throw new Error(`${l}: 값이 너무 큽니다`); P[2 * i + 1] -= d; P[2 * i] += r; }
+  F.set(P); let mass = 0; for (const m of mem) { m.mass = M.rho * 1e-6 * m.A * m.l; mass += m.mass; if (k.grav) for (const i of [m.a, m.b]) F[2 * i + 1] -= m.mass * 9.80665 / 2; }
+  if (!F.some(v => v)) throw new Error('하중이 없습니다 — 누르는 힘을 넣거나 자중을 켜세요');
+  // 강성 행렬: 막힌 방향을 뺀 자유도만 모아 띠 없는 LDLᵀ. 대각이 거의 0이 되면 그 마디가 자유롭게 움직임
+  const fix = new Uint8Array(2 * nn); for (const [i, x, y] of S) { if (x) fix[2 * i] = 1; if (y) fix[2 * i + 1] = 1; }
+  const map = new Int32Array(2 * nn).fill(-1), fr = []; for (let i = 0; i < 2 * nn; i++) if (!fix[i]) { map[i] = fr.length; fr.push(i); } const n = fr.length, R = Array.from({ length: n }, () => new Float64Array(n)), D0 = new Float64Array(n), Amax = Math.max(...mem.map(m => m.A / m.l));
+  for (const m of mem) { const e = m.A / m.l / Amax, d = [2 * m.a, 2 * m.a + 1, 2 * m.b, 2 * m.b + 1], v = [-m.c, -m.s, m.c, m.s]; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { const p = map[d[i]], q = map[d[j]]; if (p >= 0 && q >= 0) R[p][q] += e * v[i] * v[j]; } }
+  for (let i = 0; i < n; i++) D0[i] = R[i][i]; const U = new Float64Array(2 * nn), z = fr.map(i => F[i] / (M.E * Amax)), dg = new Float64Array(n), loose = i => { throw new Error(`마디 ${(fr[i] >> 1) + 1} 둘레가 단단히 짜이지 않아 힘을 받으면 움직입니다 — 삼각형이 되게 막대를 더 넣거나 받침을 더하세요`); };
+  for (let i = 0; i < n; i++) { let d = R[i][i]; const Ri = R[i]; for (let j = 0; j < i; j++) { let s = Ri[j]; if (s === 0 && !j) continue; const Rj = R[j]; for (let q = 0; q < j; q++) s -= Ri[q] * Rj[q] * dg[q]; Ri[j] = s / dg[j]; } for (let j = 0; j < i; j++) d -= Ri[j] * Ri[j] * dg[j]; if (!(d > 1e-9 * Math.max(D0[i], 1e-12))) loose(i); dg[i] = d; }
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) z[i] -= R[i][j] * z[j]; for (let i = 0; i < n; i++) z[i] /= dg[i]; for (let i = n - 1; i >= 0; i--) for (let j = i + 1; j < n; j++) z[i] -= R[j][i] * z[j]; fr.forEach((i, j) => { U[i] = z[j]; });
+  const Q = new Float64Array(2 * nn); let big = 0; for (const m of mem) { m.F = M.E * m.A / m.l * (m.c * (U[2 * m.b] - U[2 * m.a]) + m.s * (U[2 * m.b + 1] - U[2 * m.a + 1])); big = Math.max(big, Math.abs(m.F)); Q[2 * m.a] -= m.F * m.c; Q[2 * m.a + 1] -= m.F * m.s; Q[2 * m.b] += m.F * m.c; Q[2 * m.b + 1] += m.F * m.s; }
+  const tiny = 1e-7 * Math.max(big, ...F.map(Math.abs)), z0 = v => Math.abs(v) <= tiny ? 0 : v, sup = S.map(([i, x, y]) => ({ i, x, y, Rx: x ? z0(Q[2 * i] - F[2 * i]) : 0, Ry: y ? z0(Q[2 * i + 1] - F[2 * i + 1]) : 0 })); // 받침이 트러스에 주는 힘
+  for (const m of mem) { if (Math.abs(m.F) <= tiny) m.F = 0; m.sig = m.F / m.A; m.la = Math.max(K * m.l, m.g ? 0 : lb) / m.r; m.chi = m.F < 0 ? trsChi(m.la, M) : 1; m.cap = m.chi * M.fy * m.A; m.safe = m.F ? m.cap / Math.abs(m.F) : Infinity; m.ok = m.safe >= sf * (1 - 1e-9); }
+  const xs = sup.map(s => N[s.i][0]), X = N.map(p => p[0]), x0 = Math.min(...xs), x1 = Math.max(...xs), span = Math.max(x1 - x0, x0 - Math.min(...X), Math.max(...X) - x1) || size; let dn = 0; for (let i = 0; i < nn; i++) if (Math.hypot(U[2 * i], U[2 * i + 1]) > Math.hypot(U[2 * dn], U[2 * dn + 1])) dn = i; const dm = Math.hypot(U[2 * dn], U[2 * dn + 1]);
+  const worst = f => mem.filter(f).reduce((a, m) => !a || m.safe < a.safe ? m : a, null), wt = worst(m => m.F > 0), wc = worst(m => m.F < 0), rows = [], row = (id, val, lim, need) => { const s = val > 0 ? lim / val : Infinity; rows.push({ id, val, lim, s, need, ok: s >= need * (1 - 1e-9) }); };
+  if (wt) row('ten', wt.sig, M.fy, sf); if (wc) row('comp', -wc.F, wc.cap, sf); if (dr != null) row('defl', dm, span / dr, 1);
+  return { G, N, mem, sup, P, U, M, sec, mass, dm, dn, span, size, wt, wc, rows, ok: rows.every(r => r.ok), extra: mem.length + sup.reduce((s, q) => s + q.x + q.y, 0) - 2 * nn, idle: mem.filter(m => !m.F).length, slim: mem.filter(m => m.F < 0 && m.la > 200).length };
+}
+// 단면 모양은 그대로 두고 흔한 치수 가운데 모두 통과하는 가벼운 것: 가장 작은 것에서 시작해 못 버티는 쪽만 한 단계씩 키움
+function trsBest(k) {
+  let G; try { G = trsShape(k); } catch (_) { return null; } const put = (p, s) => { const [a, t] = TRS_STD[k[p + 's']][s]; return k[p + 's'] === 'pipe' ? { [p + 'D']: a, [p + 't']: t } : k[p + 's'] === 'round' ? { [p + 'D']: a } : { [p + 'b']: a, [p + 'h']: a, [p + 't']: t }; };
+  const nc = TRS_STD[k.cs].length, nw = k.same ? 1 : TRS_STD[k.ws].length, at = (i, j) => { const v = { ...put('c', i), ...(k.same ? {} : put('w', j)) }; return { v, c: trsCalc({ ...k, ...v }, G) }; };
+  let i = 0, j = 0; for (;;) {
+    let r; try { r = at(i, j); } catch (_) { return null; } if (r.c.ok) return { v: r.v, mass: r.c.mass, c: r.c };
+    let a = false, b = false; for (const m of r.c.mem) if (!m.ok) { if (m.g && !k.same) b = true; else a = true; }
+    if (!a && !b) { const e = [0, 0]; for (const m of r.c.mem) e[m.g && !k.same ? 1 : 0] += m.F * m.F * m.l / m.A; const w = [0, 1].map(g => r.c.mem.filter(m => (m.g && !k.same ? 1 : 0) === g).reduce((s, m) => s + m.mass, 0)); if (j + 1 >= nw || i + 1 < nc && e[0] / (w[0] || 1e-9) >= e[1] / (w[1] || 1e-9)) a = true; else b = true; } // 처짐만 넘으면 무게마다 효과가 큰 쪽을 키움
+    if (a) i++; if (b) j++; if (i >= nc || j >= nw) return null;
+  }
+}
+const trsName = (k, v, p) => { const q = { ...k, ...v }, s = q[p + 's']; return s === 'pipe' ? `Ø${fmt(q[p + 'D'])} × ${fmt(q[p + 't'])}` : s === 'round' ? `Ø${fmt(q[p + 'D'])}` : `${fmt(q[p + 'b'])} × ${fmt(q[p + 'h'])} × ${fmt(q[p + 't'])}`; };
+const trsSame = (k, v) => Object.keys(v).every(p => { try { return Math.abs(exprValue(k[p]) - v[p]) < 1e-9; } catch (_) { return false; } });
+// 선분들 → 마디·막대 글. 끝점이 다른 막대 중간에 닿으면 그 자리에서 나눔. 바깥 껍질 위의 막대는 바깥 막대
+function trsFromSegs(L) {
+  const N = [], tol = 0.01, at = p => { let i = N.findIndex(q => Math.hypot(q[0] - p[0], q[1] - p[1]) < tol); if (i < 0) { N.push(p); i = N.length - 1; } return i; }; let B = L.map(([a, b]) => [at(a), at(b)]).filter(([a, b]) => a !== b);
+  if (N.length > TRS_NMAX) throw new Error(`마디는 ${TRS_NMAX}개까지입니다`);
+  B = B.flatMap(([a, b]) => { const p = N[a], q = N[b], l = Math.hypot(q[0] - p[0], q[1] - p[1]), c = (q[0] - p[0]) / l, s = (q[1] - p[1]) / l, on = N.map((r, i) => [i, (r[0] - p[0]) * c + (r[1] - p[1]) * s, Math.abs((r[1] - p[1]) * c - (r[0] - p[0]) * s)]).filter(([i, u, d]) => i !== a && i !== b && d < tol && u > 0 && u < l).sort((x, y) => x[1] - y[1]).map(x => x[0]); return [a, ...on, b].slice(1).map((e, i) => [[a, ...on, b][i], e]); });
+  const x0 = Math.min(...N.map(p => p[0])), y0 = Math.min(...N.map(p => p[1])), P = N.map(p => [p[0] - x0, p[1] - y0]), O = P.map((_, i) => i).sort((a, b) => Math.abs(P[a][1] - P[b][1]) > tol ? P[a][1] - P[b][1] : P[a][0] - P[b][0]), nw = []; O.forEach((o, i) => { nw[o] = i; }); // 번호: 아래 줄 왼쪽부터
+  const seen = new Set(); B = B.map(([a, b]) => [nw[a], nw[b]].sort((x, y) => x - y)).filter(([a, b]) => { const s = a + ',' + b; return !seen.has(s) && seen.add(s); }); const Z = O.map(o => P[o]), hull = hull2(Z), edge = ([x, y], [u, v]) => hull.some((p, i) => { const q = hull[(i + 1) % hull.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]), d = (a, b) => Math.abs((q[0] - p[0]) * (b - p[1]) - (q[1] - p[1]) * (a - p[0])) / l; return l > 0 && d(x, y) < 10 * tol && d(u, v) < 10 * tol; });
+  const low = Z.map((p, i) => i).filter(i => Z[i][1] < tol), l = low[0], r = low.length > 1 ? low.at(-1) : Z.reduce((b, p, i) => i !== l && (b < 0 || p[1] < Z[b][1] - tol) ? i : b, -1);
+  return { form: 'custom', nd: Z.map(p => p.map(trsR).join(',')).join('; '), mb: B.map(([a, b]) => `${a + 1}-${b + 1}${edge(Z[a], Z[b]) ? '' : 'w'}`).join('; '), sp: `${l + 1}:xy` + (r >= 0 && r !== l ? `; ${r + 1}:y` : ''), ld: '' };
+}
+function trsRead(ids) { // 용접 구조물 바디, 바디를 안 골랐으면 고른(없으면 모든) 스케치 선
+  const S = ids.map(findBody).filter(Boolean), segs = [], out = {}, E = D.getEnts();
+  if (S.length) {
+    for (const [n, b] of S.entries()) {
+      const f = state.features.find(x => 'b' + x.id === b.id); if (!f || f.type !== 'frame') throw new Error('용접 구조물 바디를 고르거나, 바디를 고르지 않고 스케치의 선에서 읽으세요'); const q = resolveFeat(f, true), P = framePlan(q, E); for (const m of P.M) segs.push([[m.a.x, m.a.y], [m.b.x, m.b.y]]);
+      if (!n) { const s = { pipe: 'pipe', rect: 'box', angle: 'angle' }[q.sec]; if (s) { out.cs = s; out.same = S.length === 1; if (s === 'pipe') out.cD = +q.sw; else { out.cb = +q.sw; out.ch = +q.sh; } out.ct = +q.st; } const m = matOf(b)[0]; if (m !== 'custom' && Object.hasOwn(BM_MATS, m)) out.mat = m; }
+    }
+  } else {
+    const sel = new Set(D.getSel ? D.getSel() : []), all = E.filter(e => !D.layerVisible || D.layerVisible(e)), L = (all.some(e => sel.has(e.id)) ? all.filter(e => sel.has(e.id)) : all).filter(e => e.type === 'line' || e.type === 'rect' || e.type === 'pline' && !e.pts.some(p => Math.abs(+p.b || 0) > 1e-9));
+    for (const e of L) { const p = pathEntPts(e); if (p) for (let i = 0; i < p.pts.length - (p.closed ? 0 : 1); i++) { const a = p.pts[i], b = p.pts[(i + 1) % p.pts.length]; if (a.distanceTo(b) > 0.01) segs.push([[a.x, a.y], [b.x, b.y]]); } }
+  }
+  if (!segs.length) throw new Error('읽을 선이 없습니다 — 스케치에 막대마다 선을 긋거나 용접 구조물 바디를 고르세요'); if (segs.length > TRS_MMAX) throw new Error(`막대는 ${TRS_MMAX}개까지입니다`); return { ...trsFromSegs(segs), ...out };
+}
+const trsLines = c => { const bb = entBox(D.getEnts()), X = c.N.map(p => p[0]), Y = c.N.map(p => p[1]), dx = bb ? bb.x1 + c.size * 0.1 - Math.min(...X) : 0, dy = bb ? bb.y0 - Math.min(...Y) : 0, P = i => ({ x: +(c.N[i][0] + dx).toFixed(4), y: +(c.N[i][1] + dy).toFixed(4) }); return D.addEnts(c.mem.map(m => ({ type: 'line', a: P(m.a), b: P(m.b) }))); };
+function trsMake(k, put) { // 막대를 스케치 선으로 넣고, 바깥·안쪽 막대를 용접 구조물 바디로 (XZ 평면에 세움)
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = trsCalc(k), sc = p => { const s = k[p + 's'], a = { pipe: 'pipe', box: 'rect', angle: 'angle' }[s]; if (!a) throw new Error('둥근 봉은 용접 구조물로 만들 수 없습니다 — 관이나 앵글을 고르거나 [막대를 스케치로]를 쓰세요'); return { sec: a, ...(s === 'pipe' ? { sw: k[p + 'D'], sh: k[p + 'D'] } : { sw: k[p + 'b'], sh: k[p + 'h'] }), st: k[p + 't'] }; };
+  const q = [0, 1].map(g => c.mem.some(m => m.g === g) ? sc(g && !k.same ? 'w' : 'c') : null), ids = trsLines(c), out = [], mt = k.mat === 'custom' ? { mat: 'custom', dens: c.M.rho || 7.85 } : { mat: /^S\d/.test(k.mat) ? 'steel' : k.mat };
+  for (const g of [0, 1]) { if (!q[g]) continue; const b = 'b' + put({ ...clone(DEFAULTS.frame), type: 'frame', plane: 'XZ', path: ids.filter((_, i) => c.mem[i].g === g).map(String), ...q[g] }).id; state.props[b] = { ...(state.props[b] || {}), ...mt }; out.push(b); } return out;
+}
+function trsSVG(c) {
+  const W = 640, X = c.N.map(p => p[0]), Y = c.N.map(p => p[1]), x0 = Math.min(...X), y0 = Math.min(...Y), w = Math.max(...X) - x0, h = Math.max(...Y) - y0, s = Math.min((W - 110) / (w || 1), 300 / (h || 1)), ox = (W - w * s) / 2, H = h * s + 92, q = v => +v.toFixed(1), px = i => ox + (X[i] - x0) * s, py = i => 50 + (h - (Y[i] - y0)) * s, t = (x, y, v, a = 'middle', cl = '') => `<text x="${q(x)}" y="${q(y)}" text-anchor="${a}"${cl ? ` class="${cl}"` : ''}>${esc(v)}</text>`;
+  const kd = c.dm > 0 ? 0.05 * c.size / c.dm : 0, big = Math.max(...c.mem.map(m => Math.abs(m.F)), 1e-9), few = c.mem.length <= 33; let o = c.mem.map(m => { const f = [2 * m.a, 2 * m.b].map((j, n) => { const i = n ? m.b : m.a; return `${q(px(i) + c.U[j] * kd * s)} ${q(py(i) - c.U[j + 1] * kd * s)}`; }); return `<path class="shB" d="M${f.join('L')}"/>`; }).join('');
+  o += c.mem.map(m => `<path class="${m.F > 0 ? 'trsT' : m.F < 0 ? 'trsC' : 'trsZ'}" stroke-width="${q(1.5 + 4 * Math.abs(m.F) / big)}" data-m="${m.no}" d="M${q(px(m.a))} ${q(py(m.a))}L${q(px(m.b))} ${q(py(m.b))}"/>`).join('');
+  for (const p of c.sup) { const x = q(px(p.i)), y = q(py(p.i)); o += p.y ? `<path class="shR" d="M${x} ${y + 3}l-8 13h16z"/>` + (p.x ? '' : `<path class="shR" d="M${x - 9} ${y + 18}h18v2h-18z"/>`) : `<path class="shR" d="M${x - 3} ${y}l-13 -8v16z"/>`; }
+  for (let i = 0; i < c.N.length; i++) { const u = c.P[2 * i], v = -c.P[2 * i + 1], l = Math.hypot(u, v); if (!(l > 0)) continue; const a = u / l, b = v / l, x = px(i), y = py(i), x2 = x - a * 6, y2 = y - b * 6; o += `<path class="trsP" d="M${q(x - a * 30)} ${q(y - b * 30)}L${q(x2)} ${q(y2)}M${q(x2 - 7 * a - 4 * b)} ${q(y2 - 7 * b + 4 * a)}L${q(x2)} ${q(y2)}L${q(x2 - 7 * a + 4 * b)} ${q(y2 - 7 * b - 4 * a)}"/>`; }
+  if (few) o += c.mem.map(m => m.F ? t((px(m.a) + px(m.b)) / 2, (py(m.a) + py(m.b)) / 2 + 4, bjF(Math.abs(m.F) / 1000), 'middle', 'trsN') : '').join(''); if (c.N.length <= 60) o += c.N.map((_, i) => `<circle class="trsJ" cx="${q(px(i))}" cy="${q(py(i))}" r="7"/>` + t(px(i), py(i) + 3, i + 1, 'middle', 'trsI')).join('');
+  return `<div class="shg"><figure><figcaption><b class="trsKT">■</b> <span>당기는 막대</span> <b class="trsKC">■</b> <span>눌리는 막대</span>${few ? ' <span>— 숫자는 힘 (kN), 동그라미는 마디 번호</span>' : ''}${kd ? ` · <span>점선은 부풀려 그린 처짐</span> <b translate="no">× ${bjF(kd)}</b>` : ''}</figcaption><svg viewBox="0 0 ${W} ${q(H)}" translate="no" aria-hidden="true" id="trsFig">${o}</svg></figure></div>`;
+}
+const TRS_TH = ['막대 (마디 번호)', '막대 무리', '막대 길이 (mm)', '막대 힘 (N)', '막대 응력 (MPa)', '막대의 세장비', '막대가 버티는 힘 (N)', '안전율'], trsG = g => g ? '안쪽 막대' : '바깥 막대', trsRow = m => [`${m.a + 1}-${m.b + 1}`, trsG(m.g), fmt(+m.l.toFixed(1)), bjF(m.F), bjF(m.sig), bjF(m.la), bjF(m.cap), m.safe === Infinity ? '∞' : bjS(m.safe)];
+CALC.truss = {
+  key: 'trusses', pre: 'TR', def: TRS_DEF, blank: new Set(['h2', 'W', 'lb', 'dr']), raw: { nd: trsTxt, mb: trsTxt, sp: trsTxt, ld: trsTxt }, sel: { form: TRS_FORMS, on: TRS_ON, cs: TRS_SECS, ws: TRS_SECS, mat: Object.entries(BM_MATS).map(([a, b]) => [a, b[0]]) }, calc: k => trsCalc(k), title: '트러스 계산', csv: 'draftline-truss.csv', i: 0, msg: '',
+  words: ['계산할 트러스', '트러스 추가', '트러스 이름', '이 트러스 지우기', '막대로 짠 뼈대의 모양과 하중을 넣으면 막대마다 당기거나 누르는 힘, 눌린 막대가 휘어 꺾이는지, 처짐과 받침 반력을 계산합니다. [트러스 추가]를 누르세요.', '스케치나 바디에서 읽기'], read: trsRead,
+  checks: { ten: ['가장 무리하는 당기는 막대의 응력', 'MPa'], comp: ['가장 무리하는 눌리는 막대의 힘 (휘어 꺾임)', 'N'], defl: ['마디가 가장 많이 움직이는 거리', 'mm'] },
+  acts: [['막대를 스케치로', k => { if (propLocked()) throw new Error(PROP_LOCK_MSG); trsLines(trsCalc(k)); closeSheet(); regen(); flash('트러스 막대를 스케치에 선으로 넣었습니다'); }]],
+  changed(k, f, was) { // 표준 모양에서 직접으로 바꾸면 지금 모양을 글로 옮겨 이어서 고치게 함
+    if (f !== 'form' || k.form !== 'custom' || was === 'custom') return; try { const o = { ...k, form: was }, G = trsShape(o), c = trsCalc({ ...o, grav: false }, G); k.nd = G.N.map(p => p.map(trsR).join(',')).join('; '); k.mb = G.B.map(b => `${b[0] + 1}-${b[1] + 1}${b[2] ? 'w' : ''}`).join('; '); k.sp = G.S.map(s => `${s[0] + 1}:${s[1] ? 'x' : ''}${s[2] ? 'y' : ''}`).join('; '); k.ld = G.N.map((_, i) => { const r = trsR(c.P[2 * i]), d = -trsR(c.P[2 * i + 1]) || 0; return r || d ? `${i + 1}: ${d}${r ? `, ${r}` : ''}` : ''; }).filter(Boolean).join('; '); } catch (_) {}
+  },
+  form(k) {
+    const cu = k.form === 'custom', dim = (p, g) => { const s = k[p + 's'], w = g ? '안쪽 막대' : '바깥 막대'; return [[p + 's', `${w} 단면`, TRS_SECS], ...(s === 'pipe' || s === 'round' ? [[p + 'D', '바깥지름 (mm)']] : [[p + 'b', '단면 폭 (mm)'], [p + 'h', '단면 높이 (mm)']]), ...(s === 'round' ? [] : [[p + 't', '벽 두께 (mm)']])]; };
+    return [['트러스 모양', [['form', '짜는 방법', TRS_FORMS], ...(cu ? [['nd', '마디 자리 (x, y; …)', '0,0; 1000,0; 500,800'], ['mb', '막대 목록 (안쪽은 끝에 w)', '1-2; 2-3; 1-3'], ['sp', '받침 (마디:막는 방향)', '1:xy; 2:y']] : [['L', '트러스 길이 (mm)'], ['H', k.form === 'cant' ? '벽 쪽 높이 (mm)' : '트러스 높이 (mm)'], ...(k.form === 'cant' ? [['h2', '끝 높이 (mm)', String(k.H)]] : []), ['n', '트러스 칸 수']])]],
+      ['트러스가 받는 하중', [...(cu ? [] : [['W', '고르게 누르는 힘의 합계 (N)', '–'], ['on', '고르게 누르는 자리', TRS_ON]]), ['ld', '마디 하중 (마디: 아래로, 오른쪽으로 N)', '3: 5000; 4: 2000, 500'], ['grav', '막대의 자중을 더함', true]]],
+      ['막대 단면', [...dim('c', 0), ['same', '안쪽 막대도 같은 단면', true], ...(k.same ? [] : dim('w', 1))]],
+      ['막대 재질과 목표', [['mat', '막대 재질', this.sel.mat], ...(k.mat === 'custom' ? [['E', '탄성 계수 (MPa)'], ['fy', '항복 강도 (MPa)'], ['rho', '밀도 (g/cm³)']] : []), ['K', '휘는 길이 계수'], ['lb', '바깥 막대의 옆 받침 간격 (mm)', '–'], ['sf', '목표 안전율'], ['dr', '처짐 한계 (길이 ÷ 이 값)', '–']]]];
+  },
+  info(k, c) {
+    const u = (l, v, m) => [l, `${bjF(v)} ${m}`.trim()], f = m => m ? `${m.a + 1}-${m.b + 1}: ${bjF(Math.abs(m.F))} N` : '–', by = s => c.mem.filter(m => Math.sign(m.F) === s).reduce((a, m) => !a || Math.abs(m.F) > Math.abs(a.F) ? m : a, null), len = g => c.mem.filter(m => m.g === g).reduce((s, m) => s + m.l, 0) / 1000;
+    return [['가장 세게 당기는 막대', f(by(1))], ['가장 세게 눌리는 막대', f(by(-1))], ['받침이 미는 힘 (→ 오른쪽, ↑ 위)', c.sup.map(p => `${p.i + 1}: ${[...(p.x ? [`→ ${bjF(p.Rx)}`] : []), ...(p.y ? [`↑ ${bjF(p.Ry)}`] : [])].join(', ')} N`).join(' / ')], ['가장 많이 움직이는 마디', `${c.dn + 1} (→ ${bjF(c.U[2 * c.dn])}, ↓ ${bjF(-c.U[2 * c.dn + 1])} mm)`], u('트러스 무게', c.mass, 'kg'), ['바깥·안쪽 막대를 모두 합친 길이', `${bjF(len(0))} / ${bjF(len(1))} m`], ['마디와 막대 수', `${c.N.length} / ${c.mem.length}`], ['없어도 서 있는 막대·받침 수', String(c.extra)], ['힘을 받지 않는 막대 수', String(c.idle)]];
+  },
+  extra(k, c) {
+    const E = s => `<p class="hint err">${s}</p>`, b = trsBest(k), up = c.sup.some(p => p.y && p.Ry < -1e-6 * Math.max(...c.sup.map(q => Math.abs(q.Ry)), 1e-9)), L = c.mem.slice().sort((x, y) => x.safe - y.safe);
+    return (c.slim ? E('세장비가 200을 넘는 눌리는 막대가 있습니다 — 너무 가늘어 나르거나 흔들릴 때도 휘기 쉬우니 굵게 하세요.') : '') + (up && !c.G.wall ? E('트러스를 아래로 붙잡아야 하는 받침이 있습니다 — 얹어만 두면 그 자리가 들립니다.') : '')
+      + (b ? `<p class="hint" id="cBest">${cIt('모두 통과하는 가벼운 흔한 치수 — 바깥 막대', trsName(k, b.v, 'c'))}${k.same ? '' : ' · ' + cIt('그때 안쪽 막대', trsName(k, b.v, 'w'))} · ${cIt('그때 무게', `${bjF(b.mass)} kg`)}${trsSame(k, b.v) ? '' : ' <button class="btn" id="cUse">이 치수로</button>'}</p>` : '<p class="hint" id="cBest">흔한 치수로는 모두 통과하지 못합니다 — 트러스를 높이거나 칸 수·재질을 바꾸세요.</p>')
+      + trsSVG(c) + `<div class="cfgwrap"><table class="xtable" id="trsT"><thead><tr>${TRS_TH.map((s, i) => `<th${i > 1 ? ' style="text-align:right"' : ''}>${s}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${L.slice(0, 60).map(m => `<tr>${trsRow(m).map((s, i) => `<td${i > 1 ? ' class="n"' : ''}>${s}</td>`).join('')}<td>${cVd(m.ok)}</td></tr>`).join('')}</tbody></table></div>` + (L.length > 60 ? '<p class="hint">안전율이 작은 막대 60개만 보입니다 — 나머지는 CSV에 있습니다.</p>' : '') + '<div class="row stkh"><button class="btn" id="cMake">이 트러스를 용접 구조물 바디로</button></div>';
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x ? '합격' : '불합격', ck = this.checks, F = v => v === Infinity ? '∞' : bjF(v);
+    return '\ufeff강도 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [ck[r.id][0], F(r.val), F(r.lim), ck[r.id][1], F(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, d]) => `${a},${s(d)}`).join('\n') + `\n\n${TRS_TH.join(',')},목표 판정\n` + c.mem.map(m => [...trsRow(m).map((v, i) => i ? v : `\t${v}`), o(m.ok)].join(',')).join('\n') + '\n\n마디 번호,x (mm),y (mm),오른쪽으로 (mm),아래로 (mm)\n' + c.N.map((p, i) => [i + 1, trsR(p[0]), trsR(p[1]), bjF(c.U[2 * i]), bjF(-c.U[2 * i + 1])].join(',')).join('\n');
+  },
+  use: k => { const b = trsBest(k); if (b) Object.assign(k, b.v); }, make: trsMake, made: '트러스를 용접 구조물 바디로 만들었습니다 — 안쪽 막대 끝은 바깥 막대와 겹쳐 있습니다',
+  hint: ['막대 끝이 모두 자유롭게 도는 핀이고 힘은 마디에만 걸린다고 보는 식입니다. 막대 중간에 짐을 얹으면 그 막대가 휘므로 단면·보 계산으로 따로 보세요. 마디를 용접하면 조금 더 단단해지지만 막대 끝에 작은 굽힘이 더 생깁니다.', '눌리는 막대는 유럽 강구조 기준(EN 1993-1-1)의 좌굴 곡선 c로 휘어 꺾이는 힘을 셉니다. 휘는 길이 계수는 마디 사이 길이에 곱하는 값으로 1이면 안전한 쪽입니다. 트러스가 옆으로 넘어지지 않게 붙드는 간격이 마디 사이보다 넓으면 바깥 막대의 옆 받침 간격에 넣으세요.', '알루미늄이나 나무처럼 강이 아닌 재질은 좌굴 곡선과 이음이 달라 어림값입니다. 앵글은 한쪽 다리만 붙이면 힘이 치우쳐 이 계산보다 약합니다.', '마디 이음(용접·볼트·거싯 판), 볼트 구멍으로 줄어드는 넓이, 얇은 벽이 우그러지는 것, 바람·지진·흔들림, 큰 변형은 보지 않습니다. 사람이 다니거나 매달리는 구조물은 꼭 전문가의 검토를 받으세요.', '직접 적을 때 마디 번호는 적은 순서대로 1부터입니다. 받침은 xy(고정 핀), y(위아래만 받침), x(옆으로만 받침)이고, 엇갈려 지나가는 두 막대는 그 자리에 마디가 없으면 서로 붙어 있지 않은 것으로 봅니다.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.truss.args = { type: 'form', length: 'L', height: 'H', endHeight: 'h2', panels: 'n', nodes: 'nd', members: 'mb', supports: 'sp', load: 'W', on: 'on', loads: 'ld', gravity: 'grav', chord: 'cs', chordD: 'cD', chordB: 'cb', chordH: 'ch', chordT: 'ct', same: 'same', web: 'ws', webD: 'wD', webB: 'wb', webH: 'wh', webT: 'wt', material: 'mat', E: 'E', yield: 'fy', density: 'rho', K: 'K', sideSpan: 'lb', target: 'sf', deflection: 'dr' };
+CALC.truss.fix = (q, bad, o) => {
+  const j = (p, f) => { if (Array.isArray(q[p])) q[p] = q[p].map(f).join('; '); }, a = v => [].concat(v); j('nd', v => a(v).join(',')); j('mb', v => Array.isArray(v) ? `${v[0]}-${v[1]}${v[2] ? 'w' : ''}` : v); j('sp', v => a(v).join(':')); j('ld', v => Array.isArray(v) ? `${v[0]}: ${v.slice(1).join(', ')}` : v);
+  if (!('form' in q)) q.form = 'nd' in q ? 'custom' : 'pratt'; const cu = q.form === 'custom', no = cu ? ['length', 'height', 'endHeight', 'panels', 'load', 'on'] : ['nodes', 'members', 'supports', ...(q.form === 'cant' ? [] : ['endHeight'])]; for (const p of no) if (o[p] != null) bad(`${p} — type:'${q.form}'에서는 쓰지 않는 항목입니다`);
+  if (!cu && !('W' in q)) q.W = ''; for (const p of ['c', 'w']) { const s = q[p + 's'] || TRS_DEF[p + 's'], n = p === 'c' ? 'chord' : 'web', rd = s === 'pipe' || s === 'round'; for (const x of rd ? ['B', 'H'] : ['D']) if (o[n + x] != null) bad(`${n + x} — ${n}:'${s}'에서는 쓰지 않는 항목입니다`); if (s === 'round' && o[n + 'T'] != null) bad(`${n}T — ${n}:'${s}'에서는 쓰지 않는 항목입니다`); if (!rd && o[n + 'B'] != null && o[n + 'H'] == null) q[p + 'h'] = q[p + 'b']; }
+  if (q.same && ['web', 'webD', 'webB', 'webH', 'webT'].some(p => o[p] != null)) bad('same — 안쪽 막대 치수와 함께 쓸 수 없습니다'); if (['E', 'fy', 'rho'].some(p => p in q)) { if (o.material != null && o.material !== 'custom') bad('material — 재질 값을 직접 넣을 때는 함께 쓸 수 없습니다'); q.mat = 'custom'; } if (o.deflection === null) q.dr = '';
+};
+function trsCalcScript(o, put) {
+  const { k, c } = calcScript(CALC.truss, 'trussCalc', o), r = cRd, b = trsBest(k); let body; if (o.make) { try { body = trsMake(k, put); } catch (e) { throw new Error('cad.trussCalc: ' + e.message); } }
+  return { name: k.name, ok: c.ok, checks: cChecks(c), nodes: c.N.map((p, i) => ({ x: r(p[0]), y: r(p[1]), right: r(c.U[2 * i]), down: r(-c.U[2 * i + 1]) })), members: c.mem.map(m => ({ from: m.a + 1, to: m.b + 1, web: !!m.g, length: r(m.l), force: r(m.F), stress: r(m.sig), slenderness: r(m.la), capacity: r(m.cap), safety: r(m.safe), ok: m.ok })), reactions: c.sup.map(s => ({ node: s.i + 1, ...(s.x ? { right: r(s.Rx) } : {}), ...(s.y ? { up: r(s.Ry) } : {}) })), maxDeflection: r(c.dm), deflectionNode: c.dn + 1, mass: r(c.mass), redundant: c.extra, idle: c.idle, best: b ? { chord: trsName(k, b.v, 'c'), web: k.same ? null : trsName(k, b.v, 'w'), mass: r(b.mass) } : null, ...(body ? { bodies: body } : {}) };
 }
 // ---------------------------------------------------------------- 압력 용기·관 두께 계산 (계산 창 틀 CALC을 같이 씀)
 // state.vessels = [{name, shape, D, t, L, head, th, hh, cr, kr, p, pt, po, ca, tol, z, ov, mat, E, nu, fy, fu, rho, ns, nt, ne}] — 숫자 칸은 변수 수식 가능
@@ -18208,6 +18373,7 @@ cad.boltGroup({way:'grip'(조여서 마찰)|'bear'(볼트가 직접 버팀), 자
 cad.weldCalc({type:'fillet'|'butt', shape:'two'|'flat'|'box'|'round'|'c'|'one', leg, thick, b, h, d, craters, N, Vx, Vy, Mx, My, Mz, x, y, z(힘 자리), material:'S235'|'S275'|'S355'|'S420'|'S460'|'ss304' 또는 yield, tensile, betaW, gammaM2, target, repeat, cycles, ratio, detail, detailShear, gammaMf, save}) → {checks, throat, length, sigmaPerp, tauPerp, tauPar, at, moments, smallestLeg, warnings, ok}  용접 강도 (힘 N, 모멘트 N·m)   cad.weldCalcs() → 저장한 계산
 cad.pressFit({d, length, hub(허브 바깥지름), bore(축 안지름), fit:'H7/s6' 등 또는 min, max(죔새 µm), torque, force, rpm, tempShaft, tempHub, mu, muPress, rzShaft, rzHub, tempFit, shaftMat·hubMat:'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'fc250'|'fcd450'|'brass'|'bronze' 또는 E1, nu1, yield1, alpha1, density1 (허브는 2), target, targetYield, bodies:[축, 허브], save}) → {checks, interference, effective, pressure, holdForce, holdTorque, pressForce, heatTo, hubGrowth, window, weakestFit, ok}  억지 끼움 (힘 N, 토크 N·m)   cad.pressFits() → 저장한 계산
 cad.beamCalc({shape:'rect'|'round'|'box'|'pipe'|'ibeam'|'channel'|'angle'|'tee', b, h, t, tf, tw, d, rot 또는 bodies:바디 id, length, support:'ss'|'cant'|'prop'|'fix', left, right, extra(받침 자리), P1, x1, P2, x2, P3, x3, w, wEnd, from, to(퍼진 하중), M, xM, gravity, braced, material:'S235'|'S275'|'S355'|'s45c'|'scm440'|'steel'|'ss'|'al'|'ti'|'brass' 또는 E, nu, yield, density, target, deflection(길이 ÷ 이 값), save}) → {section:{area, Ix, Iy, Wtop, Zx, J, …}, reactions, maxMoment, maxShear, maxDeflection, checks, smallest, ok}  단면 성질·보 (힘 N, 퍼진 하중 N/mm, 모멘트 N·m)   cad.beamCalcs() → 저장한 계산
+cad.trussCalc({type:'warren'|'pratt'|'howe'|'gable'|'cant', length, height, endHeight(cant의 끝 높이), panels(칸 수), load(고르게 누르는 힘 합계 N), on:'top'|'bot', 또는 nodes:[[x,y],…], members:[[1,2],[2,3,'w'],…]('w' = 안쪽 막대), supports:[[1,'xy'],[2,'y']], 또는 bodies:용접 구조물 바디, loads:[[마디, 아래로 N, 오른쪽으로 N],…], gravity, chord·web:'pipe'|'box'|'angle'|'round', chordD·chordB·chordH·chordT, webD·webB·webH·webT, same(안쪽도 같은 단면), material 또는 E·yield·density, K, sideSpan(옆 받침 간격), target, deflection(길이 ÷ 이 값), save, make}) → {members:[{from, to, force(당기면 +), stress, slenderness, capacity, safety}], reactions, nodes, maxDeflection, mass, checks, best, ok, bodies}  트러스 막대 힘·꺾임·처짐   cad.trussCalcs() → 저장한 계산
 cad.vesselCalc({shape:'cyl'|'sphere', d(바깥지름), t, length, head:'ellip'|'toris'|'hemi'|'flat'|'none', headT, depth, crown, knuckle 또는 bodies:바디 id, p(안쪽 압력), test(시험 압력), external(바깥 압력), corrosion, thinning(%), joint(용접 효율), ovality(%), material:'p265'|'a516'|'steel'|'ss'|'al'|'ti'|'cu' 또는 E, nu, yield, tensile, density, target, targetTensile, targetExternal, save}) → {checks, maxPressure, weakest, burst, collapse, required:{t, head}, volume(L), mass(kg), growth, ok}  압력 용기·관 두께 (압력·응력 MPa)   cad.vesselCalcs() → 저장한 계산
 알루미늄 프로파일 프레임 pframe{spec:'20x20'|'20x40'|'20x80'|'30x30'|'30x60'|'40x40'|'40x80'|'45x45'|'45x90', w, l, h(바깥 크기), n(가로대 층 수), n2(층마다 받침 수), fg(바닥 띄우기), bar(원자재 길이, 0 = 계산 안 함), kf(톱날 폭), rz, x, y, z, op, target}   cad.pframeList(바디 id)  자를 목록 → {section, members, length, mass, joints, cuts:[{role, length, count}], bars:[{cuts, left}]}
 플라이휠 flywheel{d(바깥지름), h(폭), b(테 두께, 0 = 통판), hb(가운데 판 두께), bore, hd, hl(허브 지름·길이), x, y, z, op, target}
@@ -19284,6 +19450,8 @@ function scriptAPI(logf) {
     pressFits(list) { return calcList('press', 'pressFits', list); },
     beamCalc(o) { sync(); const r = beamCalcScript(o); if (o.save) stale = true; return r; }, // 단면 성질·보: 반력·모멘트·처짐·응력
     beamCalcs(list) { return calcList('beam', 'beamCalcs', list); },
+    trussCalc(o) { sync(); const r = trsCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 트러스: 막대마다 힘·꺾임·처짐
+    trussCalcs(list) { return calcList('truss', 'trussCalcs', list); },
     vesselCalc(o) { sync(); const r = vesselCalcScript(o); if (o.save) stale = true; return r; }, // 압력 용기·관: 응력·견디는 압력·찌그러짐·필요한 두께
     vesselCalcs(list) { return calcList('vessel', 'vesselCalcs', list); },
     heatsinkCalc(o) { sync(); const r = sinkCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 방열판: 열 저항·부품 온도·핀 수
@@ -23272,6 +23440,7 @@ function command(c) {
     case 'weldcalc': CALC.weld.imp = null; return openCalc(CALC.weld);
     case 'pressfit': return openCalc(CALC.press);
     case 'beamcalc': return openCalc(CALC.beam);
+    case 'trusscalc': return openCalc(CALC.truss);
     case 'vesselcalc': return openCalc(CALC.vessel);
     case 'sinkcalc': return openCalc(CALC.sink);
     case 'pipeflow': return openCalc(CALC.flow);
