@@ -29,8 +29,8 @@ const fmt = v => { const r = Math.round(v * 100) / 100; return String(Object.is(
 const host = $('#view3d'), panel = $('#panel3d'), tl = $('#timeline');
 
 // ---------------------------------------------------------------- 상태
-const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', psplit: '출력용 분할', bset: '볼트 세트', srail: '계단 난간', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', flexcut: '휨 무늬', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', pframe: '프로파일 프레임', axfan: '프로펠러·팬', impeller: '임펠러', cchain: '케이블 체인', volute: '달팽이 케이스', flywheel: '플라이휠', stair: '곧은 계단', sstair: '나선 계단', tstair: '꺾인 계단', dspring: '접시 스프링', lspring: '판스프링', vpanel: '보로노이 판', vtube: '보로노이 통', fpanel: '맞물림 판', ecase: '전자 케이스', hinge: '경첩', jar: '나사 뚜껑 용기', bcase: '책장', dorg: '서랍 정리함', pegh: '타공판 걸이', wjoin: '나무 이음', coupl: '축이음', ujoint: '유니버설 조인트', bjoint: '볼 조인트', sconv: '스크루 컨베이어', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', qrcode: 'QR 코드', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
-const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', psplit: '⊟', bset: '╪', srail: '╫', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', flexcut: '≬', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', pframe: '⧉', axfan: '✣', impeller: '✺', cchain: '⛓', volute: '@', flywheel: '⊙', stair: '▟', sstair: '◔', tstair: '▙', dspring: '⏣', lspring: '⌣', vpanel: '⬡', vtube: '⏣', fpanel: '⊞', ecase: '▣', hinge: '⋈', jar: '⛃', bcase: '☷', dorg: '▦', pegh: '⥾', wjoin: '⊏', coupl: '⧓', ujoint: '⊹', bjoint: '⚲', sconv: '⌇', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', qrcode: '▚', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
+const NAMES = { extrude: '돌출', revolve: '회전', sweep: '스윕', loft: '로프트', box: '상자', cylinder: '원통', sphere: '구', cone: '원뿔', torus: '토러스', boolean: '결합', move: '이동', pattern: '패턴', mate: '조립 맞춤', mirror: '대칭', scale: '배율', split: '분할', psplit: '출력용 분할', bset: '볼트 세트', srail: '계단 난간', mold: '금형 분리', fillet3d: '모깎기', chamfer3d: '모따기', shell: '쉘', infill: '속 채움', hole: '구멍', boss: '보스·훅', vent: '통풍구', flexcut: '휨 무늬', pushpull: '밀기·당기기', taper: '구배', rib: '리브', sheet: '판금', frame: '용접 구조물', pipe: '배관', flange: '판금 플랜지', wrap: '감아 새기기', cthread: '원통 나사산', knurl: '널링', slot: '축 홈', remove: '지우기', wedge: '쐐기', pyramid: '피라미드', tube: '튜브', hemisphere: '반구', relief: '이미지 입체', bolt: '볼트', nut: '너트', washer: '와셔', gear: '평기어', hgear: '헬리컬 기어', rack: '랙 기어', bevel: '베벨 기어', worm: '웜 나사', wormwheel: '웜 휠', iring: '링 기어', carrier: '유성 캐리어', hsink: '판형 방열판', psink: '핀 방열판', pframe: '프로파일 프레임', axfan: '프로펠러·팬', impeller: '임펠러', cchain: '케이블 체인', volute: '달팽이 케이스', flywheel: '플라이휠', stair: '곧은 계단', sstair: '나선 계단', tstair: '꺾인 계단', dspring: '접시 스프링', lspring: '판스프링', vpanel: '보로노이 판', vtube: '보로노이 통', fpanel: '맞물림 판', ecase: '전자 케이스', hinge: '경첩', jar: '나사 뚜껑 용기', bcase: '책장', dorg: '서랍 정리함', pegh: '타공판 걸이', wjoin: '나무 이음', coupl: '축이음', ujoint: '유니버설 조인트', bjoint: '볼 조인트', sconv: '스크루 컨베이어', cyclo: '사이클로이드 감속기', fourbar: '4절 링크', slidercrank: '크랭크-슬라이더', cam: '판 캠', geneva: '제네바', ratchet: '래칫', pulley: '타이밍 풀리', sprocket: '스프로킷', belt: '타이밍 벨트', chain: '롤러 체인', bearing: '볼 베어링', oring: 'O링', pflange: '배관 플랜지', pkey: '평행 키', cring: '멈춤링', spline: '각형 스플라인', ispline: '인벌류트 스플라인', coil: '스프링', xspring: '당김 스프링', tspring: '비틀림 스프링', text3d: '3D 문자', qrcode: 'QR 코드', mesh: '불러온 메시', part: '내 부품', place: '배치', copy: '복제', group: '그룹' };
+const ICON = { extrude: '⬆', revolve: '↻', sweep: '↝', loft: '▽', box: '▣', cylinder: '◎', sphere: '●', cone: '▲', torus: '◯', boolean: '⊕', move: '✥', pattern: '⁞', mate: '⫤', mirror: '⇋', scale: '⤢', split: '⫽', psplit: '⊟', bset: '╪', srail: '╫', mold: '◫', fillet3d: '◜', chamfer3d: '◸', shell: '▢', infill: '⌬', hole: '⌾', boss: '⊥', vent: '▤', flexcut: '≬', pushpull: '⇕', taper: '⟋', rib: '◿', sheet: '⌐', frame: '⌗', pipe: '⤳', flange: '⌙', wrap: '⟲', cthread: '≋', knurl: '▩', slot: '⊓', remove: '✕', wedge: '◺', pyramid: '△', tube: '⊚', hemisphere: '◓', relief: '▦', bolt: '╤', nut: '⬡', washer: '◍', gear: '⚙', hgear: '⛭', rack: '⑄', bevel: '⛮', worm: '⌇', wormwheel: '⚙', iring: '⊛', carrier: '⁘', hsink: '♨', psink: '⋮', pframe: '⧉', axfan: '✣', impeller: '✺', cchain: '⛓', volute: '@', flywheel: '⊙', stair: '▟', sstair: '◔', tstair: '▙', dspring: '⏣', lspring: '⌣', vpanel: '⬡', vtube: '⏣', fpanel: '⊞', ecase: '▣', hinge: '⋈', jar: '⛃', bcase: '☷', dorg: '▦', pegh: '⥾', wjoin: '⊏', coupl: '⧓', ujoint: '⊹', bjoint: '⚲', sconv: '⌇', cyclo: '❋', geneva: '✣', ratchet: '⟳', fourbar: '⏢', slidercrank: '⊷', cam: '⬬', pulley: '◉', sprocket: '✹', belt: '⬭', chain: '⛓', bearing: '⊙', oring: '◎', pflange: '⌾', pkey: '▬', cring: 'Ω', spline: '✱', ispline: '✲', coil: '➰', xspring: '⟆', tspring: '⟃', text3d: '𝐓', qrcode: '▚', mesh: '⬢', part: '❖', place: '✥', copy: '⧉', group: '⊞' };
 const DEFAULTS = {
   extrude: { profiles: [], plane: 'XY', offset: 0, distance: 20, dir: 'one', op: 'new', target: '' },
   revolve: { profiles: [], plane: 'XY', offset: 0, axis: 'X', angle: 360, op: 'new', target: '' },
@@ -113,6 +113,7 @@ const DEFAULTS = {
   part: { src: '', pname: '', pb: '', cfg: '', vals: {}, grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   coupl: { kind: 'flange', kw: true, da: 25, db: 25, bc: 0, la: 0, lb: 0, D: 0, dh: 0, tf: 0, n: 0, bm: 0, pc: 0, hp: 2, hj: 0, ag: 0, wl: 0, cl: 0.1, c: 1, ex: 0, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   ujoint: { kw: true, da: 20, db: 20, bc: 0, la: 0, lb: 0, D: 0, am: 45, ang: 30, phi: 0, dp: 0, ew: 0, t: 0, cl: 0.1, pf: 0.05, sg: 0.3, c: 1, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
+  cyclo: { nd: 2, N: 12, D: 60, d: 0, e: 0, td: 6, cl: 0.15, ph: 0, ds: 8, dc: 0, hb: 0, e1: 15, m: 6, dp: 0, Dp: 0, tc: 5, do: 0, lo: 15, ho: 0, bc: 0.15, w: 0, te: 3, tk: 3, g: 0.5, ks: 6, sd: 3.4, sl: 10, rpm: 1000, T: 0, part: 'h', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   sconv: { shape: 'tube', cls: 'free', left: false, D: 60, ds: 20, p: 0, L: 300, t: 3, ns: 1, hb: 0, e1: 15, e2: 40, ph: 0, cl: 1.5, w: 3, te: 6, g: 2, bc: 0.3, hs: 5, hf: 0.2, li: 0, lo: 0, ow: 0, ht: 0, inc: 0, rpm: 60, rho: 750, fl: 0, tq: 0, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   bjoint: { d: 20, cl: 0.2, am: 35, ang: 0, dr: 0, w: 2, bl: 8, da: 0, ns: 6, sw: 1.5, sd: 0, dn: 0, ln: 0, ds: 0, ls: 20, db: 0, c: 0.8, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
   wjoin: { kind: 'dove', lk: 'corner', ta: 18, tb: 18, wa: 100, wb: 60, la: 150, lb: 120, n: 0, ang: 8, pw: 0, lp: 0, ol: 60, tt: 0, tw: 0, tl: 0, dg: 1, gd: 0, stp: 0, off: 0, cl: 0.1, ex: 0, part: 'a', grp: 0, x: 0, y: 0, z: 0, rz: 0, op: 'new', target: '' },
@@ -144,7 +145,7 @@ const DEFAULTS = {
 };
 const PROFILED = ['extrude', 'revolve', 'sweep', 'loft', 'rib', 'sheet', 'frame'];
 const pathOnly = t => t === 'rib' || t === 'sheet' || t === 'frame'; // 프로파일 없이 스케치 선(경로)만 쓰는 피처   // 스케치 평면을 쓰는 피처 (리브는 프로파일 없이 경로만)
-const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'axfan', 'impeller', 'volute', 'cchain', 'flywheel', 'stair', 'sstair', 'tstair', 'dspring', 'lspring', 'vpanel', 'vtube', 'pframe', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'hinge', 'jar', 'bcase', 'dorg', 'pegh', 'wjoin', 'coupl', 'ujoint', 'bjoint', 'sconv', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'qrcode', 'mesh', 'part'];
+const PRIMS = ['box', 'cylinder', 'sphere', 'cone', 'torus', 'wedge', 'pyramid', 'tube', 'hemisphere', 'relief', 'bolt', 'nut', 'washer', 'gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring', 'carrier', 'hsink', 'psink', 'axfan', 'impeller', 'volute', 'cchain', 'flywheel', 'stair', 'sstair', 'tstair', 'dspring', 'lspring', 'vpanel', 'vtube', 'pframe', 'cam', 'geneva', 'ratchet', 'fourbar', 'slidercrank', 'fpanel', 'ecase', 'hinge', 'jar', 'bcase', 'dorg', 'pegh', 'wjoin', 'coupl', 'ujoint', 'bjoint', 'sconv', 'cyclo', 'pulley', 'sprocket', 'belt', 'chain', 'bearing', 'oring', 'pflange', 'pkey', 'cring', 'spline', 'ispline', 'coil', 'xspring', 'tspring', 'text3d', 'qrcode', 'mesh', 'part'];
 const MATERIALS = [['steel', '강철', 7.85], ['al', '알루미늄', 2.70], ['brass', '황동', 8.50], ['copper', '구리', 8.96], ['abs', 'ABS', 1.04], ['pla', 'PLA', 1.24], ['ss', '스테인리스강', 7.93], ['ti', '티타늄', 4.51], ['nylon', '나일론', 1.14], ['petg', 'PETG', 1.27], ['wood', '나무', 0.60], ['glass', '유리', 2.50], ['rubber', '고무', 1.20]];
 // 사실적 렌더링용 겉모습 (c 없음 = 바디 색 사용)
 const APPEAR = { steel: { c: '#a9b0b7', m: 1, r: 0.34 }, al: { c: '#d3d7db', m: 1, r: 0.42 }, brass: { c: '#c9a24a', m: 1, r: 0.38 }, copper: { c: '#c47a4c', m: 1, r: 0.32 }, abs: { m: 0, r: 0.45 }, pla: { m: 0, r: 0.35 }, wood: { c: '#a8743f', m: 0, r: 0.72 }, glass: { c: '#eef6f8', glass: true }, rubber: { c: '#2b2e31', m: 0, r: 0.9 } };
@@ -830,6 +831,7 @@ function sanitizeState(d) {
   for (const f of feats) if (f.type === 'fillet3d') { f.vr = !!f.vr; if (!numOk(f.r2)) f.r2 = 1; f.vpts = String(f.vpts ?? '').slice(0, 200); if (f.vmode !== 'smooth') f.vmode = 'lin'; f.vflip = !!f.vflip; }
   for (const f of feats) if (f.type === 'part') { f.src = String(f.src || ''); f.pname = String(f.pname || '').slice(0, 60); f.pb = String(f.pb || ''); f.cfg = String(f.cfg || '').slice(0, 40); f.vals = cleanVars(f.vals); f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; delete f.pv; for (const k of ['x', 'y', 'z', 'rz']) if (!numOk(f[k])) f[k] = 0; }
   for (const f of feats) if (f.type === 'coupl') { if (!CPL_KINDS[f.kind]) f.kind = 'flange'; if (!CPL_PARTS[f.part]) f.part = 'a'; f.kw = f.kw !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of CPL_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.coupl[k]; }
+  for (const f of feats) if (f.type === 'cyclo') { if (!Object.hasOwn(CYD_PARTS, f.part)) f.part = 'h'; f.nd = +f.nd === 1 ? 1 : 2; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of CYD_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.cyclo[k]; }
   for (const f of feats) if (f.type === 'sconv') { if (!SCV_PARTS[f.part]) f.part = 'a'; if (!SCV_SHAPES[f.shape]) f.shape = 'tube'; if (!SCV_CLS[f.cls]) f.cls = 'free'; f.left = !!f.left; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of SCV_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.sconv[k]; }
   for (const f of feats) if (f.type === 'bjoint') { if (!BLJ_PARTS[f.part]) f.part = 'a'; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of BLJ_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.bjoint[k]; }
   for (const f of feats) if (f.type === 'ujoint') { if (!UJ_PARTS[f.part]) f.part = 'a'; f.kw = f.kw !== false; f.grp = Number.isInteger(f.grp) && f.grp > 0 ? f.grp : 0; for (const k of UJ_NUM) if (!numOk(f[k])) f[k] = DEFAULTS.ujoint[k]; }
@@ -1771,7 +1773,7 @@ function jointHits(base) {
 function jointTrack(f) {
   const R = jointRange(f); if (!R) return null;
   const from = jointNow(f), v0 = isFinite(from) ? Math.min(R[1], Math.max(R[0], from)) : R[0], segs = [R[1] - v0, R[1] - R[0], v0 - R[0]];
-  return { f, v0, spin: f.joint === 'rev' && Math.abs(R[1] - R[0] - 360) < 1e-6 && jointList().some(g => g.jmech && String(g.jlink) === String(f.id)), seq: [v0, R[1], R[0], v0], segs, tot: segs.reduce((x, y) => x + y, 0) || 1 };
+  return { f, v0, spin: f.joint === 'rev' && Math.abs(R[1] - R[0] - 360) < 1e-6 && jointList().some(g => (g.jmech || g.lk === 'cydout') && String(g.jlink) === String(f.id)), seq: [v0, R[1], R[0], v0], segs, tot: segs.reduce((x, y) => x + y, 0) || 1 };
 }
 function jointAt(q, t0) { // t0바퀴째의 관절 값
   if (q.spin) return q.v0 + 360 * t0; // 캠·제네바·래칫 구동 축은 한 방향으로 계속 돌림
@@ -2309,6 +2311,7 @@ function toolGeom(f, ents) {
     case 'iring': g = iringGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'part': return partGeom(f);
     case 'coupl': g = cplGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
+    case 'cyclo': g = cydGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'sconv': g = scvGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'bjoint': g = bljGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
     case 'ujoint': g = ujGeom(f); if (+f.rz) g.rotateZ(+f.rz * DEG); g.translate(+f.x, +f.y, +f.z); break;
@@ -2338,7 +2341,7 @@ function toolGeom(f, ents) {
     case 'qrcode': g = qrGeom(f); g.translate(+f.x, +f.y, +f.z); break;
     case 'mesh': g = meshGeom(f); g.translate(+f.x, +f.y, +f.z); break;
   }
-  return prep(g, f.type === 'volute' || STAIRS.includes(f.type) || FSPRINGS.includes(f.type) || VOROS.includes(f.type) || f.type === 'ecase' || f.type === 'wjoin' || f.type === 'coupl' || f.type === 'ujoint' || f.type === 'bjoint' || f.type === 'sconv' || f.type === 'hinge' || f.type === 'jar' || f.type === 'bcase' || f.type === 'dorg' || f.type === 'pegh' || f.type === 'qrcode' || MECHS.includes(f.type) || LINKS.includes(f.type));
+  return prep(g, f.type === 'volute' || STAIRS.includes(f.type) || FSPRINGS.includes(f.type) || VOROS.includes(f.type) || f.type === 'ecase' || f.type === 'wjoin' || f.type === 'coupl' || f.type === 'ujoint' || f.type === 'bjoint' || f.type === 'sconv' || f.type === 'cyclo' || f.type === 'hinge' || f.type === 'jar' || f.type === 'bcase' || f.type === 'dorg' || f.type === 'pegh' || f.type === 'qrcode' || MECHS.includes(f.type) || LINKS.includes(f.type));
 }
 // ---- 표준 부품 (볼트·너트·와셔·평기어)
 // ISO 미터 보통 나사: [피치, 육각 맞변, 볼트 머리 높이, 너트 높이, 와셔 안지름, 와셔 바깥지름, 와셔 두께, 소켓 머리 지름, 육각 렌치]
@@ -2783,7 +2786,7 @@ function mechJoin(bid, put) {
 //  같은 기구의 부품은 grp가 같고 치수를 고치면 함께 바뀜(linkSync). 관절(lk)의 축은 계산할 때마다 치수에서 다시 구함(linkAxis)
 const LINKS = ['fourbar', 'slidercrank'];
 const LINK_PARTS = { fourbar: [['ground', '고정 링크'], ['crank', '크랭크'], ['coupler', '커플러'], ['out', '로커']], slidercrank: [['ground', '고정대'], ['crank', '크랭크'], ['coupler', '커넥팅 로드'], ['out', '슬라이더']] };
-const LINK_ROLES = ['crank', 'rel', 'follow', 'out', 'hinge', 'ballt', 'balls', 'sconv'];
+const LINK_ROLES = ['crank', 'rel', 'follow', 'out', 'hinge', 'ballt', 'balls', 'sconv', 'cydin', 'cydrel', 'cydfol', 'cydout'];
 const linkKeys = t => Object.keys(DEFAULTS[t]).filter(k => !['part', 'grp', 'x', 'y', 'z', 'op', 'target'].includes(k));
 const wrap180 = a => a - 360 * Math.round(a / 360);
 // 크랭크 각 deg일 때의 자세: A(크랭크 핀)·B(출력 핀)·phi(커플러 각°)·out(로커 각° 또는 슬라이더 X)·mu(전달각 0~90°)·p(궤적 점). 이어지지 않으면 null
@@ -2945,7 +2948,7 @@ function linkAxisOf(f, role, lo) {
   return [r6(+f.x + o[0] + c.x), r6(+f.y + o[1] + c.y), r6(+f.z + o[2]), ...(role === 'out' && P.q.slide ? [1, 0, 0] : [0, 0, 1])];
 }
 // 링크 관절의 축 (치수·변수가 바뀌면 따라감)
-function linkAxis(m) { const s = state.features.find(x => 'b' + x.id === String(m.body)); if (s && s.type === 'hinge') return hgAxis(resolveFeat(s, true)); if (s && s.type === 'bjoint') return bljAxis(resolveFeat(s, true), m.lk); if (s && s.type === 'sconv') return scvAxis(resolveFeat(s, true)); return s && LINKS.includes(s.type) ? linkAxisOf(resolveFeat(s, true), m.lk, m.lo) : null; }
+function linkAxis(m) { const s = state.features.find(x => 'b' + x.id === String(m.body)); if (s && s.type === 'hinge') return hgAxis(resolveFeat(s, true)); if (s && s.type === 'bjoint') return bljAxis(resolveFeat(s, true), m.lk); if (s && s.type === 'sconv') return scvAxis(resolveFeat(s, true)); if (s && s.type === 'cyclo') return cydAxis(resolveFeat(s, true), m.lk); return s && LINKS.includes(s.type) ? linkAxisOf(resolveFeat(s, true), m.lk, m.lo) : null; }
 // 한 부품의 치수를 고치면 같은 기구의 나머지 부품과 관절 범위도
 function linkSync(f) {
   if (!LINKS.includes(f.type) || !f.grp) return; const G = state.features.filter(g => g.type === f.type && g.grp === f.grp), ids = new Set(G.map(g => 'b' + g.id));
@@ -3145,7 +3148,7 @@ function fpInfoText(f) {
   try { const P = fpPlan(f), q = v => +v.toFixed(3); return `안쪽 크기 ${P.inner.map(q).join(' × ')} mm · 손가락 X ${q(P.fing[0])} mm × ${P.n[0]}칸 · Y ${q(P.fing[1])} mm × ${P.n[1]}칸 · Z ${q(P.fing[2])} mm × ${P.n[2]}칸` + (f.grp ? ' · 치수를 고치면 이 상자의 판이 모두 함께 바뀝니다' : ''); } catch (e) { return e.message; }
 }
 // 한 판의 치수를 고치면 같은 상자의 다른 판도 같은 값으로
-function fpSync(f) { linkSync(f); hgSync(f); jarSync(f); bkSync(f); dgSync(f); wjSync(f); cplSync(f); ujSync(f); bljSync(f); scvSync(f); voluteSync(f); if (f.type === 'part' && f.grp) for (const g of state.features) if (g !== f && g.type === 'part' && g.grp === f.grp) for (const k of PART_SYNC) g[k] = clone(f[k]); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
+function fpSync(f) { linkSync(f); hgSync(f); jarSync(f); bkSync(f); dgSync(f); wjSync(f); cplSync(f); ujSync(f); bljSync(f); scvSync(f); cydSync(f); voluteSync(f); if (f.type === 'part' && f.grp) for (const g of state.features) if (g !== f && g.type === 'part' && g.grp === f.grp) for (const k of PART_SYNC) g[k] = clone(f[k]); if (f.type === 'ecase' && f.grp) for (const g of state.features) if (g !== f && g.type === 'ecase' && g.grp === f.grp) for (const k of EC_KEYS) g[k] = f[k]; if (f.type === 'fpanel' && f.grp) for (const g of state.features) if (g !== f && g.type === 'fpanel' && g.grp === f.grp) for (const k of FP_KEYS) g[k] = f[k]; }
 // o = {w, d, h, t, fw, lid, inside(치수 = 안쪽 크기), x, y, z} → 판 피처 목록 (수식 문자열 그대로 둠)
 function fpBox(o) {
   const add = (v, k) => isExpr(v) || isExpr(o.t) ? `(${v})+${k}*(${o.t})` : +v + k * +o.t, f = { ...clone(DEFAULTS.fpanel), type: 'fpanel' };
@@ -4075,6 +4078,137 @@ function openScrewConv(fid) { // fid = 고칠 컨베이어의 피처 (없으면 
   openSheet(src ? '스크루 컨베이어 고치기' : '스크루 컨베이어 만들기', html, [['취소', closeSheet], [src ? '고친 값으로 바꾸기' : '스크루 컨베이어 만들기', make, true]]); xsheet.querySelector('.sheet').classList.add('ec');
   for (const el of body().querySelectorAll('[data-scv]')) { el.oninput = el.onchange = show; el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); make(); } }; } for (const k of ['shape', 'cls', 'left']) $('#scv-' + k).onchange = show; show(); const w = $('#scv-D'); w.focus(); w.select();
 }
+// ---------------------------------------------------------------- 사이클로이드 감속기 (cyclo)
+//  부품 하나(part h 통 | s 편심 축 | d1·d2 물결 판 | o 출력 판 | c 덮개), 같은 grp = 한 감속기, 원점 = 통 바닥 가운데, 축 +Z, ph = 입력 축을 돌린 각
+//  둘레 핀 N개, 판의 물결 N − 1개 → 감속비 N − 1 (출력은 거꾸로 돎). 모든 부품이 (높이 층 × 평면 고리)라 cydSolid가 층마다 옆면을, 층 사이에는 두 고리 묶음이 다른 곳만 막아 불리언 없이 닫힘
+const CYD_PARTS = { h: '감속기 통', s: '편심 축', d1: '물결 판 A', d2: '물결 판 B', o: '감속기 출력 판', c: '감속기 덮개' };
+const CYD_GEAR = { N: '둘레 핀 수 (감속비 + 1)', D: '둘레 핀이 놓인 원 지름', d: '둘레 핀 지름 (0 = 자동)', e: '편심 거리 (0 = 자동)', td: '물결 판 두께', cl: '물결과 핀 사이 틈새', ph: '입력 축을 돌린 각°' };
+const CYD_SHAFT = { ds: '입력 축 지름', dc: '편심 원판 지름 (0 = 자동)', hb: '입력 축 속 구멍 (0 = 없음)', e1: '입력 축 돌출', m: '출력 핀 수', dp: '출력 핀 지름 (0 = 자동)', Dp: '출력 핀이 놓인 원 지름 (0 = 자동)', tc: '출력 판 두께', do: '출력 축 지름 (0 = 자동)', lo: '출력 축 돌출', ho: '출력 축 속 구멍 (0 = 없음)', bc: '도는 자리 틈새' };
+const CYD_CASE = { w: '감속기 통 벽 두께 (0 = 자동)', te: '감속기 통 바닥 두께', tk: '감속기 덮개 두께', g: '부품 사이 위아래 틈', ks: '덮개 나사 수 (0 = 없음)', sd: '덮개 나사 구멍 지름', sl: '통에 낸 나사 구멍 깊이' };
+const CYD_RUN = { rpm: '입력 축 분당 회전수', T: '출력 토크 N·m (0 = 없음)' };
+const CYD_FIELDS = { ...CYD_GEAR, ...CYD_SHAFT, ...CYD_CASE, ...CYD_RUN }, CYD_NUM = [...Object.keys(CYD_FIELDS), 'x', 'y', 'z', 'rz'], CYD_KEYS = ['nd', ...CYD_NUM], cydLab = k => CYD_FIELDS[k].replace(/ \([^()]*\)$/, '');
+// 판 가운데에서 본 핀 중심의 길 T = R·e^{iφ} − e·e^{iNφ}. 반환: 볼록한 곳의 가장 작은 곡률 반지름 (판 윤곽은 이 길을 안으로 핀 반지름만큼 띄운 것이라 이보다 크면 물결 끝이 접힘)
+function cydBend(R, e, N) { let m = Infinity; for (let i = 0; i <= 720; i++) { const c = Math.cos(Math.PI * i / 720), v = R * R + e * e * N * N - 2 * R * e * N * c, k = R * R + e * e * N ** 3 - R * e * N * (1 + N) * c; if (k > 1e-12) m = Math.min(m, v ** 1.5 / k); } return m; }
+function cydWave(R, e, N, rho, a) { const c = Math.cos(a), s = Math.sin(a), C = Math.cos(N * a), S = Math.sin(N * a), dx = -R * s + e * N * S, dy = R * c - e * N * C, L = Math.hypot(dx, dy); return V2(R * c - e * C - rho * dy / L, R * s - e * S + rho * dx / L); }
+function cydPlan(f) {
+  const q = { nd: +f.nd === 1 ? 1 : 2 }; for (const k of CYD_NUM) { q[k] = +f[k]; if (!isFinite(q[k])) throw new Error('감속기 치수는 숫자여야 합니다'); }
+  const lim = v => Math.round(v * 100) / 100, need = (k, a, b) => { const v = q[k]; if (!(b >= a - 1e-9)) throw new Error(`${cydLab(k)}: 들어갈 자리가 없습니다 — 다른 치수를 바꾸세요`); if (!(v >= a - 1e-9 && v <= b + 1e-9)) throw new Error(`${cydLab(k)}: ${Math.ceil(a * 100 - 1e-6) / 100} ~ ${Math.floor(b * 100 + 1e-6) / 100} 사이의 값을 넣으세요`); return v; }, int = (k, a, b) => { if (!(Number.isInteger(q[k]) && q[k] >= a && q[k] <= b)) throw new Error(`${cydLab(k)}: ${a} ~ ${b} 사이의 정수를 넣으세요`); return q[k]; };
+  const N = int('N', 4, 61), n = N - 1, R = need('D', 15, 1000) / 2, cl = need('cl', 0.02, R / 20), g = need('g', 0.1, 5), bc = need('bc', 0.02, R / 20), pit = 2 * R * Math.sin(Math.PI / N);
+  if (pit < 1.6) throw new Error('이 핀 수와 지름으로는 물결을 만들 수 없습니다 — 핀 수를 줄이거나 원 지름을 키우세요');
+  const r = (q.d ? need('d', 0.8, Math.min(0.7 * pit, 0.5 * R)) : Math.max(0.8, lim(2 * Math.min(0.25 * pit, 0.15 * R)))) / 2, top = Math.min(0.9 * R / N, (1.5 * r - g) / 2), fits = e => cydBend(R, e, N) >= 1.02 * (r + cl) + 0.05;
+  let hi = 0; if (top > 0.05) { if (fits(top)) hi = top; else { let a = 0.05, b = top; if (fits(a)) { for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (fits(m)) a = m; else b = m; } hi = a; } } } // 편심이 커질수록 물결 끝이 뾰족해짐
+  if (!hi) throw new Error('이 핀 수와 지름으로는 물결을 만들 수 없습니다 — 핀 수를 줄이거나 원 지름을 키우세요');
+  const e = q.e ? need('e', 0.05, hi) : Math.max(0.05, Math.floor(100 * Math.min(0.85 * hi, 0.6 * R / N)) / 100), rho = r + cl, rv = R - e - rho, Rw = Math.max(R, R - r + 2 * e + g);
+  const ds = need('ds', 2, R), dc = q.dc ? need('dc', ds + 2 * e + 0.8, 2 * R) : lim(ds + 2 * e + Math.max(2, 0.15 * ds)), rb = dc / 2 + bc, m = int('m', 3, 16), wa = Math.max(1.2, 0.03 * R), rs = ds / 2, room = '물결 판에 출력 핀 구멍을 낼 자리가 없습니다 — 원 지름을 키우거나 입력 축을 가늘게 하세요';
+  const Rp = q.Dp ? need('Dp', 2 * rb, 2 * rv) / 2 : lim(rb + rv) / 2, big = Math.min(rv - Rp, Rp - rb), rp = (q.dp ? need('dp', 0.8, 2 * R) : Math.floor(200 * (Math.min(big - wa, Rp * Math.sin(Math.PI / m) - wa / 2, 0.3 * R) - e - bc)) / 100) / 2, rh = rp + e + bc; if (!(rp >= 0.5 && rh <= big - 0.6 && rh <= Rp * Math.sin(Math.PI / m) - 0.3)) throw new Error(q.dp || q.Dp ? '출력 핀 구멍이 서로 닿거나 물결 판 가장자리에 너무 가깝습니다 — 핀 지름이나 원 지름을 바꾸세요' : room);
+  if (!(Rp - rp >= rs + bc + 0.6)) throw new Error(room); const hb = q.hb ? need('hb', 0.5, ds - 1.6) : 0, Rf = Rw - bc;
+  const dO = q.do ? need('do', 2, 2 * (Rf - bc - 1)) : lim(Math.min(2 * ds, 2 * (Rf - bc - 1))), ho = q.ho ? need('ho', 0.5, dO - 1.6) : 0, td = need('td', 1, 300), te = need('te', 0.8, 300), tk = need('tk', 0.8, 300), tc = need('tc', Math.max(2, (g + 1) / 0.6), 300), e1 = need('e1', 0, 1000), lo = need('lo', 0, 1000); need('ph', -36000, 36000);
+  const ks = q.ks ? int('ks', 3, 24) : 0, sd = ks ? need('sd', 1, 30) : 0, w = q.w ? need('w', ks ? sd + 1.6 : 0.8, 2 * R) : lim(ks ? Math.max(3, sd + 3) : 3), Ro = Rw + w, Rs = Rw + w / 2; if (ks && !(2 * Rs * Math.sin(Math.PI / ks) >= sd + 1)) throw new Error('덮개 나사 구멍이 서로 닿습니다 — 나사 수를 줄이세요');
+  const z1 = te + g, Z = Array.from({ length: q.nd }, (_, i) => z1 + i * (td + g)), zf = Z[q.nd - 1] + td + g, zo = zf + tc, H = zo + g, zt = H + tk + lo, pk = 0.6 * tc, sl = ks ? need('sl', 1, H - 0.5) : 0;
+  const P = { q, nd: q.nd, N, n, R, r, e, cl, rho, rv, Rw, Ro, Rs, ds, rs, dc, rb, hb, m, Rp, rp, rh, bc, g, Rf, dO, ho, td, te, tk, tc, e1, lo, ks, sd, sl, w, Z, zf, zo, H, zt, pk, th: q.ph * DEG };
+  return { ...P, run: cydRun(P) };
+}
+// 힘: 둘레 핀의 힘은 구름 접점(O에서 eN), 출력 핀의 힘은 편심 방향과 나란함. 힘 ∝ 팔 길이로 나눠 한 바퀴 가운데 가장 큰 값. 마찰은 넣지 않음
+function cydRun(P) {
+  const { q, N, n, R, e, m, Rp } = P, need = (k, a, b) => { if (!(q[k] >= a && q[k] <= b)) throw new Error(`${cydLab(k)}: ${a} ~ ${b} 사이의 값을 넣으세요`); return q[k]; }, rpm = need('rpm', 0, 100000), T = need('T', 0, 1e6);
+  const play = 2 * (P.cl / (e * n) + P.bc / Rp) / DEG, o = { rpm, T, out: rpm / n, play }; if (!T) return o;
+  const worst = (cnt, arm) => { let k = 0; for (let j = 0; j < 40; j++) { let s = 0, t = 0; for (let i = 0; i < cnt; i++) { const l = arm(TAU * (i + j / 40) / cnt); if (l > 0) { s += l * l; t = Math.max(t, l); } } k = Math.max(k, t / s); } return k; };
+  const Fr = 1000 * T / P.nd * worst(N, a => { const x = R * Math.cos(a) - e * N, y = R * Math.sin(a); return e * n * y / Math.hypot(x, y); }), Fo = 1000 * T / P.nd * worst(m, a => Rp * Math.sin(a)), arm = P.zf - P.Z[0] - P.td / 2;
+  return { ...o, Tin: T / n, W: T * rpm / n * TAU / 60, Fr, Fo, sig: 32 * Fo * arm / (Math.PI * (2 * P.rp) ** 3) };
+}
+const cydSeg = r => Math.max(32, Math.min(180, 4 * Math.ceil(TAU * Math.sqrt(r / 0.08) / 4))); // 원 ↔ 다각형 차이 0.01 mm쯤
+const cydCirc = (r, x = 0, y = 0, a = 0, hole = false) => { const n = cydSeg(r), k = hole ? r / Math.cos(Math.PI / n) : r; return Array.from({ length: n }, (_, i) => V2(x + k * Math.cos(a + TAU * i / n), y + k * Math.sin(a + TAU * i / n))); }; // 구멍은 변이 원에 닿게 → 끼운 축이 파고들지 않음
+// 물결 판 k(0·1)의 가운데와 돈 각
+const cydDisc = (P, k) => { const t = P.th + k * Math.PI; return { x: P.e * Math.cos(t), y: P.e * Math.sin(t), a: -t / P.n }; };
+function cydProfile(P) { // 물결 하나를 잘게 본 뒤 어긋남이 tol 안인 만큼 건너뛰어 점을 고르고 돌려 붙임 (고르게 나누면 거의 곧은 곳에서 넓이 없는 조각이 나와 틈이 생김)
+  const { R, e, N, n, rho } = P, tol = Math.min(0.01, P.cl / 4), K = 480, W = Array.from({ length: K + 1 }, (_, i) => cydWave(R, e, N, rho, TAU * i / n / K)), I = [0];
+  const ok = (a, b) => { const p = W[a], q = W[b], x = q.x - p.x, y = q.y - p.y, L = Math.hypot(x, y); for (let k = a + 1; k < b; k++) if (Math.abs((W[k].x - p.x) * y - (W[k].y - p.y) * x) > tol * L) return false; return true; };
+  while (I.at(-1) < K) { const a = I.at(-1); let b = a + 1; while (b < K && b - a < K / 12 && ok(a, b + 1)) b++; I.push(b); } I.pop();
+  return Array.from({ length: n }, (_, k) => { const c = Math.cos(TAU * k / n), s = Math.sin(TAU * k / n); return I.map(i => V2(W[i].x * c - W[i].y * s, W[i].x * s + W[i].y * c)); }).flat();
+}
+// 통 안쪽 고리 둘: 핀이 솟은 것과 매끈한 것 (핀 사이 벽은 같은 점을 씀)
+function cydWall(P) {
+  const { R, r, N, Rw } = P, b = Math.acos((Rw * Rw - R * R - r * r) / (2 * R * r)), d = Math.atan2(r * Math.sin(b), R + r * Math.cos(b)), st = TAU / Math.max(96, cydSeg(Rw)), A = [], B = [], np = Math.max(10, Math.ceil(cydSeg(r) * (Math.PI - b) / Math.PI));
+  const arc = (L, a, z, ends) => { const k = Math.max(2, Math.ceil((z - a) / st)); for (let i = ends ? 0 : 1; i <= (ends ? k : k - 1); i++) { const t = a + (z - a) * i / k; L.push(V2(Rw * Math.cos(t), Rw * Math.sin(t))); } };
+  for (let i = 0; i < N; i++) { const c = TAU * i / N, W = []; for (let j = 1; j < np; j++) { const t = c - b - (TAU - 2 * b) * j / np; A.push(V2(R * Math.cos(c) + r * Math.cos(t), R * Math.sin(c) + r * Math.sin(t))); } arc(B, c - d, c + d, false); arc(W, c + d, c + TAU / N - d, true); A.push(...W); B.push(...W); }
+  return [A, B];
+}
+// 부품의 층: [아래 높이, 위 높이, 고리들] — 고리는 바깥·구멍을 가리지 않음(짝수-홀수)
+function cydLayers(P, part) {
+  const { n, m, e, bc, rs, Z, td, zf } = P, C = P.hb ? [cydCirc(P.hb / 2, 0, 0, P.th, true)] : [], ring = (cnt, R, r, a, x = 0, y = 0, hole = false) => Array.from({ length: cnt }, (_, i) => cydCirc(r, x + R * Math.cos(a + TAU * i / cnt), y + R * Math.sin(a + TAU * i / cnt), a, hole)), oa = -P.th / n;
+  if (part === 's') { const S = cydCirc(rs, 0, 0, P.th), L = []; let z = -P.e1; Z.forEach((z0, k) => { const d = cydDisc(P, k); L.push([z, z0, [S, ...C]], [z0, z0 + td, [cydCirc(P.dc / 2, d.x, d.y, P.th), ...C]]); z = z0 + td; }); L.push([z, zf + P.pk - P.g, [S, ...C]]); return L; }
+  if (part === 'd1' || part === 'd2') { const k = part === 'd1' ? 0 : 1, d = cydDisc(P, k), c = Math.cos(d.a), s = Math.sin(d.a); return [[Z[k], Z[k] + td, [cydProfile(P).map(p => V2(d.x + p.x * c - p.y * s, d.y + p.x * s + p.y * c)), cydCirc(P.rb, d.x, d.y, d.a, true), ...ring(m, P.Rp, P.rh, oa, d.x, d.y, true)]]]; }
+  if (part === 'o') { const F = cydCirc(P.Rf, 0, 0, oa), O = cydCirc(P.dO / 2, 0, 0, oa); return [[Z[0], zf, ring(m, P.Rp, P.rp, oa)], [zf, zf + P.pk, [F, cydCirc(rs + bc, 0, 0, oa, true)]], [zf + P.pk, P.zo, [F]], [P.zo, P.zt, [O, ...(P.ho ? [cydCirc(P.ho / 2, 0, 0, oa, true)] : [])]]]; }
+  const out = cydCirc(P.Ro), sa = P.ks ? Math.PI / P.ks : 0; if (part === 'c') return [[P.H + 0.01, P.H + P.tk, [out, cydCirc(P.dO / 2 + bc, 0, 0, 0, true), ...(P.ks ? ring(P.ks, P.Rs, P.sd / 2, sa, 0, 0, true) : [])]]]; // 0.01 = 통과 딱 붙은 면이 간섭으로 잘못 잡히지 않게
+  const [A, B] = cydWall(P), hole = cydCirc(rs + bc, 0, 0, 0, true), scr = P.ks ? ring(P.ks, P.Rs, 0.4 * P.sd, sa, 0, 0, true) : [], zs = P.H - P.sl, zp = zf - P.g / 2, cut = [...new Set([0, P.te, zp, ...(P.ks ? [zs] : []), P.H])].sort((a, b) => a - b).filter((v, i, L) => !i || v - L[i - 1] > 1e-6);
+  return cut.slice(1).map((b, i) => { const a = cut[i], c = (a + b) / 2; return [a, b, [out, c < P.te ? hole : c < zp ? A : B, ...(P.ks && c > zs ? scr : [])]]; });
+}
+const cydIn = (p, L) => { let c = false; for (const G of L) for (let i = 0, j = G.length - 1; i < G.length; j = i++) { const a = G[i], b = G[j]; if (a.y > p.y !== b.y > p.y && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)) c = !c; } return c; };
+const cydArea = G => { let s = 0; for (let i = 0, j = G.length - 1; i < G.length; j = i++) s += G[j].x * G[i].y - G[i].x * G[j].y; return s / 2; };
+// 고리들 → [{바깥, 구멍들}] (짝수-홀수). 고리끼리 만나지 않아야 함
+function cydFaces(L) { const I = L.map((a, i) => L.map((b, j) => i !== j && cydIn(a[0], [b]))), dep = I.map(r => r.filter(Boolean).length); return L.flatMap((o, i) => dep[i] % 2 ? [] : [{ o, hs: L.filter((_, j) => I[j][i] && dep[j] === dep[i] + 1) }]); }
+function cydSolid(layers) {
+  const { out, cap, wall } = plateKit(true), key = p => Math.round(p.x * 1e6) + ',' + Math.round(p.y * 1e6), seg = L => { const M = new Map(); for (const G of L) G.forEach((a, i) => { const b = G[(i + 1) % G.length], u = key(a), v = key(b); M.set(u < v ? u + '|' + v : v + '|' + u, [a, b, u, v]); }); return M; };
+  const flat = (z, lo, hi) => { // 아래층과 위층이 다른 곳만 막음: 두 층에 모두 있는 변을 빼고 남은 변을 고리로 이음
+    const a = seg(lo), b = seg(hi), at = new Map(), add = s => { for (const k of [s[2], s[3]]) (at.get(k) || at.set(k, []).get(k)).push(s); }; for (const [k, s] of a) if (!b.has(k)) add(s); for (const [k, s] of b) if (!a.has(k)) add(s);
+    const used = new Set(), G = []; for (const [k0, S] of at) for (const s0 of S) { if (used.has(s0)) continue; const L = []; let s = s0, k = k0; while (s) { used.add(s); L.push(s[2] === k ? s[0] : s[1]); k = s[2] === k ? s[3] : s[2]; s = at.get(k).find(x => !used.has(x)); } G.push(L); }
+    for (const { o, hs } of cydFaces(G)) { const [i, j, k] = THREE.ShapeUtils.triangulateShape(o, hs).reduce((q, t) => { const V = [o, ...hs].flat(), [a, b, c] = t.map(i => V[i]), s = Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)); return s > q[3] ? [a, b, c, s] : q; }, [null, null, null, -1]); cap(o, hs, z, cydIn(V2((i.x + j.x + k.x) / 3, (i.y + j.y + k.y) / 3), lo)); }
+  };
+  layers.forEach(([z0, z1, L], i) => { for (const { o, hs } of cydFaces(L)) { if (cydArea(o) < 0) o.reverse(); wall(o, z0, z1, true); for (const h of hs) { if (cydArea(h) < 0) h.reverse(); wall(h, z0, z1, false); } } flat(z0, i ? layers[i - 1][2] : [], L); }); flat(layers.at(-1)[1], layers.at(-1)[2], []);
+  return geomFrom(out);
+}
+function cydGeom(f) { const P = cydPlan(f); if (f.part === 'd2' && P.nd < 2) throw new Error('물결 판이 한 장인 감속기입니다'); return cydSolid(cydLayers(P, CYD_PARTS[f.part] ? f.part : 'h')); }
+function cydInfoText(f) {
+  try {
+    const P = cydPlan(f), r = P.run, v = x => +x.toPrecision(4), d = x => +x.toFixed(2), L = [`감속비 ${P.n} : 1 (출력은 입력과 반대로 돎)`, `편심 ${d(P.e)} mm, 물결 ${P.n}개, 둘레 핀 Ø${d(2 * P.r)}`, `출력 핀 Ø${d(2 * P.rp)} ${P.m}개, 놓인 원 Ø${d(2 * P.Rp)}`, `감속기 바깥지름 Ø${d(2 * P.Ro)}, 덮개까지 높이 ${d(P.H + P.tk)} mm`];
+    if (r.rpm) L.push(`출력 축 분당 ${v(r.out)}회전`); L.push(`틈새 때문에 출력 축이 헐거운 각 약 ${v(r.play)}° (어림)`);
+    if (r.T) { L.push(`입력 축에 필요한 토크 ${v(r.Tin)} N·m (마찰 빼고)`); if (r.W) L.push(`전달 동력 ${v(r.W)} W`); L.push(`둘레 핀 하나가 받는 가장 큰 힘 ${v(r.Fr)} N`, `출력 핀 하나가 받는 가장 큰 힘 ${v(r.Fo)} N, 굽힘 응력 ${v(r.sig)} MPa`); }
+    if (P.nd < 2) L.push('물결 판이 한 장이라 빠르게 돌리면 떨립니다'); return L.join(' · ');
+  } catch (e) { return e.message; }
+}
+const cydList = nd => ['h', 's', 'd1', ...(nd > 1 ? ['d2'] : []), 'o', 'c'];
+function cydParts(o) { const f = { ...clone(DEFAULTS.cyclo), type: 'cyclo' }; for (const k of CYD_KEYS) if (o[k] != null) f[k] = o[k]; const plan = cydPlan(resolveFeat(f, true)); return { plan, feats: cydList(plan.nd).map(part => ({ ...f, part })) }; }
+const CYD_LK = ['cydin', 'cydrel', 'cydfol', 'cydout'], cydKin = s => state.features.filter(x => x === s || x.type === 'cyclo' && s.grp && x.grp === s.grp), cydMates = G => { const id = new Set(G.map(x => 'b' + x.id)); return state.features.filter(m => m.type === 'mate' && CYD_LK.includes(m.lk) && id.has(m.body)); };
+// 관절 축: cydrel = 지금 물결 판의 가운데, 나머지 = 감속기 축
+function cydAxis(f, lk) { const P = cydPlan(f), d = lk === 'cydrel' ? cydDisc(P, f.part === 'd2' ? 1 : 0) : { x: 0, y: 0 }, a = P.q.rz * DEG, r = v => +v.toFixed(9); return [r(P.q.x + d.x * Math.cos(a) - d.y * Math.sin(a)), r(P.q.y + d.x * Math.sin(a) + d.y * Math.cos(a)), r(P.q.z), 0, 0, 1]; }
+// 입력 관절 값에 곱할 비율: 물결 판은 편심 원판 위에서 −N/(N−1)만큼 돌고 축과 함께 돎, 출력 판은 −1/(N−1)
+const cydRatio = (N, lk) => lk === 'cydrel' ? (isExpr(N) ? `-(${N})/((${N})-1)` : -N / (N - 1)) : lk === 'cydout' ? (isExpr(N) ? `-1/((${N})-1)` : -1 / (N - 1)) : 1;
+function cydJoin(F, put) {
+  const mk = (b, a, lk, link) => { const L = cydAxis(resolveFeat(b, true), lk); return put({ ...clone(DEFAULTS.mate), type: 'mate', kind: 'axis', body: 'b' + b.id, ref: 'b' + a.id, fa: L, fb: [...L], joint: 'rev', jmin: 0, jmax: 360, lk, lo: [0, 0, 0], ...(link ? { jlink: String(link.id), jratio: cydRatio(b.N, lk) } : {}) }); }, m = mk(F.s, F.h, 'cydin');
+  for (const d of [F.d1, F.d2]) if (d) { mk(d, F.s, 'cydrel', m); mk(d, F.h, 'cydfol', m); } mk(F.o, F.h, 'cydout', m); return m;
+}
+function cydInsert(B, put, join) {
+  const no = new Set(state.features.filter(x => x.type === 'cyclo').map(x => x.grp || -x.id)).size + 1, F = {}, ids = {}; let grp = 0;
+  for (const q of B.feats) { const f = F[q.part] = put({ ...q, grp }), s = CYD_PARTS[q.part]; if (!grp) grp = f.grp = f.id; ids[q.part] = 'b' + f.id; (state.props['b' + f.id] ||= {}).name = (window.DLi18n ? DLi18n.tr(s) : s) + (no > 1 ? ` (${no})` : ''); }
+  return { ids, mate: join ? cydJoin(F, put) : null };
+}
+function cydSync(f) { if (f.type !== 'cyclo') return; const G = cydKin(f); for (const g of G) if (g !== f) for (const k of CYD_KEYS) g[k] = f[k]; for (const m of cydMates(G)) if (m.jlink) m.jratio = cydRatio(f.N, m.lk); } // 한 부품을 고치면 나머지와 감속비도
+function cydSVG(P) { // 왼쪽: 덮개와 출력 판을 떼고 위에서 본 모양(뒤 판은 흐리게) · 오른쪽: 축을 지나는 단면
+  const n2 = v => +v.toFixed(3), d = L => L.map(G => 'M' + G.map(p => `${n2(p.x)} ${n2(-p.y)}`).join('L') + 'Z').join(''), path = (c, L, x = '') => `<g class="nsP ${c}"><path fill-rule="evenodd" d="${d(L)}"${x}/></g>`, last = 'd' + P.nd, m = P.Ro * 0.12, x0 = P.Ro * 2.25, zc = (P.zt - P.e1) / 2, X = [];
+  const pins = Array.from({ length: P.m }, (_, i) => cydCirc(P.rp, P.Rp * Math.cos(TAU * i / P.m - P.th / P.n), P.Rp * Math.sin(TAU * i / P.m - P.th / P.n))), H = cydLayers(P, 'h'), S = cydLayers(P, 's'), col = { h: 'nsc1', c: 'nsc1', d1: 'nsc3', d2: 'nsc4', s: 'nsc2', o: 'nsc5' };
+  for (const part of cydList(P.nd)) { const Q = []; for (const [a, b, L] of cydLayers(P, part)) { const c = Math.cos(P.th), s = Math.sin(P.th), x = []; for (const G of L) for (let i = 0, j = G.length - 1; i < G.length; j = i++) { const u = -G[j].x * s + G[j].y * c, v = -G[i].x * s + G[i].y * c; if (u > 1e-9 !== v > 1e-9) { const t = u / (u - v); x.push((G[j].x + (G[i].x - G[j].x) * t) * c + (G[j].y + (G[i].y - G[j].y) * t) * s); } } x.sort((p, q) => p - q); for (let i = 0; i + 1 < x.length; i += 2) Q.push([V2(x0 + x[i], a - zc), V2(x0 + x[i + 1], a - zc), V2(x0 + x[i + 1], b - zc), V2(x0 + x[i], b - zc)]); } X.push(path(col[part], Q)); }
+  const hh = Math.max(P.Ro, (P.zt + P.e1) / 2) + m;
+  return `<svg class="nsv" style="max-height:44vh" viewBox="${n2(-P.Ro - m)} ${n2(-hh)} ${n2(x0 + 2 * P.Ro + 2 * m)} ${n2(2 * hh)}" role="img" aria-label="사이클로이드 감속기 미리보기">${path('nsc1', H.find(l => l[1] > P.Z[0] + P.td / 2)[2])}${P.nd > 1 ? path(col.d1, cydLayers(P, 'd1')[0][2], ' opacity="0.45"') : ''}${path(col[last], cydLayers(P, last)[0][2])}${path('nsc2', S.at(-2)[2])}${path('nsc2', S.at(-1)[2])}${path('nsc5', pins)}${X.join('')}</svg>`;
+}
+function openCyclo(fid) { // fid = 고칠 감속기의 피처 (없으면 새로)
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; } if (placing) endPlace(); measureOff();
+  const src = fid && state.features.find(x => x.id === fid && x.type === 'cyclo'), had = src && cydMates(cydKin(src)).length, o = { ...DEFAULTS.cyclo, join: true, ...(src || lastDims.cyclo || {}) }, body = () => $('#xsBody');
+  const inp = ([k, l]) => `<label for="cyd-${k}">${l}</label><input id="cyd-${k}" data-cyd="${k}" value="${esc(o[k])}" autocomplete="off" spellcheck="false">`, sec = (h, L, pre = '', x = '') => `<h3>${h}</h3><div class="fields dimf">${pre}${Object.entries(L).map(inp).join('')}${x}</div>`;
+  const html = `<p class="hint">편심 축이 물결 모양 판을 굴려 한 단에서 크게 느리게 만드는 감속기를 바디로 만듭니다. 단위 mm · 치수 칸은 변수 수식 가능</p><div class="ecw"><div>${sec('물결 판과 둘레 핀', CYD_GEAR, `<label for="cyd-nd">물결 판 수</label><select id="cyd-nd" ${src ? 'disabled' : ''}>${opts([['2', '두 장'], ['1', '한 장']], String(+o.nd === 1 ? 1 : 2))}</select>`)}${sec('입력 축과 출력 판', CYD_SHAFT)}${sec('감속기 통과 덮개', CYD_CASE)}${sec('돌리는 조건', CYD_RUN, '', had ? '' : `<label for="cydJoin">관절로 잇기</label><input id="cydJoin" type="checkbox" ${o.join !== false ? 'checked' : ''} style="width:auto;justify-self:start">`)}</div>
+    <div><div id="cydView"></div><p class="hint" id="cydInfo"></p><p class="dlg-err" id="cydErr"></p><p class="hint">왼쪽은 덮개와 출력 판을 떼고 위에서 본 모양, 오른쪽은 축을 지나는 단면입니다.</p><p class="hint">끼우는 차례: 물결 판을 편심 축의 양 끝에서 하나씩 끼우고, 통에 함께 넣은 뒤 출력 판의 핀을 구멍에 맞춰 넣고 덮개를 닫습니다. 두 물결 판은 구멍 자리가 서로 다를 수 있으니 바꿔 끼우지 마세요.</p><p class="hint">둘레 핀은 통과 한 몸이고 베어링 자리는 없습니다. 축과 구멍이 바로 미끄러지므로 윤활이 필요하고, 실제 입력 토크는 마찰 때문에 더 큽니다.</p><p class="hint">힘은 모든 핀이 고르게 닿을 때의 값입니다. 틈새가 크면 닿는 핀이 줄어 힘이 더 커집니다.</p></div></div>`;
+  const show = () => { const err = $('#cydErr'), info = $('#cydInfo'), vw = $('#cydView');
+    try { const q = { nd: +$('#cyd-nd').value }; for (const el of body().querySelectorAll('[data-cyd]')) { const v = stkStr(el.value); if (v === '') throw new Error(`${el.previousElementSibling.textContent}: 숫자를 입력하세요`); exprValue(v); q[el.dataset.cyd] = isExpr(v) ? v : +v; }
+      const B = cydParts({ ...o, ...q }); err.textContent = ''; info.textContent = cydInfoText(resolveFeat(B.feats[0], true)); vw.innerHTML = cydSVG(B.plan); return B; } catch (e) { err.textContent = e.message; info.textContent = ''; vw.innerHTML = ''; return null; } };
+  const make = () => {
+    const B = show(); if (!B) return; const F = B.feats[0], add = p => insertFeat({ ...p, id: state.nextFid++ }), join = $('#cydJoin')?.checked; let L;
+    if (src) { checkpoint(); for (const k of CYD_KEYS) src[k] = F[k]; if (!src.grp) src.grp = src.id; cydSync(src); const G = cydKin(src), K = Object.fromEntries(G.map(x => [x.part, x])); if (join && cydList(B.plan.nd).every(p => K[p])) cydJoin(K, add); L = G.map(x => 'b' + x.id); }
+    else { lastDims.cyclo = { ...Object.fromEntries(['nd', ...Object.keys(CYD_FIELDS)].map(k => [k, F[k]])), join }; try { localStorage.setItem(DIMS_KEY, JSON.stringify(lastDims)); } catch (_) {}
+      if (bodies.length) { const x = +(sceneBox().max.x + B.plan.Ro + 20).toFixed(3); for (const f of B.feats) f.x = x; } checkpoint(); L = Object.values(cydInsert(B, add, join).ids); }
+    closeSheet(); persist(); regen(); selSet = new Set(L.filter(id => findBody(id))); selBody = [...selSet].pop() || null; regen(); if (!src) setView(); flash(src ? '사이클로이드 감속기를 고쳤습니다' : join ? '사이클로이드 감속기를 만들었습니다 — "조립 관절"에서 입력 축을 돌려 보세요' : '사이클로이드 감속기를 만들었습니다');
+  };
+  openSheet(src ? '사이클로이드 감속기 고치기' : '사이클로이드 감속기 만들기', html, [['취소', closeSheet], [src ? '고친 값으로 바꾸기' : '사이클로이드 감속기 만들기', make, true]]); xsheet.querySelector('.sheet').classList.add('ec');
+  for (const el of body().querySelectorAll('[data-cyd]')) { el.oninput = el.onchange = show; el.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); make(); } }; } $('#cyd-nd').onchange = show; show(); const w = $('#cyd-N'); w.focus(); w.select();
+}
 // ---------------------------------------------------------------- 나사 뚜껑 용기 (jar)
 //  부품 하나(part base 통 | lid 뚜껑), 같은 grp = 한 용기, 원점 = 통 바닥 가운데. 두 부품 모두 (z, 반지름) 고리를 이은 회전체라 불리언 없이 닫힘
 //  나사산은 45° 사다리꼴(받침 없이 출력), 뚜껑 쪽은 통 나사산을 cl만큼 고르게 띄운 모양. oa = 닫힌 자리에서 연 각°(오른나사라 +로 돌리면 리드만큼 올라감)
@@ -4718,7 +4852,7 @@ function openLib() {
   $('#lbIn').onclick = () => $('#lbFile').click(); $('#lbFile').onchange = async () => { const f = $('#lbFile').files[0]; if (!f) return; const txt = await f.text(); again(() => { U.ask = ''; U.del = null; const r = libRead(txt); libSay(`부품 ${r.add}개를 더했습니다` + (r.same ? ` · 이미 있는 것 ${r.same}개` : '') + (r.bad ? ` · 읽지 못한 것 ${r.bad}개` : ''), !r.add && !!r.bad); }); };
 }
 const exprSafe = v => { try { return exprValue(v); } catch (_) { return NaN; } };
-const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'hinge' || t === 'jar' || t === 'bcase' || t === 'dorg' || t === 'pegh' || t === 'wjoin' || t === 'coupl' || t === 'ujoint' || t === 'bjoint' || t === 'sconv' || WSPR.includes(t) || SHPARTS.includes(t) || t === 'carrier' || t === 'cam' || MECHS.includes(t) || LINKS.includes(t) || t === 'fpanel' || t === 'ecase' || t === 'srail' || GEARS.includes(t) || DRIVES.includes(t);
+const GEARS = ['gear', 'hgear', 'rack', 'bevel', 'worm', 'wormwheel', 'iring'], hasGearInfo = t => t === 'bearing' || t === 'hinge' || t === 'jar' || t === 'bcase' || t === 'dorg' || t === 'pegh' || t === 'wjoin' || t === 'coupl' || t === 'ujoint' || t === 'bjoint' || t === 'sconv' || t === 'cyclo' || WSPR.includes(t) || SHPARTS.includes(t) || t === 'carrier' || t === 'cam' || MECHS.includes(t) || LINKS.includes(t) || t === 'fpanel' || t === 'ecase' || t === 'srail' || GEARS.includes(t) || DRIVES.includes(t);
 function gearInfoText(f) {
   if (f.type === 'bearing') return bearingInfoText(f);
   if (WSPR.includes(f.type)) return wsprInfo(f);
@@ -4727,7 +4861,7 @@ function gearInfoText(f) {
   if (MECHS.includes(f.type)) return mechInfoText(f);
   if (LINKS.includes(f.type)) return linkInfoText(f);
   if (f.type === 'fpanel') return fpInfoText(f);
-  if (f.type === 'hinge') return hgInfoText(f); if (f.type === 'jar') return jarInfoText(f); if (f.type === 'bcase') return bkInfoText(f); if (f.type === 'dorg') return dgInfoText(f); if (f.type === 'pegh') return pgInfoText(f); if (f.type === 'wjoin') return wjInfoText(f); if (f.type === 'coupl') return cplInfoText(f); if (f.type === 'ujoint') return ujInfoText(f); if (f.type === 'bjoint') return bljInfoText(f); if (f.type === 'sconv') return scvInfoText(f);
+  if (f.type === 'hinge') return hgInfoText(f); if (f.type === 'jar') return jarInfoText(f); if (f.type === 'bcase') return bkInfoText(f); if (f.type === 'dorg') return dgInfoText(f); if (f.type === 'pegh') return pgInfoText(f); if (f.type === 'wjoin') return wjInfoText(f); if (f.type === 'coupl') return cplInfoText(f); if (f.type === 'ujoint') return ujInfoText(f); if (f.type === 'bjoint') return bljInfoText(f); if (f.type === 'sconv') return scvInfoText(f); if (f.type === 'cyclo') return cydInfoText(f);
   if (f.type === 'ecase') return ecInfoText(f);
   if (DRIVES.includes(f.type)) return driveInfoText(f);
   const q = v => +v.toFixed(3);
@@ -10392,6 +10526,7 @@ function fieldDefs(f) {
     case 'iring': return [N('m', '모듈 (이 직각)'), N('n', '잇수'), N('n2', '안쪽 기어 잇수'), N('h', '이 폭'), N('hb', '테 두께'), N('pa', '압력각°'), N('beta', '나선각°'), { k: 'left', l: '왼쪽 감기', t: 'chk' }, { k: 'dbl', l: '헤링본', t: 'chk' }, N('bl', '백래시'), N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }, ...pos, ...opTarget];
     case 'part': return [{ k: 'partvals', t: 'partvals' }, ...pos, N('rz', '돌리기°'), ...opTarget];
     case 'coupl': return [...cplFields(f).map(([k, l]) => N(k, l.replace(/ \(0 = .*\)$/, ''))), { k: 'kw', l: '키홈', t: 'chk' }, ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
+    case 'cyclo': return [...Object.keys(CYD_FIELDS).map(k => N(k, cydLab(k))), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'sconv': return [S('shape', '컨베이어 통 모양', Object.entries(SCV_SHAPES)), S('cls', '옮길 재료', Object.entries(SCV_CLS).map(([k, v]) => [k, v[0]])), ...Object.keys(SCV_FIELDS).filter(k => k !== (f.shape === 'trough' ? 'li' : 'ht')).map(k => N(k, scvLab(k))), { k: 'left', l: '왼나사 날개', t: 'chk' }, ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'bjoint': return [...Object.entries(BLJ_FIELDS).map(([k, l]) => N(k, l.replace(/ \(0 = .*\)$/, ''))), ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
     case 'ujoint': return [...Object.entries(UJ_FIELDS).map(([k, l]) => N(k, l.replace(/ \(0 = .*\)$/, ''))), { k: 'kw', l: '키홈', t: 'chk' }, ...pos, N('rz', '돌리기°'), { k: 'gearinfo', t: 'gearinfo' }];
@@ -10732,12 +10867,13 @@ function renderPanel() {
     if (!editing && src && src.type === 'srail') h += `<p class="hint" style="margin:10px 0 6px">${esc(shaftPartInfo(rv(src)))}</p>`;
     if (src && PRIMS.includes(src.type)) {
       h += `<p class="hint" style="margin:10px 0 4px">치수 (만들 때 위치 기준)</p><div class="fields">` + fieldDefs(src).filter(d => d.t === 'num').map(d => `<label for="q-${d.k}">${d.l}</label><input id="q-${d.k}" data-qf="${d.k}" data-qid="${src.id}"${Object.keys(state.vars || {}).length ? ' autocomplete="off"' : ' inputmode="decimal"'} value="${esc(src[d.k])}">`).join('') + `</div>`;
-      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel' || src.type === 'ecase' || src.type === 'hinge' || src.type === 'jar' || src.type === 'bcase' || src.type === 'dorg' || src.type === 'pegh' || src.type === 'wjoin' || src.type === 'coupl' || src.type === 'ujoint' || src.type === 'bjoint' || src.type === 'sconv' || WSPR.includes(src.type) || SHPARTS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
+      if (DRIVES.includes(src.type) || src.type === 'bearing' || src.type === 'carrier' || src.type === 'fpanel' || src.type === 'ecase' || src.type === 'hinge' || src.type === 'jar' || src.type === 'bcase' || src.type === 'dorg' || src.type === 'pegh' || src.type === 'wjoin' || src.type === 'coupl' || src.type === 'ujoint' || src.type === 'bjoint' || src.type === 'sconv' || src.type === 'cyclo' || WSPR.includes(src.type) || SHPARTS.includes(src.type)) h += `<p class="hint" style="margin:10px 0 6px">${esc(gearInfoText(rv(src)))}</p>`;
       if (src.type === 'impeller') h += '<div class="row" style="margin-top:8px"><button class="btn" id="volMake">달팽이 케이스 만들기</button></div><p class="hint" style="margin-top:6px">이 임펠러를 감싸는 통과 덮개를 만듭니다. 뒤에 임펠러 치수를 바꾸면 케이스는 따라 바뀌지 않습니다.</p>';
       if (src.type === 'volute') h += (volKin(src).length < 2 ? `<div class="row" style="margin-top:8px"><button class="btn" id="volMake">${src.part === 'cover' ? '짝이 되는 통 만들기' : '짝이 되는 덮개 만들기'}</button></div>` : '<p class="hint" style="margin-top:6px">치수를 고치면 통과 덮개가 함께 바뀝니다.</p>');
       if (src.type === 'pframe') h += '<div class="row" style="margin-top:8px"><button class="btn" id="pfCsv">자를 목록 CSV</button></div>';
       if (src.type === 'part') h += partHTML(src);
       if (src.type === 'coupl') h += `<div class="row" style="margin-top:8px"><button class="btn" id="cplEdit">축이음 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 축이음의 부품이 모두 함께 바뀝니다.</p>`;
+      if (src.type === 'cyclo') h += `<div class="row" style="margin-top:8px"><button class="btn" id="cydEdit">사이클로이드 감속기 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 감속기의 부품이 모두 함께 바뀝니다.</p>`;
       if (src.type === 'sconv') h += `<div class="row" style="margin-top:8px"><button class="btn" id="scvEdit">스크루 컨베이어 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 스크루와 통, 끝판이 함께 바뀝니다.</p>`;
       if (src.type === 'bjoint') h += `<div class="row" style="margin-top:8px"><button class="btn" id="bljEdit">볼 조인트 고치기</button></div><p class="hint" style="margin-top:6px">치수를 고치면 소켓과 공이 함께 바뀝니다.</p>`;
       if (src.type === 'ujoint') h += `<div class="row" style="margin-top:8px"><button class="btn" id="ujEdit">유니버설 조인트 고치기</button></div><p class="hint" style="margin-top:6px">치수나 각을 고치면 조인트의 부품이 모두 함께 바뀝니다.</p>`;
@@ -17847,6 +17983,7 @@ cad.coupling({kind:'flange'(플랜지)·'jaw'(죠와 스파이더), shaftA, shaf
 cad.ujoint({shaftA, shaftB(축 지름), key:false(키홈 없이), boreClearance(축 구멍 여유), lenA, lenB(허브 길이), od(바깥지름), maxAngle(꺾을 수 있어야 하는 각), angle(지금 꺾은 각), turn(축 A를 돌린 각), pin(핀 지름), earW, earT(귀 폭·두께), clearance(귀 구멍 틈새), pinFit(블록 구멍 틈새), sideGap(블록 옆 틈), chamfer, x, y, z, rz}) → {a, b, block, pins:[4], od, length, pin, pinL, contactAngle(서로 닿는 각), outTurn(축 B가 돈 각), speed:[가장 느림, 가장 빠름](축 A에 대한 비), …}  유니버설 조인트 — 길이·지름은 생략하거나 0이면 자동
 cad.ballJoint({ball(공 지름), gap(공 둘레 틈새), swing(기울일 수 있어야 하는 각), wall, base(소켓 밑 길이), baseHole(밑 구멍 지름), slits(칼집 수, 0 = 없음), slitW, slitDepth, neck(목 지름), neckL(공 중심에서 목 끝까지), rod(로드 지름), rodL, rodHole(로드 끝 구멍 지름), chamfer, tilt(지금 기울인 각), dir(기울인 방향), joint:false(관절 없이), x, y, z, rz}) → {socket, stud, joints:[기울이기, 돌리기], od, height, center(공 중심 높이), opening(입구 지름), bite(공을 무는 양), maxTilt, neck, neckL, rod, slitDepth, strain(끼울 때 벽 변형 %)}  볼 조인트
 cad.screwConveyor({shape:'tube'(둥근 관)·'trough'(U자 통), d(날개 지름), shaft, pitch, length(날개 길이), t(날개 두께), starts(줄 수), shaftHole, before, after(축이 끝판 밖으로 나온 길이), left:true(왼나사), turn(돌린 각), clearance, wall, endT, endGap, shaftClearance, plug(끝판 맞춤 턱), plugClearance, inlet, outlet(구멍 길이), openingW, top(축에서 통 윗면까지), incline, rpm, material:'free'·'light'·'heavy'·'abr', density(kg/m³), fill(%), target(kg/h), joint:false, x, y, z, rz}) → {screw, housing, cap, joint, pitch, turns, od, length, volumePerRev(mL), massFlow(kg/h), volumeFlow(L/h), speed, maxRpm, power(W), torque, neededRpm, blank:{inner, outer, cut}}  스크루 컨베이어
+cad.cycloidal({pins(둘레 핀 수 = 감속비 + 1), ringD(둘레 핀이 놓인 원 지름), pinD, ecc(편심 거리), discs:1·2, discT, gap(물결과 핀 사이 틈새), turn(입력 축을 돌린 각), shaft, camD, shaftHole, shaftOut, outPins, outPinD, outPinCircle, carrierT, outShaft, outLen, outHole, clearance(도는 자리 틈새), wall, floor, coverT, axialGap, screws, screwD, screwDepth, rpm, torque(출력 토크 N·m), joint:false, x, y, z, rz}) → {housing, shaft, discs:[…], output, cover, joint, ratio, ecc, pinD, camD, outPinD, outPinCircle, od, height, play(헐거운 각 °), outRpm, inTorque, ringForce, pinForce, pinStress}  사이클로이드 감속기 — 지름·편심은 생략하거나 0이면 자동
 cad.woodJoint({kind:'dovetail'(주먹장)·'lap'(반턱)·'tenon'(장부)·'dado'(홈 끼움), tA, tB(판 두께), wA, wB(판 폭), lenA, lenB(판 길이), clearance(끼움 틈새), apart(벌려 놓을 거리), dovetail: count(0 = 자동), angle, pin(핀의 좁은 쪽 폭), front(앞에 남길 두께) · lap: form:'corner'·'tee'·'cross'·'end', overlap(겹치는 길이), offset · tenon: tenonT, tenonW, tenonL(wB와 같으면 관통), endGap(장부 끝 여유), offset · dado: depth(끼우는 깊이), angle(0 = 곧은 홈), stop(앞에서 막을 길이), offset, x, y, z, rz}) → {a, b, area(풀 붙는 주된 면 cm²), 종류마다 정해진 치수}  나무 이음
 cad.pegHook({kind:'hook'(고리)·'shelf'(선반)·'bin'(통), pitch(구멍 가운데 간격), hole(구멍 지름), board(타공판 두께), pin(핀 굵기, 0 = 자동), bend(핀 굽힘 반지름, 0 = 자동), clearance, t(뒤판·벽 두께), height(몸통 높이, 0 = 자동), depth(앞으로 나온 길이), 고리: lip(턱 높이), hooks(개수), spacing, hookWidth, hookT · 선반: width, lip(0 = 없음), holes(공구 구멍 개수), holeD · 통: width, dividers, front(앞벽 높이), x, y, z, rz}) → {id, pin, pinRows, holes:[[x, z]…], size, behind(판 뒤로 나온 길이)}  타공판 걸이
 cad.bookcase({width, depth, height, t(판 두께), rows:[5, 4](열마다 칸 수), cols:[300, '*'](열 폭, * = 남는 폭), first(맨 아래 칸 높이), setback(선반을 앞에서 들일 거리), top:'over'(옆판 위)·'in'(사이), groove(끼움 홈 깊이, 0 = 맞댐), clearance, back:'inset'·'over'·'none', backT, kick(걸레받이 높이), kickIn, board:'ply'·'mdf'·'pb'·'pine'·'oak', load(선반 무게 kg/m), sheet:[길이, 폭], kerf(톱날), grain, x, y, z, rz}) → {ids, left, right, top, bottom, back, kick, dividers, shelves, cells, cutList, sheets, weight(kg), sag(mm), warnings}  책장·선반장
@@ -18389,6 +18526,13 @@ function scriptAPI(logf) {
       for (const [k, v] of Object.entries(o)) { if (['shape', 'material', 'left', 'joint', 'mat', 'color'].includes(k)) continue; if (!Object.hasOwn(K, k)) bad(`모르는 항목: ${k}`); q[K[k]] = numOrExpr(v, 'screwConveyor.' + k); }
       let B; try { B = scvParts(q); } catch (e) { bad(e.message); } const P = B.plan, r = P.run, { ids, mate } = scvInsert(B, push, o.joint !== false), r6 = v => v == null ? null : +v.toFixed(6); for (const k in ids) props(ids[k], { mat: o.mat, color: o.color });
       return { screw: ids.a, housing: ids.b, cap: ids.c, joint: mate ? mate.id : null, pitch: r6(P.p), turns: r6(P.turns), od: r6(2 * P.Ro), length: r6(P.X3), volumePerRev: r6(r.rev), massFlow: r6(r.kgh), volumeFlow: r6(r.Lph), speed: r6(r.speed), maxRpm: r6(r.rmax), power: r.steep ? null : r6(r.kW * 1000), torque: r6(r.Nm), neededRpm: r.need ? r6(r.need) : null, blank: { inner: r6(r.blank.d), outer: r6(r.blank.D), cut: r6(r.blank.cut) } };
+    },
+    cycloidal(o = {}) { // 사이클로이드 감속기 — 통, 편심 축, 물결 판, 출력 판, 덮개, 관절
+      const bad = m => { throw new Error('cad.cycloidal: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {pins, ringD, …} 형식이어야 합니다'); if (o.joint != null && typeof o.joint !== 'boolean') bad('joint는 true 또는 false여야 합니다'); if (o.discs != null && o.discs !== 1 && o.discs !== 2) bad('discs는 1 또는 2여야 합니다');
+      const K = { pins: 'N', ringD: 'D', pinD: 'd', ecc: 'e', discT: 'td', gap: 'cl', turn: 'ph', shaft: 'ds', camD: 'dc', shaftHole: 'hb', shaftOut: 'e1', outPins: 'm', outPinD: 'dp', outPinCircle: 'Dp', carrierT: 'tc', outShaft: 'do', outLen: 'lo', outHole: 'ho', clearance: 'bc', wall: 'w', floor: 'te', coverT: 'tk', axialGap: 'g', screws: 'ks', screwD: 'sd', screwDepth: 'sl', rpm: 'rpm', torque: 'T', x: 'x', y: 'y', z: 'z', rz: 'rz' }, q = { nd: o.discs };
+      for (const [k, v] of Object.entries(o)) { if (['discs', 'joint', 'mat', 'color'].includes(k)) continue; if (!Object.hasOwn(K, k)) bad(`모르는 항목: ${k}`); q[K[k]] = numOrExpr(v, 'cycloidal.' + k); }
+      let B; try { B = cydParts(q); } catch (e) { bad(e.message); } const P = B.plan, r = P.run, { ids, mate } = cydInsert(B, push, o.joint !== false), r6 = v => v == null ? null : +v.toFixed(6); for (const k in ids) props(ids[k], { mat: o.mat, color: o.color });
+      return { housing: ids.h, shaft: ids.s, discs: [ids.d1, ids.d2].filter(Boolean), output: ids.o, cover: ids.c, joint: mate ? mate.id : null, ratio: P.n, ecc: r6(P.e), pinD: r6(2 * P.r), camD: r6(P.dc), outPinD: r6(2 * P.rp), outPinCircle: r6(2 * P.Rp), od: r6(2 * P.Ro), height: r6(P.H + P.tk), play: r6(r.play), outRpm: r6(r.out), inTorque: r6(r.Tin), ringForce: r6(r.Fr), pinForce: r6(r.Fo), pinStress: r6(r.sig) };
     },
     ballJoint(o = {}) { // 볼 조인트 — 소켓, 공과 로드, 관절 둘
       const bad = m => { throw new Error('cad.ballJoint: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {ball, swing, …} 형식이어야 합니다'); if (o.joint != null && typeof o.joint !== 'boolean') bad('joint는 true 또는 false여야 합니다');
@@ -19116,7 +19260,7 @@ function scriptAPI(logf) {
     },
     wires() { return (state.wires || []).map(w => { const c = wireCheck(w); return { id: 'w' + w.id, name: wireName(w), from: w.from, to: w.to, length: +c.len.toFixed(2), bendOK: !c.nBad, clash: c.clashWith }; }); },
   };
-  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'hinge' && t !== 'jar' && t !== 'bcase' && t !== 'dorg' && t !== 'pegh' && t !== 'wjoin' && t !== 'coupl' && t !== 'ujoint' && t !== 'bjoint' && t !== 'sconv' && t !== 'part') cad[t] = prim(t);
+  for (const t of PRIMS) if (t !== 'relief' && t !== 'mesh' && t !== 'fpanel' && t !== 'ecase' && t !== 'hinge' && t !== 'jar' && t !== 'bcase' && t !== 'dorg' && t !== 'pegh' && t !== 'wjoin' && t !== 'coupl' && t !== 'ujoint' && t !== 'bjoint' && t !== 'sconv' && t !== 'cyclo' && t !== 'part') cad[t] = prim(t);
   cad.text = cad.text3d; cad.qr = cad.qrcode;
   cad.qrInfo = (text, o = {}) => { const q = qrEncode(qrTxt(text), String(o.ec || 'M').toUpperCase()); return { version: q.v, modules: q.N, level: q.ec, mask: q.mask, mode: q.mode, bytes: q.bytes, rows: Array.from({ length: q.N }, (_, r) => Array.from({ length: q.N }, (_, c) => q.on(r, c) ? 1 : 0).join('')) }; };
   const sk = list => { const ids = D.addEnts(list); stale = true; return ids.length === 1 ? ids[0] : ids; };
@@ -22605,6 +22749,7 @@ panel.addEventListener('click', ev => {
   if (t.id === 'bkCsv' && selBody) { const f = state.features.find(x => 'b' + x.id === selBody && x.type === 'bcase'); if (f) try { D.openText('자를 판 CSV', '판마다 자를 크기와 개수, 두께마다 필요한 판재 장수입니다.', bkCSV(rv(f)), 'draftline-cutlist.csv'); } catch (e) { flash(e.message); } return; }
   if (t.id === 'dgEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openOrganizer(f.id); return; }
   if (t.id === 'cplEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openCoupling(f.id); return; }
+  if (t.id === 'cydEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openCyclo(f.id); return; }
   if (t.id === 'scvEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openScrewConv(f.id); return; }
   if (t.id === 'bljEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openBallJoint(f.id); return; }
   if (t.id === 'ujEdit' && !editing && selBody) { const f = state.features.find(x => 'b' + x.id === selBody); if (f) openUJoint(f.id); return; }
@@ -23039,6 +23184,7 @@ function command(c) {
     case 'woodjoint': return openWoodJoint();
     case 'couplingmaker': return openCoupling();
     case 'balljoint': return openBallJoint();
+    case 'cycloidal': return openCyclo();
     case 'screwconveyor': return openScrewConv();
     case 'ujointmaker': return openUJoint();
     case 'organizer': return openOrganizer();
