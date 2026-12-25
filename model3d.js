@@ -15644,6 +15644,126 @@ function lgCalcScript(o) {
   const { k, c } = calcScript(CALC.guide, 'guideCalc', o), r = cRd, b = lgBest(c.q);
   return { name: k.name, ok: c.ok, checks: cChecks(c), lifeHours: r(c.hrs), lifeKm: r(c.bad.km), needC: r(c.need / 1e3), maxLoad: r(c.Pm), pushForce: r(c.push), steadyForce: r(c.steady), sag: r(c.sag), move: c.u.map(r), lift: r(c.lift), accel: r(c.q.a), topSpeed: r(c.vp), cycles: r(c.cpm), blocks: c.T.map(t => ({ x: r(t.x), y: r(t.y), radial: r(t.R), side: r(t.T), when: t.st, load: r(t.P), mean: r(t.pm), km: r(t.km) })), best: b ? b.q.size : null };
 }
+// ---------------------------------------------------------------- 자석 붙는 힘 계산과 자석 자리 (계산 창 틀 CALC)
+// state.magnets = [{name, shape, d, di, l, w, h, grade, br, al, tm, T, to, ts, g, cov, n, use, mu, m, F, sf, mk, clr, pd, sp}] — 숫자 칸은 변수 수식 가능. 두께 h 쪽으로 자화된 자석
+const MG_SHAPES = [['disc', '원판'], ['block', '네모'], ['ring', '고리']], MG_TO = [['steel', '철판에 붙음'], ['magnet', '같은 자석끼리 당김'], ['repel', '같은 자석끼리 밀어냄']], MG_USE = [['pull', '곧게 떼는 쪽'], ['slide', '옆으로 미끄러지는 쪽']], MG_MK = [['mag', '자석 모양 바디'], ['top', '고른 바디 윗면에 자리 파기'], ['bot', '고른 바디 밑면에 자리 파기']];
+// [이름, 잔류 자속밀도 T(20 °C, 등급의 낮은 쪽), 1 °C마다 줄어드는 %, 견디는 온도 °C, 밀도 g/cm³] — 흔한 대표값
+const MG_STD = {
+  n35: ['네오디뮴 N35', 1.17, 0.12, 80, 7.5], n38: ['네오디뮴 N38', 1.22, 0.12, 80, 7.5], n42: ['네오디뮴 N42', 1.28, 0.12, 80, 7.5], n45: ['네오디뮴 N45', 1.32, 0.12, 80, 7.5], n48: ['네오디뮴 N48', 1.37, 0.12, 80, 7.5], n52: ['네오디뮴 N52', 1.42, 0.12, 65, 7.5],
+  n42sh: ['네오디뮴 N42SH (고온용)', 1.28, 0.12, 150, 7.5], n35uh: ['네오디뮴 N35UH (고온용)', 1.17, 0.12, 180, 7.5], smco: ['사마륨 코발트', 1.03, 0.04, 300, 8.3], fer: ['페라이트', 0.38, 0.2, 250, 4.9],
+};
+const MG_GRADES = [...Object.entries(MG_STD).map(([a, b]) => [a, b[0]]), ['custom', '자석 값 직접 입력']], MG_MU0 = 4e-7 * Math.PI, MG_BS = 1.6; // MG_BS = 보통 강판이 무리 없이 나르는 자속밀도 T
+const MG_SIZES = { // 흔한 크기, 부피가 작은 것부터
+  disc: [[5, 2], [6, 2], [5, 3], [6, 3], [8, 2], [8, 3], [10, 2], [10, 3], [8, 5], [12, 3], [10, 5], [15, 3], [12, 5], [15, 5], [20, 3], [18, 5], [20, 5], [25, 5], [20, 10], [30, 5], [25, 10], [30, 10], [40, 10], [50, 10], [50, 20], [70, 20]].map(([d, h]) => ({ d, h })),
+  block: [[10, 5, 2], [10, 5, 3], [10, 10, 2], [10, 10, 3], [20, 10, 2], [10, 10, 5], [20, 10, 3], [20, 10, 5], [30, 10, 5], [20, 20, 5], [40, 10, 5], [30, 15, 5], [20, 20, 10], [40, 20, 5], [30, 20, 10], [40, 20, 10], [50, 25, 10], [40, 40, 10], [50, 50, 10], [50, 50, 20], [100, 50, 20]].map(([l, w, h]) => ({ l, w, h })),
+  ring: [[8, 3, 3], [10, 4, 3], [12, 4, 3], [10, 4, 5], [15, 5, 3], [15, 5, 5], [20, 10, 5], [20, 5, 5], [25, 10, 5], [30, 10, 5], [25, 8, 10], [30, 10, 10], [40, 20, 10], [40, 10, 10], [50, 20, 10], [60, 20, 20]].map(([d, di, h]) => ({ d, di, h })),
+};
+const MG_DEF = { shape: 'disc', d: 20, di: 5, l: 20, w: 10, h: 5, grade: 'n42', br: 1.28, al: 0.12, tm: 80, T: 20, to: 'steel', ts: 3, g: 0.2, cov: 0, n: 1, use: 'pull', mu: 0.2, m: 1, F: 0, sf: 3, mk: 'mag', clr: 0.2, pd: 0, sp: 40 };
+function mgIn(k) {
+  const pos = (p, l, hi = 1e3) => cNum(k, p, l, 0, hi, true), q = { shape: k.shape, to: k.to, use: k.to === 'repel' ? 'pull' : k.use };
+  if (q.shape === 'block') { q.l = pos('l', '자석 길이 (mm)'); q.w = pos('w', '자석 폭 (mm)'); } else { q.d = pos('d', '자석 바깥지름 (mm)'); q.di = q.shape === 'ring' ? pos('di', '자석 안지름 (mm)') : 0; if (q.di >= q.d) throw new Error('자석 안지름은 바깥지름보다 작아야 합니다'); }
+  q.h = pos('h', '자석 두께 (mm)'); const S = MG_STD[k.grade]; [q.br0, q.al, q.tm, q.rho] = S ? S.slice(1) : [pos('br', '잔류 자속밀도 Br (T)', 2), cNum(k, 'al', '온도 계수 (%/°C)', 0, 1), cNum(k, 'tm', '견디는 온도 (°C)', 21, 1000), 7.5];
+  q.T = cNum(k, 'T', '쓰는 온도 (°C)', -50, 500); q.br = q.br0 * (1 - q.al / 100 * (q.T - 20)); if (!(q.br > 0)) throw new Error('이 온도에서는 자석이 힘을 잃습니다'); if (q.to === 'steel') q.ts = pos('ts', '철판 두께 (mm)');
+  q.g = cNum(k, 'g', '틈 (mm)', 0, 1000); q.cov = cNum(k, 'cov', '자석을 덮는 벽 두께 (mm)', 0, 1000); q.n = cInt(k, 'n', '자석 개수', 1, 1000); if (q.use === 'slide') q.mu = pos('mu', '닿는 면의 마찰 계수', 2);
+  q.m = cNum(k, 'm', '버틸 무게 (kg)', 0, 1e6); q.F = cNum(k, 'F', '버틸 힘 (N)', 0, 1e8); q.load = q.m * 9.80665 + q.F; q.sf = cNum(k, 'sf', '목표 안전율', 1, 100); return q;
+}
+const [MG_X, MG_W] = (() => { const X = [], W = [], n = 12; for (let i = 1; i <= n; i++) { let x = Math.cos(Math.PI * (i - 0.25) / (n + 0.5)), d = 1; for (let s = 0; s < 50; s++) { let a = 1, b = 0; for (let j = 1; j <= n; j++) [a, b] = [((2 * j - 1) * x * a - (j - 1) * b) / j, a]; d = n * (x * a - b) / (x * x - 1); const e = a / d; x -= e; if (Math.abs(e) < 1e-15) break; } X.push(x); W.push(2 / ((1 - x * x) * d * d)); } return [X, W]; })(); // 가우스 적분점
+function mgInt(f, a, b) { const n = Math.max(2, Math.ceil((b - a) / 0.7)), h = (b - a) / n; let s = 0; for (let i = 0; i < n; i++) for (let j = 0; j < MG_X.length; j++) s += MG_W[j] * f(a + h * (i + (1 + MG_X[j]) / 2)); return s * h / 2; }
+// 두 원판이 r만큼 비껴 겹치는 넓이
+function mgLens(a, b, r) { if (r <= Math.abs(a - b)) return Math.PI * Math.min(a, b) ** 2; if (r >= a + b) return 0; const c = v => Math.acos(Math.max(-1, Math.min(1, v))); return a * a * c((r * r + a * a - b * b) / (2 * r * a)) + b * b * c((r * r + b * b - a * a) / (2 * r * b)) - Math.sqrt(Math.max(0, (a + b - r) * (r + a - b) * (r - a + b) * (a + b + r))) / 2; }
+// 거리 z로 마주 본 똑같은 자극 면 둘의 힘 ÷ (Br²/2µ0), 단위 mm² — z = 0이면 면 넓이. 비낀 거리마다 겹치는 넓이로 묶어 한 번만 적분
+function mgDisk(a, b, z) { if (!(z > 0)) return Math.PI * Math.min(a, b) ** 2; const f = t => { const c = Math.cosh(t); return mgLens(a, b, z * Math.sinh(t)) * Math.sinh(t) / (c * c); }, k = Math.asinh(Math.abs(a - b) / z), e = Math.asinh((a + b) / z); return (k > 0 ? Math.PI * Math.min(a, b) ** 2 * (1 - 1 / Math.cosh(k)) : 0) + mgInt(f, k, e); }
+function mgPole(q, z) {
+  if (q.shape !== 'block') { const a = q.d / 2, b = q.di / 2; return mgDisk(a, a, z) - (b ? 2 * mgDisk(a, b, z) - mgDisk(b, b, z) : 0); }
+  if (!(z > 0)) return q.l * q.w; const { l, w } = q; return 2 / Math.PI * mgInt(t => { const c = Math.cosh(t), p = z * c; return (l - z * Math.sinh(t)) * (w * w / (Math.hypot(p, w) + p)) / c; }, 0, Math.asinh(l / z));
+}
+const mgArea = q => q.shape === 'block' ? q.l * q.w : Math.PI / 4 * (q.d ** 2 - q.di ** 2);
+// 전체 틈 s에서 자석 하나의 힘. 철판은 거울에 비친 자석(거리 2s)으로 보고, 얇으면 나를 수 있는 자속만큼 줄임
+function mgForce(q, s) {
+  const st = q.to === 'steel', z = st ? 2 * s : s, F0 = q.br ** 2 / (2 * MG_MU0) * 1e-6 * (mgPole(q, z) - 2 * mgPole(q, z + q.h) + mgPole(q, z + 2 * q.h)); if (!st) return { F: F0, F0, k: 1, need: null };
+  const need = q.br * (mgPole(q, s) - mgPole(q, s + q.h)) / ((q.shape === 'block' ? 2 * (q.l + q.w) : Math.PI * q.d) * MG_BS), k = Math.min(1, q.ts / need); return { F: F0 * k, F0, k, need };
+}
+function mgFace(q) { const h = q.h, a = r => h / Math.hypot(r, h); return q.shape === 'block' ? q.br / Math.PI * (Math.PI / 2 - Math.atan(q.l * q.w / (2 * h * Math.sqrt(4 * h * h + q.l ** 2 + q.w ** 2)))) : q.br / 2 * (a(q.d / 2) - (q.di ? a(q.di / 2) : 0)); }
+function mgSolve(q) {
+  const s = q.g + q.cov, r = mgForce(q, s), one = r.F * (q.use === 'slide' ? q.mu : 1), cap = one * q.n, row = (id, val, lim, need, s) => ({ id, val, lim, need, s, ok: s >= need * (1 - 1e-9) }), rows = []; if (q.load > 0) rows.push(row('hold', q.load, cap, q.sf, cap / q.load)); rows.push(row('temp', q.T, q.tm, 1, q.T > 0 ? q.tm / q.T : Infinity));
+  return { q, s, ...r, one, cap, B: mgFace(q), mass: mgArea(q) * q.h * q.rho * 1e-3, rows, ok: rows.every(r => r.ok) };
+}
+const mgCalc = k => mgSolve(mgIn(k)), mgHold = c => !c.q.load || c.rows[0].ok;
+// 무게를 버티는 가장 넓은 전체 틈
+function mgReach(q) { if (!q.load) return null; const f = s => { const r = mgForce(q, s).F * (q.use === 'slide' ? q.mu : 1) * q.n; return r >= q.load * q.sf; }; if (!f(0)) return null; let a = 0, b = 1; while (f(b) && b < 1e4) { a = b; b *= 2; } for (let i = 0; i < 50; i++) { const c = (a + b) / 2; if (f(c)) a = c; else b = c; } return a; }
+const mgTry = (q, z) => mgSolve({ ...q, ...z }), mgName = z => (z.l ? [z.l, z.w, z.h] : z.di ? [z.d, z.di, z.h] : [z.d, z.h]).map(bjF).join(' × ');
+function mgBest(q) { if (!q.load) return null; for (const z of MG_SIZES[q.shape]) { const c = mgTry(q, z); if (mgHold(c)) return { z, c }; } return null; }
+function mgTable(q, b) { const L = MG_SIZES[q.shape], V = mgArea(q) * q.h, n = b ? L.indexOf(b.z) : L.reduce((m, z, i) => mgArea({ ...q, ...z }) * z.h <= V * 1.001 ? i : m, 0), i = Math.max(0, Math.min(L.length - 5, n - 2)); return L.slice(i, i + 5).map(z => ({ z, c: mgTry(q, z) })); }
+function mgCount(q) { if (!q.load) return null; const c = mgSolve({ ...q, n: 1 }), n = Math.ceil(q.load * q.sf / c.cap * (1 - 1e-9)); return n <= 1000 ? n : null; }
+function mgRead(ids) {
+  const f = ids.map(id => state.features.find(x => 'b' + x.id === String(id) && ['cylinder', 'tube', 'box'].includes(x.type))).find(Boolean); if (!f) throw new Error('자석으로 쓸 원통·파이프·상자 바디를 고르세요');
+  const r = resolveFeat(f, true), n = v => +(+v).toFixed(4); return f.type === 'box' ? { shape: 'block', l: n(r.w), w: n(r.d), h: n(r.h) } : f.type === 'tube' ? { shape: 'ring', d: n(2 * r.r), di: n(2 * r.r2), h: n(r.h) } : { shape: 'disc', d: n(2 * r.r), h: n(r.h) };
+}
+// 자석 모양 바디 하나, 또는 고른 바디의 평평한 윗면·밑면 가운데에 자리를 파는 원통·상자(개수만큼 긴 쪽으로 늘어놓음)
+function mgMake(k, put, into) {
+  const q = mgIn(k), n4 = v => +v.toFixed(4), base = (type, o) => ({ ...clone(DEFAULTS[type]), type, ...o });
+  if (k.mk === 'mag') {
+    const f = q.shape === 'block' ? base('box', { w: k.l, d: k.w, h: k.h }) : q.shape === 'ring' ? base('tube', { r: n4(q.d / 2), r2: n4(q.di / 2), h: k.h }) : base('cylinder', { r: n4(q.d / 2), h: k.h });
+    if (bodies.length) f.x = +(sceneBox().max.x + (q.l || q.d) / 2 + 20).toFixed(3); const id = 'b' + put(f).id; state.props[id] = { ...(state.props[id] || {}), mat: 'custom', dens: q.rho }; return id;
+  }
+  const b = findBody(into ?? [...selSet].find(id => { const x = findBody(id); return x && !isHole(x); })); if (!b || isHole(b)) throw new Error('자석 자리를 팔 바디를 먼저 고르세요');
+  const clr = cNum(k, 'clr', '끼울 여유 (mm)', 0, 10), dep = q.h + cNum(k, 'pd', '더 파는 깊이 (mm)', 0, 100), bot = k.mk === 'bot', x = new THREE.Box3().setFromBufferAttribute(b.geom.attributes.position), c = x.getCenter(new THREE.Vector3()), alongX = x.max.x - x.min.x >= x.max.y - x.min.y - 1e-6, A = (q.l || q.d) + clr, W = (q.w || q.d) + clr;
+  const sp = q.n > 1 ? cNum(k, 'sp', '자석 사이 간격 (mm)', 0, 1e5, true) : 0; if (q.n > 1 && sp < A + 0.4) throw new Error('자석 사이 간격이 좁아 자리끼리 닿습니다'); if (q.n > 100) throw new Error('자석 자리는 한 번에 100개까지 팔 수 있습니다');
+  const mesh = new THREE.Mesh(b.geom, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })), ray = new THREE.Raycaster(), hits = (px, py) => { ray.set(new THREE.Vector3(px, py, bot ? x.min.z - 1 : x.max.z + 1), new THREE.Vector3(0, 0, bot ? 1 : -1)); return ray.intersectObject(mesh).map(h => h.point.z); }, L = []; let z0 = null;
+  for (let i = 0; i < q.n; i++) {
+    const o = (i - (q.n - 1) / 2) * sp, px = c.x + (alongX ? o : 0), py = c.y + (alongX ? 0 : o), P = [[0, 0]]; for (let j = 0; j < 16; j++) { const t = (j + 0.03) * Math.PI / 8, u = Math.cos(t), v = Math.sin(t), s = q.shape === 'block' ? 1 / Math.max(Math.abs(u), Math.abs(v)) : 1; P.push([u * s * A / 2, v * s * W / 2]); } if (q.shape === 'block') for (const u of [-1, 1]) for (const v of [-1, 1]) P.push([u * A / 2, v * W / 2]);
+    for (const [u, v] of P) for (const s of [1, 0.5]) { const H = hits(px + (alongX ? u : v) * s * 0.9999 + 1.3e-5, py + (alongX ? v : u) * s * 0.9999 + 0.7e-5); if (!H.length) throw new Error('자석 자리가 바디 밖으로 나갑니다'); z0 ??= H[0]; if (Math.abs(H[0] - z0) > 1e-3) throw new Error('자석 자리를 팔 면이 평평하지 않거나 이미 파여 있습니다'); const e = H.find(z => Math.abs(z - z0) > 1e-3); if (e == null || Math.abs(e - z0) < q.cov + dep + 0.2) throw new Error('바디가 얇아 자석 자리가 뚫립니다'); }
+    L.push([px, py]);
+  }
+  const top = q.cov ? 0 : 1, H = dep + top, z = bot ? z0 + q.cov - top : z0 - q.cov - dep; // 덮는 벽이 없으면 면 밖으로 1 mm 더 나가 깨끗이 잘림
+  for (const [px, py] of L) { const at = { h: n4(H), x: n4(px), y: n4(py), z: n4(z), op: 'cut', target: b.id }; put(q.shape === 'block' ? base('box', { w: n4(alongX ? A : W), d: n4(alongX ? W : A), ...at }) : base('cylinder', { r: n4(A / 2), ...at })); } return b.id;
+}
+function mgSVG(c) { // 전체 틈에 따른 자석 하나의 힘
+  const { q } = c, W = 640, a = 64, b = 30, sm = Math.max(c.s * 1.6, Math.min(q.h * 1.5, (q.l ? Math.min(q.l, q.w) : q.d) * 0.6)), f = s => mgForce(q, s).F * (q.use === 'slide' ? q.mu : 1), P = [...Array(61)].map((_, i) => { const s = sm * (i / 60) ** 1.5; return [s, f(s)]; }), need = q.load * q.sf / q.n, hi = Math.max(...P.map(p => p[1])), X = s => a + (W - a - b) * s / sm, Y = v => 124 - 108 * v / hi, r = v => +v.toFixed(1), tx = (x, y, s, w = 'middle') => `<text x="${r(x)}" y="${r(y)}" text-anchor="${w}">${esc(s)}</text>`;
+  return `<div class="shg"><figure><figcaption><span>전체 틈 (mm)과 자석 하나가 버티는 힘 (N) — 가로 점선은 필요한 힘</span></figcaption><svg viewBox="0 0 ${W} 146" translate="no" aria-hidden="true" id="mgFig"><path class="shB" d="M${a} 10V124H${W - b}"/>${need > 0 && need <= hi ? `<path class="shB" stroke-dasharray="4 3" d="M${a} ${r(Y(need))}H${W - b}"/>` : ''}<path class="shL" d="M${P.map(p => `${r(X(p[0]))} ${r(Y(p[1]))}`).join('L')}"/><circle class="shD" cx="${r(X(c.s))}" cy="${r(Y(c.one))}" r="3.5"/>${tx(X(c.s) + 8, Math.max(14, Y(c.one) - 4), `${bjF(c.one)} N`, 'start')}${tx(a - 6, 20, bjF(hi), 'end')}${tx(a - 6, 128, '0', 'end')}${tx(a, 140, '0')}${tx(W - b, 140, bjF(sm))}</svg></figure></div>`;
+}
+const MG_GH = ['전체 틈 (mm)', '자석 하나의 힘 (N)', '버티는 무게 (kg)'], MG_TH = ['자석 크기 (mm)', '자석 하나의 힘 (N)', '필요한 철판 두께 (mm)', '모두 합친 안전율'];
+const mgGaps = c => [...new Set([0, 0.2, 0.5, 1, 2, 3, 5, 10, +c.s.toPrecision(6)])].sort((a, b) => a - b).map(s => { const F = mgForce(c.q, s).F * (c.q.use === 'slide' ? c.q.mu : 1); return [bjF(s), bjF(F), bjF(F / 9.80665)]; }), mgRow = r => [mgName(r.z), bjF(r.c.one), r.c.need == null ? '–' : bjF(r.c.need), r.c.q.load ? bjS(r.c.rows[0].s) : '–'];
+CALC.magnet = {
+  key: 'magnets', pre: 'MG', def: MG_DEF, blank: new Set(), sel: { shape: MG_SHAPES, grade: MG_GRADES, to: MG_TO, use: MG_USE, mk: MG_MK }, calc: mgCalc, title: '자석 힘 계산', csv: 'draftline-magnet.csv', i: 0, msg: '',
+  words: ['계산할 자석', '자석 추가', '자석 이름', '이 자석 지우기', '자석의 크기와 등급, 틈을 넣으면 철판이나 다른 자석에 붙는 힘을 계산하고, 버틸 무게에 맞는 크기를 찾아 자석 자리까지 팝니다. [자석 추가]를 누르세요.', '고른 바디에서 자석 크기 읽기'], read: mgRead,
+  checks: { hold: ['버틸 힘과 자석이 버티는 힘', 'N'], temp: ['쓰는 온도와 견디는 온도', '°C'] },
+  changed(k, f, was) { const s = f === 'grade' && k.grade === 'custom' && MG_STD[was]; if (s) [, k.br, k.al, k.tm] = s; },
+  form(k) {
+    const n = (() => { try { return exprValue(k.n); } catch (_) { return 2; } })();
+    return [['자석', [['shape', '자석 모양', MG_SHAPES], ...(k.shape === 'block' ? [['l', '자석 길이 (mm)'], ['w', '자석 폭 (mm)']] : [['d', '자석 바깥지름 (mm)'], ...(k.shape === 'ring' ? [['di', '자석 안지름 (mm)']] : [])]), ['h', '자석 두께 (mm)'], ['grade', '자석 등급', MG_GRADES], ...(k.grade === 'custom' ? [['br', '잔류 자속밀도 Br (T)'], ['al', '온도 계수 (%/°C)'], ['tm', '견디는 온도 (°C)']] : []), ['T', '쓰는 온도 (°C)']]],
+      ['붙는 상대', [['to', '상대', MG_TO], ...(k.to === 'steel' ? [['ts', '철판 두께 (mm)']] : []), ['g', '틈 (mm)'], ['cov', '자석을 덮는 벽 두께 (mm)']]],
+      ['버틸 짐', [['m', '버틸 무게 (kg)'], ['F', '버틸 힘 (N)'], ['n', '자석 개수'], ...(k.to === 'repel' ? [] : [['use', '힘이 걸리는 쪽', MG_USE], ...(k.use === 'slide' ? [['mu', '닿는 면의 마찰 계수']] : [])]), ['sf', '목표 안전율']]],
+      ['바디 만들기', [['mk', '만들 것', MG_MK], ...(k.mk === 'mag' ? [] : [['clr', '끼울 여유 (mm)'], ['pd', '더 파는 깊이 (mm)'], ...(n > 1 ? [['sp', '자석 사이 간격 (mm)']] : [])])]]];
+  },
+  info(k, c) {
+    const u = (l, v, m) => [l, v == null ? '–' : `${bjF(v)} ${m}`.trim()], { q } = c;
+    return [u('자석 하나가 당기거나 미는 힘', c.F, 'N'), ...(q.use === 'slide' ? [u('자석 하나가 미끄러지지 않고 버티는 힘', c.one, 'N')] : []), u('자석을 모두 합쳐 버티는 무게', c.cap / 9.80665, 'kg'), u('목표를 채우는 가장 넓은 전체 틈', mgReach(q), 'mm'), u('목표를 채우는 자석 개수', mgCount(q), ''), ...(c.need == null ? [] : [u('자속을 다 나르는 철판 두께', c.need, 'mm')]), u('자석 앞면 가운데 자속밀도', c.B, 'T'), u('이 온도의 잔류 자속밀도', q.br, 'T'), u('자석 하나의 무게', c.mass, 'g')];
+  },
+  out(k, c) {
+    const { q } = c, ck = this.checks, E = s => `<p class="hint err">${s}</p>`, b = mgBest(q), T = mgTable(q, b), same = b && Object.keys(b.z).every(p => b.z[p] === q[p]), tb = (id, H, L, end) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${H.map((t, i) => `<th${i ? ' style="text-align:right"' : ''}>${t}</th>`).join('')}${end ? '<th>목표 판정</th>' : ''}</tr></thead><tbody>${L.map((r, i) => `<tr>${r.map((s, j) => `<td${j ? ' class="n"' : ''}>${s}</td>`).join('')}${end ? `<td>${end[i]}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>자석 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.k < 1 ? E('철판이 얇아 자석의 힘을 다 쓰지 못합니다 — 더 두꺼운 철판을 쓰거나 작은 자석을 여러 개로 나누세요.') : '') + (c.rows.find(r => r.id === 'temp').ok ? '' : E('이 온도에서는 자석이 영영 약해질 수 있습니다 — 고온용 등급을 고르세요.')) + (q.to === 'repel' ? '<p class="hint">밀어내는 자석은 옆으로 빠지거나 뒤집히려 하니 곧게 움직이도록 안내를 두세요.</p>' : '')
+      + (!q.load ? '' : b ? `<p class="hint" id="cBest">${cIt('이 짐을 버티는 가장 작은 흔한 크기', mgName(b.z))}${same ? '' : ' <button class="btn" id="cUse">이 크기로</button>'}</p>` : E('표에 있는 크기로는 이 짐을 버틸 수 없습니다 — 자석 개수를 늘리거나 틈을 줄이세요.'))
+      + mgSVG(c) + tb('mgG', MG_GH, mgGaps(c)) + tb('mgT', MG_TH, T.map(mgRow), T.map(r => cVd(r.c.q.load ? r.c.rows[0].ok : null))) + '<div class="row stkh"><button class="btn" id="cMake">자석 바디나 자리 만들기</button></div>';
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x ? '합격' : '불합격', ck = this.checks;
+    return '\ufeff자석 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [ck[r.id][0], bjF(r.val), bjF(r.lim), ck[r.id][1], r.s === Infinity ? '∞' : bjF(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, d]) => `${a},${s(d)}`).join('\n') + `\n\n${MG_GH.join(',')}\n` + mgGaps(c).map(r => r.join(',')).join('\n') + `\n\n${MG_TH.join(',')},목표 판정\n` + mgTable(c.q, mgBest(c.q)).map(r => [...mgRow(r), r.c.q.load ? o(r.c.rows[0].ok) : '–'].join(',')).join('\n');
+  },
+  use: k => { const b = mgBest(mgIn(k)); if (b) Object.assign(k, b.z); }, make: (k, put) => mgMake(k, put), made: '자석 바디나 자리를 만들었습니다',
+  hint: () => ['틈은 자석과 상대 사이의 빈 거리로, 도금·칠·먼지까지 넣으세요. 딱 붙은 것처럼 보여도 보통 0.1 ~ 0.2 mm가 있습니다. 자석을 플라스틱 속에 묻으면 덮는 벽 두께가 틈에 더해집니다.', '자석은 두께 쪽으로 자화된 것으로, 철판은 자석보다 넓고 평평한 보통 강판으로 봅니다. 얇은 철판에서 줄어드는 힘은 안전한 쪽으로 어림합니다. 스테인리스는 붙지 않는 종류가 많습니다.', '옆으로 미끄러지는 힘은 떼는 힘에 마찰 계수를 곱한 값이라 훨씬 작습니다. 매끈한 도금 면은 0.15 ~ 0.2, 고무를 씌우면 더 큽니다. 벽에서 튀어나온 고리는 위쪽부터 젖혀지며 떨어지니 이 계산보다 약합니다.', '등급 값은 흔한 대표값의 낮은 쪽이라 제품마다 다릅니다. 얇은 자석은 견디는 온도보다 낮아도 약해질 수 있습니다. 사람 위에 매다는 데는 쓰지 마세요. 작은 자석은 삼키면 아주 위험하니 아이 손에 닿지 않게 하세요.', '자리는 고른 바디의 평평한 면 가운데에 파고, 여러 개면 바디의 긴 쪽으로 늘어놓습니다. 덮는 벽 두께가 있으면 속이 막힌 자리가 되니 3D 출력을 그 높이에서 멈추고 자석을 넣으세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.magnet.args = { shape: 'shape', d: 'd', id: 'di', length: 'l', width: 'w', h: 'h', grade: 'grade', Br: 'br', tempCoef: 'al', maxTemp: 'tm', temp: 'T', to: 'to', plate: 'ts', gap: 'g', cover: 'cov', count: 'n', use: 'use', friction: 'mu', mass: 'm', force: 'F', target: 'sf', place: 'mk', clear: 'clr', extra: 'pd', spacing: 'sp' };
+CALC.magnet.fix = (q, bad, o) => {
+  const sh = q.shape || 'disc', need = sh === 'block' ? ['length', 'width', 'h'] : sh === 'ring' ? ['d', 'id', 'h'] : ['d', 'h'], own = ['Br', 'tempCoef', 'maxTemp']; for (const a of need) if (!(CALC.magnet.args[a] in q)) bad(`${a} 값을 넣으세요`); for (const a of ['d', 'id', 'length', 'width']) if (o[a] != null && !need.includes(a)) bad(`${a} — shape:'${sh}'에서는 쓰지 않는 항목입니다`);
+  const w = own.filter(a => o[a] != null); if (w.length) { if (q.grade && q.grade !== 'custom') bad(`${w[0]} — grade:'custom'에서만 쓰는 항목입니다`); q.grade = 'custom'; } if (q.grade === 'custom' && o.Br == null) bad('Br 값을 넣으세요'); if (!('m' in q)) q.m = 0; if (o.plate != null && q.to && q.to !== 'steel') bad(`plate — to:'${q.to}'에서는 쓰지 않는 항목입니다`);
+};
+function mgCalcScript(o, put) {
+  const { into, ...p } = o && typeof o === 'object' ? o : {}; if (into != null) { p.make = true; if (p.place == null) p.place = 'top'; else if (p.place === 'mag') throw new Error("cad.magnetCalc: into — place:'mag'에서는 쓰지 않는 항목입니다"); }
+  const { k, c } = calcScript(CALC.magnet, 'magnetCalc', o && typeof o === 'object' && !Array.isArray(o) ? p : o), r = cRd, b = mgBest(c.q); let body; if (p.make) { try { if (k.mk !== 'mag' && into == null) throw new Error('자석 자리를 팔 바디를 into에 넣으세요'); body = mgMake(k, put, into); } catch (e) { throw new Error('cad.magnetCalc: ' + e.message); } }
+  return { name: k.name, ok: c.ok, checks: cChecks(c), force: r(c.F), hold: r(c.cap), holdKg: r(c.cap / 9.80665), plateFactor: r(c.k), needPlate: r(c.need), maxGap: r(mgReach(c.q)), needCount: mgCount(c.q), surfaceField: r(c.B), magnetMass: r(c.mass), best: b ? b.z : null, ...(body ? { body } : {}) };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -17165,6 +17285,7 @@ cad.flywheelCalc({work(J), perMin, workPct(힘쓰는 시간 %) 또는 torque:[[�
 cad.clutchCalc({kind:'disk'|'cone'|'cal'|'drum'|'band', mode:'brake'|'clutch'|'hold', hold(버틸 토크 N·m), target, force(N)   disk·cone·cal: od, id(mm), faces, angle(원뿔 반각°), pad(패드 각°), state:'wear'|'even'   drum: drum(지름), width, from, to(°), pin, arm(mm), shoes:'lt'|'2l'   band: drum, width, wrap(°)   J(kg·m²), rpm, rpm2, load(N·m), maxTime(초), motorJ, motorTorque   mass(kg), area(m²), cooling(W/m²K), cp, ambient(°C), perHour   material:'mold'|'pad'|'sint'|'cermet'|'cotton'|'paper'|'wsint' 또는 mu·pressure(MPa)·maxTemp(°C), 또는 bodies:[함께 도는 바디], save}) → {torque, reverseTorque, pressure, maxForce, needForce, time, turns, heat(J), endRpm, rise, maxTemp, minTemp, checks, ok}  클러치·브레이크   cad.clutchCalcs() → 저장한 계산
 cad.winchCalc({mass(kg), slope(비탈 각°, 90 = 똑바로), resistance, travel(m), speed(m/분), accelTime(초), rope(로프 지름 mm), construction:'6x19f'|'6x19i'|'6x36f'|'6x36i'|'19x7', grade:1770|1960|2160 또는 breaking(kN)·ropeMass(kg/m), safety, falls(가닥 수), guides, sheaveEff, sheave(mm), sheaveRatio, drum, width, flange(mm), face:'groove'|'smooth', deadWraps, drumRatio, distance(mm), wall(mm), yield(MPa), gearEff, motorRpm, motorPower(kW), 또는 bodies:[들어 올릴 바디], save}) → {lineForce(N), breaking, torque, drumRpm, power(kW), ratio, brakeTorque, ropeLength, layers, needFlange, stretch, best:{rope, drum, flange}, checks, ok}  와이어로프·윈치   cad.winchCalcs() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
+cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
@@ -18197,6 +18318,8 @@ function scriptAPI(logf) {
     winchCalcs(list) { return calcList('winch', 'winchCalcs', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
+    magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
+    magnetCalcs(list) { return calcList('magnet', 'magnetCalcs', list); },
     flatSpringCalc(o) { sync(); const r = fspCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 접시·판 스프링: 힘·응력·겹쳐 쌓기
     flatSpringCalcs(list) { return calcList('fspr', 'flatSpringCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
@@ -22162,6 +22285,7 @@ function command(c) {
     case 'winchcalc': return openCalc(CALC.winch);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
+    case 'magnetcalc': return openCalc(CALC.magnet);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
