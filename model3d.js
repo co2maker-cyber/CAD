@@ -15538,6 +15538,112 @@ function fspCalcScript(o, put) {
   if (q.kind === 'leaf') return { ...z, sag: r(c.y2), sag1: r(c.y1), stressFull: r(c.sF), stressShort: r(c.sG), nipGap: r(c.nipG), mass: r(c.mass * 1e3), bestLeaves: b ? b.q.n : null };
   return { ...z, F1: r(c.F1), F2: r(c.F2), pushForce: r(c.Fu), returnForce: r(c.Fd), flatForce: r(c.Ff), free: r(c.L0), loaded: r(c.L0 - q.s2), flat: r(c.Lf), ratio: r(c.h), mass: r(c.mass), stress: Object.fromEntries(Object.entries(c.st).map(([p, v]) => [p, r(v)])), best: b ? { od: b.q.De, id: b.q.Di, thick: b.q.t, cone: b.q.h0, parallel: b.q.n, series: b.q.i } : null };
 }
+// ---------------------------------------------------------------- 직선 안내(리니어 가이드) 계산 (블록에 걸리는 힘·수명·처짐, 계산 창 틀 CALC)
+// state.linguides = [{name, hang, m, cx, cy, cz, v, ta, S, cpm, Fx, Fy, Fz, px, py, pz, back, dy, dz, rails, blocks, lx, ly, size, type, C, C0, MR, MP, MY, kb, BL, BW, mu, seal, fw, lh, sf, ymax}] — 숫자 칸은 변수 수식 가능
+// 원점 = 블록들 한가운데(볼이 구르는 높이), X = 움직이는 쪽, Y = 레일을 가로지르는 쪽, Z = 레일에서 테이블 쪽. 길이 mm, 힘 N, 모멘트 N·mm(정격만 N·m)
+const LG_HANG = [['flat', '바닥에 눕힘'], ['wall', '벽에 붙여 옆으로 움직임'], ['vert', '세워서 위아래로 움직임'], ['ceil', '천장에 매닮']], LG_GD = { flat: [0, 0, -1], wall: [0, -1, 0], vert: [-1, 0, 0], ceil: [0, 0, 1] };
+const LG_TYPE = [['b50', '볼 (정격 50 km 기준)'], ['b100', '볼 (정격 100 km 기준)'], ['r100', '롤러 (정격 100 km 기준)']], LG_TV = { b50: [3, 50], b100: [3, 100], r100: [10 / 3, 100] };
+// [이름, 레일 폭, 블록에서 볼이 구르는 길이, C kN, C0 kN, 옆으로 구르는 모멘트 N·m, 앞뒤(=좌우) 모멘트 N·m, 블록 강성 N/µm] — 네 방향 같은 볼 안내의 어림값
+const LG_STD = {
+  m7: ['소형 7', 7, 13.5, 0.98, 1.24, 4.7, 2.84, 25], m9: ['소형 9', 9, 18.9, 1.86, 2.55, 11.8, 7.35, 35], m9l: ['소형 9 (긴 블록)', 9, 29.9, 2.55, 4.02, 19.6, 18.6, 55], m12: ['소형 12', 12, 21.7, 2.84, 3.92, 25.5, 13.7, 45], m12l: ['소형 12 (긴 블록)', 12, 32.4, 3.72, 5.88, 38.2, 36.3, 70],
+  m15: ['소형 15', 15, 26.7, 4.61, 5.59, 45.1, 21.6, 60], m15l: ['소형 15 (긴 블록)', 15, 43.4, 6.37, 9.11, 73.5, 57.8, 100], s15: ['일반 15', 15, 39.4, 11.4, 25.3, 170, 150, 200], s20: ['일반 20', 20, 50.5, 17.8, 37.8, 380, 270, 250], s20l: ['일반 20 (긴 블록)', 20, 65.2, 21.2, 48.8, 480, 470, 320],
+  s25: ['일반 25', 23, 58, 26.5, 56.2, 640, 510, 300], s25l: ['일반 25 (긴 블록)', 23, 78.6, 32.8, 76, 870, 880, 400], s30: ['일반 30', 28, 70, 38.7, 83.1, 1060, 850, 370], s30l: ['일반 30 (긴 블록)', 28, 93, 47.3, 110, 1400, 1470, 490], s35: ['일반 35', 34, 80, 49.5, 103, 1730, 1200, 410], s35l: ['일반 35 (긴 블록)', 34, 105.8, 60.2, 136, 2290, 2080, 550],
+  s45: ['일반 45', 45, 97, 77.6, 156, 3010, 2350, 510], s45l: ['일반 45 (긴 블록)', 45, 128.8, 94.5, 207, 4000, 4070, 680], s55: ['일반 55', 53, 117.7, 114, 228, 5660, 4060, 620], s55l: ['일반 55 (긴 블록)', 53, 155.8, 139, 301, 7490, 7010, 820],
+};
+const LG_SIZES = [...Object.entries(LG_STD).map(([a, b]) => [a, b[0]]), ['custom', '정격 직접 입력']], LG_G = 9.80665;
+const LG_DEF = { hang: 'flat', m: 120, cx: 0, cy: 0, cz: 100, v: 500, ta: 0.2, S: 600, cpm: '', Fx: -500, Fy: 300, Fz: -1500, px: 0, py: 0, pz: 150, back: false, dy: 0, dz: 0, rails: 2, blocks: 2, lx: 200, ly: 180, size: 's15', type: 'b50', C: 11.4, C0: 25.3, MR: 170, MP: 150, MY: 150, kb: 200, BL: 39.4, BW: 15, mu: 0.004, seal: 3, fw: 1.5, lh: 20000, sf: 3, ymax: '' };
+function lgSize(q, id) { const [, BW, BL, C, C0, MR, MP, kb] = LG_STD[id]; return { ...q, size: id, type: 'b50', BW, BL, C: C * 1e3, C0: C0 * 1e3, MR: MR * 1e3, MP: MP * 1e3, MY: MP * 1e3, kb: kb * 1e3 }; }
+function lgIn(k) {
+  const pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), at = (p, l) => cNum(k, p, l, -1e5, 1e5), f = (p, l) => cNum(k, p, l, -1e7, 1e7), op = (p, l, hi) => k[p] === '' || k[p] == null ? null : pos(p, l, hi), q = { hang: k.hang, back: !!k.back, size: k.size, type: k.type };
+  q.m = cNum(k, 'm', '움직이는 무게 (kg)', 0, 1e6); q.c = [at('cx', '무게중심 X (mm)'), at('cy', '무게중심 Y (mm)'), at('cz', '무게중심 Z (mm)')]; q.v = pos('v', '이동 속도 (mm/s)', 2e4); q.ta = pos('ta', '가속 시간 (초)', 1000); q.S = pos('S', '이동 거리 (mm)', 1e6); q.cpm = op('cpm', '1분에 오가는 횟수', 1e5);
+  q.F = [f('Fx', '미는 힘 X (N)'), f('Fy', '미는 힘 Y (N)'), f('Fz', '미는 힘 Z (N)')]; q.p = [at('px', '힘 자리 X (mm)'), at('py', '힘 자리 Y (mm)'), at('pz', '힘 자리 Z (mm)')]; q.dr = [0, at('dy', '구동 자리 Y (mm)'), at('dz', '구동 자리 Z (mm)')];
+  q.nr = cInt(k, 'rails', '레일 수', 1, 2); q.nb = cInt(k, 'blocks', '레일 하나의 블록 수', 1, 6); q.lx = q.nb > 1 ? pos('lx', '블록 간격 X (mm)', 1e5) : 0; q.ly = q.nr > 1 ? pos('ly', '레일 간격 Y (mm)', 1e5) : 0;
+  q.mu = cNum(k, 'mu', '구름 마찰 계수', 0, 1); q.seal = cNum(k, 'seal', '블록 하나의 실 저항 (N)', 0, 1e4); q.fw = cNum(k, 'fw', '충격 하중 계수', 1, 5); q.lh = pos('lh', '목표 수명 (시간)', 1e7); q.sf = cNum(k, 'sf', '목표 정적 안전율', 1, 100); q.ymax = op('ymax', '허용 처짐 (mm)', 1000);
+  if (!q.m && q.F.every(x => !x)) throw new Error('무게나 미는 힘을 넣으세요'); if (k.size !== 'custom') return lgSize(q, k.size);
+  q.C = pos('C', '기본 동정격하중 C (kN)', 1e5) * 1e3; q.C0 = pos('C0', '기본 정정격하중 C0 (kN)', 1e5) * 1e3; q.MR = pos('MR', '정적 모멘트 MR — X축 둘레 (N·m)', 1e7) * 1e3; q.MP = pos('MP', '정적 모멘트 MP — Y축 둘레 (N·m)', 1e7) * 1e3; q.MY = pos('MY', '정적 모멘트 MY — Z축 둘레 (N·m)', 1e7) * 1e3;
+  q.kb = pos('kb', '블록 강성 (N/µm)', 1e6) * 1e3; q.BL = pos('BL', '볼이 구르는 길이 (mm)', 1e4); q.BW = pos('BW', '레일 폭 (mm)', 1e4); return q;
+}
+const lgCross = (r, F) => [r[1] * F[2] - r[2] * F[1], r[2] * F[0] - r[0] * F[2], r[0] * F[1] - r[1] * F[0]];
+// 테이블은 단단하고 블록은 같은 스프링으로 봄: 힘은 고르게, 모멘트는 블록 사이 거리로 나누고 거리가 없는 방향은 블록이 모멘트로 받음
+function lgLoad(q, B, s, ext) { // s = X 가속 방향(+1, 0, −1)
+  const G = LG_GD[q.hang], W = q.m * LG_G, A = [G[0] * W - s * q.m * q.a, G[1] * W, G[2] * W], E = ext ? q.F : [0, 0, 0], D = -(A[0] + E[0]), M = [0, 0, 0]; for (const [r, F] of [[q.c, A], [q.p, E], [q.dr, [D, 0, 0]]]) lgCross(r, F).forEach((x, i) => { M[i] += x; });
+  const n = B.length, Fy = A[1] + E[1], Fz = A[2] + E[2], xx = B.reduce((t, b) => t + b[0] ** 2, 0), yy = B.reduce((t, b) => t + b[1] ** 2, 0), mr = yy ? 0 : M[0] / n, mp = xx ? 0 : M[1] / n, my = xx ? 0 : M[2] / n, eq = q.C0 * (Math.abs(mr) / q.MR + Math.abs(mp) / q.MP + Math.abs(my) / q.MY);
+  const L = B.map(([x, y]) => { const R = Fz / n + (yy ? M[0] * y / yy : 0) - (xx ? M[1] * x / xx : 0), T = Fy / n + (xx ? M[2] * x / xx : 0); return { R, T, P: Math.abs(R) + Math.abs(T) + eq }; });
+  const kx = q.kb * (yy || n * (q.BW / 2) ** 2), ky = q.kb * (xx || n * q.BL ** 2 / 12), kz = q.kb * (xx || n * q.BL ** 2 / 12); // 모멘트를 혼자 받는 블록의 비틀림 강성은 볼이 닿는 길이와 폭에서 어림
+  return { D, M, Fy, Fz, mr, mp, my, eq, L, u: r => { const w = [M[0] / kx, M[1] / ky, M[2] / kz], c = lgCross(w, r); return [c[0], Fy / (n * q.kb) + c[1], Fz / (n * q.kb) + c[2]]; } };
+}
+function lgSolve(q0) {
+  const q = { ...q0, a: q0.v / q0.ta * 1e-3 }, B = []; if (q.nb > 1 && q.lx < q.BL) throw new Error('블록 간격이 블록 길이보다 짧아 블록끼리 부딪힙니다'); if (q.nr > 1 && q.ly < 2 * q.BW) throw new Error('레일 간격이 좁아 블록끼리 부딪힙니다');
+  for (let i = 0; i < q.nb; i++) for (let j = 0; j < q.nr; j++) B.push([((q.nb - 1) / 2 - i) * q.lx, (0.5 - j) * q.ly]); if (q.nr === 1) for (const b of B) b[1] = 0;
+  const tri = q.v * q.ta > q.S, sa = tri ? q.S / 2 : q.v * q.ta / 2, sc = q.S - 2 * sa, vp = tri ? Math.sqrt(q.v / q.ta * q.S) : q.v, t1 = tri ? 2 * Math.sqrt(q.S * q.ta / q.v) : q.S / q.v + q.ta, cmax = 30 / t1, cpm = q.cpm ?? cmax; if (cpm > cmax * (1 + 1e-9)) throw new Error(`이 속도로는 1분에 ${bjF(cmax)}번까지만 오갈 수 있습니다`);
+  const ST = [['ua', 1, 1], ['uc', 1, 0], ['ud', 1, -1], ['da', -1, -1], ['dc', -1, 0], ['dd', -1, 1]].map(([id, dir, s]) => { const l = lgLoad(q, B, s, dir > 0 || q.back), fr = q.mu * l.L.reduce((t, b) => t + b.P, 0) + q.seal * B.length; return { id, dir, s, ds: s ? sa : sc, ...l, fr, push: l.D * dir + fr }; });
+  const [e, base] = LG_TV[q.type], per = 2 * q.S * cpm * 60 / 1e6; // 한 시간에 달리는 거리 km
+  const T = B.map(([x, y], i) => { const w = ST.reduce((a, s) => s.L[i].P > a.L[i].P * (1 + 1e-12) ? s : a), pm = (ST.reduce((t, s) => t + s.ds * s.L[i].P ** e, 0) / (2 * q.S)) ** (1 / e), km = pm > 0 ? (q.C / (q.fw * pm)) ** e * base : Infinity; return { i: i + 1, x, y, R: w.L[i].R, T: w.L[i].T, st: w.id, P: w.L[i].P, pm, km }; });
+  const bad = T.reduce((a, t) => t.pm > a.pm * (1 + 1e-12) ? t : a), Pm = Math.max(...T.map(t => t.P)), hrs = bad.km / per, u = ST[1].u(q.p), sag = Math.hypot(...u), row = (id, val, lim, need, s = lim / val) => ({ id, val, lim, need, s, ok: s >= need * (1 - 1e-9) });
+  const rows = [row('life', q.lh, hrs, 1), row('static', Pm, q.C0, q.sf, Pm > 0 ? q.C0 / Pm : Infinity)]; if (q.ymax) rows.push(row('sag', sag, q.ymax, 1, sag > 0 ? q.ymax / sag : Infinity));
+  return { q, B, ST, T, e, sa, sc, vp, tri, t1, cmax, cpm, per, bad, Pm, hrs, need: q.fw * bad.pm * (per * q.lh / base) ** (1 / e), u, sag, push: Math.max(...ST.map(s => Math.abs(s.push))), steady: Math.max(Math.abs(ST[1].push), Math.abs(ST[4].push)), lift: Math.max(0, ...ST.flatMap(s => s.L.map(b => b.R))), short: q.S < 2 * q.BL, rows, ok: rows.every(r => r.ok) };
+}
+const lgCalc = k => lgSolve(lgIn(k)), lgTry = (q, id) => { try { return lgSolve(lgSize(q, id)); } catch (_) { return null; } };
+// 다른 조건은 그대로 두고 크기만 바꿔 처음으로 모두 합격하는 것 (표는 작은 것부터)
+function lgBest(q) { for (const id in LG_STD) { const c = lgTry(q, id); if (c && c.ok) return c; } return null; }
+function lgTable(q, b) { const I = Object.keys(LG_STD), n = I.indexOf(b ? b.q.size : q.size), i = Math.max(0, Math.min(I.length - 5, (n < 0 ? I.length : n) - 2)); return I.slice(i, i + 5).map(id => ({ id, c: lgTry(q, id) })); }
+function lgRead(ids) { // 테이블과 얹은 것: 바닥 가운데가 블록들 한가운데 위에 온다고 봄
+  const L = ids.map(findBody).filter(b => b && !isHole(b)); if (!L.length) throw new Error('테이블과 얹은 바디를 고르세요 — 무게와 무게중심을 읽습니다');
+  const r = massOf(L), x = new THREE.Box3(); if (!(r.m > 0)) throw new Error('고른 바디의 무게가 0입니다'); for (const b of L) x.union(new THREE.Box3().setFromBufferAttribute(b.geom.attributes.position)); const c = [].concat(r.c.toArray ? r.c.toArray() : r.c), n = v => +(+v.toFixed(3)); return { m: +(r.m / 1e3).toPrecision(6), cx: n(c[0] - (x.min.x + x.max.x) / 2), cy: n(c[1] - (x.min.y + x.max.y) / 2), cz: n(c[2] - x.min.z) };
+}
+function lgSVG(c) { // 옆(X–Z)과 앞(Y–Z): 블록·레일, 무게중심·힘 자리·구동 자리
+  const { q, B } = c, g = LG_GD[q.hang], ext = q.F.some(v => v), r1 = v => +v.toFixed(1), H = Math.max(q.BW, 10), view = (ax, x0, w0) => {
+    const half = ax ? q.BW * 1.1 : q.BL / 2, U = [...B.flatMap(b => [b[ax] - half, b[ax] + half]), q.c[ax], q.dr[ax], ...(ext ? [q.p[ax]] : [])], Z = [-H * 1.3, H * 0.9, q.c[2], q.dr[2], ...(ext ? [q.p[2]] : [])], u0 = Math.min(...U), u1 = Math.max(...U), z0 = Math.min(...Z), z1 = Math.max(...Z), sc = Math.min((w0 - 70) / (u1 - u0), 120 / (z1 - z0)), X = v => x0 + w0 / 2 + (v - (u0 + u1) / 2) * sc, Y = v => 90 - (v - (z0 + z1) / 2) * sc;
+    const box = (a, b, d, e, cl) => `<path class="${cl}" d="M${r1(X(a))} ${r1(Y(d))}H${r1(X(b))}V${r1(Y(e))}H${r1(X(a))}z"/>`, tx = (x, y, s, an = 'middle') => `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${an}">${s}</text>`, arrow = (x, y, dx, dz) => { const L = Math.hypot(dx, dz); if (!L) return ''; const ux = dx / L, uy = -dz / L, ex = x + ux * 26, ey = y + uy * 26; return `<path class="shL" d="M${r1(x)} ${r1(y)}L${r1(ex)} ${r1(ey)}M${r1(ex - 6 * ux - 4 * uy)} ${r1(ey - 6 * uy + 4 * ux)}L${r1(ex)} ${r1(ey)}L${r1(ex - 6 * ux + 4 * uy)} ${r1(ey - 6 * uy - 4 * ux)}"/>`; };
+    const seen = new Set(), S = []; let h = ax ? '' : box(u0 - 10 / sc, u1 + 10 / sc, -H * 1.3, -H * 0.3, 'shB'); for (const b of B) { if (seen.has(b[ax])) continue; seen.add(b[ax]); if (ax) h += box(b[1] - q.BW / 2, b[1] + q.BW / 2, -H * 1.3, 0, 'shB'); h += box(b[ax] - half, b[ax] + half, -H * 0.6, H * 0.6, 'shS'); S.push(b[ax]); }
+    h += `<path class="shS" d="M${r1(X(Math.min(...S) - half))} ${r1(Y(H * 0.6))}H${r1(X(Math.max(...S) + half))}v-4H${r1(X(Math.min(...S) - half))}z"/>`; const dot = (p, s, F) => `<circle class="shD" cx="${r1(X(p[ax]))}" cy="${r1(Y(p[2]))}" r="3.5"/>${tx(X(p[ax]) - 7, Y(p[2]) - 5, s, 'end')}${F ? arrow(X(p[ax]), Y(p[2]), F[ax], F[2]) : ''}`;
+    return h + (q.m ? dot(q.c, 'G', g) : '') + (ext ? dot(q.p, 'F', q.F) : '') + dot(q.dr, 'D', ax ? null : [1, 0, 0]) + tx(x0 + w0 / 2, 178, ax ? 'Y – Z' : 'X – Z');
+  };
+  return `<div class="shg"><figure><figcaption><span>옆모습과 앞모습 — G 무게중심, F 미는 힘, D 구동 자리</span></figcaption><svg viewBox="0 0 640 186" translate="no" aria-hidden="true" id="lgFig">${view(0, 0, 330)}${view(1, 330, 310)}</svg></figure></div>`;
+}
+const LG_SN = { ua: '나갈 때 가속', uc: '나갈 때 고른 속도', ud: '나갈 때 감속', da: '돌아올 때 가속', dc: '돌아올 때 고른 속도', dd: '돌아올 때 감속' };
+const LG_H = ['블록 번호', '자리 X, Y (mm)', '가장 힘든 순간', '수직 힘 (N)', '옆 힘 (N)', '등가 하중 (N)', '평균 등가 하중 (N)', '예상 거리 (km)'], LG_TH = ['안내 크기', '레일 폭 (mm)', '동정격하중 (kN)', '예상 수명 (h)', '정적 안전율', '힘 자리 처짐 (mm)'], lgF = v => v === Infinity ? '∞' : bjF(Math.abs(v) < 1e-9 ? 0 : v);
+const lgCells = c => c.T.map(t => [String(t.i), `${bjF(t.x)}, ${bjF(t.y)}`, LG_SN[t.st], lgF(t.R), lgF(t.T), lgF(t.P), lgF(t.pm), lgF(t.km)]), lgRow = r => [LG_STD[r.id][0], bjF(LG_STD[r.id][1]), bjF(LG_STD[r.id][3]), ...(r.c ? [lgF(r.c.hrs), r.c.rows[1].s === Infinity ? '∞' : bjS(r.c.rows[1].s), lgF(r.c.sag)] : ['–', '–', '–'])];
+CALC.guide = {
+  key: 'linguides', pre: 'LG', def: LG_DEF, blank: new Set(['cpm', 'ymax']), sel: { hang: LG_HANG, size: LG_SIZES, type: LG_TYPE }, calc: lgCalc, title: '직선 안내 계산', csv: 'draftline-linear-guide.csv', i: 0, msg: '',
+  words: ['계산할 직선 안내', '직선 안내 추가', '직선 안내 이름', '이 직선 안내 지우기', '레일 위 블록에 얹은 테이블의 무게와 미는 힘, 움직임을 넣으면 블록마다 걸리는 힘과 수명, 처짐을 계산합니다. [직선 안내 추가]를 누르세요.', '고른 바디에서 무게와 무게중심 읽기'], read: lgRead,
+  checks: { life: ['목표 수명과 예상 수명', 'h'], static: ['블록의 가장 큰 등가 하중', 'N'], sag: ['힘 자리 처짐', 'mm'] },
+  changed(k, f, was) { const s = f === 'size' && k.size === 'custom' && LG_STD[was]; if (s) { [, k.BW, k.BL, k.C, k.C0, k.MR, k.MP, k.kb] = s; k.MY = k.MP; k.type = 'b50'; } },
+  form(k) {
+    const n = p => { try { return exprValue(k[p]); } catch (_) { return 2; } }; let cm = ''; try { cm = bjF(lgCalc({ ...k, cpm: '' }).cmax); } catch (_) {}
+    return [['움직이는 짐', [['hang', '레일을 놓은 방향', LG_HANG], ['m', '움직이는 무게 (kg)'], ['cx', '무게중심 X (mm)'], ['cy', '무게중심 Y (mm)'], ['cz', '무게중심 Z (mm)'], ['v', '이동 속도 (mm/s)'], ['ta', '가속 시간 (초)'], ['S', '이동 거리 (mm)'], ['cpm', '1분에 오가는 횟수', cm]]],
+      ['미는 힘과 구동 자리', [['Fx', '미는 힘 X (N)'], ['Fy', '미는 힘 Y (N)'], ['Fz', '미는 힘 Z (N)'], ['px', '힘 자리 X (mm)'], ['py', '힘 자리 Y (mm)'], ['pz', '힘 자리 Z (mm)'], ['dy', '구동 자리 Y (mm)'], ['dz', '구동 자리 Z (mm)'], ['back', '돌아올 때도 미는 힘이 걸림', true]]],
+      ['레일과 블록', [['size', '안내 크기', LG_SIZES], ['rails', '레일 수'], ['blocks', '레일 하나의 블록 수'], ...(n('blocks') > 1 ? [['lx', '블록 간격 X (mm)']] : []), ...(n('rails') > 1 ? [['ly', '레일 간격 Y (mm)']] : []), ...(k.size === 'custom' ? [['type', '구르는 것', LG_TYPE], ['C', '기본 동정격하중 C (kN)'], ['C0', '기본 정정격하중 C0 (kN)'], ['MR', '정적 모멘트 MR — X축 둘레 (N·m)'], ['MP', '정적 모멘트 MP — Y축 둘레 (N·m)'], ['MY', '정적 모멘트 MY — Z축 둘레 (N·m)'], ['kb', '블록 강성 (N/µm)'], ['BL', '볼이 구르는 길이 (mm)'], ['BW', '레일 폭 (mm)']] : [])]],
+      ['목표와 마찰', [['lh', '목표 수명 (시간)'], ['sf', '목표 정적 안전율'], ['ymax', '허용 처짐 (mm)', '–'], ['fw', '충격 하중 계수'], ['mu', '구름 마찰 계수'], ['seal', '블록 하나의 실 저항 (N)']]]];
+  },
+  info(k, c) {
+    const u = (l, v, m) => [l, `${lgF(v)} ${m}`.trim()];
+    return [u('예상 거리', c.bad.km, 'km'), u('목표 수명에 필요한 동정격하중', c.need / 1e3, 'kN'), u('밀어야 하는 가장 큰 힘', c.push, 'N'), u('고른 속도로 밀 때 힘', c.steady, 'N'), u('힘 자리 처짐', c.sag, 'mm'), u('블록을 레일에서 떼는 쪽 힘', c.lift, 'N'), u('가속도', c.q.a, 'm/s²'), u('실제로 닿는 가장 빠른 속도', c.vp, 'mm/s'), u('한 번 오가는 시간', 2 * c.t1, 's'), u('1분에 오가는 횟수', c.cpm, '')];
+  },
+  out(k, c) {
+    const { q } = c, ck = this.checks, E = s => `<p class="hint err">${s}</p>`, b = lgBest(q), T = lgTable(q, b), tb = (id, H, L, end) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${H.map((t, i) => `<th${i ? ' style="text-align:right"' : ''}>${t}</th>`).join('')}${end ? '<th>목표 판정</th>' : ''}</tr></thead><tbody>${L.map((r, i) => `<tr>${r.map((s, j) => `<td${j ? ' class="n"' : ''}>${s}</td>`).join('')}${end ? `<td>${end[i]}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>직선 안내 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.tri ? E('이동 거리가 짧아 정한 속도에 닿기 전에 멈춥니다 — 가속도는 그대로 두고 계산했습니다.') : '') + (c.short ? E('이동 거리가 블록 길이의 두 배보다 짧아 윤활이 마르기 쉽습니다 — 수명이 계산보다 짧을 수 있습니다.') : '') + (c.B.length === 1 ? '<p class="hint">블록 하나가 모든 모멘트를 혼자 받습니다. 블록이나 레일을 둘로 늘리면 훨씬 오래갑니다.</p>' : '')
+      + (b ? `<p class="hint" id="cBest">${cIt('모두 합격하는 가장 작은 크기', '')}<b>${LG_STD[b.q.size][0]}</b>${b.q.size === k.size ? '' : ' <button class="btn" id="cUse">이 크기로</button>'}</p>` : E('표에 있는 크기로는 모두 합격할 수 없습니다 — 블록 간격을 넓히거나 블록을 늘리세요.'))
+      + lgSVG(c) + tb('lgB', LG_H, lgCells(c)) + tb('lgT', LG_TH, T.map(lgRow), T.map(r => r.c ? cVd(r.c.ok) : '–'));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x ? '합격' : '불합격', ck = this.checks, b = lgBest(c.q);
+    return '\ufeff직선 안내 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [ck[r.id][0], lgF(r.val), lgF(r.lim), ck[r.id][1], lgF(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, d]) => `${a},${s(d)}`).join('\n') + `\n\n${LG_H.map(s).join(',')}\n` + lgCells(c).map(r => r.map(s).join(',')).join('\n') + `\n\n${LG_TH.join(',')},목표 판정\n` + lgTable(c.q, b).map(r => [...lgRow(r), r.c ? o(r.c.ok) : '–'].join(',')).join('\n');
+  },
+  use: k => { const b = lgBest(lgIn(k)); if (b) k.size = b.q.size; },
+  hint: () => ['자리는 모두 블록들 한가운데에서 잽니다. X는 움직이는 쪽, Y는 레일을 가로지르는 쪽, Z는 레일에서 테이블 쪽입니다. 벽에 붙이면 무게가 −Y로, 세우면 −X로, 매달면 +Z로 걸립니다. 바디에서 읽을 때는 모델의 X가 움직이는 쪽이고 바디 바닥의 가운데가 블록들 한가운데 위에 있다고 보니, 블록 높이만큼 무게중심 Z를 더하세요.', '테이블은 휘지 않고 블록은 모두 같은 스프링이라고 보고 힘을 나눕니다. 블록 간격이나 레일 간격이 있는 방향의 모멘트는 블록끼리 나눠 받고, 없는 방향은 블록이 비틀리며 받습니다. 구동 자리는 나사나 벨트가 미는 곳으로, 무게중심에서 멀수록 가속할 때 블록에 힘이 더 걸립니다.', '충격 하중 계수는 느리고 조용하면 1 ~ 1.2, 보통 기계는 1.2 ~ 1.5, 빠르거나 흔들리면 2 이상입니다. 정적 안전율은 보통 2 ~ 3, 충격이 있으면 3 ~ 5를 씁니다. 오가는 횟수를 비우면 쉬지 않고 오간다고 봅니다.', '표의 크기는 흔한 볼 안내의 어림값이라 제품마다 다릅니다. 살 제품이 정해지면 정격 직접 입력에 제조사 값을 넣어 다시 보세요. 예압, 레일이 비뚤게 붙은 것, 테이블과 받침이 휘는 것, 볼트가 버티는 힘, 먼지와 녹은 보지 않습니다. 짐을 세워서 움직이면 떨어지지 않게 막는 장치를 따로 두세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.guide.args = { hang: 'hang', mass: 'm', cx: 'cx', cy: 'cy', cz: 'cz', speed: 'v', accelTime: 'ta', stroke: 'S', cycles: 'cpm', Fx: 'Fx', Fy: 'Fy', Fz: 'Fz', px: 'px', py: 'py', pz: 'pz', both: 'back', driveY: 'dy', driveZ: 'dz', rails: 'rails', blocks: 'blocks', blockGap: 'lx', railGap: 'ly', size: 'size', type: 'type', C: 'C', C0: 'C0', MR: 'MR', MP: 'MP', MY: 'MY', stiffness: 'kb', rollLength: 'BL', railWidth: 'BW', friction: 'mu', seal: 'seal', loadFactor: 'fw', life: 'lh', target: 'sf', maxSag: 'ymax' };
+CALC.guide.fix = (q, bad, o) => {
+  if (!('m' in q)) q.m = 0; for (const a of ['speed', 'stroke']) if (o[a] == null) bad(`${a} 값을 넣으세요`); const own = ['type', 'C', 'C0', 'MR', 'MP', 'MY', 'stiffness', 'rollLength', 'railWidth'], w = own.filter(a => o[a] != null);
+  if (w.length) { if (q.size && q.size !== 'custom') bad(`${w[0]} — size:'custom'에서만 쓰는 항목입니다`); q.size = 'custom'; } if (q.size === 'custom') for (const a of own.slice(1)) if (o[a] == null) bad(`${a} 값을 넣으세요`);
+  if (!(+q.blocks === 1) && o.blockGap == null) bad('blockGap 값을 넣으세요'); if (!(+q.rails === 1) && o.railGap == null) bad('railGap 값을 넣으세요');
+};
+function lgCalcScript(o) {
+  const { k, c } = calcScript(CALC.guide, 'guideCalc', o), r = cRd, b = lgBest(c.q);
+  return { name: k.name, ok: c.ok, checks: cChecks(c), lifeHours: r(c.hrs), lifeKm: r(c.bad.km), needC: r(c.need / 1e3), maxLoad: r(c.Pm), pushForce: r(c.push), steadyForce: r(c.steady), sag: r(c.sag), move: c.u.map(r), lift: r(c.lift), accel: r(c.q.a), topSpeed: r(c.vp), cycles: r(c.cpm), blocks: c.T.map(t => ({ x: r(t.x), y: r(t.y), radial: r(t.R), side: r(t.T), when: t.st, load: r(t.P), mean: r(t.pm), km: r(t.km) })), best: b ? b.q.size : null };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -17058,6 +17164,7 @@ cad.armPose({kind:'art'(수직 다관절)|'scara'(수평 다관절), to:[x, y, z
 cad.flywheelCalc({work(J), perMin, workPct(힘쓰는 시간 %) 또는 torque:[[각°, N·m], …], period(°) 또는 energy(J), rpm, swing(허용 흔들림 %), J0(kg·m²), startTorque(N·m), shape:'disk'|'rim'|'J', d, width, rim, web, bore, hubD, hubL(mm) 또는 J(kg·m²), material:'fc250'|'fcd450'|'s45c'|'steel'|'al'… 또는 strength·nu·density, kt, overspeed(%), target, 또는 bodies:[바퀴], make, save}) → {energy, needJ, J, swing, maxRpm, minRpm, mass, rimSpeed, stress, limitRpm, bestWidth, power, torque, startTime, checks, ok, body}  플라이휠   cad.flywheelCalcs() → 저장한 계산
 cad.clutchCalc({kind:'disk'|'cone'|'cal'|'drum'|'band', mode:'brake'|'clutch'|'hold', hold(버틸 토크 N·m), target, force(N)   disk·cone·cal: od, id(mm), faces, angle(원뿔 반각°), pad(패드 각°), state:'wear'|'even'   drum: drum(지름), width, from, to(°), pin, arm(mm), shoes:'lt'|'2l'   band: drum, width, wrap(°)   J(kg·m²), rpm, rpm2, load(N·m), maxTime(초), motorJ, motorTorque   mass(kg), area(m²), cooling(W/m²K), cp, ambient(°C), perHour   material:'mold'|'pad'|'sint'|'cermet'|'cotton'|'paper'|'wsint' 또는 mu·pressure(MPa)·maxTemp(°C), 또는 bodies:[함께 도는 바디], save}) → {torque, reverseTorque, pressure, maxForce, needForce, time, turns, heat(J), endRpm, rise, maxTemp, minTemp, checks, ok}  클러치·브레이크   cad.clutchCalcs() → 저장한 계산
 cad.winchCalc({mass(kg), slope(비탈 각°, 90 = 똑바로), resistance, travel(m), speed(m/분), accelTime(초), rope(로프 지름 mm), construction:'6x19f'|'6x19i'|'6x36f'|'6x36i'|'19x7', grade:1770|1960|2160 또는 breaking(kN)·ropeMass(kg/m), safety, falls(가닥 수), guides, sheaveEff, sheave(mm), sheaveRatio, drum, width, flange(mm), face:'groove'|'smooth', deadWraps, drumRatio, distance(mm), wall(mm), yield(MPa), gearEff, motorRpm, motorPower(kW), 또는 bodies:[들어 올릴 바디], save}) → {lineForce(N), breaking, torque, drumRpm, power(kW), ratio, brakeTorque, ropeLength, layers, needFlange, stretch, best:{rope, drum, flange}, checks, ok}  와이어로프·윈치   cad.winchCalcs() → 저장한 계산
+cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
@@ -18088,6 +18195,8 @@ function scriptAPI(logf) {
     clutchCalcs(list) { return calcList('clutch', 'clutchCalcs', list); },
     winchCalc(o) { sync(); const r = wnCalcScript(o); if (o.save) stale = true; return r; }, // 와이어로프·윈치: 로프 안전율·드럼·감는 토크
     winchCalcs(list) { return calcList('winch', 'winchCalcs', list); },
+    guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
+    guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     flatSpringCalc(o) { sync(); const r = fspCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 접시·판 스프링: 힘·응력·겹쳐 쌓기
     flatSpringCalcs(list) { return calcList('fspr', 'flatSpringCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
@@ -22052,6 +22161,7 @@ function command(c) {
     case 'clutchcalc': return openCalc(CALC.clutch);
     case 'winchcalc': return openCalc(CALC.winch);
     case 'flatspring': return openCalc(CALC.fspr);
+    case 'guidecalc': return openCalc(CALC.guide);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
