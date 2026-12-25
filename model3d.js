@@ -14746,6 +14746,188 @@ function pbCalcScript(o) {
   const { k, c } = calcScript(CALC.brake, 'pressCalc', o), { q } = c, r = cRd, b = pbBest(q).best;
   return { name: k.name, kind: k.kind, ok: c.ok, checks: cChecks(c), force: r(c.F), ...(q.bend ? { perMeter: r(c.f), V: r(c.V), radius: r(c.ri), minFlange: r(c.bm), maxLength: r(c.Lm), factor: r(c.C), airForce: r(c.Fa), bestV: b && b.V } : { punchForce: r(c.Fp), stripForce: r(c.Fs), eachForce: r(c.F1), perimeter: r(q.per), clearance: r(c.gap), punchStress: r(c.sp), maxCount: c.nm, maxThickness: b && b.t }) };
 }
+// ---------------------------------------------------------------- 로봇 팔 자세 계산 (역기구학, 계산 창 틀 CALC)
+// state.robotarms = [{name, kind, x, y, z, pit, el, h, a0, L1, L2, L3, bx, by, bz, lo1 … hi4, lo3s, hi3s, jm, fl, mv, x0, y0, z0, pit0, v, wm, np, pay, m1, m2, m3, me, mw, T2, T3, T4, sf}] — 숫자 칸은 변수 수식 가능
+// 각: J1 = 위에서 봐 +X에서 반시계, J2 = 첫째 팔이 수평에서 올라간 각, J3 = 첫째 팔에서 둘째 팔이 꺾인 각, J4 = 둘째 팔에서 손이 꺾인 각 (수평형은 J2 = 둘째 팔이 꺾인 각, J3 = 손끝이 내려간 mm, J4 = 손 돌림)
+const RA_KINDS = [['art', '수직 다관절 (받침 회전 + 어깨·팔꿈치·손목)'], ['scara', '수평 다관절 (스카라)']], RA_ELB = [['auto', '알아서 (여유가 큰 쪽)'], ['up', '위로 꺾기 (스카라는 왼쪽)'], ['down', '아래로 꺾기 (스카라는 오른쪽)']];
+const RA_PRE = { art: { h: 120, a0: 0, L1: 200, L2: 200, L3: 80, lo1: -180, hi1: 180, lo2: 0, hi2: 180, lo4: -120, hi4: 120, pit: -90, x: 250, y: 100, z: 60, z0: 160 }, scara: { h: 250, a0: 0, L1: 200, L2: 180, L3: 60, lo1: -130, hi1: 130, lo2: -145, hi2: 145, lo4: -360, hi4: 360, pit: '', x: 250, y: 100, z: 60, z0: 160 } };
+const RA_DEF = { kind: 'art', ...RA_PRE.art, el: 'auto', bx: 0, by: 0, bz: 0, lo3: -150, hi3: 150, lo3s: 0, hi3s: 150, jm: 5, fl: 0, mv: false, x0: 250, y0: -100, pit0: '', v: 100, wm: 180, np: 20, pay: 0.5, m1: 0.4, m2: 0.3, m3: 0.1, me: 0.2, mw: 0.1, T2: '', T3: '', T4: '', sf: 1.5 };
+const RA_JN = { art: ['받침 돌리기 (J1)', '어깨 (J2)', '팔꿈치 (J3)', '손목 (J4)'], scara: ['첫째 팔 (J1)', '둘째 팔 (J2)', '손끝 내리기 (J3)', '손끝 돌리기 (J4)'] }, RA_JK = { art: [1, 2, 3, 4], scara: [1, 2, '3s', 4] };
+const RA_G = 9.80665, RA_STEPS = 200;
+function raIn(k) {
+  const art = k.kind !== 'scara', len = (p, l, open) => cNum(k, p, l, 0, 1e5, open), pos = (p, l) => cNum(k, p, l, -1e6, 1e6), opt = (p, l, a, b) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, a, b), q = { art, kind: k.kind, el: k.el, mv: !!k.mv };
+  q.x = pos('x', '손끝을 보낼 X (mm)'); q.y = pos('y', '손끝을 보낼 Y (mm)'); q.z = pos('z', '손끝을 보낼 Z (mm)');
+  q.pit = art ? opt('pit', '손이 향할 각 (°)', -360, 360) : k.pit === '' || k.pit == null ? 0 : cNum(k, 'pit', '손을 돌릴 각 (°)', -360, 360);
+  q.h = len('h', '받침에서 어깨까지 높이 (mm)'); q.a0 = art ? len('a0', '어깨가 받침 축에서 나온 거리 (mm)') : 0; q.L1 = len('L1', '첫째 팔 길이 (mm)', true); q.L2 = len('L2', '둘째 팔 길이 (mm)', true); q.L3 = len('L3', '손목에서 손끝까지 길이 (mm)');
+  q.bx = pos('bx', '받침 X (mm)'); q.by = pos('by', '받침 Y (mm)'); q.bz = pos('bz', '받침 Z (mm)');
+  q.lim = RA_JK[k.kind].map((j, i) => { const mm = j === '3s', n = RA_JN[k.kind][i], a = cNum(k, 'lo' + j, `${n} 가장 작은 값`, mm ? 0 : -720, mm ? 1e5 : 720), b = cNum(k, 'hi' + j, `${n} 가장 큰 값`, mm ? 0 : -720, mm ? 1e5 : 720); if (!(b > a)) throw new Error(`${n}: 가장 큰 값이 가장 작은 값보다 커야 합니다`); return [a, b]; });
+  q.jm = cNum(k, 'jm', '남겨 둘 관절 각 (°)', 0, 180); q.fl = opt('fl', '바닥 높이 Z (mm)', -1e6, 1e6); q.sf = cNum(k, 'sf', '관절 토크 안전율', 1, 100);
+  if (q.mv) { q.x0 = pos('x0', '시작점 X (mm)'); q.y0 = pos('y0', '시작점 Y (mm)'); q.z0 = pos('z0', '시작점 Z (mm)'); q.pit0 = opt('pit0', '시작할 때 손의 각 (°)', -360, 360); q.v = cNum(k, 'v', '손끝 빠르기 (mm/s)', 0, 1e5, true); q.wm = opt('wm', '관절이 낼 수 있는 빠르기 (°/s)', 1e-3, 1e5); q.np = cInt(k, 'np', '경로 표의 칸 수', 1, 1000); q.len = Math.hypot(q.x - q.x0, q.y - q.y0, q.z - q.z0); if (!(q.len > 1e-6)) throw new Error('시작점과 손끝을 보낼 자리가 같습니다'); }
+  q.pay = cNum(k, 'pay', '들 물건의 무게 (kg)', 0, 1e5); if (art) { [['m1', '첫째 팔 무게 (kg)'], ['m2', '둘째 팔 무게 (kg)'], ['m3', '손 무게 (kg)'], ['me', '팔꿈치 모터 무게 (kg)'], ['mw', '손목 모터 무게 (kg)']].forEach(([p, l]) => { q[p] = cNum(k, p, l, 0, 1e5); }); q.T = [null, ...[2, 3, 4].map(i => k['T' + i] === '' || k['T' + i] == null ? null : cNum(k, 'T' + i, `${RA_JN.art[i - 1]} 모터 토크 (N·m)`, 0, 1e6, true))]; }
+  return q;
+}
+// 두 팔의 평면 풀이: 손목 (u, w) → [[첫째 각, 꺾인 각], …] (라디안), 닿지 않으면 빈 목록
+function raTwo(L1, L2, u, w) {
+  let c = (u * u + w * w - L1 * L1 - L2 * L2) / (2 * L1 * L2); if (Math.abs(c) > 1 + 1e-9) return []; c = Math.max(-1, Math.min(1, c));
+  const a = Math.acos(c), S = a < 1e-7 ? [0] : [-a, a]; return S.map(t => [Math.atan2(w, u) - Math.atan2(L2 * Math.sin(t), L1 + L2 * Math.cos(t)), t]);
+}
+// 손끝 자리와 손의 각 → 가능한 자세 모두 {J:[4], up, back, free}. 받침 축 바로 위면 J1은 정할 수 없어 0 (free)
+function raIK(q, x, y, z, pit) {
+  const dx = x - q.bx, dy = y - q.by, r = Math.hypot(dx, dy), out = [];
+  if (!q.art) { const d = q.bz + q.h - q.L3 - z; for (const [a, b] of raTwo(q.L1, q.L2, dx, dy)) out.push({ J: [a / DEG, b / DEG, d, pit - (a + b) / DEG], up: b < 0, back: false }); return out; }
+  const free = r < 1e-6, j1 = free ? 0 : Math.atan2(dy, dx) / DEG;
+  for (const back of [false, true]) {
+    const R = back ? -r : r, P = back ? 180 - pit : pit, u = R - q.L3 * Math.cos(P * DEG) - q.a0, w = z - q.L3 * Math.sin(P * DEG) - q.bz - q.h;
+    for (const [a, b] of raTwo(q.L1, q.L2, u, w)) out.push({ J: [back ? j1 + 180 : j1, a / DEG, b / DEG, P - (a + b) / DEG], up: back ? b > 0 : b < 0, back, free });
+  }
+  return out;
+}
+// 관절 값 → 어깨·팔꿈치·손목·손끝 자리 (앞으로 풀기). 처음 두 점은 받침
+function raFK(q, J) {
+  const [a, b, c, d] = J.map(v => v * DEG);
+  if (!q.art) { const Z = q.bz + q.h, E = [q.bx + q.L1 * Math.cos(a), q.by + q.L1 * Math.sin(a), Z], W = [E[0] + q.L2 * Math.cos(a + b), E[1] + q.L2 * Math.sin(a + b), Z]; return [[q.bx, q.by, q.bz], [q.bx, q.by, Z], [q.bx, q.by, Z], E, W, [W[0], W[1], Z - q.L3 - J[2]]]; }
+  const at = (u, w) => [q.bx + u * Math.cos(a), q.by + u * Math.sin(a), w], Z = q.bz + q.h, u1 = q.a0 + q.L1 * Math.cos(b), w1 = Z + q.L1 * Math.sin(b), u2 = u1 + q.L2 * Math.cos(b + c), w2 = w1 + q.L2 * Math.sin(b + c); return [at(0, q.bz), at(0, Z), at(q.a0, Z), at(u1, w1), at(u2, w2), at(u2 + q.L3 * Math.cos(b + c + d), w2 + q.L3 * Math.sin(b + c + d))];
+}
+// 한 바퀴 다른 값 가운데 범위 가운데에 (near를 주면 거기에) 가장 가까운 값
+const raWrap = (v, [lo, hi], near) => v + 360 * Math.round(((near ?? (lo + hi) / 2) - v) / 360);
+const raRoom = (q, J) => Math.min(...J.map((v, i) => !q.art && i === 2 ? Infinity : Math.min(v - q.lim[i][0], q.lim[i][1] - v)));
+// 무게 때문에 어깨·팔꿈치·손목이 버티는 토크 (N·m, 위로 버티는 쪽 +)
+function raTorque(q, J) {
+  const [, b, c, d] = J.map(v => v * DEG), e = q.L1 * Math.cos(b), w = e + q.L2 * Math.cos(b + c), t = w + q.L3 * Math.cos(b + c + d), M = [[q.m1, e / 2, 0], [q.me, e, 0], [q.m2, (e + w) / 2, 1], [q.mw, w, 1], [q.m3, (w + t) / 2, 2], [q.pay, t, 2]]; // me는 팔꿈치 축 위, mw는 손목 축 위
+  return [0, e, w].map((x, i) => M.reduce((s, [m, u, g]) => g >= i ? s + m * RA_G * (u - x) / 1000 : s, 0));
+}
+const raLow = (q, J) => Math.min(...raFK(q, J).slice(3).map(p => p[2]));
+// 직선 이동: 끝 자세에서 거꾸로 따라가며 가장 가까운 자세를 고름. got = 끝에서부터 이어진 비율, w = 관절마다 가장 빠른 값, tq = 가장 큰 토크
+function raLine(q, J1, pit) {
+  const N = RA_STEPS, p0 = q.pit0 ?? pit, at = s => [q.x0 + (q.x - q.x0) * s, q.y0 + (q.y - q.y0) * s, q.z0 + (q.z - q.z0) * s, p0 + (pit - p0) * s], T = q.len / q.v, w = [0, 0, 0, 0], tq = [0, 0, 0], L = [{ s: 1, J: J1 }]; let low = raLow(q, J1), room = raRoom(q, J1), J = J1, why = '', stop = null; if (q.art) raTorque(q, J1).forEach((v, i) => { tq[i] = Math.abs(v); });
+  for (let n = N - 1; n >= 0; n--) {
+    const s = n / N, [x, y, z, p] = at(s), C = raIK(q, x, y, z, p).map(c => { const V = c.J.map((v, i) => c.free && i === 0 ? J[0] : !q.art && i === 2 ? v : raWrap(v, q.lim[i], J[i])); return { V, d: Math.max(...V.map((v, i) => !q.art && i === 2 ? 0 : Math.abs(v - J[i]))) }; });
+    if (!C.length) { why = 'far'; stop = s; break; }
+    const b = C.reduce((a, c) => c.d < a.d ? c : a); if (b.d > 30) { why = 'jump'; stop = s; break; }
+    const i = b.V.findIndex((v, i) => v < q.lim[i][0] - 1e-9 || v > q.lim[i][1] + 1e-9); if (i >= 0) { why = 'lim' + i; stop = s; break; }
+    b.V.forEach((v, i) => { w[i] = Math.max(w[i], Math.abs(v - J[i]) / (T / N)); }); J = b.V; low = Math.min(low, raLow(q, J)); room = Math.min(room, raRoom(q, J)); if (q.art) raTorque(q, J).forEach((v, i) => { tq[i] = Math.max(tq[i], Math.abs(v)); }); L.unshift({ s, J });
+  }
+  return { got: stop == null ? 1 : 1 - stop - 1 / N, why, at: stop == null ? null : at(stop), s: stop, w, tq, low, room, L, T, p: s => at(s) };
+}
+// 자세 하나를 판정
+function raJudge(q, c, pit) {
+  const J = c.J.map((v, i) => !q.art && i === 2 ? v : raWrap(v, q.lim[i])), room = raRoom(q, J), ins = J.every((v, i) => v >= q.lim[i][0] - 1e-9 && v <= q.lim[i][1] + 1e-9), ln = q.mv && ins ? raLine(q, J, pit) : null, row = (id, val, lim, need = 1) => ({ id, val, lim, need, s: /^t|speed/.test(id) ? val > 0 ? lim / val : Infinity : null, ok: lim >= val * need - 1e-9 * Math.max(1, Math.abs(val)) });
+  const rows = [row('joint', q.jm, ln ? ln.room : room)], P = raFK(q, J), tq = q.art ? raTorque(q, J) : null, tm = ln && tq ? ln.tq : tq && tq.map(Math.abs);
+  if (!q.art) { rows.push({ ...row('stroke', J[2], q.lim[2][1]), ok: J[2] >= q.lim[2][0] - 1e-9 && J[2] <= q.lim[2][1] + 1e-9 }); }
+  if (q.fl != null) rows.push(row('floor', q.fl, ln ? ln.low : raLow(q, J)));
+  if (tm) tm.forEach((v, i) => { if (q.T[i + 1] != null) rows.push(row('t' + (i + 2), v, q.T[i + 1], q.sf)); });
+  if (q.mv) { rows.push(row('line', 100, ln ? 100 * ln.got : 0)); if (q.wm != null && ln) rows.push(row('speed', Math.max(...ln.w.filter((_, i) => q.art || i !== 2)), q.wm)); }
+  const R = J.map((v, i) => !q.art && i === 2 ? 180 : Math.min(180, v - q.lim[i][0], q.lim[i][1] - v)); return { J, up: c.up, back: c.back, free: c.free, pit, room, ins, ln, rows, P, tq, tm, ok: rows.every(r => r.ok), score: -1e4 * rows.filter(r => !r.ok).length + (ln ? 1e3 * ln.got : 0) + Math.min(180, ln ? ln.room : room) + 0.02 * R.reduce((a, b) => a + b, 0) };
+}
+function raSolve(q) {
+  const dx = q.x - q.bx, dy = q.y - q.by, r = Math.hypot(dx, dy), w = q.z - q.bz - q.h, sum = q.L1 + q.L2, dif = Math.abs(q.L1 - q.L2); let far, max, min;
+  if (!q.art) { far = r; max = sum; min = dif; }
+  else if (q.pit == null) { far = Math.hypot(r - q.a0, w); max = sum + q.L3; min = Math.max(0, dif - q.L3, q.L3 - sum); }
+  else { far = Math.hypot(r - q.a0 - q.L3 * Math.cos(q.pit * DEG), w - q.L3 * Math.sin(q.pit * DEG)); max = sum; min = dif; }
+  const all = [], add = p => { for (const c of raIK(q, q.x, q.y, q.z, p)) all.push([c, p]); };
+  if (q.pit != null) add(q.pit);
+  else { // 손의 각이 자유: 5°마다 + 손목이 닿는 범위의 양 끝과 가운데가 되는 각
+    for (let p = -180; p < 180; p += 5) add(p);
+    const D = far, base = Math.atan2(w, r - q.a0) / DEG, lo = Math.max(dif, Math.abs(D - q.L3)), hi = Math.min(sum, D + q.L3); if (D > 1e-6 && q.L3 > 0 && hi >= lo) for (const s of [lo, (lo + hi) / 2, hi]) { const c = (D * D + q.L3 ** 2 - s * s) / (2 * D * q.L3); if (Math.abs(c) <= 1 + 1e-9) { const a = Math.acos(Math.max(-1, Math.min(1, c))) / DEG; add(raNorm(base + a)); if (a > 1e-9) add(raNorm(base - a)); } }
+  }
+  const pick = q.el === 'auto' ? all : all.filter(([c]) => (q.el === 'up') === c.up || Math.abs(c.J[q.art ? 2 : 1]) < 1e-5); let list = pick.map(([c, p]) => raJudge(q, c, p)), b = null; for (const c of list) if (!b || c.score > b.score + 1e-9) b = c;
+  if (b) list = (q.pit == null ? all.filter(([, p]) => p === b.pit).map(([c, p]) => raJudge(q, c, p)) : all.map(([c, p]) => raJudge(q, c, p)));
+  if (b && b.back) far = q.art && q.pit != null ? Math.hypot(b.P[4][0] - b.P[2][0], b.P[4][1] - b.P[2][1], b.P[4][2] - b.P[2][2]) : Math.hypot(b.P[5][0] - b.P[2][0], b.P[5][1] - b.P[2][1], b.P[5][2] - b.P[2][2]);
+  const R = (id, val, lim, ok) => ({ id, val, lim, need: 1, s: null, ok }), rows = [R('reach', far, max, !!all.length || far <= max), R('near', min, far, !!all.length || far >= min), ...(b ? b.rows : [])];
+  const TW = q.art ? raTorque(q, [0, 0, 0, 0]) : null; return { q, rows, ok: !!b && rows.every(r => r.ok), b, list, far, max, min, TW, r };
+}
+const raNorm = a => ((a + 180) % 360 + 360) % 360 - 180, raCalc = k => raSolve(raIn(k));
+// 관절마다 0.1°씩 틀릴 때 손끝이 벗어나는 가장 큰 거리 (각 축에서 손끝까지 거리의 합)
+function raErr(q, b) { const P = b.P, d = (a, c) => Math.hypot(a[0] - c[0], a[1] - c[1], q.art ? a[2] - c[2] : 0), T = P[5]; return 0.1 * DEG * (Math.hypot(T[0] - q.bx, T[1] - q.by) + (q.art ? d(T, P[2]) + d(T, P[3]) + d(T, P[4]) : d(T, P[3]))); }
+function raRead(ids) { // 바디 하나 = 손끝을 보낼 자리, 둘 = 시작점 → 보낼 자리 (바디를 감싸는 상자의 가운데)
+  const L = ids.map(findBody).filter(Boolean); if (!L.length || L.length > 2) throw new Error('손끝을 보낼 바디를 하나 고르거나, 시작점과 보낼 자리의 바디를 차례로 둘 고르세요');
+  const C = L.map(b => new THREE.Box3().setFromBufferAttribute(b.geom.attributes.position).getCenter(V3()).toArray().map(v => +v.toFixed(3) || 0)), t = C[C.length - 1], o = { x: t[0], y: t[1], z: t[2] }; return L.length === 2 ? { ...o, mv: true, x0: C[0][0], y0: C[0][1], z0: C[0][2] } : o;
+}
+const raPts = P => P.filter((p, i) => !i || Math.hypot(p[0] - P[i - 1][0], p[1] - P[i - 1][1], p[2] - P[i - 1][2]) > 1e-6);
+function raMake(k, put) { // 이 자세의 팔을 3D 스케치 + 둥근 봉으로
+  const c = raCalc(k); if (!c.b) throw new Error('손끝이 닿지 않아 팔을 만들 수 없습니다'); if ((state.paths3 || []).length >= P3_MAX) throw new Error(`3D 스케치는 ${P3_MAX}개까지입니다`);
+  let V = raPts(c.b.P.map(p => V3(...p).toArray())); V = V.filter((p, i) => { if (!i || i === V.length - 1) return true; const a = V3().subVectors(V3(...p), V3(...V[i - 1])).normalize(), b = V3().subVectors(V3(...V[i + 1]), V3(...p)).normalize(); return a.angleTo(b) > 1e-5; });
+  const th = V.map((p, i) => !i || i === V.length - 1 ? 0 : V3().subVectors(V3(...p), V3(...V[i - 1])).angleTo(V3().subVectors(V3(...V[i + 1]), V3(...p)))); let d = 0.12 * Math.min(c.q.L1, c.q.L2);
+  for (let i = 0; i + 1 < V.length; i++) { const s = Math.tan(th[i] / 2) + Math.tan(th[i + 1] / 2); if (s > 1e-9) d = Math.min(d, 1.8 * V3(...V[i]).distanceTo(V3(...V[i + 1])) / s); }
+  if (Math.max(...th) > 160 * DEG || d < 0.002 * (c.q.L1 + c.q.L2)) throw new Error('팔이 너무 접혀 있어 이어진 봉으로 만들 수 없습니다'); d = +d.toPrecision(3);
+  const w = p3New({ kind: 'line', br: 0, closed: false, pts: V.map(p => [...p.map(v => +v.toFixed(6) || 0), '']) }); p3Push(w); return 'b' + put({ ...clone(DEFAULTS.pipe), type: 'pipe', p3: w.id, d, t: 0 }).id;
+}
+function raSVG(c) { // 옆에서 본 팔(손끝 쪽이 오른쪽) + 위에서 본 팔. 옅은 칸 = 손끝이 닿는 곳
+  const { q, b } = c, M = q.a0 + q.L1 + q.L2 + (q.art ? q.L3 : 0), f = v => +v.toFixed(1), tx = (x, y, s, an = 'middle') => `<text x="${f(x)}" y="${f(y)}" text-anchor="${an}">${esc(s)}</text>`, Ps = q.pit != null || !q.art ? [q.pit] : Array.from({ length: 24 }, (_, i) => i * 15 - 180), H = 330;
+  const inL = (J, from) => J.every((v, i) => i < from || (!q.art && i === 2 ? v : raWrap(v, q.lim[i])) >= q.lim[i][0] - 1e-9 && (!q.art && i === 2 ? v : raWrap(v, q.lim[i])) <= q.lim[i][1] + 1e-9), can = (x, y, z, from) => Ps.some(p => raIK(q, x, y, z, p).some(s => inL(s.J, from)));
+  const pic = (x0, wd, side) => {
+    const u0 = side ? -0.45 * M : -1.06 * M, u1 = 1.06 * M, zs = q.bz + q.h, v0 = side ? Math.min(zs - 0.9 * M, q.bz, q.z - q.bz) : -1.06 * M, v1 = side ? zs + 1.06 * M : 1.06 * M, s = Math.min(wd / (u1 - u0), (H - 34) / (v1 - v0)), ox = x0 + (wd - s * (u1 - u0)) / 2, X = u => ox + s * (u - u0), Y = v => 14 + s * (v1 - v), cl = (v, a, z) => Math.max(a, Math.min(z, v)); let cells = '';
+    const n = 46, d = (u1 - u0) / n; for (let j = 0; j * d < v1 - v0; j++) { const v = v0 + (j + 0.5) * d; let a = null; for (let i = 0; i <= n; i++) { const u = u0 + (i + 0.5) * d, on = i < n && (side ? u >= 0 && can(q.bx + u, q.by, v, 1) : can(q.bx + u, q.by + v, q.z, 0)); if (on && a == null) a = i; if (!on && a != null) { cells += `M${f(X(u0 + a * d))} ${f(Y(v - d / 2))}H${f(X(u0 + i * d))}V${f(Y(v + d / 2))}H${f(X(u0 + a * d))}z`; a = null; } } }
+    const e = b && b.back ? -1 : 1, J1 = b ? b.J[0] * DEG : 0, map = p => side ? [e * ((p[0] - q.bx) * Math.cos(J1) + (p[1] - q.by) * Math.sin(J1)), p[2]] : [p[0] - q.bx, p[1] - q.by], tip = side ? [c.r, q.z] : [q.x - q.bx, q.y - q.by], ln = L => L.map((p, i) => `${i ? 'L' : 'M'}${f(X(p[0]))} ${f(Y(p[1]))}`).join('');
+    const path = q.mv ? `<path class="shF" stroke-dasharray="4 3" d="${ln(Array.from({ length: 41 }, (_, i) => { const t = i / 40, x = q.x0 + (q.x - q.x0) * t - q.bx, y = q.y0 + (q.y - q.y0) * t - q.by; return side ? [Math.hypot(x, y), q.z0 + (q.z - q.z0) * t] : [x, y]; }))}"/>` : '';
+    let arm = ''; if (b) { const P = b.P.map(map); arm = `<path class="shL" style="stroke-width:5;stroke-linecap:round;stroke-linejoin:round" d="${ln(P)}"/>` + P.slice(side && q.art ? 2 : 1, 5).map(p => `<circle class="shS" cx="${f(X(p[0]))}" cy="${f(Y(p[1]))}" r="4"/>`).join(''); }
+    const tX = cl(X(tip[0]), x0 + 2, x0 + wd - 2), tY = cl(Y(tip[1]), 4, H - 8), fl = side && q.fl != null && q.fl > v0 && q.fl < v1 ? `<path class="shB" d="M${f(x0)} ${f(Y(q.fl))}H${f(x0 + wd)}"/>` : '';
+    return `<path class="shA" d="${cells}"/>${fl}${path}${arm}<path class="shF" d="M${f(tX - 6)} ${f(tY)}H${f(tX + 6)}M${f(tX)} ${f(tY - 6)}V${f(tY + 6)}"/>${side ? '' : `<circle class="shD" cx="${f(X(0))}" cy="${f(Y(0))}" r="4"/>`}${tx(x0 + wd / 2, H - 4, side ? 'Z ↑' : 'X →  Y ↑')}`;
+  };
+  return `<div class="shg"><figure><figcaption><span>왼쪽은 옆에서, 오른쪽은 위에서 본 팔 — 옅은 칸은 손끝이 닿는 곳, 십자는 보낼 자리</span></figcaption><svg viewBox="0 0 640 ${H}" translate="no" aria-hidden="true" id="raFig">${pic(0, 310, true)}${pic(330, 310, false)}</svg></figure></div>`;
+}
+const RA_WHY = { far: '팔이 닿지 않습니다', jump: '관절이 갑자기 크게 돌아야 합니다 (받침 축 둘레)' }, raWhy = (q, w) => RA_WHY[w] || `관절 범위를 벗어납니다 — ${RA_JN[q.kind][+w.slice(3)]}`;
+const raUnit = (q, i) => !q.art && i === 2 ? 'mm' : '°', raV = (v, q, i) => `${+v.toFixed(2) || 0}${raUnit(q, i) === '°' ? '°' : ' mm'}`;
+CALC.arm = {
+  key: 'robotarms', pre: 'RA', def: RA_DEF, blank: new Set(['pit', 'fl', 'pit0', 'wm', 'T2', 'T3', 'T4']), sel: { kind: RA_KINDS, el: RA_ELB }, calc: raCalc, title: '로봇 팔 자세 계산', csv: 'draftline-robot-arm.csv', i: 0, msg: '',
+  words: ['계산할 로봇 팔', '로봇 팔 추가', '로봇 팔 이름', '이 로봇 팔 지우기', '팔 길이와 관절 범위, 손끝을 보낼 자리를 넣으면 관절마다 몇 도로 돌려야 하는지 찾습니다. [로봇 팔 추가]를 누르세요.', '고른 바디 자리로 손끝 보내기'], read: raRead,
+  checks: { reach: ['어깨에서 뻗어야 할 거리', 'mm'], near: ['어깨에서 떨어진 거리', 'mm'], joint: ['관절 범위 끝까지 남은 각', '°'], stroke: ['손끝을 내리는 거리', 'mm'], floor: ['팔에서 가장 낮은 곳의 높이', 'mm'], t2: ['어깨가 버티는 토크', 'N·m'], t3: ['팔꿈치가 버티는 토크', 'N·m'], t4: ['손목이 버티는 토크', 'N·m'], line: ['곧게 갈 수 있는 구간', '%'], speed: ['관절이 도는 빠르기', '°/s'] },
+  changed(k, f, was) { if (f === 'kind' && was !== k.kind && RA_PRE[was]) for (const p in RA_PRE[was]) if (k[p] === RA_PRE[was][p]) k[p] = RA_PRE[k.kind][p]; },
+  form(k) {
+    const art = k.kind !== 'scara', N = RA_JN[k.kind], rng = RA_JK[k.kind].flatMap((j, i) => [['lo' + j, `${N[i]} 가장 작은 값`], ['hi' + j, `${N[i]} 가장 큰 값`]]);
+    return [['손끝을 보낼 자리', [['kind', '로봇 팔 종류', RA_KINDS], ['x', '손끝을 보낼 X (mm)'], ['y', '손끝을 보낼 Y (mm)'], ['z', '손끝을 보낼 Z (mm)'], art ? ['pit', '손이 향할 각 (°)', '알아서'] : ['pit', '손을 돌릴 각 (°)', '0'], ['el', '팔꿈치를 꺾는 쪽', RA_ELB]]],
+      ['팔 치수와 받침', [['h', '받침에서 어깨까지 높이 (mm)'], ...(art ? [['a0', '어깨가 받침 축에서 나온 거리 (mm)']] : []), ['L1', '첫째 팔 길이 (mm)'], ['L2', '둘째 팔 길이 (mm)'], ['L3', '손목에서 손끝까지 길이 (mm)'], ['bx', '받침 X (mm)'], ['by', '받침 Y (mm)'], ['bz', '받침 Z (mm)'], ['fl', '바닥 높이 Z (mm)', '–']]],
+      [art ? '관절이 돌 수 있는 범위 (°)' : '관절이 돌 수 있는 범위 (°, 손끝 내리기는 mm)', [...rng, ['jm', '남겨 둘 관절 각 (°)']]],
+      ['곧게 움직이기', [['mv', '시작점에서 그 자리까지 곧게 움직임', true], ...(k.mv ? [['x0', '시작점 X (mm)'], ['y0', '시작점 Y (mm)'], ['z0', '시작점 Z (mm)'], ['pit0', '시작할 때 손의 각 (°)', '–'], ['v', '손끝 빠르기 (mm/s)'], ['wm', '관절이 낼 수 있는 빠르기 (°/s)', '–'], ['np', '경로 표의 칸 수']] : [])]],
+      ...(art ? [['무게와 모터', [['pay', '들 물건의 무게 (kg)'], ['m1', '첫째 팔 무게 (kg)'], ['m2', '둘째 팔 무게 (kg)'], ['m3', '손 무게 (kg)'], ['me', '팔꿈치 모터 무게 (kg)'], ['mw', '손목 모터 무게 (kg)'], ...[2, 3, 4].map(i => ['T' + i, `${N[i - 1]} 모터 토크 (N·m)`, '–']), ['sf', '관절 토크 안전율']]]] : [])];
+  },
+  info(k, c) {
+    const { q, b } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`]; if (!b) return [u('어깨에서 뻗어야 할 거리', c.far, 'mm'), u('뻗을 수 있는 가장 먼 거리', c.max, 'mm')];
+    return [['관절 값', b.J.map((v, i) => raV(v, q, i)).join(', ')], ...(q.art ? [['손이 향하는 각', `${+b.pit.toFixed(2)}°`]] : []), u('뻗을 수 있는 가장 먼 거리', c.max, 'mm'), ...(b.ln ? [u('움직이는 거리', q.len, 'mm'), u('움직이는 시간', b.ln.T, 's')] : []), ...(q.art ? [['이 자세에서 버티는 토크 (어깨, 팔꿈치, 손목)', `${b.tq.map(v => bjF(Math.abs(v))).join(', ')} N·m`], ['옆으로 쭉 뻗었을 때 토크 (어깨, 팔꿈치, 손목)', `${c.TW.map(bjF).join(', ')} N·m`]] : []), u('관절마다 0.1°씩 틀릴 때 손끝 오차', raErr(q, b), 'mm')];
+  },
+  out(k, c) {
+    const { q, b } = c, ck = this.checks, N = RA_JN[q.kind], e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, th = L => L.map(t => `<th style="text-align:right">${t}</th>`).join(''), ln = b && b.ln;
+    let h = `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>자세 검사</th>${th(['계산값', '한계값'])}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => { const lo = ['near', 'joint', 'floor', 'line'].includes(r.id); return `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(lo ? r.lim : r.val, ck[r.id][1])}</td><td class="n">${lo ? '≥' : '≤'} ${cLim(lo ? r.val : r.lim / r.need, ck[r.id][1])}</td><td>${cVd(r.ok)}</td></tr>`; }).join('')}</tbody></table></div>`;
+    if (!b) h += e('raNo', c.far > c.max ? `손끝이 닿지 않습니다 — <span>모자라는 거리</span> <b translate="no">${bjF(c.far - c.max)} mm</b>` : c.far < c.min ? `너무 가까워 팔을 접어도 닿지 않습니다 — <span>모자라는 거리</span> <b translate="no">${bjF(c.min - c.far)} mm</b>` : '고른 쪽으로 꺾어서는 닿지 않습니다 — 팔꿈치를 꺾는 쪽을 바꾸세요.');
+    else {
+      if (b.free) h += e('raFree', '손끝이 받침 축 바로 위라 받침은 어느 각이어도 됩니다 — 0°로 두었습니다.');
+      if (Math.abs(b.J[q.art ? 2 : 1]) < 2) h += e('raFlat', '팔이 거의 쭉 펴져 있습니다 — 조금만 움직여도 관절이 크게 돕니다.');
+      if (q.mv && ln && ln.why) h += `<p class="hint err" id="raStop"><span>곧게 가다가 막히는 자리</span> <b translate="no">X ${bjF(ln.at[0])}, Y ${bjF(ln.at[1])}, Z ${bjF(ln.at[2])}</b> — <span>${raWhy(q, ln.why)}</span></p>`;
+      h += `<div class="cfgwrap"><table class="xtable" id="raJ"><thead><tr><th>관절 이름</th>${th(['보낼 값', '가장 작은 값', '가장 큰 값', '남은 여유', ...(ln ? ['가장 빠를 때'] : [])])}</tr></thead><tbody>${b.J.map((v, i) => { const [lo, hi] = q.lim[i], m = Math.min(v - lo, hi - v); return `<tr><td>${N[i]}</td><td class="n"><b>${raV(v, q, i)}</b></td><td class="n">${raV(lo, q, i)}</td><td class="n">${raV(hi, q, i)}</td><td class="n"${m < -1e-9 ? ' style="color:var(--danger,#d0453a)"' : ''}>${raV(m, q, i)}</td>${ln ? `<td class="n">${bjF(ln.w[i])} ${raUnit(q, i)}/s</td>` : ''}</tr>`; }).join('')}</tbody></table></div>`;
+    }
+    h += raSVG(c); if (!b) return h;
+    if (c.list.length > 1) h += `<div class="cfgwrap"><table class="xtable" id="raS"><thead><tr><th>같은 자리에 닿는 자세</th>${th(['J1', 'J2', 'J3', 'J4'])}<th>목표 판정</th></tr></thead><tbody>${c.list.map(s => { const same = s.J.every((v, i) => Math.abs(v - b.J[i]) < 1e-9), t = (q.art ? s.up ? '팔꿈치 위로' : '팔꿈치 아래로' : s.up ? '팔꿈치 왼쪽으로' : '팔꿈치 오른쪽으로') + (s.back ? ' (받침을 뒤로 돌림)' : ''); return `<tr><td>${same ? `<b>${t}</b>` : t}</td>${s.J.map((v, i) => `<td class="n">${raV(v, q, i)}</td>`).join('')}<td>${cVd(s.ok)}</td></tr>`; }).join('')}</tbody></table></div>`;
+    return h + `<div class="row stkh"><button class="btn" id="cMake">이 자세의 팔을 바디로 만들기</button></div>`;
+  },
+  make: raMake, made: '이 자세의 로봇 팔을 봉 모양 바디로 만들었습니다',
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, { q, b } = c, o = x => x ? '합격' : '불합격', n = v => +v.toFixed(4) || 0; let t = '\ufeff자세 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => { const lo = ['near', 'joint', 'floor', 'line'].includes(r.id); return [this.checks[r.id][0], bjF(lo ? r.lim : r.val), bjF(lo ? r.val : r.lim / r.need), this.checks[r.id][1], o(r.ok)].join(','); }).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, x]) => `${s(a)},${s(x)}`).join('\n');
+    if (b) t += '\n\n관절 이름,보낼 값,가장 작은 값,가장 큰 값,단위\n' + b.J.map((v, i) => [s(RA_JN[q.kind][i]), n(v), ...q.lim[i], raUnit(q, i)].join(',')).join('\n');
+    if (b && b.ln && !b.ln.why) t += '\n\n움직임 경로 표\n시간 (s),X,Y,Z,J1,J2,J3,J4\n' + raTable(c).map(r => [r.t, ...r.p, ...r.J].map(n).join(',')).join('\n'); return t;
+  },
+  hint: k => `<p class="hint">${k && k.kind === 'scara' ? '각은 위에서 봐 +X에서 반시계 방향이 양수입니다. 둘째 팔 각은 첫째 팔에서 꺾인 각, 손을 돌릴 각은 +X에서 잰 손끝의 방향입니다. 손끝 내리기는 어깨 높이에서 손 길이를 뺀 자리부터 내려간 거리입니다.' : '받침 각은 위에서 봐 +X에서 반시계, 어깨 각은 수평에서 첫째 팔이 올라간 각, 팔꿈치와 손목 각은 앞 팔에서 꺾인 각이고 위로 꺾이면 양수입니다. 손이 향할 각은 0°가 바깥쪽 수평, -90°가 똑바로 아래입니다. 비워 두면 여유가 가장 큰 각을 찾습니다.'}</p><p class="hint">서보에 보내는 값은 조립한 방향과 0점에 따라 다릅니다 — 관절마다 더하거나 뒤집어 맞추세요. 손목을 비트는 축과 옆으로 기울이는 축은 없으므로 6축 로봇은 계산할 수 없습니다.</p><p class="hint">팔은 굵기가 없는 선으로 봅니다. 팔끼리나 다른 바디에 부딪히는지, 팔이 휘는 양, 가속할 때 드는 토크는 보지 않습니다. 토크는 팔 무게가 길이의 가운데에 있다고 보고 멈춰서 버티는 값입니다. 곧은 이동은 ${RA_STEPS}칸으로 나눠 보고 고른 빠르기로 간다고 봅니다.</p>`,
+};
+// 경로 표: 시작점에서 보낼 자리까지 np칸 — 자세는 이미 따라간 목록에 가장 가까운 것을 골라 정확히 다시 풂
+function raTable(c) {
+  const { q, b } = c, { L, T, p } = b.ln; return Array.from({ length: q.np + 1 }, (_, i) => {
+    const s = i / q.np, [x, y, z, pi] = p(s), near = L[Math.round(s * RA_STEPS)].J, S = raIK(q, x, y, z, pi).map(a => a.J.map((v, j) => a.free && j === 0 ? near[0] : !q.art && j === 2 ? v : raWrap(v, q.lim[j], near[j]))), d = J => Math.max(...J.map((v, j) => Math.abs(v - near[j]))); return { t: s * T, p: [x, y, z], J: S.length ? S.reduce((a, J) => d(J) < d(a) ? J : a) : near };
+  });
+}
+CALC.arm.args = { kind: 'kind', x: 'x', y: 'y', z: 'z', pitch: 'pit', yaw: 'pit', elbow: 'el', h: 'h', offset: 'a0', L1: 'L1', L2: 'L2', L3: 'L3', baseX: 'bx', baseY: 'by', baseZ: 'bz', margin: 'jm', floor: 'fl', x0: 'x0', y0: 'y0', z0: 'z0', pitch0: 'pit0', yaw0: 'pit0', speed: 'v', maxSpeed: 'wm', steps: 'np', payload: 'pay', m1: 'm1', m2: 'm2', m3: 'm3', elbowMass: 'me', wristMass: 'mw', T2: 'T2', T3: 'T3', T4: 'T4', target: 'sf', lo1: 'lo1', hi1: 'hi1', lo2: 'lo2', hi2: 'hi2', lo3: 'lo3', hi3: 'hi3', lo3s: 'lo3s', hi3s: 'hi3s', lo4: 'lo4', hi4: 'hi4' };
+CALC.arm.fix = (q, bad, o) => {
+  const kd = q.kind ||= 'art', no = kd === 'art' ? ['yaw', 'yaw0', 'lo3s', 'hi3s'] : ['pitch', 'pitch0', 'offset', 'lo3', 'hi3', 'm1', 'm2', 'm3', 'elbowMass', 'wristMass', 'T2', 'T3', 'T4', 'target', 'payload']; for (const a of no) if (o[a] != null) bad(`${a} — kind:'${kd}'에서는 쓰지 않는 항목입니다`);
+  for (const p of ['x', 'y', 'z']) if (!(p in q)) bad('to:[x, y, z] 또는 bodies를 넣으세요'); for (const p in RA_PRE[kd]) if (!(p in q)) q[p] = RA_PRE[kd][p];
+  if (kd === 'scara' && !('pit' in q)) q.pit = 0; if (o.pitch === null) q.pit = ''; if (o.floor === null) q.fl = ''; if (['x0', 'y0', 'z0'].some(p => o[p] != null)) q.mv = true; else if (!q.mv) for (const a of ['speed', 'maxSpeed', 'steps', 'pitch0', 'yaw0']) if (o[a] != null) bad(`${a} — from:[x, y, z]를 함께 넣으세요`);
+};
+function raCalcScript(o, put) {
+  const bad = m => { throw new Error('cad.armPose: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {이름: 값, …} 형식이어야 합니다');
+  const { to, from, base, limits, make, ...p } = o, xyz = (v, n, K) => { if (v == null) return; if (!Array.isArray(v) || v.length !== 3) bad(`${n}은(는) [x, y, z] 형식이어야 합니다`); K.forEach((a, i) => { p[a] = v[i]; }); }; xyz(to, 'to', ['x', 'y', 'z']); xyz(from, 'from', ['x0', 'y0', 'z0']); xyz(base, 'base', ['baseX', 'baseY', 'baseZ']);
+  if (limits != null) { if (!Array.isArray(limits) || limits.length !== 4 || limits.some(l => l != null && !(Array.isArray(l) && l.length === 2))) bad('limits는 [[작은 값, 큰 값], …] 네 줄입니다 (null = 기본값)'); limits.forEach((l, i) => { if (l) { const j = i === 2 && p.kind === 'scara' ? '3s' : i + 1; p['lo' + j] = l[0]; p['hi' + j] = l[1]; } }); }
+  const { k, c } = calcScript(CALC.arm, 'armPose', p), r = cRd, { q, b } = c, P = s => ({ joints: s.J.map(v => +v.toFixed(8) || 0), elbow: q.art ? s.up ? 'up' : 'down' : s.up ? 'left' : 'right', back: s.back, ok: s.ok });
+  const out = { name: k.name, kind: k.kind, ok: c.ok, reachable: !!b, checks: cChecks(c), distance: r(c.far), maxReach: r(c.max), minReach: r(c.min) }; if (!b) { if (make) bad('손끝이 닿지 않아 팔을 만들 수 없습니다'); return out; }
+  Object.assign(out, P(b), { ok: c.ok, pitch: r(b.pit), points: b.P.map(a => a.map(v => +v.toFixed(6) || 0)), solutions: c.list.map(P), tipError: r(raErr(q, b)), ...(q.art ? { torque: b.tq.map(v => +v.toFixed(9) || 0), worstTorque: c.TW.map(r) } : {}) }); if (b.ln) out.move = { ok: !b.ln.why, percent: +(100 * b.ln.got).toFixed(3), time: r(b.ln.T), jointSpeed: b.ln.w.map(r), ...(b.ln.why ? { stop: b.ln.at.slice(0, 3).map(r), reason: b.ln.why.startsWith('lim') ? 'limit J' + (+b.ln.why.slice(3) + 1) : b.ln.why } : { table: raTable(c).map(t => ({ t: r(t.t), p: t.p.map(r), joints: t.J.map(v => +v.toFixed(8) || 0) })) }) };
+  if (make) { try { out.body = raMake(k, put); } catch (e) { bad(e.message); } } return out;
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -16257,6 +16439,7 @@ cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지
 cad.vbeltCalc({section:'A'|'B'|'C'|'D'|'3VX'|'5VX'|'5V'|'8V'|'custom', power(kW), rpm(구동 풀리), KS(충격 계수), d1, d2(구동·피동 풀리 mm), dia:'pitch'|'out', center(mm), belt(번호 — 빼면 알맞은 길이), count(가닥 수 — 빼면 필요한 만큼), rating(가닥당 정격 kW)   custom: rating, mass(kg/m), minD, width   또는 bodies:[구동, 피동], save}) → {checks, belt, count, neededCount, center, perBelt, staticTension(N), shaftLoad, pushDistance, pushForce, frequency(Hz), compare, ok}  V벨트 전동   cad.vbeltCalcs() → 저장한 계산
 cad.screwCalc({kind:'ball'|'tr', d, pitch(볼나사는 리드 mm), speed(mm/s), travel(mm), mass(kg), force(N, 나가는 쪽을 거스름), angle(0 수평 ~ 90 수직), accel(초), guideMu, holdForce(되돌아올 때도 force), mount:'fp'|'ff'|'pp'|'fo', length, root, drag(N·m), collarMu, collarD, yield, target, buckling, selfLock   볼나사: Ca, C0(kN), eff(%), fw, life(시간)   사다리꼴: starts, mu, nut:'bronze'|'pom' 또는 pressLimit·pvLimit, nutLength   또는 bodies:[나사 봉], save}) → {torque, torqueOut, torqueBack, holdTorque(N·m), selfLocking, rpm, power(W), criticalSpeed, bucklingForce, life(시간), neededCa, checks, smallest, ok}  이송 나사   cad.screwCalcs() → 저장한 계산
 cad.pressCalc({kind:'bend', thickness, length(mm), material:'spcc'|'steel'|'ss'|'al5'|'al6'|'cu'|'brass', V, method:'air'|'bot'|'coin', radius, flange, dieLimit(kN/m)   kind:'punch', thickness, shape:'round'|'rect'|'peri', d 또는 a·b 또는 perimeter, count, strip(%), sheared, punchLimit(MPa)   같이: capacity(kN), margin, tensile·shear(MPa) 등 재질 값, 또는 bodies:[판금 바디], save}) → {force, perMeter, V, radius, minFlange, maxLength, bestV 또는 punchForce, stripForce, clearance, maxCount, maxThickness, checks, ok}  판금 굽힘·펀칭 힘   cad.pressCalcs() → 저장한 계산
+cad.armPose({kind:'art'(수직 다관절)|'scara'(수평 다관절), to:[x, y, z], pitch(손이 향할 각, null = 알아서) 또는 yaw(스카라), elbow:'auto'|'up'|'down', h(어깨 높이), offset, L1, L2, L3, base:[x, y, z], limits:[[작은 값, 큰 값] 네 줄], margin(°), floor(null = 안 봄), from:[x, y, z](곧게 움직일 때), speed(mm/s), maxSpeed(°/s), steps, pitch0, payload, m1, m2, m3, elbowMass, wristMass(kg), T2, T3, T4(N·m), target, 또는 bodies:[보낼 바디] · [시작, 보낼 바디], make, save}) → {reachable, joints:[J1, J2, J3, J4], elbow, solutions, points, torque, worstTorque, tipError, move:{ok, percent, time, jointSpeed, stop, table}, checks, ok}  로봇 팔 자세 (역기구학)   cad.armPoses() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -17276,6 +17459,8 @@ function scriptAPI(logf) {
     screwCalcs(list) { return calcList('lead', 'screwCalcs', list); },
     pressCalc(o) { sync(); const r = pbCalcScript(o); if (o.save) stale = true; return r; }, // 판금: 굽힘 힘·V 다이 폭, 펀칭 힘·다이 틈
     pressCalcs(list) { return calcList('brake', 'pressCalcs', list); },
+    armPose(o) { sync(); const r = raCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 로봇 팔: 손끝 자리 → 관절 각 (역기구학)
+    armPoses(list) { return calcList('arm', 'armPoses', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -21233,6 +21418,7 @@ function command(c) {
     case 'vbeltcalc': return openCalc(CALC.vbelt);
     case 'screwcalc': return openCalc(CALC.lead);
     case 'presscalc': return openCalc(CALC.brake);
+    case 'armcalc': return openCalc(CALC.arm);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
