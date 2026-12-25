@@ -10,6 +10,7 @@ import { videoFormats, encodeVideo } from './video.js';
 import { turnPlan, turnGcode, TURN_INSERTS, TURN_BARS } from './lathe.js';
 import { brepBest, writeStep, cleanMesh, STEP_MAX } from './step.js';
 import { PAPERS, TILE_MAX, TILE_FOOT, entPath, tilePlan, sheetOps, sheetSVG, pagesPDF } from './print1.js';
+import { PAPER_FACES, paperUnfold, paperPack, pieceItems } from './paper.js';
 import { qrEncode, qrLoops, QR_LEVELS, QR_MAX } from './qr.js';
 import { stepText, stepScan, stepMesh, stepPlace, STEP_DETAIL } from './stepin.js';
 import { readGcode, gcodeAt, gcodeLow, gcodeTop, gcodeSections, GC_SIM_MAX, GC_RAPID } from './gcode.js';
@@ -15477,7 +15478,7 @@ function ptRun(o, ids) {
 }
 function ptPages(R) { // 모든 장 → [{T, ops, label, name}]
   let no = 0; const { fx, fy } = R.opt;
-  return R.plans.flatMap(p => p.T.sheets.map(s => ({ T: p.T, label: s.label, name: p.name, ops: sheetOps(p.T, s, { no: ++no, total: R.total, name: p.name, one: '1:1', fx, fy, first: no === 1 }) })));
+  return R.plans.flatMap(p => p.T.sheets.map(s => ({ T: p.T, label: s.label, name: p.name, ops: sheetOps(p.T, s, { no: ++no, total: R.total, name: p.name, one: R.one || '1:1', fx, fy, first: no === 1 && !R.one }) })));
 }
 function ptGlyphs(s) { // 기본 PDF 글꼴에 없는 글자 → 윤곽 (대문자 높이 1)
   const o = textOutline(s, 'sans', false); return o.shapes.flatMap(q => [q.outer, ...q.holes]).map(P => P.map(p => [(p[0] - o.left) / o.cap, (o.base - p[1]) / o.cap]));
@@ -15537,6 +15538,107 @@ function print1Script(o = {}) {
   let R; try { R = ptRun(c, L || []); } catch (e) { bad(e.message); }
   const rd = v => +v.toFixed(6), P = svg ? ptPages(R) : null;
   return { pages: R.total, groups: R.plans.map(p => ({ ...(p.id ? { id: p.id } : {}), name: p.name, width: rd(p.T.w), height: rd(p.T.h), cols: p.T.nx, rows: p.T.ny, page: [rd(p.T.PW), rd(p.T.PH)], sheets: p.T.sheets.map(s => s.label) })), notes: R.notes, ...(svg ? { svg: P.map((p, i) => sheetSVG(p.T, p.ops, 'c' + i)) } : {}), ...(pdf ? { pdf: ptPDF(R) } : {}) };
+}
+// ---------------------------------------------------------------- 종이 모형 (펼치기·날개·모아 놓기는 paper.js, 쪽 나누기·PDF는 print1.js)
+// 바디 겉면을 펼쳐 오려 붙이는 도면. 설정은 브라우저에 저장, 프린터 배율 보정(자를 잰 값)은 실제 크기 인쇄와 같이 씀
+const PC_DEF = { scale: 100, tab: 6, faces: 0, nums: true, fit: true, inside: false, paper: 'A4', W: 210, H: 297, orient: 'auto', margin: 10 }, PC_KEY = 'draftline.papercraft';
+function cleanPaper(v) {
+  const o = { ...PC_DEF }; if (!v || typeof v !== 'object') return o;
+  for (const [k, L] of [['paper', PT_PAPER], ['orient', PT_OR]]) if (L.some(q => q[0] === v[k])) o[k] = v[k];
+  for (const k of ['scale', 'tab', 'faces', 'W', 'H', 'margin']) { const x = stkStr(v[k]); if (x !== '') o[k] = x; }
+  for (const k of ['nums', 'fit', 'inside']) if (typeof v[k] === 'boolean') o[k] = v[k];
+  return o;
+}
+let pcOpt = cleanPaper((() => { try { return JSON.parse(localStorage.getItem(PC_KEY) || 'null'); } catch (_) { return null; } })()), pcMemo = null;
+const pcBase = new WeakMap(); // 바디 형상 → 틈 없는 삼각형 좌표
+function pcMesh(b, faces) {
+  let P = pcBase.get(b.geom);
+  if (!P) { let g; try { g = infillBase(b.geom); } catch { g = healedGeom(b.geom); } if (openEdgesOf(g)) throw new Error(`${b.name}: 바디 메시에 틈이 있어 펼칠 수 없습니다`); P = g.attributes.position.array; pcBase.set(b.geom, P); }
+  if (!faces || P.length / 9 <= faces) return P;
+  const w = vertPool(1e-6), I = []; for (let i = 0; i < P.length; i += 3) I.push(w.id([P[i], P[i + 1], P[i + 2]])); const q = simplifyMesh(new Float32Array(w.V.flat()), new Uint32Array(I), faces), R = new Float64Array(q.i.length * 3); q.i.forEach((v, k) => { for (let d = 0; d < 3; d++) R[k * 3 + d] = q.v[v * 3 + d]; }); return R;
+}
+function pcRun(o, ids, corr = [ptOpt.rx, ptOpt.ry]) {
+  const scale = stkNum(o.scale, '모형 크기'), tab = stkNum(o.tab, '날개 폭'), faces = stkNum(o.faces, '줄일 면 수');
+  if (!(scale >= 0.1 && scale <= 10000)) throw new Error('모형 크기는 0.1 ~ 10000 % 사이여야 합니다');
+  if (!(tab >= 0 && tab <= 50)) throw new Error('날개 폭은 0 ~ 50 mm 사이여야 합니다');
+  if (!(faces === 0 || (Number.isInteger(faces) && faces >= 4 && faces <= 20000))) throw new Error('줄일 면 수는 0(그대로) 또는 4 ~ 20000 사이의 정수여야 합니다');
+  const opt = ptCheck({ ...o, overlap: 10, mirror: o.inside, skip: true, rx: corr[0], ry: corr[1] }), notes = [], warn = [];
+  const vis = drawBodies(), sel = vis.filter(b => selSet.has(b.id)), list = ids || (sel.length ? sel : vis); if (!list.length) throw new Error('펼칠 바디가 없습니다'); if (!ids && sel.length) notes.push(`고른 바디 ${sel.length}개만 펼칩니다`);
+  const lo = Math.min(opt.W, opt.H), hi = Math.max(opt.W, opt.H), area = (w, h) => [(w - 2 * opt.margin) / opt.fx, (h - 2 * opt.margin - TILE_FOOT) / opt.fy], ori = (o.orient === 'land' ? [] : [['port', ...area(lo, hi)]]).concat(o.orient === 'port' ? [] : [['land', ...area(hi, lo)]]);
+  if (tab && Math.min(...ori[0].slice(1)) < 4 * tab) throw new Error('날개 폭이 용지에 비해 너무 넓습니다');
+  const key = JSON.stringify([scale, tab, faces, o.nums, o.fit, ori]), hit = pcMemo && pcMemo.key === key && pcMemo.geo.length === list.length && list.every((b, i) => b.geom === pcMemo.geo[i]);
+  if (!hit) {
+    const S = { faces: 0, seams: 0, tabs: 0, noTab: 0, m: 0, v: 0, smooth: 0, area: 0, voids: 0, cutLen: 0 }, pieces = []; let no = 1;
+    for (const b of list) {
+      const r = paperUnfold(pcMesh(b, faces), { scale: scale / 100, lim: o.fit ? ori.reduce((a, q) => !a || q[1] * q[2] > a[0] * a[1] * 1.0001 ? [q[1], q[2]] : a, null) : null, tab, nums: o.nums, no, pno: pieces.length + 1, ms: Math.max(150, 1500 / list.length) });
+      if (r.err === 'many') throw new Error(`${b.name}: 평평한 면이 ${r.n}개로 너무 많습니다 — 줄일 면 수를 ${PAPER_FACES} 아래로 넣으세요`); if (r.err) throw new Error(`${b.name}: 바디 메시에 틈이 있어 펼칠 수 없습니다`);
+      no = r.no; S.faces += r.faces; S.area += r.area; S.voids += r.voids; for (const k of ['seams', 'tabs', 'noTab', 'cutLen']) S[k] += r.stat[k]; for (const k of ['m', 'v', 'smooth']) S[k] += r.fold[k]; pieces.push(...r.pieces.map(p => ({ ...p, body: b })));
+    }
+    let pack = null; for (const [or, W, H] of ori) { const p = paperPack(pieces, W, H); if (!pack || p.sheets.length + p.big.length < pack.sheets.length + pack.big.length) pack = { ...p, or }; }
+    pcMemo = { key, geo: list.map(b => b.geom), S, pieces, pack };
+  }
+  const { S, pieces, pack } = pcMemo, plans = [], nm = [...new Set(list.map(b => b.name))].join(', '); let total = 0;
+  const add = (items, name, or) => { const T = tilePlan(items, { ...opt, orient: or, skip: true }); if (!T || T.small) throw new Error('용지에 그릴 자리가 없습니다 — 여백이나 겹치는 폭을 줄이세요'); total += T.many ? T.n : T.sheets.length; if (total <= TILE_MAX) plans.push({ name, T }); };
+  for (const sh of pack.sheets) add(sh.flatMap(q => pieceItems(pieces[q.i], q.a, q.x, q.y, o.inside)), nm, pack.or); plans.forEach((p, i) => { p.T.sheets.forEach(s => { s.label = '#' + (i + 1); }); });
+  for (const i of pack.big) add(pieceItems(pieces[i], 0, 0, 0, o.inside), `${pieces[i].body.name} P${pieces[i].no}`, o.orient);
+  if (total > TILE_MAX) throw new Error(`${total}장이 필요합니다 — 한 번에 ${TILE_MAX}장까지입니다. 모형 크기를 줄이거나 더 큰 용지를 고르세요`);
+  if (pack.big.length) warn.push(`조각 ${pack.big.length}개가 용지보다 커서 여러 장에 나눠 인쇄합니다 — 십자 표시를 맞춰 붙인 뒤 오리세요`);
+  if (S.noTab) warn.push(`붙일 곳 가운데 ${S.noTab}군데는 자리가 좁아 날개가 없습니다 — 안쪽에 종이띠나 테이프로 붙이세요`);
+  if (S.smooth) notes.push('살짝 꺾인 모서리(10° 미만)에는 접는 선이 없습니다 — 연필 등에 대고 둥글게 마세요');
+  if (S.voids) notes.push(`바디 속 빈 곳 ${S.voids}개의 안쪽 면은 뺐습니다`);
+  if (!faces && (pieces.length > 40 || S.noTab > 40)) warn.push('조각이나 날개 없는 곳이 많습니다 — 공처럼 둥근 바디는 줄일 면 수에 60 ~ 300을 넣으면 만들기 쉬워집니다');
+  return { plans, total, opt, S: o.inside ? { ...S, m: S.v, v: S.m } : S, pieces, pack, notes, warn, one: +scale.toFixed(3) + '%' }; // one = 아래 띠의 배율 글 (세로 자는 조각과 겹칠 수 있어 뺌)
+}
+function pcToSketch(R, o) { // 용지마다 놓인 그대로 스케치에 (자를 선·접는 선·번호)
+  const W = R.pack.or === 'land' ? Math.max(R.opt.W, R.opt.H) : Math.min(R.opt.W, R.opt.H), out = []; let x0 = 0;
+  const put = it => { for (const q of it) { if (q.text) { out.push({ k: 'text', type: 'text', p: { x: q.x + x0, y: q.y }, s: q.text, h: q.h, rot: q.rot }); continue; } const P = q.d.filter(c => c.length > 1).map(c => ({ x: c[1] + x0, y: c[2] })), z = q.d[q.d.length - 1][0] === 'Z'; out.push(P.length === 2 ? { k: q.k, type: 'line', a: P[0], b: P[1] } : { k: q.k, type: 'pline', closed: z, pts: P }); } };
+  for (const sh of R.pack.sheets) { put(sh.flatMap(q => pieceItems(R.pieces[q.i], q.a, q.x, q.y, o.inside))); x0 += W + 10; }
+  for (const i of R.pack.big) { const it = pieceItems(R.pieces[i], 0, 0, 0, o.inside), X = it.flatMap(q => q.d ? q.d.filter(c => c.length > 1).map(c => c[1]) : []), a = X.reduce((m, v) => Math.min(m, v), Infinity), b = X.reduce((m, v) => Math.max(m, v), -Infinity); x0 -= a; put(it); x0 += b + 10; }
+  if (out.length > 20000) throw new Error(`도형이 너무 많습니다 (${out.length}개)`);
+  const ex = entBox(D.getEnts()), dx = ex ? ex.x1 + 20 : 0, dy = ex ? ex.y0 : 0, m = p => ({ x: +(p.x + dx).toFixed(6), y: +(p.y + dy).toFixed(6) }), id = {}, lay = { cut: ['자를 선', 'solid', 0], dash: ['산접기 선', 'dash', 1], center: ['골접기 선', 'center', 4], text: ['붙일 번호', 'solid', 3] };
+  return D.addEnts(out.map(({ k, ...e }) => { id[k] ??= D.ensureLayer(...lay[k]); return { ...e, layer: id[k], ...(e.p ? { p: m(e.p) } : e.a ? { a: m(e.a), b: m(e.b) } : { pts: e.pts.map(m) }) }; }));
+}
+function openPaper() {
+  if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
+  if (propLocked()) { flash(PROP_LOCK_MSG); return; }
+  const o = pcOpt, body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) && act.dataset.pc, top = xsheet.hidden || !body.querySelector('[data-pc]') ? 0 : body.scrollTop;
+  let R = null, err = ''; try { R = pcRun(o); } catch (e) { err = String(e && e.message || e); }
+  const inp = (k, l) => `<label>${l} <input data-pc="${k}" value="${esc(o[k])}" autocomplete="off" spellcheck="false"></label>`, sel = (k, l, L) => `<label>${l} <select data-pc="${k}">${opts(L, o[k])}</select></label>`, chk = (k, l) => `<label><input type="checkbox" data-pc="${k}" ${o[k] ? 'checked' : ''}> ${l}</label>`;
+  let h = `<p class="hint">바디의 겉면을 펼쳐 종이에 인쇄합니다. 오려서 접고, 같은 번호끼리 풀로 붙이면 입체가 됩니다.</p>
+    <div class="row stkh">${inp('scale', '모형 크기 (%)')}${inp('tab', '날개 폭 (mm)')}${inp('faces', '줄일 면 수 (0 = 그대로)')}</div>
+    <div class="row stkh">${sel('paper', '인쇄 용지', PT_PAPER)}${o.paper === 'custom' ? inp('W', '용지 폭') + inp('H', '용지 높이') : ''}${sel('orient', '용지 방향', PT_OR)}${inp('margin', '용지 여백')}</div>
+    <div class="row stkh">${chk('nums', '붙일 번호 쓰기')}${chk('fit', '용지 한 장에 들어가게 조각 나누기')}${chk('inside', '선이 안쪽으로 가게 뒤집어 인쇄')}</div>`;
+  if (err) h += `<p class="hint err" id="pcErr" role="alert">${esc(err)}</p>`;
+  if (R) {
+    const S = R.S;
+    h += `<p id="pcInfo" class="row stkh"><b>용지 ${R.total}장</b><span>펼친 조각 ${R.pieces.length}개</span><span>붙일 곳 ${S.seams}군데</span><span>풀칠 날개 ${S.tabs}개</span><span>산접기 ${S.m}곳</span><span>골접기 ${S.v}곳</span></p>`
+      + R.warn.map(n => `<p class="hint err">${n}</p>`).join('') + R.notes.map(n => `<p class="hint">${n}</p>`).join('')
+      + '<p class="hint"><span>실선은 자르고, 파선은 산접기(선이 바깥으로 나오게), 일점쇄선은 골접기(선이 안으로 들어가게) 합니다.</span> <span>한 곳을 붙이는 두 변에는 같은 번호가 있습니다.</span></p>';
+    const P = ptPages(R), N = 12; h += `<div class="pcg">${P.slice(0, N).map((p, i) => `<div class="pcs" translate="no" role="img" aria-label="${p.label}">${sheetSVG(p.T, p.ops, 'pc' + i)}</div>`).join('')}</div>`; if (P.length > N) h += `<p class="hint">그림은 앞의 ${N}장만 보여 줍니다</p>`;
+    h += '<p class="hint"><span>인쇄 창에서 배율을 100%로 두세요.</span> <span>종이 두께는 셈하지 않으니 두꺼운 종이는 접는 선에 칼등으로 금을 그은 뒤 접으세요.</span> <span>프린터 크기 보정은 실제 크기 인쇄 창의 값을 함께 씁니다.</span></p>';
+  }
+  const again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('[data-pc]')) openPaper(); }, 0), say = e => flash(String(e && e.message || e));
+  const sk = ['스케치에 넣기', () => { try { const n = pcToSketch(R, o).length; closeSheet(); flash(`스케치에 도형 ${n}개를 넣었습니다 — 스케치 화면에서 실행 취소`); } catch (e) { say(e); } }];
+  openSheet('종이 모형 전개도', h, !R ? [] : !D.canDownload ? [sk, ['인쇄 문서 복사', () => { const t = ptHTML(R); closeSheet(); D.openText('종이 모형 전개도', '이 화면에서는 인쇄와 파일 저장이 막혀 있습니다. 글을 복사해 .html 파일로 저장한 뒤 브라우저에서 열어 배율 100%로 인쇄하세요.', t); }, true]] : [sk, ['PDF 저장', () => { try { if (download('draftline-paper.pdf', new Blob([ptBytes(ptPDF(R))], { type: 'application/pdf' }))) flash(`PDF로 ${R.total}장을 저장했습니다`); } catch (e) { say(e); } }], ['인쇄', () => {
+    const w = window.open('', '_blank'); if (!w) { flash('새 창을 열 수 없습니다 — PDF로 저장해서 인쇄하세요'); return; }
+    w.document.write(ptHTML(R)); w.document.close(); setTimeout(() => { try { w.focus(); w.print(); } catch (_) {} }, 300);
+  }, true]]);
+  body.scrollTop = top; if (key) { const el = body.querySelector(`[data-pc="${key}"]`); if (el) el.focus(); }
+  for (const el of body.querySelectorAll('[data-pc]')) {
+    el.onchange = () => { pcOpt = cleanPaper({ ...pcOpt, [el.dataset.pc]: el.type === 'checkbox' ? el.checked : el.value }); try { localStorage.setItem(PC_KEY, JSON.stringify(pcOpt)); } catch (_) {} again(); };
+    el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); el.blur(); } };
+  }
+}
+function paperScript(o = {}) {
+  const bad = m => { throw new Error('cad.paperModel: ' + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {이름: 값, …} 형식이어야 합니다');
+  const { ids, paper, correct, svg, pdf, sketch, ...r } = o; for (const k of Object.keys(r)) if (!(k in PC_DEF) || ['W', 'H'].includes(k)) bad(`모르는 이름 ${k}`);
+  if (r.orient != null && !PT_OR.some(q => q[0] === r.orient)) bad(`orient은(는) ${PT_OR.map(q => `'${q[0]}'`).join('·')} 가운데 하나입니다`);
+  if (paper != null && !Array.isArray(paper) && !PAPERS[paper]) bad(`paper는 ${Object.keys(PAPERS).map(k => `'${k}'`).join('·')} 또는 [폭, 높이]입니다`); if (correct != null && !(Array.isArray(correct) && correct.length === 2)) bad('correct는 [가로 자를 잰 값, 세로 자를 잰 값]입니다');
+  if (propLocked()) bad(PROP_LOCK_MSG);
+  const L = ids == null ? drawBodies() : [].concat(ids).map(i => findBody(String(i)) || bad(`바디 ${i}이(가) 없습니다`)), c = cleanPaper({ ...r, ...(Array.isArray(paper) ? { paper: 'custom', W: paper[0], H: paper[1] } : paper ? { paper } : {}) });
+  let R, n; try { R = pcRun(c, L, correct || [100, 100]); if (sketch) n = pcToSketch(R, c); } catch (e) { bad(e.message); }
+  const rd = v => +v.toFixed(4), S = R.S, P = svg ? ptPages(R) : null;
+  return { pages: R.total, pieces: R.pieces.map(p => ({ no: p.no, id: p.body.id, faces: p.faces, area: rd(p.area) })), faces: S.faces, area: rd(S.area), seams: S.seams, tabs: S.tabs, noTab: S.noTab, mountain: S.m, valley: S.v, rolled: S.smooth, cutLength: rd(S.cutLen), notes: [...R.warn, ...R.notes], ...(n ? { ids: n } : {}), ...(svg ? { svg: P.map((p, i) => sheetSVG(p.T, p.ops, 'pc' + i)) } : {}), ...(pdf ? { pdf: ptPDF(R) } : {}) };
 }
 function export3MF() {
   if (propLocked()) { flash(PROP_LOCK_MSG); return; }
@@ -15877,6 +15979,7 @@ cad.drawing({hidden, iso, detail, section, sy, zoom, holeTable, balloons}) → {
   syms: [{k:'sr', view, p:[x,y], at:[x,y], ra:3.2, par:'Ra'|'Rz', proc:'any'|'mrr'|'nmr'} | {k:'weld', view, p, at, type:'fillet'|'square'|'v'|'bevel', side:'arrow'|'other'|'both', size, len, around, field}] = 표면 거칠기·용접 기호 (생략 = 도면 창에서 더한 것)   cad.drawingSymbols(목록 | null)
   치수 공차: tol:{t:'pm', v:0.1} | {t:'dev', up:0.2, lo:-0.1} | {t:'fit', fit:'H7' 또는 'H7/g6'} (+ show:'dev'|'lim'|'code'), dia:true = Ø   cad.fit(20, 'H7/g6') → ISO 286 치수 허용차·틈새
 cad.printActual({src:'plate'|'front'|'top'|'right'|'section'|'sketch', ids, paper:'A4'|'A3'|'A2'|'A1'|'A0'|'Letter'|'Legal'|'Tabloid'|[폭, 높이], orient:'auto'|'port'|'land', margin, overlap, mirror, hidden, marks, skip, sy, correct:[가로, 세로 자를 잰 값], svg, pdf}) → {pages, groups:[{id, name, width, height, cols, rows, page, sheets}], notes, svg:[…], pdf}  실제 크기로 여러 장에 나눠 인쇄
+cad.paperModel({ids, scale(모형 크기 %), tab(날개 폭), faces(줄일 면 수), nums, fit, inside, paper, orient, margin, correct, sketch, svg, pdf}) → {pages, pieces:[{no, id, faces, area}], faces, area, seams, tabs, noTab, mountain, valley, rolled, cutLength, notes, svg:[…], pdf}  겉면을 펼친 종이 모형 도면
 cad.nest({W, H, gap, margin, kerf(절단 폭), rot:'none'|'half'|'quarter'|'eighth', inHoles, ids, qty:개수 | {id:개수}, label, sketch, dxf}) → {sheets:[{thick, material, util, used, parts:[{id, name, x, y, ang}]}], parts, util, unplaced, skipped}  판재 네스팅 (판 부품·판금 전개도 배치, sketch:true = 스케치에 넣기, dxf:true = DXF 글)
 cad.boltJoint({size:'M10', grade:'8.8', head:'hex'|'socket', joint:'nut'|'tap', washer, n, torque, mu, alpha, muJoint, grip, hole, mat, embed, axial, shear, bend, twist, circle, repeat, target, save}) → {torque, preloadMax, preloadMin, checks, ok, smallest}  볼트 체결 (torque N·m 생략 = 항복의 90%, axial·shear N, bend·twist N·m은 이음 전체 값)   cad.boltJoints() → 저장한 볼트 이음
 cad.shaft({segs:[{L, d, di, kf}] 또는 body:id, loads:[{x, T, F, ang, axial, mass} | {x, T, gear:피치원 지름, pa, helix, ang}], supports:[{x, type:'ball'|'roller'|'plain', C, C0}], locate, rpm, material, surface, gravity, life, reliability, target, maxDeflection, maxSlope, save}) → {checks, supports, maxDeflection, criticalSpeed, twist, ok}  축·베어링 (T N·m, C kN, ang 0 = 위)   cad.shafts() → 저장한 축
@@ -16866,6 +16969,7 @@ function scriptAPI(logf) {
       return { scale: d.scale, counts: d.counts, sy: d.sy, svg: d.svg, dxf: d.dxf, gdt: d.gdt.map(q => Object.assign({ n: q.n, k: q.k, view: q.view, label: q.label }, q.miss ? { missing: q.miss } : {})), syms: d.syms.map(q => ({ n: q.n, k: q.k, view: q.view, label: q.label, paper: q.tip })), details: d.details.map(q => ({ label: q.label, view: q.view, x: q.x, y: q.y, r: q.r, k: q.k, scale: q.scale, at: [q.cx, q.cy], lines: q.lines, hatch: q.hatch })), dims: d.dims.map(q => Object.assign({ n: q.n, view: q.view, kind: q.kind, value: q.value, label: q.label }, q.tol ? { tol: q.tol } : {})), holes: d.htab, balloons: d.balloons.map(b => ({ no: b.no, name: b.name, view: b.view, at: b.at })) };
     },
     printActual(o) { sync(); return print1Script(o); }, // 실제 크기 인쇄
+    paperModel(o) { sync(); return paperScript(o); }, // 종이 모형 전개도
     nest(o) { sync(); const r = nestScript(o); if (o && o.sketch) stale = true; return r; }, // 판재 네스팅
     quote(o) { sync(); const r = quoteScript(o); if (o === null || (o && o.save)) stale = true; return r; }, // 제작 견적
     tolStack(o) { const r = stackScript(o); if (o.save) stale = true; return r; }, // 공차 누적: 이어진 치수의 최악·통계 합
@@ -20857,6 +20961,7 @@ function command(c) {
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
+    case 'papermodel': return openPaper();
     case 'quote': return openQuote();
     case 'fbox': return openBox();
     case 'enclosure': return openCase();
