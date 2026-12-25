@@ -168,7 +168,7 @@ function inShell(p, s, R, P, F, V) { // 점에서 비스듬한 광선이 껍질�
 function findSurfs(P, V, sid, S, rough) {
   const TH = rough ? WIDE : THIN;
   const bend = (a, b) => Math.acos(Math.min(1, Math.max(-1, dot(P[a].n, P[b].n)))), near = i => { if (!rough) return P[i].nb; const m = new Map(), seen = new Set([i]), q = [...P[i].nb]; for (let k = 0; k < q.length && k < 400; k++) { const [j, l] = q[k]; if (seen.has(j)) continue; seen.add(j); if (P[j].w >= WIDE) { m.set(j, l); continue; } if (dist(P[j].c, P[i].c) < 1e9) for (const [x, y] of P[j].nb) if (!seen.has(x)) q.push([x, Math.min(l, y)]); } return m; }, // 가는 부스러기 너머의 이웃까지
-    soft = i => [...near(i)].filter(([j, l]) => { if (sid[j] >= 0 || !(l > 1e-3) || P[j].w < TH) return false; const w = bend(i, j); return w > 0.015 && w < STEP_ANG && w * Math.min(P[i].w, P[j].w) > 1e-3; }).sort((x, y) => y[1] - x[1]).map(x => x[0]);
+    soft = i => [...near(i)].filter(([j, l]) => { if (sid[j] >= 0 || !(l > 1e-3) || P[j].w < TH) return false; const w = bend(i, j); return w > (rough ? 0.015 : 1e-3) && w < STEP_ANG && w * Math.min(P[i].w, P[j].w) > (rough ? 1e-3 : 2e-4); }).sort((x, y) => y[1] - x[1]).map(x => x[0]);
   const seeds = P.map((_, i) => i).filter(i => P[i].area > 1e-7 && P[i].w > TH).sort((x, y) => P[y].area - P[x].area), dead = new Uint8Array(P.length);
   // 토러스·구의 한 줄만 원통·원뿔로 떼어 내지 않게: 넓이 대부분이 완만하게 이어진 이웃으로 둘러싸인 줄은 첫 차례에 미뤄 둠
   const strip = c => { if (c.S.k !== 'cyl' && c.S.k !== 'cone') return false; let a = 0, b = 0; for (const i of c.set) { if (P[i].w < TH) continue; const m = near(i); for (const [j, l] of m) { if (c.set.has(j) || P[j].w < TH) continue; const w = bend(i, j); a += l; if (w > 0.01 && w < STEP_ANG) b += l; } } return b > 0.35 * a; };
@@ -222,7 +222,7 @@ function ringSurf(ax, L, P, V, w, kind) {
     const ra = Math.abs(x[2]); if (!(ra > 1e-4) || ra > 1e5) return null;
     const r = ra / Math.cos(step / 2); return { k: 'cyl', o: add(mul(u, x[0]), v, x[1]), a: ax, r, inner: x[2] < 0, step, w, sag: r - ra };
   }
-  if (Math.abs(c) > 0.99995) return null;
+  if (Math.abs(c) > (L.length === 3 && w > 0.015 ? 0.99995 : 0.999995)) return null;
   const o = lsq(L.map((i, k) => mul(P[i].n, wt[k])), L.map((i, k) => P[i].d * wt[k])); if (!o) return null; // 원뿔: 모든 평면이 꼭대기를 지남
   const h = dot(sub(P[L[0]].c, o), ax), a = h < 0 ? mul(ax, -1) : ax, ca = h < 0 ? -c : c, H = Math.abs(h); if (!(H > 1e-6) || H > 1e5) return null;
   const cosw = Math.cos(step / 2), tn = Math.abs(ca) / Math.sqrt(1 - c * c), th = Math.atan(tn / cosw); // 조각 평면은 안쪽 원뿔에 접함
