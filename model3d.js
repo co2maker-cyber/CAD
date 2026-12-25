@@ -15191,6 +15191,106 @@ function cbCalcScript(o) {
   const { k, c } = calcScript(CALC.clutch, 'clutchCalc', o), { q, U } = c, r = cRd;
   return { name: k.name, ok: c.ok, checks: cChecks(c), torque: r(c.T), ...(U.kB == null ? {} : { reverseTorque: r(U.kB * q.F) }), pressure: r(c.p), radius: r(U.rm), area: r(U.area), maxForce: r(c.Fmax), needForce: r(cbForce(c)), ...(q.mode === 'hold' ? {} : { time: r(c.t), heat: r(c.E), endRpm: r(c.nEnd), ...(c.turns == null ? {} : { turns: r(c.turns) }), ...(q.m ? { rise: r(c.dT), maxTemp: r(c.top), minTemp: r(c.bot), heatPower: r(c.Pm) } : {}) }) };
 }
+// ---------------------------------------------------------------- 와이어로프·윈치 계산 (로프 굵기·드럼 크기·감는 토크, 계산 창 틀 CALC)
+// state.winches = [{name, m, ang, mr, v, ta, H, n, lead, es, d, cons, gr, Fb, w, sf, Dd, B, Df, dw, face, Ds, fl, e1, e2, wt, sy, eg, nm, Pm}] — 숫자 칸은 변수 수식 가능
+// 길이 mm(움직이는 거리만 m), 힘 N, 토크 N·m, 동력 kW
+// [이름, 최소 절단 하중 계수 K (Fmin = K·d²·등급 N), 무게 계수 (kg/m = W·d²/100), 강선 넓이 계수 (mm² = C·d²)] — 흔한 대표값
+const WN_CONS = { '6x19f': ['6×19 (섬유심)', 0.33, 0.359, 0.39], '6x19i': ['6×19 (철심)', 0.356, 0.4, 0.46], '6x36f': ['6×36 (섬유심, 잘 휨)', 0.33, 0.367, 0.39], '6x36i': ['6×36 (철심, 잘 휨)', 0.356, 0.409, 0.46], '19x7': ['19×7 (덜 꼬이는 로프)', 0.328, 0.382, 0.43], custom: ['절단 하중 직접 입력'] };
+const WN_GR = [['1770', '1770 MPa'], ['1960', '1960 MPa'], ['2160', '2160 MPa']], WN_FACE = [['groove', '홈이 있는 드럼'], ['smooth', '매끈한 드럼']];
+const WN_D = [3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 52, 56, 60], WN_E = 1e5, WN_MU = 0.1, WN_LAY = [1, 1.75, 2, 2.25, 2.5]; // 로프 탄성 계수 MPa, 드럼과 로프의 마찰, 겹마다 드럼 벽을 조이는 정도
+const WN_DEF = { m: 500, ang: 90, mr: 0, v: 10, ta: 1, H: 10, n: 1, lead: 0, es: 0.97, d: 8, cons: '6x36i', gr: '1770', Fb: 40, w: 0.26, sf: 5, Dd: 160, B: 250, Df: 220, dw: 3, face: 'groove', Ds: '', fl: '', e1: 18, e2: 20, wt: '', sy: 235, eg: 0.85, nm: 1450, Pm: '' };
+function wnIn(k) {
+  const pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), bl = p => k[p] === '' || k[p] == null, op = (p, l, hi) => bl(p) ? null : pos(p, l, hi), q = { cons: k.cons, face: k.face };
+  q.m = pos('m', '짐 무게 (kg)', 1e7); q.al = pos('ang', '비탈 각 (°, 똑바로 들면 90)', 90) * DEG; q.mr = cNum(k, 'mr', '구르거나 미끄러지는 저항 계수', 0, 2); q.v = pos('v', '짐이 움직이는 속도 (m/분)', 1000) / 60; q.a = q.v / pos('ta', '제 속도까지 걸리는 시간 (초)', 1000); q.H = pos('H', '움직이는 거리 (m)', 1e4);
+  q.n = cInt(k, 'n', '짐을 매단 로프 가닥 수', 1, 20); q.lead = cInt(k, 'lead', '방향만 바꾸는 도르래 수', 0, 20); q.es = cNum(k, 'es', '도르래 하나의 효율', 0.5, 1);
+  q.d = pos('d', '로프 지름 (mm)', 200); q.sf = cNum(k, 'sf', '로프 안전율', 1, 50); if (k.cons === 'custom') { q.Fb = pos('Fb', '로프 절단 하중 (kN)', 1e5) * 1e3; q.w = pos('w', '로프 무게 (kg/m)', 1000); } else q.gr = +k.gr;
+  q.Dd = pos('Dd', '감는 드럼 지름 (mm)', 1e5); q.B = pos('B', '플랜지 사이 폭 (mm)', 1e5); q.Df = op('Df', '플랜지 지름 (mm)', 1e5); if (q.Df && q.Df <= q.Dd) throw new Error('플랜지 지름은 드럼 지름보다 커야 합니다'); q.dw = cNum(k, 'dw', '늘 남겨 둘 감김 수', 2, 50);
+  q.Ds = op('Ds', '도르래 지름 (mm)', 1e5); q.fl = op('fl', '드럼에서 첫 도르래까지 (mm)', 1e7); q.e1 = cNum(k, 'e1', '드럼 지름 ÷ 로프 지름 최솟값', 5, 100); q.e2 = cNum(k, 'e2', '도르래 지름 ÷ 로프 지름 최솟값', 5, 100);
+  q.wt = op('wt', '드럼 벽 두께 (mm)', 1e4); if (q.wt) { if (2 * q.wt > q.Dd) throw new Error('드럼 벽이 드럼 반지름보다 두껍습니다'); q.sy = pos('sy', '드럼 항복 강도 (MPa)', 1e4); }
+  q.eg = cNum(k, 'eg', '감속기와 드럼 효율', 0.1, 1); q.nm = op('nm', '모터 회전수 (rpm)', 1e6); q.Pm = op('Pm', '모터 정격 동력 (kW)', 1e5); return q;
+}
+// 감긴 겹: i번째 겹 로프 중심 지름 = Dd + d + 2(i−1)d. 길이는 겹이 서로 파고든다고(0.866 d) 보아 짧게 셈 — 토크도 겹 수도 안전 쪽
+function wnWind(q) {
+  const { d, Dd, B } = q, p = d * (q.face === 'groove' ? 1.1 : 1.05), z = Math.floor((B - d) / p + 1 + 1e-9), L1 = Math.PI * (Dd + d), need = q.n * q.H * 1e3 + q.dw * L1, L = []; if (z < 1 || B < d) throw new Error('드럼 폭이 로프 지름보다 좁습니다');
+  let sum = 0; while (sum < need * (1 - 1e-12)) { const i = L.length, t = i ? z - 1 : z; if (i >= 30 || t < 1) throw new Error('드럼이 작아 로프를 다 감을 수 없습니다 — 폭이나 지름을 키우세요'); const cap = t * Math.PI * (Dd + d + 2 * i * 0.866 * d), use = Math.min(cap, need - sum); sum += use; L.push({ D: Dd + d + 2 * i * d, turns: t * use / cap, len: sum }); }
+  return { p, z, need, L, Do: Dd + 2 * d * L.length };
+}
+function wnSolve(q) {
+  const M = WN_CONS[q.cons], Fb = q.Fb ?? M[1] * q.d * q.d * q.gr, w = q.w ?? M[2] * q.d * q.d / 100, area = (M[3] || 0.43) * q.d * q.d, W = wnWind(q), nL = W.L.length, s = Math.sin(q.al), g = 9.80665;
+  const mt = q.m + q.n * q.H * w, res = q.mr * Math.cos(q.al), pull = mt * g * (s + res), F = pull + mt * q.a, sum = e => { let t = 0; for (let i = 0; i < q.n; i++) t += e ** i; return t; }; // 매단 가닥 힘: 드럼 쪽이 가장 크고 도르래를 지날 때마다 효율만큼 줄어듦
+  const up = f => f / sum(q.es) / q.es ** q.lead, S = up(F), S0 = up(pull), low = mt * g * (s - res), Sd = low > 0 ? low / sum(1 / q.es) * q.es ** q.lead : 0, Sh = mt * g * s / q.n; // 감을 때(가속·고르게)·풀 때·가만히(마찰 없이)
+  const D = W.L[nL - 1].D, T = S * D / 2e3, vr = q.n * q.v, nd = vr / (Math.PI * D / 1e3) * 60, P = S0 * vr / q.eg / 1e3, Pk = S * vr / q.eg / 1e3, row = (id, val, lim, s, need = 1) => ({ id, val, lim, need, s, ok: s >= need * (1 - 1e-9) });
+  const rows = [row('rope', S / 1e3, Fb / 1e3, Fb / S, q.sf), row('drum', W.L[0].D / q.d, q.e1, W.L[0].D / q.d / q.e1)], c = { q, Fb, w, W, mt, F, S, S0, Sd, Sh, D, T, vr, nd, P, Pk };
+  if (q.Ds) rows.push(row('sheave', (q.Ds + q.d) / q.d, q.e2, (q.Ds + q.d) / q.d / q.e2)); c.DfN = W.Do + 3 * q.d; if (q.Df) rows.push(row('flange', c.DfN, q.Df, q.Df / c.DfN));
+  if (q.fl) { const f = Math.atan((q.B - q.d) / 2 / q.fl) / DEG, lim = q.face === 'groove' ? 4 : 2; rows.push(row('fleet', f, lim, f > 0 ? lim / f : Infinity)); }
+  if (q.wt) { // 로프가 조이는 압축 + 가운데를 당겨 휘는 응력 + 비틀림 (폰 미제스)
+    const sh = WN_LAY[Math.min(nL, 5) - 1] * S / (q.wt * W.p), Di = q.Dd - 2 * q.wt, I = Math.PI / 64 * (q.Dd ** 4 - Di ** 4), sb = S * q.B / 4 * q.Dd / 2 / I, ta = T * 1e3 * q.Dd / 4 / I; c.wall = { sh, sb, ta }; const e = Math.sqrt(sh * sh + sb * sb + sh * sb + 3 * ta * ta); rows.push(row('wall', e, q.sy, q.sy / e, 1.5));
+  }
+  if (q.Pm) rows.push(row('motor', P, q.Pm, q.Pm / P)); c.brake = 1.5 * Sh * D / 2e3; c.i = q.nm ? q.nm / nd : null; c.Tm = q.nm ? T / c.i / q.eg : null; c.end = S * Math.exp(-WN_MU * 2 * Math.PI * q.dw); c.sag = mt * g * s / q.n * q.H * 1e3 / (WN_E * area); c.time = q.H / q.v + q.v / q.a; c.selfLow = low > 0;
+  return { ...c, rows, ok: rows.every(r => r.ok) };
+}
+const wnCalc = k => wnSolve(wnIn(k));
+// 굵기 하나에 맞춘 것: 드럼·도르래·플랜지가 작으면 10 mm 단위로 키움
+function wnFit(q, d) {
+  const up = v => Math.ceil(v / 10 - 1e-9) * 10, g = { ...q, d, Dd: Math.max(q.Dd, up((q.e1 - 1) * d)) }; if (g.Ds) g.Ds = Math.max(g.Ds, up((q.e2 - 1) * d));
+  for (let i = 0; ; i++) try { g.Df = null; const N = wnSolve(g).DfN; g.Df = q.Df ? Math.max(q.Df, up(N)) : null; return wnSolve(g); } catch (e) { if (i >= 60 || g.B < d * 3) return null; g.Dd = up(g.Dd * 1.1 + 1); }
+}
+// 로프 안전율을 채우는 가장 가는 표준 굵기 (절단 하중을 직접 넣었으면 굵기를 못 바꾸니 지금 굵기)
+function wnBest(q) { for (const d of q.Fb ? [q.d] : WN_D) { const c = wnFit(q, d); if (c && c.rows[0].ok) return c; } return null; }
+function wnTable(q) { if (q.Fb) return []; const b = wnBest(q), i = Math.max(0, Math.min(WN_D.length - 5, (b ? WN_D.indexOf(b.q.d) : WN_D.length) - 2)); return WN_D.slice(i, i + 5).map(d => ({ d, c: wnFit(q, d) })); }
+function wnRead(ids) {
+  const L = ids.map(findBody).filter(b => b && !isHole(b)); if (!L.length) throw new Error('들어 올릴 바디를 고르세요 — 재질의 밀도로 무게를 읽습니다');
+  const r = massOf(L); if (!(r.m > 0)) throw new Error('고른 바디의 무게가 0입니다'); return { m: +(r.m / 1e3).toPrecision(6) };
+}
+function wnSVG(c) { // 드럼 옆모습: 플랜지와 감긴 로프 단면
+  const { q, W } = c, Df = q.Df || c.DfN, tf = Math.max(q.B * 0.03, q.d * 0.6), sc = Math.min(440 / (q.B + 2 * tf), 170 / Df), r1 = v => +v.toFixed(1), x0 = 320 - q.B * sc / 2, y0 = 12 + Df * sc / 2, R = q.d * sc / 2, few = R >= 1.2 && W.z * W.L.length <= 600;
+  let rope = ''; W.L.forEach((l, i) => { const t = i ? W.z - 1 : W.z, n = Math.ceil(l.turns - 1e-9), back = i % 2; for (const s of [-1, 1]) { const y = y0 + s * l.D / 2 * sc; if (few) for (let j = 0; j < n; j++) { const a = back ? t - 1 - j : j, x = x0 + (q.d / 2 + (a + (i ? 0.5 : 0)) * W.p) * sc; rope += `M${r1(x - R)} ${r1(y)}a${r1(R)} ${r1(R)} 0 1 0 ${r1(2 * R)} 0a${r1(R)} ${r1(R)} 0 1 0 ${r1(-2 * R)} 0`; } else { const w = n * W.p * sc, x = back ? x0 + q.B * sc - w : x0; rope += `M${r1(x)} ${r1(y - R)}h${r1(w)}v${r1(2 * R)}h${r1(-w)}z`; } } });
+  const F = x => `<path class="shB" d="M${r1(x)} ${r1(y0 - Df * sc / 2)}h${r1(tf * sc)}v${r1(Df * sc)}h${r1(-tf * sc)}z"/>`, tx = (x, y, s, an = 'middle') => `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${an}">${esc(s)}</text>`, yb = y0 + Df * sc / 2, xr = x0 + (q.B + tf) * sc + 8;
+  return `<div class="shg"><figure><figcaption><span>드럼에 다 감았을 때의 단면 (mm)</span></figcaption><svg viewBox="0 0 640 ${r1(yb + 22)}" translate="no" aria-hidden="true" id="wnD"><path class="shB" d="M${r1(x0)} ${r1(y0 - q.Dd * sc / 2)}h${r1(q.B * sc)}v${r1(q.Dd * sc)}h${r1(-q.B * sc)}z"/>${F(x0 - tf * sc)}${F(x0 + q.B * sc)}<path class="shL" style="stroke-width:1" d="${rope}"/><path class="shB" stroke-dasharray="8 3 2 3" d="M${r1(x0 - tf * sc - 12)} ${r1(y0)}H${r1(x0 + (q.B + tf) * sc + 4)}"/>${tx(320, yb + 16, bjF(q.B))}${tx(xr, y0 + 4, 'Ø' + bjF(q.Dd), 'start')}${tx(xr, y0 - Df * sc / 2 + 10, 'Ø' + bjF(Df), 'start')}</svg></figure></div>`;
+}
+const WN_H = ['로프 지름 (mm)', '절단 하중 (kN)', '로프 안전율', '맞춘 드럼 지름 (mm)', '감기는 겹 수', '드럼 토크 (N·m)'], WN_LH = ['로프 겹', '감긴 중심 지름 (mm)', '여기까지 감긴 길이 (m)', '드럼 토크 (N·m)', '짐 속도 (m/분)'];
+const wnCells = r => [bjF(r.d), ...(r.c ? [bjF(r.c.Fb / 1e3), bjS(r.c.Fb / r.c.S), bjF(r.c.q.Dd), String(r.c.W.L.length), bjF(r.c.T)] : ['–', '–', '–', '–', '–'])], wnLay = c => c.W.L.map((l, i) => [String(i + 1), bjF(l.D), bjF(l.len / 1e3), bjF(c.S * l.D / 2e3), bjF(c.nd * Math.PI * l.D / 1e3 / c.q.n)]);
+const wnTb = (id, H, L, end) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${H.map((t, i) => `<th${i ? ' style="text-align:right"' : ''}>${t}</th>`).join('')}${end ? '<th>목표 판정</th>' : ''}</tr></thead><tbody>${L.map((r, i) => `<tr>${r.map((s, j) => `<td${j ? ' class="n"' : ''}>${s}</td>`).join('')}${end ? `<td>${end[i]}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
+CALC.winch = {
+  key: 'winches', pre: 'WR', def: WN_DEF, blank: new Set(['Df', 'Ds', 'fl', 'wt', 'nm', 'Pm']), sel: { cons: Object.entries(WN_CONS).map(([a, b]) => [a, b[0]]), gr: WN_GR, face: WN_FACE }, calc: wnCalc, title: '와이어로프·윈치 계산', csv: 'draftline-winch.csv', i: 0, msg: '',
+  words: ['계산할 윈치', '윈치 추가', '윈치 이름', '이 윈치 지우기', '들어 올리거나 비탈로 끌 짐의 무게로 로프 굵기, 드럼 크기, 감는 데 드는 토크와 모터 동력을 계산합니다. [윈치 추가]를 누르세요.', '고른 바디에서 짐 무게 읽기'], read: wnRead,
+  checks: { rope: ['로프에 걸리는 가장 큰 힘', 'kN'], drum: ['드럼 지름 ÷ 로프 지름', ''], sheave: ['도르래 지름 ÷ 로프 지름', ''], flange: ['필요한 플랜지 지름', 'mm'], fleet: ['로프가 드럼에 비스듬히 드는 각', '°'], wall: ['드럼 벽 응력', 'MPa'], motor: ['고르게 올릴 때 모터 동력', 'kW'] },
+  changed(k, f, was) { if (f === 'cons' && k.cons === 'custom' && WN_CONS[was]) try { const d = exprValue(k.d); k.Fb = +(WN_CONS[was][1] * d * d * +k.gr / 1e3).toPrecision(4); k.w = +(WN_CONS[was][2] * d * d / 100).toPrecision(4); } catch (_) {} },
+  form(k) {
+    return [['짐과 움직임', [['m', '짐 무게 (kg)'], ['ang', '비탈 각 (°, 똑바로 들면 90)'], ['mr', '구르거나 미끄러지는 저항 계수'], ['H', '움직이는 거리 (m)'], ['v', '짐이 움직이는 속도 (m/분)'], ['ta', '제 속도까지 걸리는 시간 (초)']]],
+      ['로프와 도르래', [['cons', '로프 짜임', this.sel.cons], ['d', '로프 지름 (mm)'], ...(k.cons === 'custom' ? [['Fb', '로프 절단 하중 (kN)'], ['w', '로프 무게 (kg/m)']] : [['gr', '강선 인장 강도', WN_GR]]), ['sf', '로프 안전율'], ['n', '짐을 매단 로프 가닥 수'], ['lead', '방향만 바꾸는 도르래 수'], ['es', '도르래 하나의 효율'], ['Ds', '도르래 지름 (mm)', '–'], ['e2', '도르래 지름 ÷ 로프 지름 최솟값']]],
+      ['감는 드럼', [['Dd', '감는 드럼 지름 (mm)'], ['B', '플랜지 사이 폭 (mm)'], ['Df', '플랜지 지름 (mm)', '–'], ['face', '드럼 겉면', WN_FACE], ['dw', '늘 남겨 둘 감김 수'], ['e1', '드럼 지름 ÷ 로프 지름 최솟값'], ['fl', '드럼에서 첫 도르래까지 (mm)', '–'], ['wt', '드럼 벽 두께 (mm)', '–'], ...(k.wt === '' ? [] : [['sy', '드럼 항복 강도 (MPa)']])]],
+      ['모터와 감속기', [['eg', '감속기와 드럼 효율'], ['nm', '모터 회전수 (rpm)', '–'], ['Pm', '모터 정격 동력 (kW)', '–']]]];
+  },
+  info(k, c) {
+    const { W } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`.trim()];
+    return [u('드럼을 감는 토크', c.T, 'N·m'), u('드럼 회전수', c.nd, 'rpm'), u('고르게 올릴 때 동력', c.P, 'kW'), u('출발할 때 동력', c.Pk, 'kW'), ...(c.i ? [u('필요한 감속비', c.i, ': 1'), u('출발할 때 모터 토크', c.Tm, 'N·m')] : []), u('브레이크가 드럼에서 버틸 토크 (여유 1.5배)', c.brake, 'N·m'), u('고르게 올릴 때 로프 힘', c.S0 / 1e3, 'kN'), u('고르게 내릴 때 로프 힘', c.Sd / 1e3, 'kN'),
+      u('로프 절단 하중', c.Fb / 1e3, 'kN'), u('드럼에 감기는 로프 길이', W.need / 1e3, 'm'), u('한 겹에 감기는 수', W.z, ''), u('감기는 겹 수', W.L.length, ''), u('움직이는 로프의 무게', c.mt - c.q.m, 'kg'), u('로프가 늘어나는 길이', c.sag, 'mm'), u('드럼 끝 고정이 버틸 힘', c.end, 'N'), u('한 번 올리는 시간', c.time, 's')];
+  },
+  out(k, c) {
+    const { q } = c, ck = this.checks, E = s => `<p class="hint err">${s}</p>`, b = wnBest(q), same = b && ['d', 'Dd', 'Ds', 'Df'].every(p => b.q[p] === q[p]), T = wnTable(q);
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>윈치 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.selfLow ? '' : E('저항이 커서 짐이 저절로 내려가지 않습니다 — 내릴 때는 아래쪽에서 따로 당겨야 합니다.')) + (q.face === 'groove' && c.W.L.length > 1 ? '<p class="hint">둘째 겹부터는 홈이 로프를 잡아 주지 못합니다 — 한 겹으로 감기게 폭이나 지름을 키우면 로프가 오래갑니다.</p>' : '')
+      + (b ? `<p class="hint" id="cBest">${cIt(q.Fb ? '지금 로프에 맞는 가장 작은 드럼 지름' : '안전율을 채우는 가장 가는 로프와 맞는 드럼 지름', q.Fb ? `Ø${b.q.Dd} mm` : `Ø${b.q.d} · Ø${b.q.Dd} mm`)}${same ? '' : ' <button class="btn" id="cUse">이 크기로</button>'}</p>` : E(q.Fb ? '이 로프로는 안전율을 채울 수 없습니다 — 더 센 로프를 쓰거나 가닥 수를 늘리세요.' : '지름 60 mm까지의 로프로는 안전율을 채울 수 없습니다 — 가닥 수를 늘리세요.'))
+      + wnSVG(c) + wnTb('wnL', WN_LH, wnLay(c)) + (T.length ? wnTb('wnT', WN_H, T.map(wnCells), T.map(r => r.c ? cVd(r.c.ok) : '–')) : '');
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x ? '합격' : '불합격', ck = this.checks, T = wnTable(c.q);
+    return '\ufeff윈치 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [ck[r.id][0], bjF(r.val), bjF(r.lim), ck[r.id][1], bjF(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${a},${s(b)}`).join('\n') + `\n\n${WN_LH.join(',')}\n` + wnLay(c).map(r => r.join(',')).join('\n') + (T.length ? `\n\n${WN_H.join(',')},목표 판정\n` + T.map(r => [...wnCells(r), r.c ? o(r.c.ok) : '–'].join(',')).join('\n') : '');
+  },
+  use: k => { const q = wnIn(k), b = wnBest(q); if (b) for (const p of ['d', 'Dd', 'Ds', 'Df']) if (b.q[p] !== q[p]) k[p] = b.q[p]; },
+  hint: () => ['가닥 수는 짐 쪽 도르래를 떠받치는 로프 줄 수입니다. 둘로 하면 로프 힘은 거의 반, 감는 길이는 두 배가 됩니다. 방향만 바꾸는 도르래는 힘을 줄여 주지 않고 마찰만 더합니다.', '비탈에서 바퀴로 구르면 저항 계수는 0.02 ~ 0.05쯤, 바닥에 미끄러지면 0.2 ~ 0.6쯤입니다. 똑바로 들면 저항은 셈에 들어가지 않습니다.', '토크와 회전수는 드럼에 로프가 가장 많이 감긴 겹에서 잰 값입니다. 아래 겹에서는 토크가 작고 짐도 천천히 움직입니다. 절단 하중과 무게는 흔한 대표값이니 살 로프의 성적서 값을 직접 넣어 다시 보세요.', '충격, 바람, 짐의 흔들림, 로프 끝 매듭이나 클램프가 깎는 세기, 로프 피로와 녹은 보지 않습니다. 짐을 드는 장치는 나라마다 지켜야 할 안전율과 검사가 정해져 있습니다. 사람을 태우거나 짐 아래로 사람이 지나는 곳에는 이 계산만 믿고 쓰지 마세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.winch.args = { mass: 'm', slope: 'ang', resistance: 'mr', speed: 'v', accelTime: 'ta', travel: 'H', falls: 'n', guides: 'lead', sheaveEff: 'es', rope: 'd', construction: 'cons', grade: 'gr', breaking: 'Fb', ropeMass: 'w', safety: 'sf', drum: 'Dd', width: 'B', flange: 'Df', deadWraps: 'dw', face: 'face', sheave: 'Ds', distance: 'fl', drumRatio: 'e1', sheaveRatio: 'e2', wall: 'wt', yield: 'sy', gearEff: 'eg', motorRpm: 'nm', motorPower: 'Pm' };
+CALC.winch.fix = (q, bad, o) => {
+  if (!('m' in q)) bad('mass 값을 넣으세요'); for (const a of ['rope', 'drum', 'width', 'travel']) if (o[a] == null) bad(`${a} 값을 넣으세요`); if (o.yield != null && o.wall == null) bad('wall 값을 넣으세요');
+  if ('Fb' in q || 'w' in q) { if (q.cons && q.cons !== 'custom' || 'gr' in q) bad('construction·grade — breaking·ropeMass와 함께 쓸 수 없습니다'); q.cons = 'custom'; } if (q.cons === 'custom') for (const a of ['breaking', 'ropeMass']) if (o[a] == null) bad(`${a} 값을 넣으세요`);
+  if ('gr' in q) q.gr = String(q.gr); for (const p of ['Df', 'nm']) if (!(p in q)) q[p] = '';
+};
+function wnCalcScript(o) {
+  const { k, c } = calcScript(CALC.winch, 'winchCalc', o && o.grade != null ? { ...o, grade: String(o.grade) } : o), r = cRd, b = wnBest(c.q);
+  return { name: k.name, ok: c.ok, checks: cChecks(c), lineForce: r(c.S), steadyForce: r(c.S0), lowerForce: r(c.Sd), breaking: r(c.Fb), torque: r(c.T), drumRpm: r(c.nd), power: r(c.P), peakPower: r(c.Pk), ratio: r(c.i), motorTorque: r(c.Tm), brakeTorque: r(c.brake), ropeLength: r(c.W.need / 1e3), ropeMass: r(c.mt - c.q.m), turnsPerLayer: c.W.z, layers: c.W.L.map(l => ({ d: r(l.D), length: r(l.len / 1e3), torque: r(c.S * l.D / 2e3), speed: r(c.nd * Math.PI * l.D / 1e3 / c.q.n) })), needFlange: r(c.DfN), stretch: r(c.sag), endForce: r(c.end), time: r(c.time), best: b ? { rope: b.q.d, drum: b.q.Dd, ...(b.q.Ds ? { sheave: b.q.Ds } : {}), flange: b.q.Df ?? r(b.DfN) } : null };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -16706,6 +16806,7 @@ cad.pressCalc({kind:'bend', thickness, length(mm), material:'spcc'|'steel'|'ss'|
 cad.armPose({kind:'art'(수직 다관절)|'scara'(수평 다관절), to:[x, y, z], pitch(손이 향할 각, null = 알아서) 또는 yaw(스카라), elbow:'auto'|'up'|'down', h(어깨 높이), offset, L1, L2, L3, base:[x, y, z], limits:[[작은 값, 큰 값] 네 줄], margin(°), floor(null = 안 봄), from:[x, y, z](곧게 움직일 때), speed(mm/s), maxSpeed(°/s), steps, pitch0, payload, m1, m2, m3, elbowMass, wristMass(kg), T2, T3, T4(N·m), target, 또는 bodies:[보낼 바디] · [시작, 보낼 바디], make, save}) → {reachable, joints:[J1, J2, J3, J4], elbow, solutions, points, torque, worstTorque, tipError, move:{ok, percent, time, jointSpeed, stop, table}, checks, ok}  로봇 팔 자세 (역기구학)   cad.armPoses() → 저장한 계산
 cad.flywheelCalc({work(J), perMin, workPct(힘쓰는 시간 %) 또는 torque:[[각°, N·m], …], period(°) 또는 energy(J), rpm, swing(허용 흔들림 %), J0(kg·m²), startTorque(N·m), shape:'disk'|'rim'|'J', d, width, rim, web, bore, hubD, hubL(mm) 또는 J(kg·m²), material:'fc250'|'fcd450'|'s45c'|'steel'|'al'… 또는 strength·nu·density, kt, overspeed(%), target, 또는 bodies:[바퀴], make, save}) → {energy, needJ, J, swing, maxRpm, minRpm, mass, rimSpeed, stress, limitRpm, bestWidth, power, torque, startTime, checks, ok, body}  플라이휠   cad.flywheelCalcs() → 저장한 계산
 cad.clutchCalc({kind:'disk'|'cone'|'cal'|'drum'|'band', mode:'brake'|'clutch'|'hold', hold(버틸 토크 N·m), target, force(N)   disk·cone·cal: od, id(mm), faces, angle(원뿔 반각°), pad(패드 각°), state:'wear'|'even'   drum: drum(지름), width, from, to(°), pin, arm(mm), shoes:'lt'|'2l'   band: drum, width, wrap(°)   J(kg·m²), rpm, rpm2, load(N·m), maxTime(초), motorJ, motorTorque   mass(kg), area(m²), cooling(W/m²K), cp, ambient(°C), perHour   material:'mold'|'pad'|'sint'|'cermet'|'cotton'|'paper'|'wsint' 또는 mu·pressure(MPa)·maxTemp(°C), 또는 bodies:[함께 도는 바디], save}) → {torque, reverseTorque, pressure, maxForce, needForce, time, turns, heat(J), endRpm, rise, maxTemp, minTemp, checks, ok}  클러치·브레이크   cad.clutchCalcs() → 저장한 계산
+cad.winchCalc({mass(kg), slope(비탈 각°, 90 = 똑바로), resistance, travel(m), speed(m/분), accelTime(초), rope(로프 지름 mm), construction:'6x19f'|'6x19i'|'6x36f'|'6x36i'|'19x7', grade:1770|1960|2160 또는 breaking(kN)·ropeMass(kg/m), safety, falls(가닥 수), guides, sheaveEff, sheave(mm), sheaveRatio, drum, width, flange(mm), face:'groove'|'smooth', deadWraps, drumRatio, distance(mm), wall(mm), yield(MPa), gearEff, motorRpm, motorPower(kW), 또는 bodies:[들어 올릴 바디], save}) → {lineForce(N), breaking, torque, drumRpm, power(kW), ratio, brakeTorque, ropeLength, layers, needFlange, stretch, best:{rope, drum, flange}, checks, ok}  와이어로프·윈치   cad.winchCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -17731,6 +17832,8 @@ function scriptAPI(logf) {
     flywheelCalcs(list) { return calcList('fly', 'flywheelCalcs', list); },
     clutchCalc(o) { sync(); const r = cbCalcScript(o); if (o.save) stale = true; return r; }, // 클러치·브레이크: 마찰 토크·면압·멈추는 시간·열
     clutchCalcs(list) { return calcList('clutch', 'clutchCalcs', list); },
+    winchCalc(o) { sync(); const r = wnCalcScript(o); if (o.save) stale = true; return r; }, // 와이어로프·윈치: 로프 안전율·드럼·감는 토크
+    winchCalcs(list) { return calcList('winch', 'winchCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -21691,6 +21794,7 @@ function command(c) {
     case 'armcalc': return openCalc(CALC.arm);
     case 'flycalc': return openCalc(CALC.fly);
     case 'clutchcalc': return openCalc(CALC.clutch);
+    case 'winchcalc': return openCalc(CALC.winch);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
