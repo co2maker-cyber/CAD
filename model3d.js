@@ -15069,6 +15069,128 @@ function fwCalcScript(o, put) {
   const { k, c } = calcScript(CALC.fly, 'flywheelCalc', o), { q } = c, r = cRd; let body; if (o.make) { try { body = fwMake(k, put); } catch (e) { throw new Error('cad.flywheelCalc: ' + e.message); } }
   return { name: k.name, ok: c.ok, checks: cChecks(c), energy: r(q.dE), needJ: r(c.need), J: r(c.J), wheelJ: r(c.wheel), swing: r(c.Cs * 100), maxRpm: r(c.hi), minRpm: r(c.lo), stored: r(c.E), ...(q.Pm == null ? {} : { power: r(q.Pm), torque: r(c.T) }), startTime: r(c.start), ...(c.S ? { mass: r(c.m), rimSpeed: r(c.rim), stress: r(c.sig), stressRadius: r(c.S.top.r), testRpm: r(c.nt), limitRpm: r(c.nmax), bestWidth: fwWidth(q) } : {}), ...(body ? { body } : {}) };
 }
+// ---------------------------------------------------------------- 클러치·브레이크 계산 (마찰 토크·면압·멈추는 시간·열, 계산 창 틀 CALC)
+// state.clutches = [{name, kind, mode, Tr, J, n, n2, TL, J1, Tm, tl, Do, Di, N, al, th, wear, D, b, t1, t2, a, c, arr, ph, F, mat, mu, pa, tx, sf, m, A, hc, cp, Ta, z}] — 숫자 칸은 변수 수식 가능
+// 토크는 늘 누르는 힘에 비례: T = kT·F, 가장 큰 면압 p = kp·F. 길이 mm, 힘 N, 토크 N·m, 면압 MPa, 관성 kg·m²
+const CB_KINDS = [['disk', '마찰판 (여러 장도)'], ['cone', '원뿔 마찰면'], ['cal', '디스크와 패드 (캘리퍼)'], ['drum', '드럼 안쪽 슈'], ['band', '드럼을 감는 띠']], CB_MODES = [['brake', '브레이크 — 돌던 것을 세움'], ['clutch', '클러치 — 멈춘 쪽을 따라 돌게 함'], ['hold', '잡고만 있음 (시간·열은 안 봄)']];
+const CB_WEAR = [['wear', '길든 뒤 (고르게 닳음)'], ['even', '새것 (고르게 눌림)']], CB_ARR = [['lt', '한 슈는 물리고 한 슈는 밀림'], ['2l', '두 슈 모두 물림']];
+// [이름, 마찰 계수, 허용 면압 MPa, 견디는 온도 °C] — 흔한 대표값
+const CB_MATS = { mold: ['수지로 굳힌 마찰재 (마른 것)', 0.35, 1, 260], pad: ['디스크 브레이크 패드', 0.38, 2, 350], sint: ['소결 금속 (마른 것)', 0.3, 2, 300], cermet: ['세라믹 금속 마찰재', 0.32, 1, 400], cotton: ['면직 마찰재', 0.47, 0.7, 110], paper: ['종이 마찰재 (기름 속)', 0.1, 1.5, 150], wsint: ['소결 금속 (기름 속)', 0.07, 2.5, 180], custom: ['직접 입력'] };
+const CB_DEF = { kind: 'disk', mode: 'brake', Tr: 50, J: 0.5, n: 1500, n2: 0, TL: 0, J1: '', Tm: 0, tl: '', Do: 200, Di: 120, N: 2, al: 12.5, th: 60, wear: 'wear', D: 250, b: 40, t1: 10, t2: 120, a: 100, c: 200, arr: 'lt', ph: 270, F: 1500, mat: 'mold', mu: 0.35, pa: 1, tx: 260, sf: 1.5, m: 5, A: 0.12, hc: 20, cp: 480, Ta: 25, z: 30 };
+const CB_RING = ['disk', 'cone', 'cal'];
+function cbIn(k) {
+  const pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), q = { kind: k.kind, mode: k.mode, wear: k.wear, arr: k.arr }, R = Math.PI / 30, bl = p => k[p] === '' || k[p] == null;
+  q.Tr = cNum(k, 'Tr', '미끄러지지 않고 버틸 토크 (N·m)', 0, 1e9); q.sf = cNum(k, 'sf', '토크 안전율', 1, 100); q.F = pos('F', '누르는 힘 (N)', 1e9);
+  if (k.mode !== 'hold') {
+    q.J = pos('J', '세우거나 돌릴 쪽 관성 (kg·m²)', 1e9); q.n = pos('n', '처음 회전수 (rpm)', 1e6); q.n2 = cNum(k, 'n2', k.mode === 'brake' ? '줄인 뒤 회전수 (rpm)' : '따라 도는 쪽 처음 회전수 (rpm)', 0, 1e6); if (q.n2 >= q.n) throw new Error(k.mode === 'brake' ? '줄인 뒤 회전수는 처음 회전수보다 작아야 합니다' : '따라 도는 쪽이 이미 더 빨리 돕니다');
+    q.TL = cNum(k, 'TL', '부하 토크 (N·m)', -1e9, 1e9); q.dw = (q.n - q.n2) * R; q.tl = bl('tl') ? null : pos('tl', '허용 시간 (초)', 1e6);
+    q.J1 = k.mode === 'clutch' && !bl('J1') ? pos('J1', '모터 쪽 관성 (kg·m²)', 1e9) : null; q.Tm = q.J1 ? cNum(k, 'Tm', '모터 토크 (N·m)', 0, 1e9) : 0;
+    if (!bl('m')) Object.assign(q, { m: pos('m', '열을 받는 무게 (kg)', 1e6), A: pos('A', '식는 겉넓이 (m²)', 1e5), hc: pos('hc', '공기로 식는 정도 (W/m²K)', 1e5), cp: pos('cp', '비열 (J/kg·K)', 1e5), Ta: cNum(k, 'Ta', '둘레 온도 (°C)', -100, 500), z: pos('z', '한 시간에 하는 횟수', 1e6) });
+  }
+  if (CB_RING.includes(k.kind)) {
+    q.Do = pos('Do', '마찰면 바깥지름 (mm)', 1e5); q.Di = pos('Di', '마찰면 안지름 (mm)', 1e5); if (q.Di >= q.Do) throw new Error('마찰면 안지름은 바깥지름보다 작아야 합니다');
+    q.N = k.kind === 'cone' ? 1 : pos('N', '마찰면 수', 200); if (q.N % 1) throw new Error('마찰면 수는 정수로 넣으세요'); q.th = (k.kind === 'cal' ? pos('th', '패드 하나가 덮는 각 (°)', 360) : 360) * DEG; if (k.kind === 'cal' && Math.ceil(q.N / 2) * q.th > 2 * Math.PI + 1e-9) throw new Error('패드가 서로 겹칩니다 — 패드 수나 덮는 각을 줄이세요'); q.sn = 1; if (k.kind === 'cone') { q.al = cNum(k, 'al', '원뿔 반각 (°)', 3, 80) * DEG; q.sn = Math.sin(q.al); }
+  } else {
+    q.r = pos('D', '드럼 지름 (mm)', 1e5) / 2; q.b = pos('b', '마찰재 폭 (mm)', 1e5);
+    if (k.kind === 'band') q.ph = pos('ph', '띠가 감긴 각 (°)', 3600) * DEG;
+    else { q.t1 = cNum(k, 't1', '마찰재가 시작되는 각 (°)', 0, 179) * DEG; q.t2 = cNum(k, 't2', '마찰재가 끝나는 각 (°)', 1, 180) * DEG; if (q.t2 <= q.t1) throw new Error('마찰재가 끝나는 각은 시작되는 각보다 커야 합니다'); q.a = pos('a', '드럼 중심에서 핀까지 (mm)', 1e5); q.c = pos('c', '핀에서 미는 힘까지 (mm)', 1e5); if (q.a >= q.r) throw new Error('핀은 드럼 안에 있어야 합니다'); }
+  }
+  const M = k.mat === 'custom' ? null : CB_MATS[k.mat]; q.mu = M ? M[1] : pos('mu', '마찰재의 마찰 계수', 2); q.pa = M ? M[2] : pos('pa', '허용 면압 (MPa)', 1000); q.tx = M ? M[3] : pos('tx', '견디는 온도 (°C)', 3000); return q;
+}
+// 누르는 힘 1 N당 토크(N·m)와 가장 큰 면압(MPa), 마찰 넓이(mm²), 거꾸로 돌 때 토크
+function cbUnit(q) {
+  const { mu } = q;
+  if (CB_RING.includes(q.kind)) {
+    const o = q.Do / 2, i = q.Di / 2, even = q.wear === 'even', rm = even ? 2 / 3 * (o ** 3 - i ** 3) / (o * o - i * i) : (o + i) / 2;
+    return { kT: mu * rm * q.N / q.sn / 1e3, kp: even ? 2 / (q.th * (o * o - i * i)) : 1 / (q.th * i * (o - i)), rm, area: q.N * q.th / 2 * (o * o - i * i) / q.sn };
+  }
+  if (q.kind === 'band') { const e = Math.exp(mu * q.ph); return { kT: (e - 1) * q.r / 1e3, kB: (1 - 1 / e) * q.r / 1e3, kp: e / (q.b * q.r), rm: q.r, area: q.b * q.r * q.ph, e }; } // 느슨한 쪽 끝을 F로 당김
+  // 슈: 면압 p = pa·sinθ/sinθa, 핀 둘레 모멘트 F·c = Mn ∓ Mf (물리는 슈는 −)
+  const { t1, t2, a, r, b, c } = q, sa = t1 > Math.PI / 2 ? Math.sin(t1) : t2 > Math.PI / 2 ? 1 : Math.sin(t2), S = (t2 - t1) / 2 - (Math.sin(2 * t2) - Math.sin(2 * t1)) / 4, C = Math.cos(t1) - Math.cos(t2);
+  const Mn = b * r * a / sa * S, Mf = Math.abs(mu * b * r / sa * (r * C - a / 2 * (Math.sin(t2) ** 2 - Math.sin(t1) ** 2))), tq = mu * b * r * r * C / sa / 1e3;
+  if (Mn <= Mf * (1 + 1e-9)) throw new Error('물리는 슈가 스스로 끌려 들어가 잠깁니다 — 핀을 중심에서 멀리 옮기거나 마찰 계수가 작은 마찰재를 쓰세요');
+  const pl = c / (Mn - Mf), pt = c / (Mn + Mf); return { kT: tq * (q.arr === '2l' ? 2 * pl : pl + pt), kB: tq * (q.arr === '2l' ? 2 * pt : pl + pt), kp: Math.max(pl, pt), rm: r, area: 2 * b * r * (t2 - t1), lead: tq * pl, trail: tq * pt };
+}
+function cbSolve(q) {
+  const U = cbUnit(q), T = U.kT * q.F, p = U.kp * q.F, row = (id, val, lim, s, need = 1) => ({ id, val, lim, need, s, ok: s >= need * (1 - 1e-9) }), rows = [];
+  if (q.Tr > 0) rows.push(row('slip', T, q.Tr, T / q.Tr, q.sf)); rows.push(row('press', p, q.pa, q.pa / p)); const c = { q, U, T, p, rows }; let want = q.sf * q.Tr;
+  if (q.mode !== 'hold') { // 두 관성이 같은 속도가 될 때까지: 상대 속도가 곧게 줄어듦 (브레이크는 고정된 쪽 = 끝없이 큰 관성)
+    const g1 = q.J1 ? 1 / q.J1 : 0, dec = T * (g1 + 1 / q.J) - q.TL / q.J - q.Tm * g1, t = dec > 0 ? q.dw / dec : Infinity, f = dw => dw / (g1 + 1 / q.J), base = (q.TL / q.J + q.Tm * g1) / (g1 + 1 / q.J);
+    Object.assign(c, { t, E: T * q.dw * t / 2, Tmin: base }); const R = Math.PI / 30; c.nEnd = q.mode === 'brake' ? q.n2 : t < Infinity ? q.n + (q.Tm - T) * g1 * t / R : null; if (q.mode === 'brake') c.turns = (q.n + q.n2) / 120 * t; if (t < Infinity) { c.P0 = T * q.dw; c.ea = c.E / U.area; }
+    want = Math.max(want, base * 1.0001); if (q.tl) { rows.push(row('time', t, q.tl, q.tl / t)); want = Math.max(want, f(q.dw / q.tl) + base); } else if (t === Infinity) rows.push(row('time', t, null, 0));
+    if (q.m) { const C = q.m * q.cp, be = q.hc * q.A / C, t1 = 3600 / q.z, dT = c.E / C, x = -Math.expm1(-be * t1), top = q.Ta + dT / x; Object.assign(c, { be, t1, dT, top, bot: top < Infinity ? top - dT : Infinity, Pm: c.E / t1, warm: 3 / be }); rows.push(row('heat', top, q.tx, top === Infinity || q.tx <= q.Ta ? 0 : (q.tx - q.Ta) / (top - q.Ta))); }
+  }
+  c.need = want > 0 ? want / U.kT : null; c.Fmax = q.pa / U.kp; return { ...c, ok: rows.every(r => r.ok) };
+}
+const cbCalc = k => cbSolve(cbIn(k));
+const cbRound = v => { const e = 10 ** (Math.floor(Math.log10(v)) - 2); return +(Math.ceil(v / e - 1e-9) * e).toPrecision(3); }; // 유효 숫자 셋으로 올림
+const cbForce = c => c.need == null ? null : cbRound(c.need);
+// 같은 모양에서 마찰재만 바꾸고 힘을 다시 맞춘 비교. 힘이 정해지지 않으면(버틸 토크 0) 지금 힘
+function cbTable(q) { return Object.entries(CB_MATS).filter(([a]) => a !== 'custom').map(([a, M]) => { const g = { ...q, mu: M[1], pa: M[2], tx: M[3] }; try { const F = cbForce(cbSolve({ ...g, F: 1 })) ?? q.F; return { a, name: M[0], c: cbSolve({ ...g, F }) }; } catch (_) { return { a, name: M[0], c: null }; } }); }
+function cbRead(ids) {
+  const L = ids.map(findBody).filter(b => b && !isHole(b)); if (!L.length) throw new Error('함께 도는 바디를 고르세요 — 무게중심을 지나는 축의 관성을 읽습니다');
+  const r = massOf(L); if (!r.I) throw new Error('고른 바디의 무게가 0입니다'); return { J: +(r.pr[2] * 1e-6).toPrecision(6) };
+}
+function cbSVG(c) { // 위: 두 쪽의 회전수, 아래: 되풀이할 때 온도
+  const { q } = c; if (!(c.t < Infinity)) return ''; const W = 640, a = 66, b = 84, r1 = v => +v.toFixed(1), tx = (x, y, s, an = 'middle') => `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${an}">${esc(s)}</text>`, top = Math.max(q.n, c.nEnd), X = t => a + (W - a - b) * t / (1.25 * c.t), Y = n => 14 + 96 * (1 - n / top);
+  const stop = q.mode === 'brake', x1 = X(c.t), xe = X(1.25 * c.t), ye = Y(c.nEnd);
+  let h = `<figure><figcaption><span>${stop ? '멈추는 동안의 회전수 (rpm)과 시간 (초)' : '맞물리는 동안의 회전수 (rpm)과 시간 (초, 점선 = 모터 쪽)'}</span></figcaption><svg viewBox="0 0 ${W} 134" translate="no" aria-hidden="true" id="cbN"><path class="shB" d="M${a} 8V110H${W - b + 10}"/><path class="shL" d="M${a} ${r1(Y(stop ? q.n : q.n2))}L${r1(x1)} ${r1(ye)}H${r1(xe)}"/>${stop ? '' : `<path class="shL" style="stroke-dasharray:6 4" d="M${a} ${r1(Y(q.n))}L${r1(x1)} ${r1(ye)}"/>`}${tx(a - 6, Y(q.n) + 4, bjF(q.n), 'end')}${q.n2 && Y(q.n2) - Y(q.n) > 13 ? tx(a - 6, Y(q.n2) + 4, bjF(q.n2), 'end') : ''}${tx(xe + 6, ye + 4, bjF(c.nEnd), 'start')}${tx(x1, 127, bjF(c.t))}${tx(a, 127, '0')}</svg></figure>`;
+  if (c.top < Infinity) {
+    const n = Math.max(1, Math.ceil(5 / (c.be * c.t1))), k = Math.min(n, 120), L = Array.from({ length: k + 1 }, (_, i) => i * n / k), hi = L.map(i => q.Ta + (c.top - q.Ta) * -Math.expm1(-c.be * c.t1 * (i + 1))), lo = hi.map(v => q.Ta + (v - q.Ta) * Math.exp(-c.be * c.t1)), t2 = Math.max(q.tx, c.top), Z = v => 14 + 96 * (t2 - v) / (t2 - Math.min(q.Ta, q.tx)), xx = i => a + (W - a - b) * i / n, ln = V => 'M' + V.map((v, i) => `${r1(xx(L[i]))} ${r1(Z(v))}`).join('L');
+    h += `<figure><figcaption><span>되풀이하는 동안의 온도 (°C, 실선 = 쓴 바로 뒤, 점선 = 다시 쓰기 바로 앞)와 시간 (분)</span></figcaption><svg viewBox="0 0 ${W} 134" translate="no" aria-hidden="true" id="cbH"><path class="shB" d="M${a} 8V110H${W - b + 10}"/><path class="shB" stroke-dasharray="8 3 2 3" d="M${a} ${r1(Z(q.tx))}H${W - b}"/><path class="shL" d="${ln(hi)}"/><path class="shL" style="stroke-dasharray:4 3" d="${ln(lo)}"/>${tx(a - 6, Z(q.tx) + 4, bjF(q.tx), 'end')}${Math.abs(Z(q.Ta) - Z(q.tx)) > 13 ? tx(a - 6, Z(q.Ta) + 4, bjF(q.Ta), 'end') : ''}${tx(W - b + 6, Z(c.top) + 4, bjF(c.top), 'start')}${tx(a, 127, '0')}${tx(W - b, 127, bjF(n * c.t1 / 60))}</svg></figure>`;
+  }
+  return `<div class="shg">${h}</div>`;
+}
+const CB_H = ['마찰재 종류', '맞춘 누르는 힘 (N)', '가장 큰 면압 (MPa)', '걸리는 시간 (초)', '가장 뜨거울 때 (°C)'], cbN = v => v == null ? '–' : v === Infinity ? '∞' : bjF(v), cbCells = r => r.c ? [r.c.q.F, r.c.p, r.c.t, r.c.top].map(cbN) : ['–', '–', '–', '–'];
+CALC.clutch = {
+  key: 'clutches', pre: 'CB', def: CB_DEF, blank: new Set(['J1', 'tl', 'm']), sel: { kind: CB_KINDS, mode: CB_MODES, wear: CB_WEAR, arr: CB_ARR, mat: Object.entries(CB_MATS).map(([a, b]) => [a, b[0]]) }, calc: cbCalc, title: '클러치·브레이크 계산', csv: 'draftline-clutch.csv', i: 0, msg: '',
+  words: ['계산할 클러치·브레이크', '클러치·브레이크 추가', '클러치·브레이크 이름', '이 클러치·브레이크 지우기', '마찰면의 크기와 누르는 힘으로 전하거나 버틸 수 있는 토크, 멈추는 데 걸리는 시간과 그때 나는 열을 계산합니다. [클러치·브레이크 추가]를 누르세요.', '고른 바디에서 관성 읽기'], read: cbRead,
+  checks: { slip: ['미끄러지지 않는 토크', 'N·m'], press: ['가장 큰 마찰면 압력', 'MPa'], time: ['걸리는 시간', 's'], heat: ['되풀이할 때 가장 높은 온도', '°C'] },
+  changed(k, f, was) { const t = CB_MATS[was]; if (f === 'mat' && k.mat === 'custom' && t) Object.assign(k, { mu: t[1], pa: t[2], tx: t[3] }); },
+  moved(k) { if (k.mode === 'hold') k.mode = 'brake'; },
+  form(k) {
+    const st = k.mode === 'brake', hold = k.mode === 'hold', ring = CB_RING.includes(k.kind);
+    return [['하는 일', [['mode', '쓰임새', CB_MODES], ['Tr', '미끄러지지 않고 버틸 토크 (N·m)'], ['sf', '토크 안전율'], ...(hold ? [] : [['J', st ? '세울 관성 (kg·m²)' : '따라 돌릴 관성 (kg·m²)'], ['n', st ? '처음 회전수 (rpm)' : '모터 쪽 회전수 (rpm)'], ['n2', st ? '줄인 뒤 회전수 (rpm)' : '따라 도는 쪽 처음 회전수 (rpm)'], ['TL', st ? '계속 돌리려는 부하 토크 (N·m)' : '거스르는 부하 토크 (N·m)'], ...(st ? [] : [['J1', '모터 쪽 관성 (kg·m²)', '–'], ...(k.J1 === '' ? [] : [['Tm', '맞물리는 동안 모터 토크 (N·m)']])]), ['tl', '허용 시간 (초)', '–']])]],
+      ['마찰면', [['kind', '마찰면 종류', CB_KINDS], ...(ring ? [['Do', '마찰면 바깥지름 (mm)'], ['Di', '마찰면 안지름 (mm)'], ...(k.kind === 'cone' ? [['al', '원뿔 반각 (°)']] : [['N', k.kind === 'cal' ? '패드 수' : '마찰면 수']]), ...(k.kind === 'cal' ? [['th', '패드 하나가 덮는 각 (°)']] : []), ['wear', '마찰면 상태', CB_WEAR]] : [['D', '드럼 지름 (mm)'], ['b', '마찰재 폭 (mm)'], ...(k.kind === 'band' ? [['ph', '띠가 감긴 각 (°)']] : [['arr', '슈 두 개의 배치', CB_ARR], ['t1', '마찰재가 시작되는 각 (°)'], ['t2', '마찰재가 끝나는 각 (°)'], ['a', '드럼 중심에서 핀까지 (mm)'], ['c', '핀에서 미는 힘까지 (mm)']])]), ['F', k.kind === 'band' ? '느슨한 쪽을 당기는 힘 (N)' : k.kind === 'drum' ? '슈마다 미는 힘 (N)' : k.kind === 'cal' ? '패드마다 누르는 힘 (N)' : '축 방향으로 누르는 힘 (N)'], ['mat', '마찰재 종류', this.sel.mat], ...(k.mat === 'custom' ? [['mu', '마찰재의 마찰 계수'], ['pa', '허용 면압 (MPa)'], ['tx', '견디는 온도 (°C)']] : [])]],
+      ...(hold ? [] : [['열', [['m', '열을 받는 무게 (kg)', '–'], ...(k.m === '' ? [] : [['A', '식는 겉넓이 (m²)'], ['hc', '공기로 식는 정도 (W/m²K)'], ['cp', '비열 (J/kg·K)'], ['Ta', '둘레 온도 (°C)'], ['z', '한 시간에 하는 횟수']])]]])];
+  },
+  info(k, c) {
+    const { q, U } = c, u = (l, v, m) => [l, `${cbN(v)} ${m}`], fin = c.t < Infinity;
+    return [u('마찰 토크', c.T, 'N·m'), ...(U.kB == null ? [] : [u('거꾸로 돌 때 마찰 토크', U.kB * q.F, 'N·m')]), ...(U.lead == null ? [] : [u('물리는 슈의 토크', U.lead * q.F, 'N·m'), u('밀리는 슈의 토크', U.trail * q.F, 'N·m')]), ...(U.e == null ? [] : [u('팽팽한 쪽 띠의 힘', q.F * U.e, 'N')]), u('마찰력이 걸리는 반지름', U.rm, 'mm'), u('마찰 넓이', U.area / 100, 'cm²'), u('면압이 허용하는 가장 큰 힘', c.Fmax, 'N'), u('마찰재의 마찰 계수', q.mu, '').map(s => s.trim()),
+      ...(!fin ? [] : [u('걸리는 시간', c.t, 's'), ...(c.turns == null ? [] : [u('멈출 때까지 도는 바퀴 수', c.turns, '')].map(p => p.map(s => s.trim()))), ...(q.mode === 'clutch' ? [u('맞물린 뒤 회전수', c.nEnd, 'rpm')] : []), u('한 번에 나는 열', c.E / 1e3, 'kJ'), u('마찰 넓이당 열', c.ea, 'J/mm²'), u('처음 순간의 마찰 동력', c.P0 / 1e3, 'kW'), ...(c.top == null ? [] : [u('한 번에 오르는 온도', c.dT, '°C'), u('다시 쓰기 바로 앞 온도', c.bot, '°C'), u('평균으로 버려야 할 열', c.Pm, 'W'), u('온도가 거의 다 오를 때까지', c.warm / 60, 'min')])])];
+  },
+  out(k, c) {
+    const { q } = c, ck = this.checks, F = cbForce(c), E = s => `<p class="hint err">${s}</p>`;
+    return `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>클러치·브레이크 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.t === Infinity ? E(q.mode === 'brake' ? '마찰 토크가 부하 토크를 이기지 못해 멈추지 않습니다 — 누르는 힘을 키우세요.' : '마찰 토크가 모자라 두 쪽의 속도가 같아지지 않습니다 — 누르는 힘을 키우세요.') : '')
+      + (q.kind === 'cone' && Math.tan(q.al) <= q.mu ? E('원뿔이 가팔라 힘을 빼도 끼어서 저절로 떨어지지 않습니다 — 반각을 키우거나 떼어 내는 장치를 두세요.') : '') + (c.t1 && c.t < Infinity && c.t >= c.t1 ? E('한 번 하는 시간이 되풀이 간격보다 깁니다 — 이 횟수로는 쓸 수 없습니다.') : '')
+      + (F == null ? '' : `<p class="hint${F > c.Fmax * (1 + 1e-9) ? ' err' : ''}" id="cBest">${cIt('토크와 시간을 맞추는 가장 작은 힘', `${F} N`)}${F > c.Fmax * (1 + 1e-9) ? ' · <span>면압이 넘으니 마찰면을 키우거나 늘리세요</span>' : ''}${Math.abs(F - q.F) > 1e-9 * F ? ' <button class="btn" id="cUse">이 힘으로</button>' : ''}</p>`)
+      + cbSVG(c) + `<div class="cfgwrap"><table class="xtable" id="cbT"><thead><tr>${CB_H.map((t, i) => `<th${i ? ' style="text-align:right"' : ''}>${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${cbTable(q).map(r => `<tr><td>${r.name}</td>${cbCells(r).map(s => `<td class="n">${s}</td>`).join('')}<td>${r.c ? cVd(r.c.ok) : '<b class="stke">잠김</b>'}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x ? '합격' : '불합격', ck = this.checks;
+    return '\ufeff클러치·브레이크 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [ck[r.id][0], cbN(r.val), cbN(r.lim), ck[r.id][1], bjF(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.info(k, c)].map(([a, b]) => `${a},${s(b)}`).join('\n') + `\n\n${CB_H.join(',')},목표 판정\n` + cbTable(c.q).map(r => [r.name, ...cbCells(r), r.c ? o(r.c.ok) : '잠김'].join(',')).join('\n');
+  },
+  use: k => { const F = cbForce(cbCalc(k)); if (F != null) k.F = F; },
+  hint: k => { const g = k ? k.kind : 'disk', P = s => `<p class="hint">${s}</p>`; return P(g === 'drum' ? '각은 핀에서 드럼 중심을 지나는 선부터 잽니다. 드럼이 도는 쪽으로 끌려 들어가는 슈가 물리는 슈이고, 같은 힘으로도 토크가 훨씬 큽니다. 두 슈를 같은 힘으로 민다고 봅니다.' : g === 'band' ? '드럼이 도는 힘이 띠를 더 조이는 방향으로 돈다고 봅니다. 거꾸로 돌면 토크가 크게 줄어듭니다.' : g === 'cal' ? '디스크를 양쪽에서 누르는 패드는 두 개로 세고, 힘은 패드 하나에 걸리는 값을 넣으세요.' : g === 'cone' ? '원뿔 반각은 축과 마찰면 사이의 각입니다. 끼울 때 축 방향 마찰은 보지 않습니다.' : '마찰면 수는 맞닿아 미끄러지는 면의 수입니다. 양면 마찰판 한 장은 두 면입니다.')
+    + (['disk', 'cone', 'cal'].includes(g) ? P('새것은 고르게 눌리고, 길들면 고르게 닳는 상태가 되어 토크가 조금 줄어듭니다. 설계에는 길든 뒤를 쓰세요.') : '')
+    + (k && k.mode === 'clutch' ? P('모터 쪽 관성을 비우면 모터가 회전수를 그대로 지킨다고 봅니다. 넣으면 모터 쪽도 느려졌다가 함께 도는 것으로 계산합니다.') : k && k.mode === 'brake' ? P('부하 토크는 매달린 짐처럼 계속 돌리려는 힘이면 양수, 마찰처럼 멈추는 것을 돕는 힘이면 음수로 넣으세요.') : '')
+    + (k && k.mode !== 'hold' ? P('온도는 나는 열을 모두 디스크나 드럼이 받아 한 덩어리로 고르게 데워진다고 본 값입니다. 마찰면 바로 그 자리는 순간적으로 훨씬 더 뜨겁습니다. 공기로 식는 정도는 가만히 있으면 10쯤, 돌면서 바람을 맞으면 30 ~ 100쯤입니다.') : '')
+    + P('마찰 계수와 허용 면압은 흔한 대표값이고 온도·속도·습기·기름에 따라 크게 달라집니다. 사람이 다칠 수 있는 브레이크는 제조사 자료와 실제 시험으로 확인하고, 이 계산만 믿고 쓰지 마세요.'); },
+};
+CALC.clutch.args = { kind: 'kind', mode: 'mode', hold: 'Tr', target: 'sf', J: 'J', rpm: 'n', rpm2: 'n2', load: 'TL', motorJ: 'J1', motorTorque: 'Tm', maxTime: 'tl', od: 'Do', id: 'Di', faces: 'N', angle: 'al', pad: 'th', state: 'wear', drum: 'D', width: 'b', from: 't1', to: 't2', pin: 'a', arm: 'c', shoes: 'arr', wrap: 'ph', force: 'F', material: 'mat', mu: 'mu', pressure: 'pa', maxTemp: 'tx', mass: 'm', area: 'A', cooling: 'hc', cp: 'cp', ambient: 'Ta', perHour: 'z' };
+CALC.clutch.fix = (q, bad, o) => {
+  const K = { disk: ['od', 'id', 'faces', 'state'], cone: ['od', 'id', 'angle', 'state'], cal: ['od', 'id', 'faces', 'pad', 'state'], drum: ['drum', 'width', 'from', 'to', 'pin', 'arm', 'shoes'], band: ['drum', 'width', 'wrap'] }, H = ['mass', 'area', 'cooling', 'cp', 'ambient', 'perHour'], M = { brake: ['J', 'rpm', 'rpm2', 'load', 'maxTime', ...H], clutch: ['J', 'rpm', 'rpm2', 'load', 'maxTime', 'motorJ', 'motorTorque', ...H], hold: [] };
+  const no = (T, t, w) => { for (const a of new Set(Object.values(T).flat())) if (o[a] != null && !T[t].includes(a)) bad(`${a} — ${w}:'${t}'에서는 쓰지 않는 항목입니다`); }, must = L => { for (const a of L) if (!(CALC.clutch.args[a] in q)) bad(`${a} 값을 넣으세요`); };
+  q.kind ||= 'wrap' in o ? 'band' : 'drum' in o ? 'drum' : 'angle' in o ? 'cone' : 'pad' in o ? 'cal' : 'disk'; q.mode ||= 'J' in q ? 'brake' : 'hold'; no(K, q.kind, 'kind'); no(M, q.mode, 'mode');
+  must([...K[q.kind].filter(a => !['faces', 'state', 'shoes'].includes(a)), 'force', ...(q.mode === 'hold' ? ['hold'] : ['J', 'rpm'])]); if (o.mass != null) must(['area', 'perHour']); else for (const a of H) if (o[a] != null) bad('mass 값을 넣으세요'); if (o.motorTorque != null && o.motorJ == null) bad('motorJ 값을 넣으세요');
+  if (!('m' in q)) q.m = ''; if (!('Tr' in q)) q.Tr = 0;
+  if (['mu', 'pa', 'tx'].some(p => p in q)) { if (q.mat && q.mat !== 'custom') bad('material — mu·pressure·maxTemp와 함께 쓸 수 없습니다'); q.mat = 'custom'; must(['mu', 'pressure', 'maxTemp']); }
+};
+function cbCalcScript(o) {
+  const { k, c } = calcScript(CALC.clutch, 'clutchCalc', o), { q, U } = c, r = cRd;
+  return { name: k.name, ok: c.ok, checks: cChecks(c), torque: r(c.T), ...(U.kB == null ? {} : { reverseTorque: r(U.kB * q.F) }), pressure: r(c.p), radius: r(U.rm), area: r(U.area), maxForce: r(c.Fmax), needForce: r(cbForce(c)), ...(q.mode === 'hold' ? {} : { time: r(c.t), heat: r(c.E), endRpm: r(c.nEnd), ...(c.turns == null ? {} : { turns: r(c.turns) }), ...(q.m ? { rise: r(c.dT), maxTemp: r(c.top), minTemp: r(c.bot), heatPower: r(c.Pm) } : {}) }) };
+}
 // ---------------------------------------------------------------- CNC 선반 (경로·G-code 계산은 lathe.js, 여기는 바디 → 단면 윤곽과 계산 창)
 // state.turns = [{name, body, axis, flip, stop, D, Di, zf, ins, rn1 …}] — 계산 창 틀 CALC을 같이 씀. 숫자 칸은 변수 수식 가능
 const TN_AX = [['auto', '알아서 (둥근 쪽)'], ['x', 'X축'], ['y', 'Y축'], ['z', 'Z축']], TN_INS = [['80', '80° — 튼튼함, 뒤로 5° 내려감'], ['55', '55° — 뒤로 30° 내려감'], ['35', '35° — 뒤로 50° 내려감']], TN_CTL = [['fanuc', 'Fanuc 방식 (T0101, G50, G99)'], ['linuxcnc', 'LinuxCNC (G7, G95, T M6)']];
@@ -16583,6 +16705,7 @@ cad.screwCalc({kind:'ball'|'tr', d, pitch(볼나사는 리드 mm), speed(mm/s), 
 cad.pressCalc({kind:'bend', thickness, length(mm), material:'spcc'|'steel'|'ss'|'al5'|'al6'|'cu'|'brass', V, method:'air'|'bot'|'coin', radius, flange, dieLimit(kN/m)   kind:'punch', thickness, shape:'round'|'rect'|'peri', d 또는 a·b 또는 perimeter, count, strip(%), sheared, punchLimit(MPa)   같이: capacity(kN), margin, tensile·shear(MPa) 등 재질 값, 또는 bodies:[판금 바디], save}) → {force, perMeter, V, radius, minFlange, maxLength, bestV 또는 punchForce, stripForce, clearance, maxCount, maxThickness, checks, ok}  판금 굽힘·펀칭 힘   cad.pressCalcs() → 저장한 계산
 cad.armPose({kind:'art'(수직 다관절)|'scara'(수평 다관절), to:[x, y, z], pitch(손이 향할 각, null = 알아서) 또는 yaw(스카라), elbow:'auto'|'up'|'down', h(어깨 높이), offset, L1, L2, L3, base:[x, y, z], limits:[[작은 값, 큰 값] 네 줄], margin(°), floor(null = 안 봄), from:[x, y, z](곧게 움직일 때), speed(mm/s), maxSpeed(°/s), steps, pitch0, payload, m1, m2, m3, elbowMass, wristMass(kg), T2, T3, T4(N·m), target, 또는 bodies:[보낼 바디] · [시작, 보낼 바디], make, save}) → {reachable, joints:[J1, J2, J3, J4], elbow, solutions, points, torque, worstTorque, tipError, move:{ok, percent, time, jointSpeed, stop, table}, checks, ok}  로봇 팔 자세 (역기구학)   cad.armPoses() → 저장한 계산
 cad.flywheelCalc({work(J), perMin, workPct(힘쓰는 시간 %) 또는 torque:[[각°, N·m], …], period(°) 또는 energy(J), rpm, swing(허용 흔들림 %), J0(kg·m²), startTorque(N·m), shape:'disk'|'rim'|'J', d, width, rim, web, bore, hubD, hubL(mm) 또는 J(kg·m²), material:'fc250'|'fcd450'|'s45c'|'steel'|'al'… 또는 strength·nu·density, kt, overspeed(%), target, 또는 bodies:[바퀴], make, save}) → {energy, needJ, J, swing, maxRpm, minRpm, mass, rimSpeed, stress, limitRpm, bestWidth, power, torque, startTime, checks, ok, body}  플라이휠   cad.flywheelCalcs() → 저장한 계산
+cad.clutchCalc({kind:'disk'|'cone'|'cal'|'drum'|'band', mode:'brake'|'clutch'|'hold', hold(버틸 토크 N·m), target, force(N)   disk·cone·cal: od, id(mm), faces, angle(원뿔 반각°), pad(패드 각°), state:'wear'|'even'   drum: drum(지름), width, from, to(°), pin, arm(mm), shoes:'lt'|'2l'   band: drum, width, wrap(°)   J(kg·m²), rpm, rpm2, load(N·m), maxTime(초), motorJ, motorTorque   mass(kg), area(m²), cooling(W/m²K), cp, ambient(°C), perHour   material:'mold'|'pad'|'sint'|'cermet'|'cotton'|'paper'|'wsint' 또는 mu·pressure(MPa)·maxTemp(°C), 또는 bodies:[함께 도는 바디], save}) → {torque, reverseTorque, pressure, maxForce, needForce, time, turns, heat(J), endRpm, rise, maxTemp, minTemp, checks, ok}  클러치·브레이크   cad.clutchCalcs() → 저장한 계산
 cad.turn(id, {axis:'auto'|'x'|'y'|'z', flip, length, stock, stockBore, face, insert:'80'|'55'|'35', noseRough, noseFinish, ap, allowX, allowZ, feedRough, feedFinish, vcRough, vcFinish, maxRpm, bore, drill, peck, drillFeed, drillRpm, bar, noseBore, apBore, feedBore, vcBore, blade, feedGroove, vcGroove, partOff, control:'fanuc'|'linuxcnc', toolX, toolZ, thread(true), threadD, threadPitch, threadLength, threadIn(true), threadInD, threadInPitch, threadInLength, threadCode:'line'|'g76', threadInfeed:'flank'|'radial', vcThread, maxThreadFeed, threadFirst, threadMin, threadAllow, springPasses, noseThread, threadEdge, leftHand, save}) → {ops:[{op, tool, time, levels, moves, d, pitch, root, start, end}], time, stock, drill, deepest, left:{outside, inside}, warnings, gcode, lines}  CNC 선반 (둥근 바디, X는 지름, Z0 = 앞면)   cad.turns() → 저장한 선반 가공
 cad.quote({sets, currency, margin(%), vat(%), print:{rate(시간당), setup, kg:값 | {pla:값}}, sheet:{rate, setup, by:'sheet'|'area', bend, price(한 장), speed(mm/분), pierce(초)}, cnc:{rate, setup, kg, stock, mrr, change}, parts:{id:{how:'print'|'sheet'|'cnc'|'buy'|'none', minutes, extra}}, save}) → {parts, sheets, subtotal, margin, vat, total, perSet, missing}  제작 견적 (missing = 비어 있는 단가, save:true = 모델과 함께 저장, null = 지우기)
 cad.tolStack({name, rows:[{name, dir:1|-1, v, qty, tol:0.1 | {t:'dev', up, lo} | {t:'fit', fit:'H7'}}], min, max, cp, save}) → {nominal, mean, sigma, worst, rss, reject, rows}  공차 누적 (worst = 최악, rss = 통계 ±3σ, reject = 목표를 벗어날 확률 0~1, save:true = 모델과 함께 저장)   cad.tolStacks() → 저장한 누적
@@ -17606,6 +17729,8 @@ function scriptAPI(logf) {
     armPoses(list) { return calcList('arm', 'armPoses', list); },
     flywheelCalc(o) { sync(); const r = fwCalcScript(o, push); if (o.save || o.make) stale = true; return r; }, // 플라이휠: 필요한 관성·흔들림·회전 응력
     flywheelCalcs(list) { return calcList('fly', 'flywheelCalcs', list); },
+    clutchCalc(o) { sync(); const r = cbCalcScript(o); if (o.save) stale = true; return r; }, // 클러치·브레이크: 마찰 토크·면압·멈추는 시간·열
+    clutchCalcs(list) { return calcList('clutch', 'clutchCalcs', list); },
     turns(list) { return calcList('turn', 'turns', list); },
     shafts(list) { // 저장한 축 목록 (null = 모두 지우기)
       if (list === null) { delete state.shafts; stale = true; } else if (list !== undefined) throw new Error('cad.shafts: 인자 없이 부르거나 null(모두 지우기)을 넣으세요 — 추가는 cad.shaft({…, save:true})');
@@ -21565,6 +21690,7 @@ function command(c) {
     case 'presscalc': return openCalc(CALC.brake);
     case 'armcalc': return openCalc(CALC.arm);
     case 'flycalc': return openCalc(CALC.fly);
+    case 'clutchcalc': return openCalc(CALC.clutch);
     case 'lathe': return openCalc(CALC.turn);
     case 'nest': return openNest();
     case 'print1': return openPrint1();
