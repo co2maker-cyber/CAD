@@ -18480,6 +18480,155 @@ function chuCalcScript(o) {
   const { k, c } = calcScript(CALC.chute, 'parachute', o), r = cRd, { q, g } = c, m = v => r(v == null ? null : v * 1e3), P = A => A.map(p => p.map(v => +(v * 1e3).toFixed(4)));
   return { name: k.name, ok: c.ok, checks: cChecks(c), size: m(c.X), speed: r(c.v), mass: r(c.m), force: r(c.o.Fm), shock: r(c.G), fillTime: r(c.o.tf), heightLost: r(c.o.loss), time: r(c.t), drift: r(c.drift), energy: r(c.E), area: r(g.S), nominal: m(g.D0), inflated: m(g.Dp), vent: m(g.vent), lineLength: m(g.Le), lineForce: r(c.Fl), clothForce: r(c.Nc), clothArea: r(g.cut), chuteMass: r(g.mass), density: r(c.rho), pieces: g.parts.map(p => ({ count: p.n, width: m(p.w), length: m(p.l), sew: P(p.sew), cut: P(p.cut) })), table: chuScan(k, c).map(x => ({ size: m(x.X), speed: r(x.v), force: r(x.F), energy: r(x.E) })) };
 }
+// ---------------------------------------------------------------- 투석기 계산
+// state.trecalcs = [{name, goal, kind, M, m, Rt, L1, L2, Ls, Lh, H, ht, rel, wm, wr, pm, pr, Cd, mat, ar, su, b, h, am, da, ma, mt, ts, je, sf, wd, al, T}] — 숫자 칸은 변수 수식 가능
+// 무거운 추로 도는 지렛대 투석기. 팔 각 a·추 각 f·줄 각 s의 운동 방정식을 적분: 물건이 바닥 홈을 미끄러지다가(누르는 힘 N ≥ 0) 떠서 돌고, 나는 방향이 놓는 각이 되면 놓여 공기 저항을 받으며 날아감. 안쪽 계산은 SI 단위, 회전축이 x = 0, 땅이 y = 0
+const TRE_GOAL = [['R', '날아가는 거리'], ['M', '추의 무게'], ['m', '던질 수 있는 무게']], TRE_KIND = [['hang', '매단 추 + 줄'], ['fix', '팔에 붙인 추 + 줄'], ['cup', '팔에 붙인 추 + 컵']];
+const TRE_WM = { steel: ['강철 덩이', 7850], conc: ['콘크리트', 2300], sand: ['모래 상자', 1600], water: ['물통', 1000], lead: ['납 덩이', 11340], custom: ['직접 입력', 2000] }, TRE_PM = { water: ['물풍선', 1000], pump: ['호박', 900], clay: ['찰흙 공', 1800], wood: ['나무 공', 600], tennis: ['테니스공', 370], stone: ['돌', 2600], custom: ['직접 입력', 1000] };
+const TRE_MAT = { pine: ['소나무', 480, 40], oak: ['참나무', 700, 60], ply: ['합판', 650, 30], al: ['알루미늄 6061', 2700, 240], steel: ['강철 SS400', 7850, 235], custom: ['직접 입력', 500, 40] }; // [이름, 밀도 kg/m³, 굽힘 강도 MPa] 대표값
+const treL = o => Object.entries(o).map(([a, b]) => [a, b[0]]), TRE_W = treL(TRE_WM), TRE_P = treL(TRE_PM), TRE_A = treL(TRE_MAT);
+const TRE_DEF = { goal: 'R', kind: 'hang', M: 10, m: 0.1, Rt: '', L1: 250, L2: 1000, Ls: 900, Lh: 250, H: 700, ht: 0, rel: '', wm: 'steel', wr: 2000, pm: 'clay', pr: 1000, Cd: '', mat: 'pine', ar: 500, su: 40, b: 30, h: 40, am: '', da: 12, ma: 0.15, mt: 0.2, ts: 200, je: 60, sf: 3, wd: 0, al: 50, T: 15 };
+function treIn(k) {
+  const N = (p, l, lo, hi, open) => cNum(k, p, l, lo, hi, open), opt = (p, l, lo, hi, open) => k[p] === '' || k[p] == null ? null : N(p, l, lo, hi, open), q = { goal: k.goal, kind: k.kind, cup: k.kind === 'cup', hang: k.kind === 'hang' };
+  if (q.goal !== 'M') q.M = N('M', '추의 무게 (kg)', 0, 1e5, true); if (q.goal !== 'm') q.m = N('m', '던질 물건의 무게 (kg)', 0, 1e4, true);
+  if (q.goal !== 'R' && (k.Rt === '' || k.Rt == null)) throw new Error('바라는 거리 (m): 값을 넣으세요'); q.Rt = opt('Rt', '바라는 거리 (m)', 0, 5000, true);
+  q.L1 = N('L1', '짧은 팔 (축에서 추까지, mm)', 0, 2e4, true) / 1e3; q.L2 = N('L2', '긴 팔 (축에서 팔 끝까지, mm)', 0, 5e4, true) / 1e3; q.Ls = q.cup ? 0 : N('Ls', '줄 길이 (mm)', 0, 5e4, true) / 1e3; q.Lh = q.hang ? N('Lh', '추를 매단 길이 (추 가운데까지, mm)', 0, 2e4, true) / 1e3 : 0;
+  q.H = N('H', '회전축의 높이 (mm)', 0, 5e4, true) / 1e3; q.ht = N('ht', '장전할 때 팔 끝 높이 (mm)', 0, 5e4) / 1e3;
+  const s = (q.H - q.ht) / q.L2; if (s > 0.985) throw new Error('긴 팔이 짧아 팔 끝이 장전 높이까지 내려오지 않습니다 — 긴 팔을 늘리거나 회전축을 낮추세요'); if (s < -0.5) throw new Error('장전할 때 팔 끝이 회전축보다 너무 높습니다'); q.be = Math.asin(s);
+  q.rel = opt('rel', '놓는 순간 나는 방향 (°)', 0, 85); if (q.rel != null) q.rel *= DEG;
+  q.wr = k.wm === 'custom' ? N('wr', '추의 밀도 (kg/m³)', 100, 25000) : TRE_WM[k.wm][1]; q.pr = k.pm === 'custom' ? N('pr', '물건의 밀도 (kg/m³)', 10, 25000) : TRE_PM[k.pm][1]; q.Cd = opt('Cd', '항력 계수', 0, 3) ?? 0.47;
+  const cu = k.mat === 'custom', A = TRE_MAT[k.mat]; q.ar = cu ? N('ar', '팔 재료의 밀도 (kg/m³)', 10, 25000) : A[1]; q.su = (cu ? N('su', '팔 재료의 굽힘 강도 (MPa)', 0, 5000, true) : A[2]) * 1e6; q.b = N('b', '팔의 폭 (mm)', 0, 2000, true) / 1e3; q.h = N('h', '팔의 두께 (도는 방향, mm)', 0, 2000, true) / 1e3; q.am = opt('am', '팔의 무게 (kg)', 0, 1e4) ?? q.ar * q.b * q.h * (q.L1 + q.L2);
+  q.da = N('da', '회전축의 지름 (mm)', 0, 1000, true) / 1e3; q.ma = N('ma', '회전축의 마찰 계수', 0, 1); q.mt = q.cup ? 0 : N('mt', '바닥 홈의 마찰 계수', 0, 1); if (!q.cup) { q.ts = N('ts', '줄 한 가닥이 끊어지는 힘 (N)', 0, 1e7, true); q.je = N('je', '매듭 자리에 남는 강도 (%)', 10, 100) / 100; } q.sf = N('sf', '필요한 안전율', 1, 20);
+  q.wd = N('wd', '뒤에서 부는 바람 (m/s)', -40, 40); q.pg = 101325 * (1 - 2.25577e-5 * N('al', '땅의 해발 높이 (m)', -400, 5000)) ** 5.25588; q.T = N('T', '기온 (°C)', -50, 60) + 273.15; q.rho = chuRho(q, 0); return q;
+}
+// 상태 y = [a, f, s, a', f', s'] → 가속도와 힘. slide = 물건이 바닥 홈에 있음
+function treAcc(q, B, y, slide) {
+  const [a, f, s, A, F, S] = y, { M, m, L1, L2, Ls, Lh } = q, g = PL_G, ca = Math.cos(a), sa = Math.sin(a), cs = Math.cos(s), ss = Math.sin(s), cf = Math.cos(f), sf = Math.sin(f);
+  const M12 = -M * L1 * Lh * Math.cos(a - f), M13 = m * L2 * Ls * Math.cos(a - s), kf = Lh ? M12 / B.M22 : 0, Q2 = -M * L1 * Lh * Math.sin(a - f) * A * A - M * g * Lh * cf, Q3 = m * L2 * Ls * Math.sin(a - s) * A * A - m * g * Ls * cs;
+  let Q1 = -M * L1 * Lh * Math.sin(f - a) * F * F + m * L2 * Ls * Math.sin(s - a) * S * S - g * ca * (B.mc - M * L1 + m * L2) - (Lh ? kf * Q2 : 0), D = B.M11 - kf * M12, p0 = 0, p1 = 0, n0 = 0, n1 = 0;
+  if (slide) { p1 = -L2 * ca / (Ls * cs); p0 = (L2 * sa * A * A + Ls * ss * S * S) / (Ls * cs); const e = Ls * (cs - q.mt * ss); n0 = (B.M33 * p0 - Q3) / e; n1 = (B.M33 * p1 + M13) / e; const l = L2 * (ca - q.mt * sa); D += M13 * p1 - n1 * l; Q1 += n0 * l - M13 * p0; }
+  else if (Ls) { p0 = Q3 / B.M33; p1 = -M13 / B.M33; D += M13 * p1; Q1 -= M13 * p0; }
+  let tq = 0, r; for (let i = 0; i < 3; i++) { // 회전축 마찰은 축이 받는 힘에 비례 → 되풀이
+    const aa = (Q1 + (A > 0 ? -tq : tq)) / D, fa = Lh ? (Q2 - M12 * aa) / B.M22 : 0, sa2 = p0 + p1 * aa, n = n0 + n1 * aa, tx = -sa * aa - ca * A * A, ty = ca * aa - sa * A * A;
+    const px = L2 * tx + Ls * (-ss * sa2 - cs * S * S), py = L2 * ty + Ls * (cs * sa2 - ss * S * S), wx = -L1 * tx + Lh * (-sf * fa - cf * F * F), wy = -L1 * ty + Lh * (cf * fa - sf * F * F), tip = [-m * px + n * q.mt, -m * (py + g) + n], R = [M * wx - tip[0] + B.mc * tx, M * (wy + g) - tip[1] + B.mc * ty + q.am * g];
+    r = { d: [A, F, S, aa, fa, sa2], n, tip, R: Math.hypot(...R), Tn: tip[0] * cs + tip[1] * ss, Mb: Math.abs(B.Il * aa + B.ml * g * ca - L2 * (tip[1] * ca - tip[0] * sa)) }; if (!q.ma) break; tq = q.ma * q.da / 2 * r.R;
+  }
+  return r;
+}
+const trePos = (q, y) => { const [a, f, s, A, , S] = y, c = Math.cos, i = Math.sin; return { x: q.L2 * c(a) + q.Ls * c(s), y: q.H + q.L2 * i(a) + q.Ls * i(s), vx: -q.L2 * i(a) * A - q.Ls * i(s) * S, vy: q.L2 * c(a) * A + q.Ls * c(s) * S, wx: -q.L1 * c(a) + q.Lh * c(f), wy: q.H - q.L1 * i(a) + q.Lh * i(f) }; };
+function treBody(q) { // 움직이는 동안 바뀌지 않는 값: 추는 정육면체, 팔은 굵기가 고른 막대
+  const { M, m, L1, L2, Lh, Ls, am } = q, L = L1 + L2, side = Math.cbrt(M / q.wr), J = M * side * side / 6, ml = am * L2 / L;
+  return { side, ml, mc: am * (L2 - L1) / 2, Il: ml * L2 * L2 / 3, M11: am * (L1 ** 3 + L2 ** 3) / (3 * L) + M * L1 * L1 + m * L2 * L2 + (Lh ? 0 : J), M22: M * Lh * Lh + J, M33: m * Ls * Ls, dp: Math.cbrt(6 * m / (Math.PI * q.pr)) };
+}
+const treLow = (q, B, y) => { const t = q.hang ? y[1] : y[0]; return trePos(q, y).wy - B.side / 2 * (Math.abs(Math.cos(t)) + Math.abs(Math.sin(t))); }; // 추 모서리의 가장 낮은 높이
+// 놓은 뒤 땅에 닿을 때까지 → 거리(회전축 바로 아래에서), path를 주면 지나는 점도
+function treFly(q, B, p, path) {
+  const k = q.rho * q.Cd * Math.PI * B.dp * B.dp / 8 / q.m, g = PL_G, f = (u, v) => { const r = u - q.wd, w = k * Math.hypot(r, v); return [-w * r, -g - w * v]; }; let { x, y, vx: u, vy: v } = p, t = 0, top = y; const V = Math.hypot(u, v), h = Math.max(1e-6, (Math.max(v, 0) + Math.sqrt(v * v + 2 * g * Math.max(y, 0))) / g / 160 + 1e-3 * Math.sqrt(q.L2 / g));
+  if (path) path.push([x, y]);
+  for (let i = 0; i < 4000; i++) {
+    const a = f(u, v), b = f(u + h / 2 * a[0], v + h / 2 * a[1]), c = f(u + h / 2 * b[0], v + h / 2 * b[1]), d = f(u + h * c[0], v + h * c[1]), nx = x + h * u + h * h / 6 * (a[0] + b[0] + c[0]), ny = y + h * v + h * h / 6 * (a[1] + b[1] + c[1]), nu = u + h / 6 * (a[0] + 2 * b[0] + 2 * c[0] + d[0]), nv = v + h / 6 * (a[1] + 2 * b[1] + 2 * c[1] + d[1]);
+    if (ny <= 0) { // 마지막 걸음: 높이가 0이 되는 때를 이차식으로
+      const e = (nv - v) / h, s = Math.min(h, 2 * y / (-v + Math.sqrt(Math.max(0, v * v - 2 * e * y)))), X = x + u * s + (nu - u) / h * s * s / 2; if (path) path.push([X, 0]); return { R: X, t: t + s, top, v: Math.hypot(u + (nu - u) * s / h, v + e * s), V };
+    }
+    x = nx; y = ny; u = nu; v = nv; t += h; if (y > top) top = y; if (path) path.push([x, y]);
+  }
+  return { R: x, t, top, v: Math.hypot(u, v), V };
+}
+const treStep = (q, B, y, h, slide, k1) => { const ad = (d, c) => y.map((v, i) => v + c * d[i]), a = k1 || treAcc(q, B, y, slide).d, b = treAcc(q, B, ad(a, h / 2), slide).d, c = treAcc(q, B, ad(b, h / 2), slide).d, d = treAcc(q, B, ad(c, h), slide).d; return y.map((v, i) => v + h / 6 * (a[i] + 2 * b[i] + 2 * c[i] + d[i])); };
+// 쏘기: 걸음마다 상태를 남기고 놓는 때를 찾음 (fine = 걸음의 크기)
+function treShoot(q, fine = 0.0025) {
+  const B = treBody(q), h = fine * Math.sqrt(q.L2 / PL_G), y0 = [Math.PI + q.be, -Math.PI / 2, 0, 0, 0, 0], L = []; let y = y0, slide = !q.cup, t = 0, dir = q.cup ? Math.PI / 2 + q.be : Math.PI, tl = q.cup ? 0 : null, hit = false;
+  if (!(treAcc(q, B, y, slide).d[3] < -1e-6)) throw new Error('추가 가벼워 팔이 돌지 않습니다 — 추를 무겁게 하거나 짧은 팔을 늘리세요');
+  const dirOf = (y, d) => { const p = trePos(q, y); if (Math.hypot(p.vx, p.vy) < 1e-9) return d; let e = Math.atan2(p.vy, p.vx) - d; e -= 2 * Math.PI * Math.round(e / (2 * Math.PI)); return d + e; };
+  for (let i = 0; i < 40 / fine; i++) {
+    const r = treAcc(q, B, y, slide); L.push({ t, y, r, dir, slide }); if (dir < -0.17 || y[0] < -Math.PI) break; let n = treStep(q, B, y, h, slide, r.d), e = h;
+    if (slide && treAcc(q, B, n, true).n <= 0) { let lo = 0, hi = h; for (let j = 0; j < 40; j++) { const c = (lo + hi) / 2; if (treAcc(q, B, treStep(q, B, y, c, true, r.d), true).n > 0) lo = c; else hi = c; } n = treStep(q, B, y, hi, true, r.d); e = hi; slide = false; tl = t + hi; }
+    y = n; t += e; dir = dirOf(y, dir); if (!slide && !q.cup && trePos(q, y).y < q.ht - 1e-6) hit = true;
+  }
+  const at = (i, c) => { const a = L[i], y = c ? treStep(q, B, a.y, c, a.slide, a.r.d) : a.y; return { i, t: a.t + c, y, p: trePos(q, y), dir: dirOf(y, a.dir) }; }, gap = i => L[i + 1].t - L[i].t, no = () => new Error('물건이 앞으로 날아가지 않습니다 — 줄 길이나 추의 무게를 바꾸세요');
+  const byDir = w => { const i = L.findIndex((v, j) => j && !v.slide && v.dir <= w && L[j - 1].dir > w); if (i < 0) return null; let lo = 0, hi = gap(i - 1); for (let j = 0; j < 45; j++) { const c = (lo + hi) / 2; if (at(i - 1, c).dir > w) lo = c; else hi = c; } return at(i - 1, hi); };
+  let e; if (q.rel != null) { e = byDir(q.rel); if (!e) throw no(); }
+  else { // 가장 멀리 가는 때: 5걸음마다 보고 둘레를 황금 분할로
+    const I = L.map((v, i) => i).filter(i => i < L.length - 1 && !L[i].slide && L[i].dir > 0 && L[i].dir < Math.PI / 2), G = (t) => { let i = L.findIndex(v => v.t > t) - 1; if (i < 0) i = L.length - 2; return at(i, t - L[i].t); }, R = t => treFly(q, B, G(t).p).R; if (!I.length) throw no();
+    let bt = 0, bR = -Infinity; const st = Math.max(1, Math.floor(I.length / 24)); for (let j = 0; j < I.length; j += st) { const r = treFly(q, B, L[I[j]] && trePos(q, L[I[j]].y)).R; if (r > bR) { bR = r; bt = L[I[j]].t; } }
+    let lo = Math.max(L[I[0]].t, bt - st * h), hi = Math.min(L[I.at(-1)].t, bt + st * h); const w = (Math.sqrt(5) - 1) / 2; let c = hi - w * (hi - lo), d = lo + w * (hi - lo), rc = R(c), rd = R(d); for (let j = 0; j < 26; j++) if (rc > rd) { hi = d; d = c; rd = rc; c = hi - w * (hi - lo); rc = R(c); } else { lo = c; c = d; rc = rd; d = lo + w * (hi - lo); rd = R(d); } e = G((lo + hi) / 2);
+  }
+  const R = treFly(q, B, e.p).R; if (!(R > 1e-6)) throw no(); return { B, L, e, tl, hit, byDir, R };
+}
+// 거리가 Rt가 되는 무게: 성기게 훑어 처음 넘는 칸을 찾고 이분
+function treSolve(q) {
+  const M = q.goal === 'M', p = M ? 'M' : 'm', R = v => { try { return treShoot({ ...q, [p]: v }, 0.006).R - q.Rt; } catch (_) { return -Infinity; } }, S = M ? q.m * Math.max(1, q.L2 / q.L1) : q.M * Math.min(1, q.L1 / q.L2), r = 1.5; let a = S, hit = null;
+  for (let i = 0; i < 26; i++) { const b = M ? a * r : a / r; if (R(b) >= 0) { hit = [a, b]; break; } a = b; }
+  if (!hit) throw new Error(M ? '추를 아무리 무겁게 해도 바라는 거리에 닿지 않습니다 — 팔과 줄을 늘리거나 회전축을 높이세요' : '아무리 가벼운 물건도 바라는 거리에 닿지 않습니다 — 추를 무겁게 하거나 팔을 늘리세요');
+  let [lo, hi] = hit; const F = v => { try { return treShoot({ ...q, [p]: v }).R - q.Rt; } catch (_) { return -Infinity; } }; for (let i = 0; i < 24; i++) { const c = Math.sqrt(lo * hi); if (F(c) >= 0) hi = c; else lo = c; } return hi;
+}
+function treCalc(k, lite) {
+  const q = treIn(k); if (q.goal !== 'R') q[q.goal] = treSolve(q); const s = treShoot(q), { B, L, e } = s, path = [], fly = treFly(q, B, e.p, path), c = { q, s, B, e, fly, path, M: q.M, m: q.m, R: fly.R }; if (lite) return c;
+  const U = [...L.filter(v => v.t <= e.t), { t: e.t, y: e.y, r: treAcc(q, B, e.y, false) }], mx = f => Math.max(...U.map(f)), { am, L1, H } = q, rows = [], row = (id, u, val, lim, s, need) => rows.push({ id, u, val, lim, s, need, ok: s >= need * (1 - 1e-6) });
+  c.Tn = q.cup ? 0 : mx(v => v.r.Tn); c.Mb = mx(v => v.r.Mb); c.Ra = mx(v => v.r.R); c.slack = !q.cup && U.some(v => v.r.Tn < -1e-6 * c.Tn); c.sig = 6 * c.Mb / (q.b * q.h * q.h); c.low = Math.min(...U.map(v => treLow(q, B, v.y)), H - L1 - q.Lh - B.side / 2);
+  if (q.Rt && q.goal === 'R') row('range', 'm', c.R, q.Rt, c.R / q.Rt, 1); row('arm', 'MPa', c.sig / 1e6, q.su / 1e6, q.su / c.sig, q.sf); if (!q.cup) row('cord', 'N', c.Tn / 2, q.ts * q.je, 2 * q.ts * q.je / c.Tn, q.sf); row('clear', 'mm', (H - c.low) * 1e3, H * 1e3, H / (H - c.low), 1);
+  const V2 = fly.V ** 2, w0 = trePos(q, L[0].y).wy; c.drop = w0 - trePos(q, e.y).wy; c.E = q.m * V2 / 2; c.eta = c.E / (q.M * PL_G * c.drop); c.pin = Math.acos(Math.max(-1, Math.min(1, -Math.cos(e.y[0] - e.y[2])))); c.arm = e.y[0]; c.w = Math.abs(e.y[3]);
+  c.off = [5, -5].map(d => { const w = s.byDir(e.dir + d * DEG); return w ? treFly(q, B, w.p).R : null; }); const vac = { ...q, Cd: 0, wd: 0 }; c.vac = treFly(vac, B, e.p).R; c.am = am; c.warn = { slack: c.slack, hit: s.hit && L.some(v => !v.slide && v.t <= e.t && trePos(q, v.y).y < q.ht - 1e-6), lift: !q.cup && s.tl == null };
+  return Object.assign(c, { rows, ok: rows.every(r => r.ok) && !c.slack && !c.warn.hit });
+}
+const treTry = (q, v) => { try { const u = { ...q, ...v }, s = treShoot(u, 0.006), f = treFly(u, s.B, s.e.p); return { R: f.R, V: f.V }; } catch (_) { return null; } };
+const treScan = c => [0.5, 0.7, 1, 1.5, 2, 3].map(x => ({ x: c.M * x, on: x === 1, ...treTry(c.q, { M: c.M * x }) })), treSling = c => c.q.cup ? [] : [0.5, 0.7, 0.85, 1, 1.15, 1.3, 1.6].map(x => ({ x: c.q.Ls * x, on: x === 1, ...treTry(c.q, { Ls: c.q.Ls * x }) }));
+function treBestLs(c) { if (c.q.cup) return null; let b = null; const f = L => { const r = treTry(c.q, { Ls: L }); if (r && (!b || r.R > b.R)) b = { L, R: r.R }; }, { L2 } = c.q; for (let i = 3; i <= 18; i++) f(L2 * i / 10); if (b) for (const d of [0.05, 0.025, 0.0125]) { const m = b.L; f(m - d * L2); f(m + d * L2); } return b; }
+const treN = f => f >= 1e4 ? `${bjF(f / 1e3)} kN` : `${bjF(f)} N`, treMm = v => `${bjF(v * 1e3)} mm`, treM = v => `${bjF(v)} m`;
+function treToSketch(k) { // 장전한 모습을 옆에서 본 배치
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const { q, B } = treCalc(k, true), bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lc = D.ensureLayer('줄', 'dash', 1), a = Math.PI + q.be, u = [Math.cos(a), Math.sin(a)], w = [-u[0] * q.L1, q.H - u[1] * q.L1 - q.Lh], s = B.side / 2, X0 = Math.min(q.L2 * u[0] - q.h, w[0] - 1.5 * s), dx = (bb ? bb.x1 + 20 : 0) - X0 * 1e3, dy = bb ? bb.y0 : 0, P = (x, y) => ({ x: +(x * 1e3 + dx).toFixed(4), y: +(y * 1e3 + dy).toFixed(4) });
+  const box = (cx, cy, c, n, x0, x1, h) => [[x0, -h], [x1, -h], [x1, h], [x0, h]].map(([i, j]) => P(cx + c * i - n * j, cy + n * i + c * j)), pl = (pts, layer) => ({ type: 'pline', closed: true, layer, pts }), ln = (a, b, layer) => ({ type: 'line', a, b, layer }), tip = [q.L2 * u[0], q.ht], p = [tip[0] + q.Ls, tip[1]], t = q.hang ? 0 : a;
+  return D.addEnts([pl(box(0, q.H, u[0], u[1], -q.L1, q.L2, q.h / 2), lo), { type: 'circle', c: P(0, q.H), r: +(q.da * 500).toFixed(4), layer: lo }, pl(box(w[0], w[1], Math.cos(t), Math.sin(t), -s, s, s), lo), { type: 'circle', c: P(...p), r: +(B.dp * 500).toFixed(4), layer: lo }, ln(P(X0, 0), P(Math.max(p[0] + B.dp, w[0] + 1.5 * s, q.h), 0), lo), ...(q.hang ? [ln(P(w[0], w[1] + q.Lh), P(...w), lc)] : []), ...(q.Ls ? [ln(P(...tip), P(...p), lc)] : [])]);
+}
+function treSVG(c) {
+  const { q, s, B, e } = c, n = v => +v.toFixed(1), tx = (x, y, t, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(t)}</text>`, U = s.L.filter(v => v.t <= e.t), T = U.map(v => trePos(q, v.y)); T.push(e.p);
+  const tr = q.L2 + q.Ls, x0 = Math.min(-q.L2 * 1.02, ...T.map(p => p.x - B.dp)), x1 = Math.max(q.L1 + B.side, e.p.x + B.dp, tr * 0.15), sp = e.p.vx * 0.24 * tr / c.fly.V, sq = e.p.vy * 0.24 * tr / c.fly.V, y1 = Math.max(q.H + q.L2 * 1.02, e.p.y + sq, ...T.map(p => p.y + B.dp)), y0 = Math.min(0, treLow(q, B, U[0].y), treLow(q, B, e.y)), z = Math.min(360 / (x1 - x0), 250 / (y1 - y0)), ox = 320 - z * (x0 + x1) / 2, X = v => n(ox + v * z), Y = v => n(14 + (y1 - v) * z), P = (x, y) => `${X(x)} ${Y(y)}`;
+  const pose = (y, cl) => { const [a, f, t] = y, u = [Math.cos(a), Math.sin(a)], p = trePos(q, y), E = [q.L2 * u[0], q.H + q.L2 * u[1]], S = [-q.L1 * u[0], q.H - q.L1 * u[1]], b = q.hang ? f : a, r = B.side / 2, C = [Math.cos(b) * r, Math.sin(b) * r], K = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([i, j]) => P(p.wx + i * C[0] - j * C[1], p.wy + i * C[1] + j * C[0])); return `<g${cl ? ' opacity=".45"' : ''}><path class="shS" d="M${K.join('L')}z"/><path class="shP" d="M${P(...S)}L${P(...E)}" fill="none" stroke="currentColor" stroke-width="${n(Math.max(2, q.h * z))}"/>${q.hang ? `<path class="shP" d="M${P(...S)}L${P(p.wx, p.wy)}" fill="none" stroke="currentColor"/>` : ''}${q.Ls ? `<path class="shP" d="M${P(...E)}L${P(p.x, p.y)}" fill="none" stroke="currentColor"/>` : ''}<circle class="shD" cx="${X(p.x)}" cy="${Y(p.y)}" r="${n(Math.max(3, B.dp / 2 * z))}"/></g>`; };
+  const F = 0.18 * q.H, h1 = `<path class="shP" d="M${P(x0, 0)}H${X(x1)}M${P(-F * 1.6, 0)}L${P(0, q.H)}L${P(F * 1.6, 0)}" fill="none" stroke="currentColor" opacity=".55"/>${pose(U[0].y, 1)}<path class="shB" d="M${T.filter((p, i) => i % 6 === 0 || i === T.length - 1).map(p => P(p.x, p.y)).join('L')}"/>${pose(e.y)}<circle class="shS" cx="${X(0)}" cy="${Y(q.H)}" r="4"/><path class="shL" d="M${P(e.p.x, e.p.y)}L${P(e.p.x + sp, e.p.y + sq)}"/>`;
+  const G = c.path, top = Math.max(...G.map(p => p[1])), gx = Math.min(0, G[0][0]), zz = Math.min(560 / (c.R - gx), 150 / top), g0 = 40 - gx * zz, W = v => n(g0 + v * zz), V = v => n(20 + (top - v) * zz), Hh = 20 + top * zz, st = Math.max(1, Math.floor(G.length / 80)), ap = G.reduce((a, p) => p[1] > a[1] ? p : a);
+  return `<div class="shg"><figure><figcaption><span>장전한 모습(흐리게)과 놓는 순간, 물건이 지나는 길 (점선)</span></figcaption><svg viewBox="0 0 640 ${n(24 + (y1 - y0) * z)}" translate="no" aria-hidden="true" id="treFig">${h1}</svg></figure>`
+    + `<figure><figcaption><span>날아가는 길</span></figcaption><svg viewBox="0 0 640 ${n(Hh + 24)}" translate="no" aria-hidden="true" id="treFly"><path class="shP" d="M20 ${n(Hh)}H620" fill="none" stroke="currentColor" opacity=".5"/><path class="shL" d="M${G.filter((p, i) => i % st === 0 || i === G.length - 1).map(p => `${W(p[0])} ${V(p[1])}`).join('L')}"/><circle class="shD" cx="${W(c.R)}" cy="${n(Hh)}" r="4"/>${tx(Math.min(596, W(c.R)), Hh + 17, treM(c.R))}${tx(W(0), Hh + 17, '0')}${tx(W(ap[0]), V(top) - 6, treM(top))}</svg></figure></div>`;
+}
+CALC.tre = {
+  key: 'trecalcs', pre: 'TB', def: TRE_DEF, blank: new Set(['Rt', 'rel', 'Cd', 'am']), sel: { goal: TRE_GOAL, kind: TRE_KIND, wm: TRE_W, pm: TRE_P, mat: TRE_A }, calc: treCalc, title: '투석기 계산', csv: 'draftline-trebuchet.csv', i: 0, msg: '',
+  words: ['계산할 투석기', '투석기 계산 추가', '투석기 이름', '이 투석기 계산 지우기', '추의 무게로 팔을 돌려 물건을 던지는 모형 투석기를 계산합니다. 팔과 줄의 길이, 추의 무게를 넣으면 날아가는 거리와 놓는 때, 팔과 줄이 견디는지 알 수 있습니다. [투석기 계산 추가]를 누르세요.'],
+  checks: { range: '날아가는 거리', arm: '팔이 받는 굽힘 응력', cord: '줄 한 가닥이 받는 힘', clear: '추가 내려오는 데 필요한 축 높이' },
+  acts: [['장전한 배치를 스케치로', k => { treToSketch(k); closeSheet(); regen(); flash('투석기를 옆에서 본 배치를 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = treCalc({ ...k, goal: was }, true); if (was === 'R') { if (k.Rt === '') k.Rt = +c.R.toPrecision(4); } else k[was] = +c[was].toPrecision(5); } catch (_) { if (k.goal !== 'R' && k.Rt === '') k.Rt = 10; } },
+  form(k) {
+    const g = k.goal, cup = k.kind === 'cup';
+    return [['추와 던질 물건', [['goal', '구할 값', TRE_GOAL], ['kind', '투석기의 종류', TRE_KIND], ...(g === 'M' ? [] : [['M', '추의 무게 (kg)']]), ...(g === 'm' ? [] : [['m', '던질 물건의 무게 (kg)']]), ['Rt', '바라는 거리 (m)', '–'], ['wm', '추의 재료', TRE_W], ...(k.wm === 'custom' ? [['wr', '추의 밀도 (kg/m³)']] : []), ['pm', '물건의 종류', TRE_P], ...(k.pm === 'custom' ? [['pr', '물건의 밀도 (kg/m³)']] : []), ['Cd', '항력 계수', '0.47']]],
+      ['팔과 줄의 치수', [['L1', '짧은 팔 (축에서 추까지, mm)'], ['L2', '긴 팔 (축에서 팔 끝까지, mm)'], ...(cup ? [] : [['Ls', '줄 길이 (mm)']]), ...(k.kind === 'hang' ? [['Lh', '추를 매단 길이 (추 가운데까지, mm)']] : []), ['H', '회전축의 높이 (mm)'], ['ht', '장전할 때 팔 끝 높이 (mm)'], ['rel', '놓는 순간 나는 방향 (°)', '자동']]],
+      ['재료와 마찰', [['mat', '팔의 재료', TRE_A], ...(k.mat === 'custom' ? [['ar', '팔 재료의 밀도 (kg/m³)'], ['su', '팔 재료의 굽힘 강도 (MPa)']] : []), ['b', '팔의 폭 (mm)'], ['h', '팔의 두께 (도는 방향, mm)'], ['am', '팔의 무게 (kg)', '자동'], ['da', '회전축의 지름 (mm)'], ['ma', '회전축의 마찰 계수'], ...(cup ? [] : [['mt', '바닥 홈의 마찰 계수'], ['ts', '줄 한 가닥이 끊어지는 힘 (N)'], ['je', '매듭 자리에 남는 강도 (%)']]), ['sf', '필요한 안전율'], ['wd', '뒤에서 부는 바람 (m/s)'], ['al', '땅의 해발 높이 (m)'], ['T', '기온 (°C)']]]];
+  },
+  main: (k, c) => { const L = { R: ['날아가는 거리', treM(c.R)], M: ['추의 무게', chuKg(c.M)], m: [c.q.goal === 'm' ? '던질 수 있는 무게' : '던질 물건의 무게', chuKg(c.m)] }, g = c.q.goal; return [L[g], ...['R', 'M', 'm'].filter(a => a !== g).map(a => L[a]), ['놓는 순간의 빠르기', `${bjF(c.fly.V)} m/s`]]; },
+  info(k, c) {
+    const { q, B, e } = c, dg = v => `${bjF(v / DEG)}°`, b = c.best === undefined ? c.best = treBestLs(c) : c.best;
+    return [['놓는 순간 나는 방향', dg(e.dir)], ...(q.cup ? [] : [['놓는 순간 팔과 줄이 이루는 각', dg(c.pin)]]), ['놓는 순간 팔의 각 (수평에서)', dg(Math.PI - c.arm)], ['팔을 놓고 물건이 떠날 때까지', chuT(e.t)], ['떠나는 높이', treM(e.p.y)], ['가장 높이 올라간 높이', treM(c.fly.top)], ['날아가는 시간', chuT(c.fly.t)], ['땅에 닿는 빠르기', `${bjF(c.fly.v)} m/s`], ['떠날 때 에너지', chuJ(c.E)], ['추의 에너지가 물건으로 간 몫', `${bjF(c.eta * 100)} %`],
+      ['나는 방향이 5° 높을 때 거리', c.off[0] == null ? '–' : treM(c.off[0])], ['나는 방향이 5° 낮을 때 거리', c.off[1] == null ? '–' : treM(c.off[1])], ['공기 저항과 바람이 없을 때 거리', treM(c.vac)], ...(b ? [['가장 멀리 가는 줄 길이', `${treMm(b.L)} → ${treM(b.R)}`]] : []), ['추와 물건의 무게 비', `${bjF(c.M / c.m)} : 1`], ['긴 팔과 짧은 팔의 비', `${bjF(q.L2 / q.L1)} : 1`], ['추의 크기 (정육면체 한 변)', treMm(B.side)], ['물건의 지름', treMm(B.dp)], ['팔의 무게', chuKg(c.am)], ['팔을 장전 자리에 붙드는 힘', treN(c.hold ??= treHold(c))], ['회전축이 받는 가장 큰 힘', treN(c.Ra)]];
+  },
+  out(k, c) {
+    const { q } = c, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, u = (v, x) => `${bjF(v)} ${x}`, bad = id => c.rows.some(r => r.id === id && !r.ok), T = (id, h, L, f) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${n(h)}${n('날아가는 거리')}${n('놓는 순간의 빠르기')}</tr></thead><tbody>${L.map(r => `<tr>${td(r.on ? `<b>${f(r.x)}</b>` : f(r.x))}${td(r.R == null ? '–' : treM(r.R))}${td(r.V == null ? '–' : `${bjF(r.V)} m/s`)}</tr>`).join('')}</tbody></table></div>`, S = treSling(c);
+    return `<p class="hint" id="cBest">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}${q.goal === 'R' ? '' : ' <button class="btn" id="cUse">이 값으로 정하기</button>'}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>투석기 검사</th>${n('계산값')}${n('한계값')}${n('안전율')}${n('필요한 안전율')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(u(r.val, r.u))}${td(u(r.lim, r.u))}${td(bjS(r.s))}${td(r.need)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (bad('clear') ? e('treLow', '추가 땅에 부딪힙니다 — 회전축을 높이거나 짧은 팔과 추를 매단 길이를 줄이세요.') : '') + (c.slack ? e('treSlack', '돌다가 줄이 느슨해집니다 — 이 계산이 맞지 않습니다. 줄 길이나 추의 무게를 바꾸세요.') : '') + (c.warn.hit ? e('treHit', '물건이 뜬 다음 다시 바닥 홈에 부딪힙니다 — 줄을 줄이거나 회전축을 높이세요.') : '') + (c.eta < 0.2 && c.M / c.m > 20 ? e('treEta', '추의 에너지가 물건으로 많이 가지 않습니다 — 줄 길이를 바꾸거나 팔을 가볍게 해 보세요.') : '')
+      + treSVG(c) + T('treT', '추의 무게', treScan(c), chuKg) + (S.length ? T('treT2', '줄 길이', S, treMm) : '');
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, nm = (L, a) => Object.fromEntries(L)[a], t = (h, L, f) => `\n\n${h},날아가는 거리 (m),놓는 순간의 빠르기 (m/s)\n` + L.map(r => [f * r.x, r.R, r.V].map(v => v == null ? '' : bjF(v)).join(',')).join('\n'), S = treSling(c); return '\ufeff투석기 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, bjF(r.s), r.need, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['투석기의 종류', nm(TRE_KIND, k.kind)], ['추의 재료', nm(TRE_W, k.wm)], ['물건의 종류', nm(TRE_P, k.pm)], ['팔의 재료', nm(TRE_A, k.mat)], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n') + t('추의 무게 (kg)', treScan(c), 1) + (S.length ? t('줄 길이 (mm)', S, 1e3) : '') + '\n\n앞으로 간 거리 (m),높이 (m)\n' + c.path.filter((p, i, A) => i % 8 === 0 || i === A.length - 1).map(p => p.map(bjF).join(',')).join('\n'); },
+  use(k) { const g = k.goal, c = treCalc(k, true); k[g] = +c[g].toPrecision(7); k.goal = 'R'; if (treCalc(k, true).R < +stkNum(k.Rt, '')) k.Rt = +(c.R * (1 - 1e-6)).toPrecision(6); },
+  hint: `<p class="hint">날아가는 쪽과 바로 뒤쪽에는 아무도 서지 않게 하세요. 줄이 늦게 풀리면 물건이 땅으로, 일찍 풀리면 뒤로 날아갑니다. 추를 올린 채로 팔 밑에 손을 넣지 말고, 멀리서 끈으로 당겨 쏘세요. 사람이나 동물, 집 쪽으로 던지지 마세요.</p><p class="hint">거리는 회전축 바로 아래에서 물건이 처음 땅에 닿는 곳까지입니다. 놓는 방향을 비워 두면 가장 멀리 가는 때를 찾습니다. 실제로는 팔 끝 갈고리를 굽혀 놓는 때를 맞춥니다. 물건이 너무 높이 뜨면 줄이 조금 늦게 빠지도록, 너무 낮게 날면 일찍 빠지도록 굽히세요.</p><p class="hint">추는 물건의 100배쯤, 긴 팔은 짧은 팔의 4배쯤, 줄은 긴 팔과 비슷한 길이에서 시작하면 좋습니다. 추는 정육면체, 팔은 굵기가 고른 막대, 줄은 늘어나지 않고 무게가 없는 것으로 봅니다. 틀은 바닥에 단단히 붙어 흔들리지 않는다고 봅니다.</p><p class="hint">팔의 응력은 회전축 자리의 굽힘만 본 값입니다. 축 구멍을 뚫으면 더 약해지고, 추가 멈출 때의 충격도 넣지 않았으니 안전율을 넉넉히 두세요. 나무의 강도는 옹이가 없을 때의 흔한 값입니다.</p>`,
+};
+const treHold = c => { const { q, B } = c; return Math.max(0, (q.M * q.L1 - B.mc - (q.cup ? q.m * q.L2 : 0)) * PL_G / q.L2); }; // 팔 끝을 똑바로 아래로 당겨 붙드는 힘
+CALC.tre.args = { type: 'kind', weight: 'M', mass: 'm', range: 'Rt', shortArm: 'L1', longArm: 'L2', sling: 'Ls', hanger: 'Lh', pivot: 'H', tip: 'ht', release: 'rel', weightMat: 'wm', weightDensity: 'wr', shot: 'pm', shotDensity: 'pr', Cd: 'Cd', armMat: 'mat', armDensity: 'ar', armStrength: 'su', armWidth: 'b', armDepth: 'h', armMass: 'am', axle: 'da', axleMu: 'ma', troughMu: 'mt', cord: 'ts', jointShare: 'je', target: 'sf', wind: 'wd', altitude: 'al', temp: 'T' };
+CALC.tre.fix = (q, bad, o) => {
+  if (['weight', 'mass', 'range'].filter(a => o[a] != null).length < 2) bad('weight·mass·range 가운데 둘 이상을 넣으세요 — 빠진 하나를 구합니다'); q.goal = o.weight == null ? 'M' : o.mass == null ? 'm' : 'R'; const d = q.kind ||= 'hang';
+  for (const a of ['sling', 'troughMu', 'cord', 'jointShare']) if (o[a] != null && d === 'cup') bad(`${a} — type:'${d}'에서는 쓰지 않는 항목입니다`); if (o.hanger != null && d !== 'hang') bad(`hanger — type:'${d}'에서는 쓰지 않는 항목입니다`);
+  for (const [p, a, L] of [['wm', 'weightMat', ['weightDensity']], ['pm', 'shot', ['shotDensity']], ['mat', 'armMat', ['armDensity', 'armStrength']]]) { const h = L.filter(x => o[x] != null); if (!h.length) continue; if (q[p] && q[p] !== 'custom') bad(`${a} — ${L.join('·')}와 함께 쓸 수 없습니다`); if (h.length < L.length) bad(`${L.join('·')} — 함께 넣으세요`); q[p] = 'custom'; }
+};
+function treCalcScript(o) {
+  const { k, c } = calcScript(CALC.tre, 'trebuchet', o), r = cRd, m = v => r(v * 1e3), { q, B, e } = c, b = treBestLs(c), T = L => L.map(x => ({ range: r(x.R), speed: r(x.V) }));
+  return { name: k.name, ok: c.ok, checks: cChecks(c), range: r(c.R), weight: r(c.M), mass: r(c.m), speed: r(c.fly.V), release: r(e.dir / DEG), pinAngle: q.cup ? null : r(c.pin / DEG), armAngle: r((Math.PI - c.arm) / DEG), time: r(e.t), height: r(e.p.y), top: r(c.fly.top), flight: r(c.fly.t), impact: r(c.fly.v), energy: r(c.E), efficiency: r(c.eta), rangeHigh: r(c.off[0]), rangeLow: r(c.off[1]), vacuum: r(c.vac), bestSling: b && { sling: m(b.L), range: r(b.R) }, weightSize: m(B.side), shotSize: m(B.dp), armMass: r(c.am), holdForce: r(treHold(c)), axleForce: r(c.Ra), cordForce: r(c.Tn / 2), armStress: r(c.sig / 1e6), slack: c.slack, table: treScan(c).map((x, i, A) => ({ weight: r(x.x), ...T(A)[i] })), slings: treSling(c).map((x, i, A) => ({ sling: m(x.x), ...T(A)[i] })) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -21566,6 +21715,7 @@ cad.weir({kind:'rect'(네모난 홈)|'v'(삼각 홈)|'cip'(치폴레티)|'trap'(
 cad.pendulum({period(바라는 왕복 시간, 초) 또는 position(매단 점에서 추 가운데까지 mm — 둘 다 넣으면 옮길 거리를 구함), swing(한쪽으로 흔들리는 각 °), rod:'flat'|'round', width(폭 또는 지름), thick, rodMat:'steel'|'ss'|'brass'|'al'|'fc'|'lead'|'invar'|'wood'|'quartz' 또는 rodDensity(g/cm³)·rodExpansion(10⁻⁶/°C), above(매단 점 위로 나온 막대), rodLength(매단 점 아래 막대), bob:'disk'(원판)|'lens'(렌즈)|'ball'(공)|'cyl'(세운 원통), bobD, bobH, bobMat 또는 bobDensity·bobExpansion, bobMass(kg), support:'bot'(추 바닥)|'mid'(추 가운데), nutMass(g), pitch(너트 피치), travel(위아래로 옮길 거리), latitude(°), altitude(m), tempRange(± °C), swingDrop(%), allow(하루에 틀려도 되는 초), Q, save}) → {period, position, positionFor, rate(초/일), beats, idealLength, perTurn(초/일), perDegree, hot, cold, swingDrop, swingLoss, airLoss, inertia(kg·m²), mass(kg), center, rodLength, sweep, gravity, energy(J), energyPerDay, materials, checks, ok}  진자·추시계   cad.pendulums() → 저장한 계산
 cad.stirling({type:'g'(감마형)|'b'(베타형)|'a'(알파형), d·stroke(디스플레이서 통 안지름과 행정 mm — 알파형은 더운 피스톤), d2·stroke2(동력 피스톤 — 알파형은 찬 피스톤, 베타형은 stroke2만), phase(위상각 °), deadHot·deadRegen·deadCold(남는 부피 cm³), gas:'air'|'he'|'h2'|'n2', hot·cold(기체 온도 °C), pressure(평균 압력 kPa 절대압), rpm, find:'P'(동력)|'p'(압력)|'n'(회전수)|'s'(크기), power(바라는 동력 W), regen(재생기 %), workShare(실제로 남는 비율 %), mechanism(기구 효율 %), leak(새는 열 W), maxPressure(kPa), swing(회전수가 흔들려도 되는 폭 %), save}) → {power(W), idealPower, typicalPower, torque(N·m), efficiency, carnot, heatIn, heatOut, pressure, rpm, scale, d, stroke, d2, stroke2, dead, swept, workPerTurn(J), backWork, pMin, pMax, ratio, pistonSpeed, flywheelJ(kg·m²), bestPhase, bestStroke2, table, runs, checks, ok}  스털링 엔진   cad.stirlings() → 저장한 계산
 cad.parachute({mass(kg)·speed(내려오는 빠르기 m/s)·size(mm) 가운데 둘 — 나머지 하나를 구함, type:'flat'(평평한 둥근 천)|'cone'(원뿔)|'hemi'(반구)|'cross'(십자), coneAngle(°), armRatio(띠의 폭 ÷ 길이), vent(꼭대기 구멍 %), Cd(천 넓이 기준), height(펼치는 높이 m), openSpeed(m/s), openAngle(아래로 기운 각 °), fill(부푸는 거리 ÷ 기준 지름), wind(m/s), altitude(m), temp(°C), maxShock(무게의 몇 배), maxDrift(m), cloth:'ny'|'ny2'|'pes'|'pe'|'cot' 또는 clothMass(g/m²)·clothStrength(N/50 mm), lines(줄 수), lineLength(÷ 기준 지름), lineStrength(N), lineMass(g/m), riser(이음 줄 N), jointShare(%), target(안전율), seam(mm), save}) → {size, speed, mass, force(N), shock, fillTime, heightLost(m), time, drift, energy(J), area(m²), nominal, inflated, vent, lineLength(mm), lineForce, clothForce, clothArea, chuteMass(kg), density, pieces:[{count, width, length, sew, cut}], table, checks, ok}  낙하산   cad.parachutes() → 저장한 계산
+cad.trebuchet({weight(추 kg)·mass(던질 물건 kg)·range(바라는 거리 m) 가운데 둘 이상 — 빠진 하나를 구함, type:'hang'(매단 추 + 줄)|'fix'(팔에 붙인 추 + 줄)|'cup'(줄 없이 컵), shortArm·longArm(축에서 추·팔 끝까지 mm), sling(줄 길이), hanger(추를 매단 길이), pivot(축 높이), tip(장전할 때 팔 끝 높이), release(놓는 순간 나는 방향 ° — 빼면 가장 멀리 가는 때), weightMat:'steel'|'conc'|'sand'|'water'|'lead' 또는 weightDensity(kg/m³), shot:'water'|'pump'|'clay'|'wood'|'tennis'|'stone' 또는 shotDensity, Cd, armMat:'pine'|'oak'|'ply'|'al'|'steel' 또는 armDensity·armStrength(MPa), armWidth, armDepth, armMass(kg), axle(축 지름), axleMu, troughMu, cord(줄 한 가닥 N), jointShare(%), target(안전율), wind(뒤에서 부는 바람 m/s), altitude(m), temp(°C), save}) → {range(m), weight, mass, speed, release, pinAngle(팔과 줄 사이 °), armAngle, time, height, top, flight, impact, energy(J), efficiency, rangeHigh, rangeLow, vacuum, bestSling:{sling, range}, weightSize, shotSize, armMass, holdForce, axleForce, cordForce(N), armStress(MPa), slack, table, slings, checks, ok}  투석기   cad.trebuchets() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -22777,6 +22927,8 @@ function scriptAPI(logf) {
     stirlings(list) { return calcList('stir', 'stirlings', list); },
     parachute(o) { sync(); const r = chuCalcScript(o); if (o.save) stale = true; return r; }, // 낙하산: 무게·빠르기 → 크기와 펼칠 때 힘
     parachutes(list) { return calcList('chute', 'parachutes', list); },
+    trebuchet(o) { sync(); const r = treCalcScript(o); if (o.save) stale = true; return r; }, // 투석기: 팔 길이·추 무게 → 날아가는 거리
+    trebuchets(list) { return calcList('tre', 'trebuchets', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -26795,6 +26947,7 @@ function command(c) {
     case 'pendcalc': return openCalc(CALC.pend);
     case 'stircalc': return openCalc(CALC.stir);
     case 'chutecalc': return openCalc(CALC.chute);
+    case 'trecalc': return openCalc(CALC.tre);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
