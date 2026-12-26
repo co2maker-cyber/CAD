@@ -15875,6 +15875,154 @@ function flowCalcScript(o) {
   const { k, c } = calcScript(CALC.flow, 'pipeFlow', o), b = flowBest(k), { q } = c, r = cRd;
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), speed: r(c.v), Re: r(c.Re), friction: r(c.f), K: r(q.Kf), lossPipe: r(c.pf / 1e3), lossFittings: r(c.pk / 1e3), loss: r(c.loss / 1e3), head: r(c.H), power: { fluid: r(c.Pw), shaft: r(c.Ps), electric: r(c.Pe) }, density: r(q.rho), viscosity: r(q.nu * 1e6), volume: r(c.fill), ...(c.op ? { actual: { flow: r(c.op.Q * 6e4), head: r(flowAt(q, c.op.Q).H), overrun: !!c.op.full } } : {}), ...(c.npsh == null ? {} : { npsh: r(c.npsh) }), smallest: b.d, schedule40: b.sch && { size: b.sch.a, d: b.sch.d } };
 }
+// ---------------------------------------------------------------- 열교환기 계산
+// state.hxcalcs = [{name, kind, arr, np, n, di, tw, mat, kw, L, Ds, pt, lay, bs, f1, T1, q1, rho1, nu1, cp1, k1, rf1, f2, T2, q2, rho2 … rf2, goal, gv, v1m, p1m, v2m, p2m}] — 숫자 칸은 변수 수식 가능. 끝 숫자 1 = 관 속 유체, 2 = 관 바깥 유체
+// 정상 상태, 바깥으로 새는 열 없음. 유효도-NTU. 관 속 = 그닐린스키(난류)·하우젠(층류), 이중관 바깥 = 같은 식 + 고리 보정(VDI), 통 쪽 = Kern. 안쪽 계산은 SI 단위
+const HX_KINDS = [['dbl', '이중관 (관 속의 관)'], ['shell', '다관식 (통 속 여러 관)']], HX_ARR = [['counter', '향류 (마주 보고)'], ['para', '병류 (같은 쪽으로)']], HX_NP = [['1', '한 번 지나감'], ['2', '두 번 (왕복)'], ['4', '네 번 오감']], HX_LAY = [['tri', '세모 배열'], ['sq', '네모 배열']], HX_GOAL = [['t2', '관 바깥 출구 (°C)'], ['t1', '관 속 출구 (°C)'], ['q', '주고받을 열 (kW)']];
+// [이름, 열전도율 W/m·K, 안쪽 거칠기 mm]
+const HX_MATS = { cu: ['구리관 (동관)', 390, 0.0015], brass: ['황동관', 110, 0.0015], al: ['알루미늄관', 205, 0.0015], steel: ['강철관', 50, 0.045], ss: ['스테인리스 관', 15, 0.015], ti: ['티타늄 관', 21, 0.0015], plas: ['플라스틱 관', 0.4, 0.0015], custom: ['열전도율 직접 입력', 50, 0.0015] };
+const HX_DEF = { kind: 'dbl', arr: 'counter', np: '1', n: 1, di: 20, tw: 1, mat: 'cu', kw: 50, L: 6, Ds: 32, pt: 28, lay: 'tri', bs: 100, f1: 'water', T1: 80, q1: 10, rho1: 1000, nu1: 1, cp1: 4180, k1: 0.6, rf1: 0.0001, f2: 'water', T2: 15, q2: 12, rho2: 1000, nu2: 1, cp2: 4180, k2: 0.6, rf2: 0.0001, goal: 't2', gv: 40, v1m: 3, p1m: '', v2m: 3, p2m: '' };
+const HX_CP = [4219, 4195, 4184, 4180, 4180, 4181, 4185, 4190, 4197, 4205, 4216], HX_TR = { water: [0, 100], air: [-60, 200], custom: [-200, 1500] }, hxTR = f => HX_TR[f] || [-20, 120], HX_WHO = ['', '관 속 유체', '관 바깥 유체'];
+// 온도 T에서 유체의 성질 {rho, nu, cp, k, mu, Pr}
+function hxFluid(s, T) {
+  if (s.f === 'custom') return { ...s.own, mu: s.own.rho * s.own.nu, Pr: s.own.rho * s.own.nu * s.own.cp / s.own.k };
+  const [a, b] = hxTR(s.f), t = Math.min(b, Math.max(a, T)), F = flowFluid({ fluid: s.f, temp: t }); let cp, k;
+  if (s.f === 'water') { const i = Math.min(9, Math.floor(t / 10)), th = (t + 273.15) / 298.15; cp = HX_CP[i] + (HX_CP[i + 1] - HX_CP[i]) * (t / 10 - i); k = 0.6065 * (-1.48445 + 4.12292 * th - 1.63866 * th * th); }
+  else if (s.f === 'air') { cp = 1007; k = hsAir(t + 273.15).k; }
+  else { const sg = (870 - 0.65 * (15.6 - 15)) / 999; cp = (1.685 + 0.0034 * t) / Math.sqrt(sg) * 1e3; k = 0.1172 * (1 - 0.00054 * t) / sg; } // 광물유 — Cragoe
+  const mu = F.rho * F.nu; return { rho: F.rho, nu: F.nu, cp, k, mu, Pr: mu * cp / k };
+}
+// 통에 들어가는 관 수 (칸막이 자리는 빼지 않음) — 가운데에 관이 있거나 비었거나, 많은 쪽
+function hxFit(Ds, od, p, tri) {
+  const R = Ds / 2 - od / 2, m = Math.ceil(R / p) + 2; if (R < 0) return 0; if (m > 400) return Infinity; let best = 0;
+  for (const [cx, cy] of tri ? [[0, 0], [p / 2, 0], [p / 2, p * Math.sqrt(3) / 6]] : [[0, 0], [p / 2, 0], [p / 2, p / 2]]) { let n = 0; for (let j = -2 * m; j <= 2 * m; j++) for (let i = -2 * m; i <= 2 * m; i++) { const x = (i + (tri && j & 1 ? 0.5 : 0)) * p - cx, y = j * p * (tri ? Math.sqrt(3) / 2 : 1) - cy; if (x * x + y * y <= R * R * (1 + 1e-9)) n++; } best = Math.max(best, n); }
+  return best;
+}
+function hxIn(k) {
+  const opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), sh = k.kind === 'shell', q = { sh, para: k.arr === 'para', np: 1, n: 1, di: cNum(k, 'di', '관 안지름 (mm)', 0, 5000, true) / 1e3, tw: cNum(k, 'tw', '관 벽 두께 (mm)', 0, 500, true) / 1e3, L: cNum(k, 'L', '관 길이 (m)', 0, 1e5, true), kw: k.mat === 'custom' ? cNum(k, 'kw', '관 열전도율 (W/m·K)', 0, 5000, true) : HX_MATS[k.mat][1], eps: HX_MATS[k.mat][2] / 1e3 };
+  q.od = q.di + 2 * q.tw; q.Ds = cNum(k, 'Ds', sh ? '통 안지름 (mm)' : '바깥 관 안지름 (mm)', 0, 2e4, true) / 1e3;
+  if (sh) {
+    q.np = +k.np; q.n = cNum(k, 'n', '관 가닥 수', 1, 20000); if (q.n % 1) throw new Error('관 가닥 수는 정수로 넣으세요'); if (q.n % q.np) throw new Error(`관 가닥 수는 관 속 유체가 오가는 횟수(${q.np})로 나누어떨어져야 합니다`);
+    q.pt = cNum(k, 'pt', '관 사이 간격 (중심 거리, mm)', 0, 5000, true) / 1e3; q.tri = k.lay === 'tri'; q.bs = cNum(k, 'bs', '칸막이판 간격 (mm)', 0, 1e5, true) / 1e3;
+    if (!(q.pt > q.od * (1 + 1e-9))) throw new Error('관 사이 간격이 관 바깥지름보다 커야 합니다'); if (q.bs > q.L * (1 + 1e-9)) throw new Error('칸막이판 간격이 관 길이보다 깁니다');
+    q.fit = hxFit(q.Ds, q.od, q.pt, q.tri); if (q.n > q.fit) throw new Error(`이 통에는 관이 ${q.fit}가닥까지만 들어갑니다 — 통을 키우거나 간격을 줄이세요`);
+  } else if (!(q.Ds > q.od * (1 + 1e-6))) throw new Error('바깥 관 안지름이 속 관의 바깥지름보다 커야 합니다');
+  q.s = [1, 2].map(i => {
+    const w = HX_WHO[i], f = k['f' + i], [a, b] = hxTR(f), s = { f, T: cNum(k, 'T' + i, `${w}의 들어오는 온도 (°C)`, a, b), rf: cNum(k, 'rf' + i, `${w} 쪽 때의 열 저항 (m²·K/W)`, 0, 1) };
+    if (f === 'custom') s.own = { rho: cNum(k, 'rho' + i, `${w}의 밀도 (kg/m³)`, 0, 3e4, true), nu: cNum(k, 'nu' + i, `${w}의 동점성 계수 (cSt)`, 0, 1e6, true) * 1e-6, cp: cNum(k, 'cp' + i, `${w}의 비열 (J/kg·K)`, 0, 1e5, true), k: cNum(k, 'k' + i, `${w}의 열전도율 (W/m·K)`, 0, 1000, true) };
+    s.m = cNum(k, 'q' + i, `${w}의 유량 (L/min)`, 0, 1e8, true) / 6e4 * hxFluid(s, s.T).rho; return s;
+  });
+  const [A, B] = q.s; if (Math.abs(A.T - B.T) < 0.01) throw new Error('두 유체가 들어오는 온도가 같아 열이 오가지 않습니다');
+  q.goal = k.goal; q.gv = k.gv === '' || k.gv == null ? null : k.goal === 'q' ? cNum(k, 'gv', '목표 값', 0, 1e9, true) : cNum(k, 'gv', '목표 값', -200, 1500);
+  if (q.gv != null && q.goal !== 'q' && !((q.gv - A.T) * (q.gv - B.T) < 0)) throw new Error('원하는 나가는 온도는 두 유체가 들어오는 온도 사이여야 합니다');
+  q.v1m = opt('v1m', '관 속 유속 한계 (m/s)', 1000); q.v2m = opt('v2m', '관 바깥 유속 한계 (m/s)', 1000); q.p1m = opt('p1m', '관 속 압력 손실 한계 (kPa)', 1e6); q.p2m = opt('p2m', '관 바깥 압력 손실 한계 (kPa)', 1e6);
+  return q;
+}
+// 관 속 누셀트 수 (끝에서 끝까지 평균). a = 고리의 안팎 지름비 — 있으면 안쪽 벽만 뜨거운 고리 틈
+function hxNu(Re, Pr, dL, a) {
+  const lam = R => { if (a == null) { const G = R * Pr * dL; return 3.66 + 0.0668 * G / (1 + 0.04 * G ** (2 / 3)); } return Math.cbrt((3.66 + 1.2 * a ** -0.8) ** 3 + (1.615 * (1 + 0.14 * a ** -0.5)) ** 3 * R * Pr * dL); };
+  const tur = R => { const f = flowF(R, 0) / 8; return f * (R - 1000) * Pr / (1 + 12.7 * Math.sqrt(f) * (Pr ** (2 / 3) - 1)) * (1 + dL ** (2 / 3)) * (a == null ? 1 : 0.86 * a ** -0.16); };
+  if (Re <= 2300) return lam(Re); if (Re >= 4000) return tur(Re); const g = (Re - 2300) / 1700; return (1 - g) * lam(2300) + g * tur(4000);
+}
+function hxEff(N, C, q) { // 유효도
+  if (q.np > 1) { const s = Math.sqrt(1 + C * C); return 2 / (1 + C + s / Math.tanh(N * s / 2)); }
+  if (q.para) return -Math.expm1(-N * (1 + C)) / (1 + C); if (1 - C < 1e-9) return N / (1 + N); const e = Math.exp(-N * (1 - C)); return (1 - e) / (1 - C * e);
+}
+// 길이 L일 때의 열·온도·압력 손실
+function hxAt(q, L) {
+  const [A, B] = q.s, Ai = Math.PI * q.di ** 2 / 4 * q.n / q.np, a = q.od / q.Ds; let Ao, de;
+  if (q.sh) { Ao = q.Ds * q.bs * (q.pt - q.od) / q.pt; de = q.tri ? 4 * (Math.sqrt(3) / 4 * q.pt ** 2 - Math.PI * q.od ** 2 / 8) / (Math.PI * q.od / 2) : 4 * (q.pt ** 2 - Math.PI * q.od ** 2 / 4) / (Math.PI * q.od); } else { Ao = Math.PI / 4 * (q.Ds ** 2 - q.od ** 2); de = q.Ds - q.od; }
+  const S = Math.PI * q.od * L * q.n, Rw = q.od * Math.log(q.od / q.di) / (2 * q.kw); let o1 = A.T, o2 = B.T, w1 = (A.T + B.T) / 2, w2 = w1, r = null;
+  for (let it = 0; it < 400; it++) {
+    const m1 = (A.T + o1) / 2, m2 = (B.T + o2) / 2, F1 = hxFluid(A, m1), F2 = hxFluid(B, m2), v1 = A.m / F1.rho / Ai, v2 = B.m / F2.rho / Ao, R1 = v1 * q.di / F1.nu, R2 = v2 * de / F2.nu, x1 = F1.mu / hxFluid(A, w1).mu, x2 = F2.mu / hxFluid(B, w2).mu, ex = R => R <= 2300 ? 0.14 : 0.11;
+    const h1 = hxNu(R1, F1.Pr, q.di / L) * (A.f === 'air' ? 1 : x1 ** ex(R1)) * F1.k / q.di, h2 = (q.sh ? 0.36 * R2 ** 0.55 * Math.cbrt(F2.Pr) * x2 ** 0.14 : hxNu(R2, F2.Pr, de / L, a) * (B.f === 'air' ? 1 : x2 ** ex(R2))) * F2.k / de;
+    const Rs = [q.od / (q.di * h1), A.rf * q.od / q.di, Rw, B.rf, 1 / h2], R = Rs.reduce((s, x) => s + x, 0), U = 1 / R, C1 = A.m * F1.cp, C2 = B.m * F2.cp, Cm = Math.min(C1, C2), Cr = Cm / Math.max(C1, C2), N = U * S / Cm, e = hxEff(N, Cr, q), Q = e * Cm * (A.T - B.T), n1 = A.T - Q / C1, n2 = B.T + Q / C2, dT = m1 - m2, y1 = m1 - dT * U * Rs[0], y2 = m2 + dT * U * Rs[4]; // Q > 0 = 관 속이 식음
+    const d = Math.abs(n1 - o1) + Math.abs(n2 - o2) + Math.abs(y1 - w1) + Math.abs(y2 - w2), g = it < 40 ? 0.8 : 0.4; r = { L, S, F1, F2, v1, v2, Re1: R1, Re2: R2, h1, h2, Rs, U, C1, C2, Cr, N, e, Q, o1: n1, o2: n2, w1: y1, w2: y2, x1, x2, Ai, Ao, de }; if (d < 1e-10) break;
+    o1 += g * (n1 - o1); o2 += g * (n2 - o2); w1 += g * (y1 - w1); w2 += g * (y2 - w2);
+  }
+  const u1 = r.F1.rho * r.v1 ** 2 / 2, u2 = r.F2.rho * r.v2 ** 2 / 2; r.f1 = flowF(r.Re1, q.eps / q.di); r.p1 = (r.f1 * L * q.np / q.di + (q.sh ? 2.5 * q.np : 1.5)) * u1;
+  if (q.sh) r.p2 = Math.exp(0.576 - 0.19 * Math.log(Math.max(400, r.Re2))) * Math.max(1, L / q.bs) * q.Ds / de * u2 / r.x2 ** 0.14; else r.p2 = ((r.Re2 <= 2300 ? 64 * hxRing(a) / r.Re2 : flowF(r.Re2, q.eps / de)) * L / de + 1.5) * u2;
+  const D1 = A.T - r.o2, D2 = r.o1 - B.T; r.lm = q.np === 1 && !q.para ? r.Q / (r.U * r.S) /* 끝 온도가 거의 붙으면 로그식이 반올림에 무너짐 */ : Math.abs(D1 / D2 - 1) < 1e-6 ? (D1 + D2) / 2 : (D1 - D2) / Math.log(D1 / D2); r.F = r.Q / (r.U * r.S * r.lm); return r;
+}
+const hxRing = a => (1 - a) ** 2 / (1 + a * a + (1 - a * a) / Math.log(a)); // 고리 틈 층류 마찰의 보정: f = 64/Re × 이 값 (1.5면 평행한 두 판)
+const hxHit = (q, r) => q.gv == null ? null : q.goal === 'q' ? Math.abs(r.Q) / 1e3 >= q.gv * (1 - 1e-9) : q.goal === 't1' ? Math.abs(r.o1 - q.s[0].T) >= Math.abs(q.gv - q.s[0].T) * (1 - 1e-9) : Math.abs(r.o2 - q.s[1].T) >= Math.abs(q.gv - q.s[1].T) * (1 - 1e-9);
+function hxNeed(q) { // 목표에 닿는 가장 짧은 길이 (m), 끝없이 길어도 못 닿으면 Infinity
+  if (q.gv == null) return null; let hi = 0.01; while (!hxHit(q, hxAt(q, hi))) { hi *= 2; if (hi > 2e5) return Infinity; } let lo = hi / 2; for (let i = 0; i < 50 && hi - lo > 1e-7 * hi; i++) { const m = (lo + hi) / 2; if (hxHit(q, hxAt(q, m))) hi = m; else lo = m; } return hi;
+}
+function hxCalc(k) {
+  const q = hxIn(k), r = hxAt(q, q.L), [A, B] = q.s, rows = [];
+  for (const [i, s, o] of [[1, A, r.o1], [2, B, r.o2]]) if (s.f === 'water' && o > 100) throw new Error(`${HX_WHO[i]}의 물이 ${bjF(o)} °C까지 올라 끓습니다 — 유량을 늘리거나 길이를 줄이세요`);
+  if (q.gv != null) { const v = q.goal === 'q' ? Math.abs(r.Q) / 1e3 : q.goal === 't1' ? r.o1 : r.o2, s = q.goal === 't1' ? A : B; rows.push({ id: q.goal, val: v, lim: q.gv, ok: hxHit(q, r), min: q.goal === 'q' || q.gv > s.T }); }
+  const lim = (id, v, m) => { if (m != null) rows.push({ id, val: v, lim: m, ok: v <= m }); }; lim('v1', r.v1, q.v1m); lim('v2', r.v2, q.v2m); lim('p1', r.p1 / 1e3, q.p1m); lim('p2', r.p2 / 1e3, q.p2m);
+  return { q, ...r, need: hxNeed(q), rows, ok: rows.length ? rows.every(x => x.ok) : null };
+}
+const hxUse = c => c.need == null || !isFinite(c.need) ? null : Math.ceil(c.need * 1e3 - 1e-6) / 1e3;
+// 길이를 따라 두 유체의 온도 → {x, t1: [지나는 줄마다], t2}. 여러 번 오가면 칸으로 나눠 되풀이해 풂
+function hxProf(c, M = 60) {
+  const { q } = c, [A, B] = q.s, a1 = c.U * c.S / c.C1, a2 = c.U * c.S / c.C2, X = Array.from({ length: M + 1 }, (_, i) => i / M);
+  if (q.np === 1) { const a = q.para ? a1 + a2 : a1 - a2, D = q.para ? A.T - B.T : A.T - c.o2, E = c.o1 - B.T, g = x => Math.abs(a) < 1e-9 ? D * x : a > 0 ? -D * Math.expm1(-a * x) / a : E * (Math.exp(a) - Math.exp(a * (1 - x))) / a; return { x: X, t1: [X.map(x => A.T - a1 * g(x))], t2: X.map(x => q.para ? B.T + a2 * g(x) : c.o2 - a2 * g(x)) }; }
+  if (Math.max(a1, a2) > M) return null; const n = q.np, T = Array.from({ length: n }, () => Array(M + 1).fill(A.T)); let S = X.map(() => B.T), b1 = a1 / n / M, b2 = a2 / n / M;
+  for (let it = 0; it < 3000; it++) {
+    let t = A.T; for (let p = 0; p < n; p++) { const up = p % 2 === 0; let i = up ? 0 : M; T[p][i] = t; for (let j = 0; j < M; j++) { const m = up ? i + 1 : i - 1; t = (t * (1 - b1 / 2) + b1 * (S[i] + S[m]) / 2) / (1 + b1 / 2); T[p][m] = t; i = m; } }
+    let d = 0, s = B.T; for (let i = 0; i < M; i++) { let h = 0; for (let p = 0; p < n; p++) h += (T[p][i] + T[p][i + 1]) / 2; s = (s * (1 - n * b2 / 2) + b2 * h) / (1 + n * b2 / 2); d = Math.max(d, Math.abs(s - S[i + 1])); S[i + 1] = s; } if (d < 1e-9) break;
+  }
+  return { x: X, t1: T, t2: S };
+}
+function hxSVG(c) {
+  const P = hxProf(c); if (!P) return ''; const { q } = c, W = 640, a = 56, b = 60, all = [...P.t1.flat(), ...P.t2], lo = Math.min(...all), hi = Math.max(...all), r = v => +v.toFixed(1), X = x => a + (W - a - b) * x, Y = t => 16 + 108 * (hi - t) / (hi - lo), ln = T => T.map((t, i) => `${r(X(P.x[i]))} ${r(Y(t))}`).join('L'), t = (x, y, s, w = 'middle') => `<text x="${r(x)}" y="${r(y)}" text-anchor="${w}">${esc(s)}</text>`;
+  const ends = i => { const A = q.np > 1 ? i ? [c.o2] : [q.s[0].T, q.s[1].T, c.o1] : [P.t1[0][i], P.t2[i]];  A.sort((p, s) => s - p); let y = -99; return A.map(v => { y = Math.max(y + 12, Y(v) + 4); return t(i ? W - b + 7 : a - 7, y, bjF(v) + '°', i ? 'start' : 'end'); }).join(''); };
+  return `<div class="shg"><figure><figcaption><span>관 길이를 따라 온도(°C) — 실선 = 관 속 유체, 점선 = 관 바깥 유체</span></figcaption><svg viewBox="0 0 ${W} 156" translate="no" aria-hidden="true" id="hxFig"><path class="shB" d="M${a} 10V130H${W - b}V10"/>${P.t1.map(T => `<path class="shL" d="M${ln(T)}"/>`).join('')}<path class="shL" stroke-dasharray="6 4" style="stroke:var(--trc2)" d="M${ln(P.t2)}"/>${ends(0)}${ends(P.x.length - 1)}${t(a, 146, '0')}${t(W - b, 146, `${bjF(q.L)} m`)}</svg></figure></div>`;
+}
+// 고른 바디 → 관 하나면 속 관, 둘이면 가는 것이 속 관이고 굵은 것이 바깥 관
+function hxRead(ids) {
+  if (!ids.length || ids.length > 2) throw new Error('관 바디를 하나(속 관) 또는 둘(속 관과 바깥 관) 고르세요');
+  const M = { steel: 'steel', al: 'al', brass: 'brass', copper: 'cu', ss: 'ss', ti: 'ti', abs: 'plas', pla: 'plas', petg: 'plas', nylon: 'plas' }, r = v => +v.toPrecision(7), T = ids.map(id => { const f = calcFeat(id), v = flowRead([id]); let t; if (f && f.type === 'pipe') t = pipePlan(resolveFeat(f, true)).t; else t = vesselRead([id]).t; return { di: v.di, tw: r(t), L: v.L, m: M[matOf(findBody(id))[0]] }; }).sort((a, b) => a.di - b.di), [a, b] = T;
+  if (b && b.di <= a.di + 2 * a.tw + 1e-6) throw new Error('고른 두 관은 하나가 다른 하나 속에 들어가지 않습니다');
+  return { di: a.di, tw: a.tw, L: b ? Math.min(a.L, b.L) : a.L, ...(a.m ? { mat: a.m } : {}), ...(b ? { kind: 'dbl', Ds: b.di } : {}) };
+}
+CALC.hx = {
+  key: 'hxcalcs', pre: 'HX', def: HX_DEF, blank: new Set(['gv', 'v1m', 'p1m', 'v2m', 'p2m']), sel: { kind: HX_KINDS, arr: HX_ARR, np: HX_NP, lay: HX_LAY, mat: Object.entries(HX_MATS).map(([a, b]) => [a, b[0]]), f1: PL_FLUIDS, f2: PL_FLUIDS, goal: HX_GOAL }, calc: hxCalc, title: '열교환기 계산', csv: 'draftline-heatexchanger.csv', i: 0, msg: '',
+  words: ['계산할 열교환기', '열교환기 계산 추가', '열교환기 이름', '이 열교환기 계산 지우기', '두 유체의 온도와 유량, 관의 굵기와 길이를 넣으면 주고받는 열과 나가는 온도, 목표에 닿는 데 필요한 관 길이를 계산합니다. [열교환기 계산 추가]를 누르세요.', '고른 관에서 읽기'], read: hxRead,
+  checks: { t1: ['관 속 유체의 나가는 온도', '°C'], t2: ['관 바깥 유체의 나가는 온도', '°C'], q: ['주고받는 열', 'kW'], v1: ['관 속 유속', 'm/s'], v2: ['관 바깥 유속', 'm/s'], p1: ['관 속 압력 손실', 'kPa'], p2: ['관 바깥 압력 손실', 'kPa'] },
+  changed(k, f) { if (f === 'kind') Object.assign(k, k.kind === 'shell' ? { Ds: 150, n: 12, np: '1' } : { Ds: +(1.3 * (exprValue(k.di) + 2 * exprValue(k.tw))).toFixed(1) || 32, n: 1, np: '1' }); if (f === 'goal') k.gv = ''; },
+  form(k) {
+    const sh = k.kind === 'shell', side = i => [HX_WHO[i], [['f' + i, HX_WHO[i] + ' 종류', PL_FLUIDS], ['T' + i, '들어오는 온도 (°C)'], ['q' + i, '흐르는 양 (L/min)'], ...(k['f' + i] === 'custom' ? [['rho' + i, '유체 밀도 (kg/m³)'], ['nu' + i, '동점성 계수 (cSt = mm²/s)'], ['cp' + i, '비열 (J/kg·K)'], ['k' + i, '유체 열전도율 (W/m·K)']] : []), ['rf' + i, '때의 열 저항 (m²·K/W)'], [`v${i}m`, '유속 한계 (m/s)', '–'], [`p${i}m`, '압력 손실 한계 (kPa)', '–']]];
+    return [['열교환기 치수', [['kind', '열교환기 종류', HX_KINDS], ...(sh ? [['np', '관 속 유체가 오가는 횟수', HX_NP]] : []), ...(sh && k.np !== '1' ? [] : [['arr', '두 유체가 흐르는 쪽', HX_ARR]]), ['di', '관 안지름 (mm)'], ['tw', '관 벽 두께 (mm)'], ['mat', '관 재질', this.sel.mat], ...(k.mat === 'custom' ? [['kw', '관 열전도율 (W/m·K)']] : []), ['L', '관 길이 (m)'], ['Ds', sh ? '통 안지름 (mm)' : '바깥 관 안지름 (mm)'], ...(sh ? [['n', '관 가닥 수'], ['pt', '관 사이 간격 (중심 거리, mm)'], ['lay', '관 배열', HX_LAY], ['bs', '칸막이판 간격 (mm)']] : [])]],
+      side(1), side(2), ['바라는 결과', [['goal', '목표로 삼을 값', HX_GOAL], ['gv', '목표 값', '–']]]];
+  },
+  info(k, c) {
+    const u = (l, v, m) => [l, `${bjF(v)} ${m}`]; return [u('주고받는 열', Math.abs(c.Q) / 1e3, 'kW'), u('전체 열전달 계수 U', c.U, 'W/m²·K'), u('열이 오가는 넓이 (관 바깥 면)', c.S, 'm²'), u('로그 평균 온도 차', Math.abs(c.lm), '°C'), ['온도 차 보정 계수 F', bjF(c.F)], ['전달 단위 수 NTU', bjF(c.N)], u('낼 수 있는 가장 큰 열에 견준 비율', c.e * 100, '%'), ...(c.q.sh ? [['이 통에 들어가는 관 수', String(c.q.fit)]] : [])];
+  },
+  sides: c => [1, 2].map(i => [HX_WHO[i], `${bjF(c.q.s[i - 1].T)} °C`, `${bjF(c['o' + i])} °C`, `${bjF(c['v' + i])} m/s`, bjF(c['Re' + i]), `${bjF(c['h' + i])} W/m²·K`, `${bjF(c['p' + i] / 1e3)} kPa`]),
+  heads: ['들어오는 온도', '나가는 온도', '흐르는 속도', '레이놀즈 수', '벽과의 열전달 계수', '압력 손실'], parts: ['관 속 유체와 벽 사이', '관 안쪽 때', '관 벽', '관 바깥쪽 때', '벽과 바깥 유체 사이'],
+  scan: c => [...new Set([0.5, 0.75, 1, 1.5, 2, 3].map(x => +(x * c.q.L).toPrecision(3)).concat(c.q.L))].sort((a, b) => a - b).filter(L => !c.q.sh || L >= c.q.bs).map(L => hxAt(c.q, L)),
+  out(k, c) {
+    const { q } = c, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, L = hxUse(c), n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, R = c.Rs.map(x => x * c.U * 100), top = R.indexOf(Math.max(...R)), sw = [1, 2].filter(i => c['Re' + i] > 2300 && c['Re' + i] < 4000 && !(q.sh && i === 2)), lam = [1, 2].filter(i => c['Re' + i] <= 2300 && !(q.sh && i === 2)), air = [1, 2].filter(i => q.s[i - 1].f === 'air' && c['p' + i] > 10132.5);
+    return (c.rows.length ? `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>열교환 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id][0]}</td>${td(cLim(r.val, this.checks[r.id][1]))}${td(`${r.min ? '≥' : '≤'} ${cLim(r.lim, this.checks[r.id][1])}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>` : '')
+      + (c.need == null ? '' : L == null ? e('cBest', '관을 아무리 늘려도 목표에 닿지 못합니다 — 유량을 바꾸거나 마주 보고 흐르게 하세요.') : `<p class="hint" id="cBest">${cIt('목표에 닿는 관 길이', `${L} m`)}${Math.abs(L - q.L) > 5e-4 ? ' <button class="btn" id="cUse">이 길이로</button>' : ''}</p>`)
+      + `<div class="cfgwrap"><table class="xtable" id="hxT"><thead><tr><th>흐르는 유체</th>${this.heads.map(n).join('')}</tr></thead><tbody>${this.sides(c).map(([a, ...v]) => `<tr><td>${a}</td>${v.map(td).join('')}</tr>`).join('')}</tbody></table></div>`
+      + sw.map(i => e('hxSwing' + i, `${HX_WHO[i]}가 층류와 난류 사이로 흘러 열전달이 오락가락합니다 — 두 값을 이은 어림입니다.`)).join('') + lam.map(i => e('hxLam' + i, `${HX_WHO[i]}가 느리게 흘러(층류) 열이 잘 옮겨지지 않습니다 — 관을 가늘게 하거나 유량을 늘려 보세요.`)).join('')
+      + (q.sh && c.Re2 < 2000 ? e('hxKern', '통 쪽 흐름이 너무 느려 계산식의 범위(레이놀즈 수 2000 이상)를 벗어납니다 — 칸막이판 간격을 줄여 보세요.') : '') + (q.sh && (q.bs < 0.2 * q.Ds - 1e-9 || q.bs > q.Ds + 1e-9) ? e('hxBaf', '칸막이판 간격은 통 안지름의 20 ~ 100%로 두는 것이 보통입니다.') : '') + (q.np > 1 && q.n > 0.9 * q.fit ? e('hxFull', '여러 번 오가는 열교환기는 가운데 칸막이 자리가 필요해 관이 이만큼 다 들어가지 않을 수 있습니다.') : '') + (q.np > 1 && c.F < 0.75 ? e('hxLow', '온도 차 보정 계수가 0.75보다 작습니다 — 조금만 달라져도 성능이 크게 떨어지니 한 번만 지나는 향류로 바꾸세요.') : '') + air.map(i => e('hxAir' + i, '공기의 압력 손실이 대기압의 10%를 넘습니다 — 공기가 부풀어 실제 손실은 이보다 큽니다.')).join('')
+      + hxSVG(c) + `<p class="hint" id="hxR"><span>열을 막는 비율</span>: ${this.parts.map((p, i) => cIt(p, `${R[i].toFixed(1)}%`)).join(' · ')}</p>` + (R[top] > 50 ? `<p class="hint" id="hxTop"><span>열을 가장 많이 막는 곳</span>: <b>${this.parts[top]}</b></p>` : '')
+      + `<div class="cfgwrap"><table class="xtable" id="hxS"><thead><tr><th>관 길이를 바꾸면</th>${n('주고받는 열')}${n('관 속 나가는 온도')}${n('관 바깥 나가는 온도')}${n('관 속 압력 손실')}${n('관 바깥 압력 손실')}</tr></thead><tbody>${this.scan(c).map(r => `<tr><td translate="no">${r.L === q.L ? `<b>${bjF(r.L)} m</b>` : `${bjF(r.L)} m`}</td>${td(`${bjF(Math.abs(r.Q) / 1e3)} kW`)}${td(`${bjF(r.o1)} °C`)}${td(`${bjF(r.o2)} °C`)}${td(`${bjF(r.p1 / 1e3)} kPa`)}${td(`${bjF(r.p2 / 1e3)} kPa`)}</tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, R = c.Rs.map(x => x * c.U * 100), L = hxUse(c); return '\ufeff열교환 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id][0]), bjF(r.val), bjF(r.lim), this.checks[r.id][1], r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...(c.need == null ? [] : [['목표에 닿는 관 길이', L == null ? '–' : `${L} m`]]), ...this.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n') + `\n\n흐르는 유체,${this.heads.join(',')}\n` + this.sides(c).map(r => r.map(q).join(',')).join('\n') + '\n\n열을 막는 곳,비율 (%)\n' + this.parts.map((p, i) => `${p},${R[i].toFixed(1)}`).join('\n') + '\n\n관 길이 (m),주고받는 열 (kW),관 속 나가는 온도 (°C),관 바깥 나가는 온도 (°C),관 속 압력 손실 (kPa),관 바깥 압력 손실 (kPa)\n' + this.scan(c).map(r => [r.L, Math.abs(r.Q) / 1e3, r.o1, r.o2, r.p1 / 1e3, r.p2 / 1e3].map(bjF).join(',')).join('\n'); },
+  use: k => { const L = hxUse(hxCalc(k)); if (L != null) k.L = L; },
+  hint: `<p class="hint">두 유체가 벽을 사이에 두고 일정하게 흐르며 열이 바깥으로 새지 않는다고 봅니다. 끓거나 물방울이 맺히는 것(증발기·응축기), 날개를 단 관, 판형 열교환기는 계산하지 않습니다. 유량은 들어오는 온도에서 잰 부피입니다.</p><p class="hint">서로 마주 보고 흐르게 하면 같은 길이로 가장 많은 열이 오가고, 차가운 쪽이 뜨거운 쪽의 나가는 온도보다 더 뜨거워질 수도 있습니다. 이중관을 여러 번 접어 잇는다면 곧은 부분의 길이를 모두 더해 넣으세요 — 접는 곳의 압력 손실은 따로 더해야 합니다.</p><p class="hint">때의 열 저항은 쓰다 보면 벽에 끼는 물때·기름때의 몫입니다. 깨끗한 물 0.0001 ~ 0.0002, 강물·바닷물 0.0002 ~ 0.0005, 기름 0.0002 안팎을 흔히 쓰고, 새것의 성능을 보려면 0을 넣으세요.</p><p class="hint">관 속은 그닐린스키 식(층류는 하우젠 식), 이중관의 바깥 틈은 고리 모양 보정을 넣은 같은 식, 통 쪽은 Kern 방법입니다. 열전달 식은 본래 10 ~ 20%, Kern 방법은 20 ~ 30%쯤 어긋날 수 있으니 관 길이에 여유를 두세요. 느린 흐름에서 데워진 유체가 저절로 오르내리는 몫은 넣지 않아 실제보다 적게 나옵니다.</p>`,
+};
+CALC.hx.args = { kind: 'kind', flow: 'arr', passes: 'np', tubes: 'n', d: 'di', wall: 'tw', material: 'mat', k: 'kw', length: 'L', shell: 'Ds', pitch: 'pt', layout: 'lay', baffle: 'bs', fluid1: 'f1', in1: 'T1', flow1: 'q1', density1: 'rho1', viscosity1: 'nu1', cp1: 'cp1', k1: 'k1', fouling1: 'rf1', maxSpeed1: 'v1m', maxLoss1: 'p1m', fluid2: 'f2', in2: 'T2', flow2: 'q2', density2: 'rho2', viscosity2: 'nu2', cp2: 'cp2', k2: 'k2', fouling2: 'rf2', maxSpeed2: 'v2m', maxLoss2: 'p2m', out1: 'gv', out2: 'gv', heat: 'gv' };
+CALC.hx.fix = (q, bad, o) => {
+  const G = [['out1', 't1'], ['out2', 't2'], ['heat', 'q']].filter(([a]) => o[a] != null); if (G.length > 1) bad('out1·out2·heat — 하나만 넣으세요'); if (G[0]) { q.goal = G[0][1]; q.gv = o[G[0][0]]; } else q.gv = '';
+  if (o.k != null) { if (o.material != null && o.material !== 'custom') bad('material — k와 함께 쓸 수 없습니다'); q.mat = 'custom'; }
+  for (const i of [1, 2]) { const P = ['density', 'viscosity', 'cp', 'k'].map(a => a + i), H = P.filter(a => o[a] != null); if (H.length) { if (H.length < 4) bad(`${P.join('·')}는 함께 넣으세요`); if (o['fluid' + i] != null && o['fluid' + i] !== 'custom') bad(`fluid${i} — ${H[0]}와 함께 쓸 수 없습니다`); q['f' + i] = 'custom'; } else if (o['fluid' + i] === 'custom') bad(`${P.join('·')}는 함께 넣으세요`); for (const a of ['in', 'flow']) if (o[a + i] == null) bad(`${a + i}를 넣으세요`); for (const p of [`v${i}m`, `p${i}m`]) if (!(p in q)) q[p] = ''; if (!(`rf${i}` in q)) q['rf' + i] = 0; }
+  const sh = q.kind === 'shell'; if (sh) { for (const a of ['tubes', 'pitch', 'baffle']) if (o[a] == null) bad(`${a}를 넣으세요`); if (q.np && q.np !== '1' && o.flow != null) bad('flow — passes가 1일 때만 씁니다'); } else for (const a of ['tubes', 'passes', 'pitch', 'layout', 'baffle']) if (o[a] != null) bad(`${a} — kind:'shell'에서만 씁니다`);
+  for (const [a, p] of [['d', 'di'], ['wall', 'tw'], ['length', 'L'], ['shell', 'Ds']]) if (!(p in q)) bad(`${a}를 넣으세요`);
+};
+function hxCalcScript(o) {
+  if (o && typeof o === 'object' && typeof o.passes === 'number') o = { ...o, passes: String(o.passes) };
+  const { k, c } = calcScript(CALC.hx, 'heatExchanger', o), r = cRd, sd = i => ({ in: r(c.q.s[i - 1].T), out: r(c['o' + i]), speed: r(c['v' + i]), Re: r(c['Re' + i]), h: r(c['h' + i]), loss: r(c['p' + i] / 1e3) });
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), heat: r(Math.abs(c.Q) / 1e3), tube: sd(1), outer: sd(2), U: r(c.U), area: r(c.S), lmtd: r(Math.abs(c.lm)), F: r(c.F), NTU: r(c.N), effectiveness: r(c.e), resistance: c.Rs.map(x => r(x * c.U)), ...(c.need == null ? {} : { lengthNeeded: r(c.need) }), ...(c.q.sh ? { maxTubes: c.q.fit } : {}) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -18942,6 +19090,7 @@ cad.voluteFor(임펠러 바디 id, {위와 같은 치수}) → {case, cover}  �
 케이블 체인 cchain{part:'chain'(이어진 체인)|'link'(가운데 마디 하나)|'end'(끝 마디 하나), pose:'u'(U자로 굽힘)|'line'(곧게), w·hi(안쪽 폭·높이), p(마디 피치), n(마디 수), br(굽힘 반지름), n1(아래쪽에 곧게 놓인 마디 수, 0 = 자동), t(옆판 한 겹 두께), tb(위아래 살 두께), cl(틈새), mh(끝 나사 구멍 지름, 0 = 없음), rz, x, y, z, op, target}   cad.cchainInfo(바디 id) → {outer, inner, pitch, links, length, linkAngle, stopAngle, minRadius, radius, bendLinks, height, travel, backlash}
 cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·rows, 또는 bodies:방열판 바디 id, heat(W), ambient, limit(°C), sourceW, sourceL(부품 크기), Rcs(접합면), Rjc(부품 안쪽), cooling:'nat'|'fan', speed(m/s), material:'al6063'|'al6061'|'al1050'|'adc12'|'cu' 또는 k, density, surface:'anod'|'bare' 또는 emissivity, make(바디 만들기), save}) → {temperature, base, resistance(K/W), spreading, needed, maxHeat, gap, efficiency, hEquivalent(열 해석에 넣을 h), fewest, coolest, pressureDrop(Pa), ok}  방열판 어림   cad.heatsinkCalcs() → 저장한 계산
 cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smooth'|'cast' 또는 rough(mm), 또는 bodies:배관 바디 id, elbows, bends, elbows45, tees, branches, gates, globes, checks(부속 수), K, entrance, exit, fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt), temp, flow(L/min), lift(m), pressure(kPa), maxSpeed, maxLoss(kPa), pumpEff, motorEff(%), pumpHead(m), pumpFlow(L/min), npshr, suctionHead, suctionLength, suctionK, surface, vapor, save}) → {speed, Re, friction, loss(kPa), head(m), power(W), actual:{flow, head}, npsh, smallest(안지름), schedule40, checks, ok}  관 압력 손실·펌프   cad.pipeFlows() → 저장한 계산
+cad.heatExchanger({kind:'dbl'(이중관)|'shell'(다관식), flow:'counter'|'para', d(관 안지름 mm), wall(벽 두께), length(m), shell(바깥 관 또는 통 안지름), 또는 bodies:[속 관, 바깥 관], 다관식: tubes(가닥 수), passes(1|2|4), pitch, layout:'tri'|'sq', baffle(칸막이판 간격), material:'cu'|'brass'|'al'|'steel'|'ss'|'ti'|'plas' 또는 k, 끝이 1이면 관 속·2면 관 바깥 유체: fluid1:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density1·viscosity1(cSt)·cp1·k1, in1(°C), flow1(L/min), fouling1, maxSpeed1, maxLoss1(kPa), 목표 하나: out1·out2(°C) 또는 heat(kW), save}) → {heat(kW), tube·outer:{in, out, speed, Re, h, loss}, U, area, lmtd, F, NTU, effectiveness, resistance, lengthNeeded(m), checks, ok}  열교환기   cad.heatExchangers() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -20041,6 +20190,8 @@ function scriptAPI(logf) {
     heatsinkCalcs(list) { return calcList('sink', 'heatsinkCalcs', list); },
     pipeFlow(o) { sync(); const r = flowCalcScript(o); if (o.save) stale = true; return r; }, // 관 흐름: 압력 손실·펌프 양정·동력·관 굵기
     pipeFlows(list) { return calcList('flow', 'pipeFlows', list); },
+    heatExchanger(o) { sync(); const r = hxCalcScript(o); if (o.save) stale = true; return r; }, // 열교환기: 주고받는 열·나가는 온도·필요한 길이
+    heatExchangers(list) { return calcList('hx', 'heatExchangers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
     motorCalcs(list) { return calcList('motor', 'motorCalcs', list); },
@@ -24032,6 +24183,7 @@ function command(c) {
     case 'vesselcalc': return openCalc(CALC.vessel);
     case 'sinkcalc': return openCalc(CALC.sink);
     case 'pipeflow': return openCalc(CALC.flow);
+    case 'hxcalc': return openCalc(CALC.hx);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
