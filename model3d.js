@@ -15585,7 +15585,7 @@ function calcHTML(C) {
   const cHint = typeof C.hint === 'function' ? C.hint(k) : C.hint; let c = null, err = ''; try { c = C.calc(k); } catch (e) { err = String(e && e.message || e); }
   C.form(k).forEach(([t, F], i) => {
     h += `<h4 class="bjh">${t}</h4><div class="bjf">${F.map(([f, l, o]) => o === true ? `<label class="bjc"><input type="checkbox" data-c="${f}" ${k[f] ? 'checked' : ''}> <span>${l}</span></label>` : Array.isArray(o) ? `<label><span>${l}</span><select data-c="${f}">${opts(o, k[f])}</select></label>` : `<label><span>${l}</span><input data-c="${f}" value="${esc(k[f])}" placeholder="${esc(o || '')}"${ex}></label>`).join('')}</div>`;
-    if (!i) h += `<div class="row stkh"><button class="btn" id="cRead">${W[5]}</button></div>` + (C.after ? C.after() : '');
+    if (!i) h += (C.read ? `<div class="row stkh"><button class="btn" id="cRead">${W[5]}</button></div>` : '') + (C.after ? C.after() : '');
   });
   h += msg; if (err) return h + `<p class="hint err" id="cErr">${esc(err)}</p>` + cHint;
   if (C.out) return h + C.out(k, c) + cP('cInfo', C.info(k, c)) + cHint;
@@ -15630,7 +15630,7 @@ CALC.spring.fix = (q, bad, o) => { // 다른 종류의 스프링에만 있는 �
 function calcScript(C, fn, o) { // → {k, c}: 이름 검사, 바디에서 읽기, 저장
   const bad = m => { throw new Error(`cad.${fn}: ` + m); }; if (!o || typeof o !== 'object' || Array.isArray(o)) bad('인자는 {이름: 값, …} 형식이어야 합니다');
   const q = { name: o.name || calcName(C) };
-  if (o.bodies != null) { try { Object.assign(q, C.read([].concat(o.bodies).map(String))); } catch (e) { bad(e.message); } }
+  if (o.bodies != null) { if (!C.read) bad('모르는 항목: bodies'); try { Object.assign(q, C.read([].concat(o.bodies).map(String))); } catch (e) { bad(e.message); } }
   for (const a of Object.keys(o)) if (!['name', 'save', 'bodies', 'make'].includes(a) || C.ids && a === 'make') { if (!Object.hasOwn(C.args, a)) bad(`모르는 항목: ${a}`); const p = C.args[a]; if (o[a] == null) continue; if (C.sel[p] && !bjHas(C.sel[p], o[a])) bad(`${a} — ${C.sel[p].map(x => x[0]).join(', ')}`); q[p] = o[a]; }
   if (C === CALC.gear) { for (const i of [1, 2]) if (['sF', 'sH', 'E', 'nu'].some(p => p + i in q)) { if ('HB' + i in q) bad(`hb${i} — 허용 응력·탄성 계수와 함께 쓸 수 없습니다`); q['m' + i] = 'custom'; } } else if (C === CALC.spring && !('mat' in q) && ['G', 'E', 'rho', 'su', 'ta', 'sb'].some(p => p in q)) q.mat = 'custom'; else if (C === CALC.weld && ['fy', 'fu', 'bw'].some(p => p in q)) { if ('mat' in q && q.mat !== 'custom') bad('material — yield·tensile·betaW와 함께 쓸 수 없습니다'); q.mat = 'custom'; }
   if (C.fix) C.fix(q, bad, o);
@@ -17177,6 +17177,105 @@ CALC.muf.fix = (q, bad, o) => {
 function mfCalcScript(o) {
   const { k, c } = calcScript(CALC.muf, 'muffler', o), r = cRd;
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), freq: r(c.q.f), loss: r(c.tl), soundSpeed: r(c.q.c), resonance: r(c.res), peak: { freq: r(c.pk[0]), loss: r(c.pk[1]) }, over10: c.over.map(x => x.map(r)), pass: c.pass.map(r), maxFreq: r(c.q.fc), inRange: c.q.f <= c.q.fc, bestLength: r(c.best == null ? null : c.best * 1e3), bestLoss: r(c.bestTL), octaves: c.oct.map(x => ({ freq: x.f, mean: r(x.mean), min: r(x.min) })), harmonics: c.har.map(x => ({ freq: r(x.f), loss: x.ok ? r(x.tl) : null })), pressureLoss: r(c.dp == null ? null : c.dp / 1e3), speed: r(c.v), volume: r(c.vol * 1e3) };
+}
+// ---------------------------------------------------------------- 위어(물막이) 유량 계산
+// state.weircalcs = [{name, kind, B, P, b, th, sl, dn, goal, h, Q, qu, hd, qlo, qhi, er, ed}] — 숫자 칸은 변수 수식 가능
+// 물길을 막은 얇은 판의 홈을 넘는 물 높이 h ↔ 유량. 네모 홈 = 킨즈베이터-카터, 삼각 홈 = 킨즈베이터-셴, 치폴레티 = 1.859·b·h^1.5, 옆이 기운 홈 = 네모 + 삼각(어림). 안쪽 계산은 SI 단위
+const WE_KINDS = [['rect', '네모난 홈'], ['v', '삼각 홈 (V자)'], ['cip', '치폴레티 홈 (1:4)'], ['trap', '사다리꼴 홈']], WE_GOAL = [['Q', '흐르는 물의 양'], ['h', '물이 넘는 높이'], ['size', '홈의 크기']], WE_QU = [['lps', 'L/s'], ['lpm', 'L/min'], ['m3h', 'm³/h']], WE_U = { lps: 1e-3, lpm: 1 / 6e4, m3h: 1 / 3600 };
+const WE_DEF = { kind: 'rect', B: 600, P: 300, b: 300, th: 90, sl: 0.5, dn: 200, goal: 'Q', h: 100, Q: 15, qu: 'lps', hd: '', qlo: '', qhi: '', er: 1, ed: 30 };
+// 유출 계수 Ce = a + c·h/P [홈 폭 ÷ 물길 폭, a, c], 홈 폭에 더하는 값 Kb [홈 폭 ÷ 물길 폭, m] — 사이는 곧게 이음
+const WE_CE = [[0, 0.587, -0.0023], [0.1, 0.588, -0.0021], [0.2, 0.589, -0.0018], [0.3, 0.59, 0.002], [0.4, 0.591, 0.0058], [0.5, 0.592, 0.011], [0.6, 0.593, 0.018], [0.7, 0.595, 0.03], [0.8, 0.597, 0.045], [0.9, 0.599, 0.064], [1, 0.602, 0.075]], WE_KB = [[0, 0.0024], [0.2, 0.0024], [0.4, 0.0027], [0.6, 0.0036], [0.8, 0.0042], [1, -0.0009]];
+const WE_HMIN = { rect: 0.03, v: 0.06, cip: 0.06, trap: 0.06 }, WE_ERR = { rect: 2, v: 2, cip: 5, trap: 8 }, weS2 = Math.sqrt(2 * PL_G), weV = k => k === 'v';
+const weRect = (B, P, b, h) => 2 / 3 * weS2 * (fmLerp(WE_CE, b / B) + fmLerp(WE_CE, b / B, 2) * h / P) * (b + fmLerp(WE_KB, b / B)) * (h + 0.001) ** 1.5;
+const weTri = (a, h) => 8 / 15 * weS2 * (0.607165052 - 8.74466963e-4 * a + 6.10393334e-6 * a * a) * Math.tan(a * DEG / 2) * (h + 0.3048 * (0.0144902648 - 3.3955535e-4 * a + 3.29819003e-6 * a * a - 1.06215442e-8 * a ** 3)) ** 2.5; // a = 홈 각 °
+const weSub = (h, hd, n) => hd > 0 ? (1 - (hd / h) ** n) ** 0.385 : 1; // 아래쪽 물이 홈 바닥보다 높을 때 줄어드는 몫 (빌몬트)
+function weIn(k) {
+  const L = (p, l, lo = 0, hi = 1e5) => cNum(k, p, l, lo, hi, true) / 1e3, opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), u = WE_U[k.qu], v = weV(k.kind), size = k.goal === 'size', q = { kind: k.kind, goal: k.goal, u, B: L('B', '물길 폭 (mm)', 50), P: L('P', '물길 바닥에서 홈 바닥까지 (mm)', 10), dn: L('dn', '홈의 깊이 (mm)', 0, 1e4), sl: k.kind === 'cip' ? 0.25 : k.kind === 'trap' ? cNum(k, 'sl', '옆 기울기 (높이 1에 가로)', 0, 2, true) : 0 };
+  if (!size) { if (v) q.th = cNum(k, 'th', '홈의 벌어진 각 (°)', 10, 120); else { q.b = L('b', '홈 바닥 폭 (mm)'); if (q.b > q.B * (1 + 1e-9)) throw new Error('홈 바닥 폭이 물길 폭보다 넓습니다'); } }
+  if (q.goal !== 'h') q.h = L('h', '물이 넘는 높이 (mm)', 0, 1e4); if (q.goal !== 'Q') q.Q = cNum(k, 'Q', '흐르는 물의 양', 0, 1e9, true) * u;
+  const hd = opt('hd', '홈 바닥보다 높은 아래쪽 물 높이 (mm)', 1e4); q.hd = hd == null ? 0 : hd / 1e3; if (q.h && q.hd >= q.h) throw new Error('아래쪽 물이 위쪽 물과 같거나 더 높아 흐르지 않습니다');
+  const lo = opt('qlo', '가장 적게 흐를 때', 1e9), hi = opt('qhi', '가장 많이 흐를 때', 1e9); q.qlo = lo && lo * u; q.qhi = hi && hi * u; if (lo && hi && lo > hi) throw new Error('가장 적게 흐를 때의 양이 가장 많이 흐를 때보다 많습니다'); q.er = cNum(k, 'er', '물 높이를 재는 오차 (mm)', 0, 1000) / 1e3; return q;
+}
+const weTop = (q, h) => weV(q.kind) ? 2 * h * Math.tan(q.th * DEG / 2) : q.b + 2 * q.sl * h; // 홈 바닥에서 h 위의 폭
+function weFlow(q, h) { // 물 높이 → 유량 m³/s
+  if (!(h > q.hd)) return 0; const a = weSub(h, q.hd, 1.5), c = weSub(h, q.hd, 2.5);
+  return weV(q.kind) ? weTri(q.th, h) * c : q.kind === 'cip' ? 1.859 * q.b * h ** 1.5 * a : weRect(q.B, q.P, q.b, h) * a + (q.kind === 'trap' ? weTri(2 * Math.atan(q.sl) / DEG, h) * c : 0);
+}
+const weRoot = (f, lo, hi) => { for (let i = 0; i < 100; i++) { const m = (lo + hi) / 2; if (f(m)) hi = m; else lo = m; } return hi; };
+function weHead(q, Q) { let hi = Math.max(0.01, 2 * q.hd); while (weFlow(q, hi) < Q) { hi *= 2; if (hi > 20) return null; } return weRoot(h => weFlow(q, h) >= Q, q.hd, hi); }
+function weSize(q) { // 유량과 물 높이 → 홈 바닥 폭 (m) 또는 각 (°), 없으면 null
+  const v = weV(q.kind), p = v ? 'th' : 'b', at = x => weFlow({ ...q, [p]: x }, q.h) >= q.Q * (1 - 1e-9), lo = v ? 10 : 0.001, hi = v ? 120 : q.B; return at(lo) || !at(hi) ? null : weRoot(at, lo, hi);
+}
+function weCalc(k) {
+  const q = weIn(k), v = weV(q.kind); let { h, Q } = q;
+  if (q.goal === 'size') { const x = weSize(q); if (x == null) throw new Error('이 물 높이에서 이만큼 흐르게 하는 홈이 없습니다 — 물이 넘는 높이나 흐르는 양을 바꾸세요'); q[v ? 'th' : 'b'] = x; }
+  if (weTop(q, q.dn) > q.B * (1 + 1e-9)) throw new Error('홈의 위쪽 폭이 물길 폭보다 넓습니다 — 홈의 깊이나 폭을 줄이세요');
+  if (q.goal === 'h') { h = weHead(q, Q); if (h == null) throw new Error('물이 넘는 높이가 20 m를 넘습니다 — 홈을 넓히세요'); } if (q.goal === 'Q') Q = weFlow(q, h);
+  const full = !v && q.b >= q.B * (1 - 1e-9), hm = WE_HMIN[q.kind], sens = x => { const d = Math.min(1e-5, (x - q.hd) / 4); return (weFlow(q, x + d) - weFlow(q, x - d)) / (2 * d) / weFlow(q, x); }, side = (q.B - weTop(q, v || q.kind !== 'rect' ? h : 0)) / 2;
+  const rows = [{ id: 'depth', val: h, lim: q.dn, ok: h <= q.dn * (1 + 1e-9) }]; if (q.qhi) { const x = weHead(q, q.qhi); rows.push({ id: 'hi', val: x ?? Infinity, lim: q.dn, ok: x != null && x <= q.dn * (1 + 1e-9) }); } if (q.qlo) { const x = weHead(q, q.qlo); rows.push({ id: 'lo', val: x ?? Infinity, lim: hm, min: true, ok: x == null || x >= hm * (1 - 1e-9) }); }
+  const off = { low: h < hm, crest: q.kind === 'rect' ? h > 2.5 * q.P || q.P < 0.1 : v ? h > 0.4 * q.P : h > 0.5 * q.P, side: !full && (q.kind === 'rect' ? side < 0.1 : v ? h > 0.2 * q.B : side < 2 * h), wide: q.kind === 'rect' && q.b < 0.15 || (q.kind === 'cip' || q.kind === 'trap') && h > q.b / 3, ang: v && (q.th < 20 || q.th > 100) };
+  const out = Object.values(off).some(Boolean), s = sens(h), u = out ? null : Math.hypot(WE_ERR[q.kind], q.hd ? 5 : 0, 100 * s * q.er), top = weFlow(q, q.dn);
+  return { q, h, Q, full, hm, off, u, s, rows, ok: rows.every(r => r.ok), top, low: q.hd ? null : weFlow(q, hm), W: weTop(q, h), va: Q / (q.B * (h + q.P)), sub: weSub(h, q.hd, v ? 2.5 : 1.5), gauge: 4 * Math.max(h, q.dn) };
+}
+const weUse = c => weV(c.q.kind) ? +c.q.th.toFixed(1) : +(c.q.b * 1e3).toFixed(1);
+const weScan = c => [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => { const h = c.q.dn * i / 10, Q = weFlow(c.q, h); return { h, Q, e: Q > 0 ? 100 * (weFlow(c.q, h + c.q.er) / Q - 1) : null }; });
+// 판의 앞모습 (mm, 물길 가운데 바닥 = 0,0) — ed = 물길 벽과 바닥에 끼우는 폭
+function weOutline(k, c) {
+  const { q } = c, m = 1e3, e = cNum(k, 'ed', '벽과 바닥에 끼우는 폭 (mm)', 0, 1000), B = q.B * m / 2, P = q.P * m, T = P + q.dn * m, w = weTop(q, q.dn) * m / 2, b = weV(q.kind) ? 0 : q.b * m / 2;
+  if (c.full) return [[-B - e, -e], [B + e, -e], [B + e, P], [-B - e, P]]; const wide = w >= B - 1e-6 && e < 1e-9;
+  return [[-B - e, -e], [B + e, -e], ...(wide ? [] : [[B + e, T]]), [w, T], ...(b ? [[b, P], [-b, P]] : [[0, P]]), [-w, T], ...(wide ? [] : [[-B - e, T]])];
+}
+function weToSketch(k) {
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const o = weOutline(k, weCalc(k)), bb = entBox(D.getEnts()), dx = (bb ? bb.x1 + 20 : 0) - o[0][0], dy = -o[0][1]; return D.addEnts([{ type: 'pline', closed: true, pts: o.map(p => ({ x: +(p[0] + dx).toFixed(4), y: +(p[1] + dy).toFixed(4) })) }]);
+}
+function weSVG(k, c) {
+  const { q } = c, m = 1e3, n = v => +v.toFixed(1), t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`; let h = '', o = null; try { o = weOutline(k, c); } catch (_) {}
+  if (o) {
+    const x0 = Math.min(...o.map(p => p[0])), y0 = o[0][1], hh = Math.min(c.h, 1.25 * q.dn) * m, T = Math.max((q.P + q.dn) * m, q.P * m + hh), s = Math.min(440 / (-2 * x0), 190 / (T - y0)), X = x => n(320 + x * s), Y = y => n(12 + (T - y) * s), P = q.P * m, B = q.B * m / 2, ym = P + hh, a = weTop(q, Math.min(hh / m, q.dn)) * m / 2, b = weV(q.kind) ? 0 : q.b * m / 2, yt = Math.min(ym, (q.P + q.dn) * m), H = (T - y0) * s + 34;
+    h = `<figure><figcaption><span>물길 위쪽에서 본 판</span></figcaption><svg viewBox="0 0 640 ${n(H)}" translate="no" aria-hidden="true" id="weFig"><path class="shS" d="M${o.map(p => `${X(p[0])} ${Y(p[1])}`).join('L')}z"/><path class="shB" d="M${X(-B)} ${Y(T)}V${Y(0)}H${X(B)}V${Y(T)}"/><path class="shL" d="M${X(-b)} ${Y(P)}L${X(-a)} ${Y(yt)}V${Y(ym)}H${X(a)}V${Y(yt)}L${X(b)} ${Y(P)}z"/><path class="shB" stroke-dasharray="4 3" d="M${X(-B)} ${Y(ym)}H${X(B)}M${X(b)} ${Y(P)}H${n(X(-x0) + 10)}M${X(B)} ${Y(ym)}H${n(X(-x0) + 10)}"/>${t(X(-x0) + 14, (Y(P) + Y(ym)) / 2 + 4, `h ${bjF(c.h * m)}`, 'start')}${t(X(x0) - 8, (Y(P) + Y(0)) / 2 + 4, `P ${bjF(P)}`, 'end')}${t(320, Math.min(Y(P) + 16, Y(0) - 3), weV(q.kind) ? `${bjF(q.th)}°` : bjF(q.b * m))}${t(320, H - 4, `B ${bjF(q.B * m)}`)}</svg></figure>`;
+  }
+  const W = 640, a = 66, r = 60, hx = 1.1 * Math.max(q.dn, c.h), Qx = weFlow(q, hx), X = v => a + (W - a - r) * v / hx, Y = v => 126 - 108 * v / Qx, P = []; for (let i = 0; i <= 48; i++) P.push([hx * i / 48, weFlow(q, hx * i / 48)]);
+  return `<div class="shg">${h}<figure><figcaption><span>물이 넘는 높이(mm)에 따른 유량</span> <span translate="no">(${Object.fromEntries(WE_QU)[k.qu]})</span></figcaption><svg viewBox="0 0 ${W} 146" translate="no" aria-hidden="true" id="weCurve"><path class="shB" d="M${a} 8V126H${W - r + 14}"/><path class="shL" d="M${P.map(p => `${n(X(p[0]))} ${n(Y(p[1]))}`).join('L')}"/><path class="shB" d="M${a} ${n(Y(c.Q))}H${n(X(c.h))}V126"/><circle class="shD" cx="${n(X(c.h))}" cy="${n(Y(c.Q))}" r="4"/>${t(a - 6, Math.min(Y(c.Q) + 4, 114), bjF(c.Q / q.u), 'end')}${t(X(c.h), 142, bjF(c.h * m))}${t(a - 6, 130, '0', 'end')}</svg></figure></div>`;
+}
+const weQ = (k, v) => `${bjF(v / WE_U[k.qu])} ${Object.fromEntries(WE_QU)[k.qu]}`, weMm = v => `${bjF(v * 1e3)} mm`;
+CALC.weir = {
+  key: 'weircalcs', pre: 'WR', def: WE_DEF, blank: new Set(['hd', 'qlo', 'qhi']), sel: { kind: WE_KINDS, goal: WE_GOAL, qu: WE_QU }, calc: weCalc, title: '위어(물막이) 유량 계산', csv: 'draftline-weir.csv', i: 0, msg: '',
+  words: ['계산할 위어', '위어 계산 추가', '위어 이름', '이 위어 계산 지우기', '물길을 판으로 막고 판에 낸 홈으로 물을 넘기면, 물이 넘는 높이만 재어 흐르는 양을 알 수 있습니다. [위어 계산 추가]를 누르세요.'],
+  checks: { depth: '지금 물이 넘는 높이', hi: '가장 많이 흐를 때 물 높이', lo: '가장 적게 흐를 때 물 높이' },
+  acts: [['판의 앞모습을 스케치로', k => { weToSketch(k); closeSheet(); regen(); flash('위어 판을 스케치에 넣었습니다 — 돌출 피처에서 판 두께를 주면 바디가 됩니다'); }]],
+  changed(k, f, was) { if (f === 'qu') for (const p of ['Q', 'qlo', 'qhi']) if (k[p] !== '' && !isExpr(k[p])) { const v = exprValue(k[p]); if (v > 0) k[p] = +(v * WE_U[was] / WE_U[k.qu]).toPrecision(6); } },
+  form(k) {
+    const g = k.goal, v = weV(k.kind);
+    return [['물길과 홈 치수', [['kind', '홈의 모양', WE_KINDS], ['B', '물길 폭 (mm)'], ['P', '물길 바닥에서 홈 바닥까지 (mm)'], ...(g === 'size' ? [] : [v ? ['th', '홈의 벌어진 각 (°)'] : ['b', '홈 바닥 폭 (mm)']]), ...(k.kind === 'trap' ? [['sl', '옆 기울기 (높이 1에 가로)']] : []), ['dn', '홈의 깊이 (mm)'], ['ed', '벽과 바닥에 끼우는 폭 (mm)']]],
+      ['물 높이와 유량', [['goal', '구할 값', WE_GOAL], ...(g === 'h' ? [] : [['h', '물이 넘는 높이 (mm)']]), ...(g === 'Q' ? [] : [['Q', '흐르는 물의 양']]), ['qu', '물의 양 단위', WE_QU], ['hd', '홈 바닥보다 높은 아래쪽 물 높이 (mm)', '–'], ['er', '물 높이를 재는 오차 (mm)'], ['qlo', '가장 적게 흐를 때', '–'], ['qhi', '가장 많이 흐를 때', '–']]]];
+  },
+  main: (k, c) => [['흐르는 물의 양', weQ(k, c.Q)], ['물이 넘는 높이', weMm(c.h)], weV(c.q.kind) ? ['홈의 벌어진 각', `${bjF(c.q.th)}°`] : ['홈 바닥 폭', weMm(c.q.b)]],
+  info(k, c) {
+    const { q } = c;
+    return [...WE_QU.filter(u => u[0] !== k.qu).map(([a, b]) => ['다른 단위로', `${bjF(c.Q / WE_U[a])} ${b}`]), ['하루에 흐르는 양', `${bjF(c.Q * 86400)} m³`], ['물 겉면에서 홈의 폭', weMm(c.W)], ['홈이 가득 찰 때 흐르는 양', weQ(k, c.top)], ...(c.low == null ? [] : [['믿고 잴 수 있는 가장 적은 양', weQ(k, c.low)]]), ['위쪽 물길의 흐름', `${bjF(c.va)} m/s`], ['물 높이를 잴 자리 (판에서 위쪽으로)', weMm(c.gauge)], ...(q.er ? [['재는 오차가 유량을 바꾸는 몫', `± ${bjF(100 * c.s * q.er)}%`]] : []), ...(c.u == null ? [] : [['유량 오차 어림', `± ${c.u.toFixed(1)}%`]]), ...(q.hd ? [['아래쪽 물 때문에 줄어든 비율', `${bjF(100 * (1 - (weFlow(q, c.h) / weFlow({ ...q, hd: 0 }, c.h))))}%`]] : [])];
+  },
+  out(k, c) {
+    const { q, off } = c, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`;
+    return `<p class="hint" id="cBest">${this.main(k, c).map(([a, b], i) => i === ['Q', 'h', 'size'].indexOf(q.goal) ? `<b>${cIt(a, b)}</b>` : cIt(a, b)).join(' · ')}${q.goal === 'size' ? ' <button class="btn" id="cUse">이 크기로 홈을 정하기</button>' : ''}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>위어 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(r.val === Infinity ? '∞' : weMm(r.val))}${td(`${r.min ? '≥' : '≤'} ${weMm(r.lim)}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (off.low ? e('weL', `물이 넘는 높이가 ${c.hm * 1e3} mm보다 낮습니다 — 물이 판에 달라붙어 흘러 유량이 크게 틀립니다. 홈을 좁히거나 삼각 홈을 쓰세요.`) : '') + (off.crest ? e('weP', '홈 바닥이 물 높이에 비해 물길 바닥에 너무 가깝습니다 — 판을 높이거나 물길 바닥을 파세요.') : '') + (off.side ? e('weS', '홈의 옆이 물길 벽에 너무 가깝습니다 — 물이 옆에서 고르게 모이지 못해 식과 달라집니다.') : '')
+      + (off.wide ? e('weW', q.kind === 'rect' ? `네모난 홈의 식은 홈 바닥 폭 ${150} mm 이상에서 확인된 것입니다 — 좁은 홈은 한 번 재어 맞추세요.` : '물이 넘는 높이가 홈 바닥 폭의 3분의 1보다 높습니다 — 홈을 넓히세요.') : '') + (off.ang ? e('weA', `삼각 홈의 식은 ${20} ~ ${100}°에서 확인된 것입니다 — 밖에서는 어림입니다.`) : '') + (q.hd ? e('weD', '아래쪽 물이 홈 바닥보다 높습니다 — 물 높이 두 곳을 모두 재야 하고 오차도 커집니다. 판을 높여 물이 떨어지게 하는 편이 낫습니다.') : '')
+      + weSVG(k, c)
+      + `<div class="cfgwrap"><table class="xtable" id="weT"><thead><tr>${n('물이 넘는 높이')}${n('흐르는 물의 양')}${n('재는 오차만큼 높게 읽으면')}</tr></thead><tbody>${weScan(c).map(r => `<tr>${td(weMm(r.h))}${td(r.Q ? weQ(k, r.Q) : '–')}${td(r.e == null ? '–' : `+${bjF(r.e)}%`)}</tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, U = Object.fromEntries(WE_QU)[k.qu]; return '\ufeff위어 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), r.val === Infinity ? '∞' : bjF(r.val * 1e3), bjF(r.lim * 1e3), 'mm', r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['홈의 모양', Object.fromEntries(WE_KINDS)[k.kind]], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n') + `\n\n물이 넘는 높이 (mm),흐르는 물의 양 (${U})\n` + Array.from({ length: 41 }, (_, i) => c.q.dn * i / 40).map(h => `${bjF(h * 1e3)},${bjF(weFlow(c.q, h) / c.q.u)}`).join('\n'); },
+  use: k => { const c = weCalc(k); k[weV(k.kind) ? 'th' : 'b'] = weUse(c); k.goal = 'h'; },
+  hint: `<p class="hint">물이 넘는 높이는 홈 바닥에서 잔잔한 물 겉면까지입니다. 판 바로 앞은 물이 이미 휘어 내려가므로, 판에서 위쪽으로 홈 깊이의 4배쯤 떨어진 곳에 자를 세우고 자의 0을 홈 바닥 높이에 맞추세요.</p><p class="hint">삼각 홈은 물이 적을 때도 높이가 크게 변해 적은 양을 재기 좋습니다. 네모난 홈은 많은 양에 맞고, 치폴레티 홈은 유량이 홈 폭에 그대로 비례해 셈이 쉽습니다. 네모난 홈의 폭을 물길 폭과 같게 하면 넘는 물 아래로 공기가 들어갈 구멍을 꼭 내야 합니다.</p><p class="hint">식은 홈의 날이 얇을 때 맞습니다. 두꺼운 판은 물이 닿는 쪽 날을 1 ~ 2 mm만 남기고 아래쪽을 비스듬히 깎으세요. 아래쪽 물은 홈 바닥보다 50 mm 넘게 낮아야 하고, 판 둘레로 물이 새지 않아야 합니다.</p><p class="hint">네모난 홈은 킨즈베이터-카터 식, 삼각 홈은 킨즈베이터-셴 식입니다. 사다리꼴 홈은 네모난 홈과 삼각 홈을 더한 어림이라 오차가 더 큽니다. 아래쪽 물이 높을 때는 빌몬트 식으로 줄입니다. 맑은 물만 보며, 두꺼운 둑과 둥근 둑은 계산하지 않습니다.</p>`,
+};
+CALC.weir.args = { kind: 'kind', channel: 'B', crest: 'P', width: 'b', angle: 'th', slope: 'sl', depth: 'dn', head: 'h', flow: 'Q', unit: 'qu', tail: 'hd', readError: 'er', flowMin: 'qlo', flowMax: 'qhi', edge: 'ed' };
+CALC.weir.fix = (q, bad, o) => {
+  const v = (q.kind ||= 'rect') === 'v', sz = v ? 'angle' : 'width'; for (const a of ['channel', 'crest', 'depth']) if (o[a] == null) bad(`${a}를 넣으세요`);
+  if (o[v ? 'width' : 'angle'] != null) bad(`${v ? 'width' : 'angle'} — kind:'${q.kind}'에서는 쓰지 않는 항목입니다`); if (q.kind === 'trap' ? o.slope == null : o.slope != null) bad(q.kind === 'trap' ? 'slope를 넣으세요' : `slope — kind:'${q.kind}'에서는 쓰지 않는 항목입니다`);
+  const H = ['head', 'flow', sz].filter(a => o[a] != null); if (H.length !== 2) bad(`head·flow·${sz} 가운데 둘을 넣으세요 — 나머지 하나를 구합니다`); q.goal = o.flow == null ? 'Q' : o.head == null ? 'h' : 'size';
+};
+function weCalcScript(o) {
+  const { k, c } = calcScript(CALC.weir, 'weir', o), r = cRd, m = v => r(v * 1e3), u = c.q.u;
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: x.val === Infinity ? 'infinite' : m(x.val), limit: m(x.lim), ok: x.ok }])), flow: r(c.Q / u), unit: k.qu, head: m(c.h), ...(weV(k.kind) ? { angle: r(c.q.th) } : { width: m(c.q.b) }), surface: m(c.W), flowFull: r(c.top / u), flowLeast: c.low == null ? null : r(c.low / u), approach: r(c.va), gauge: m(c.gauge), error: r(c.u), inRange: c.u != null, warnings: Object.keys(c.off).filter(a => c.off[a]), table: weScan(c).map(x => ({ head: m(x.h), flow: r(x.Q / u) })) };
 }
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
@@ -20254,6 +20353,7 @@ cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smoot
 cad.heatExchanger({kind:'dbl'(이중관)|'shell'(다관식), flow:'counter'|'para', d(관 안지름 mm), wall(벽 두께), length(m), shell(바깥 관 또는 통 안지름), 또는 bodies:[속 관, 바깥 관], 다관식: tubes(가닥 수), passes(1|2|4), pitch, layout:'tri'|'sq', baffle(칸막이판 간격), material:'cu'|'brass'|'al'|'steel'|'ss'|'ti'|'plas' 또는 k, 끝이 1이면 관 속·2면 관 바깥 유체: fluid1:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density1·viscosity1(cSt)·cp1·k1, in1(°C), flow1(L/min), fouling1, maxSpeed1, maxLoss1(kPa), 목표 하나: out1·out2(°C) 또는 heat(kW), save}) → {heat(kW), tube·outer:{in, out, speed, Re, h, loss}, U, area, lmtd, F, NTU, effectiveness, resistance, lengthNeeded(m), checks, ok}  열교환기   cad.heatExchangers() → 저장한 계산
 cad.flowMeter({kind:'mach'(깎은 벤투리)|'cast'(주물 벤투리)|'weld'(용접 벤투리)|'ori'(오리피스판)|'noz'(ISA 노즐), D(관 안지름 mm) 또는 bodies:관 바디 id, flow(유량 L/min)·dp(압력 차이, unit:'kPa'|'mm'(물기둥)|'bar')·d(좁은 곳 지름 mm) 가운데 둘 — 나머지 하나를 구함, taps:'corner'|'D'|'flange'(오리피스판), fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt)·kappa(기체의 비열비), temp, pressure(앞 압력 kPa 절대압), C(직접 잰 유출 계수), gauge(압력계 최대 눈금 kPa), accuracy(%), maxLoss(kPa), wall, plateD, save}) → {flow, mass(kg/s), dp(kPa), d, beta, C, expansibility, Re, speed, throatSpeed, loss(kPa), inRange, error(%), straight(곧게 둘 길이 mm), others, checks, ok}  벤투리·오리피스 유량계   cad.flowMeters() → 저장한 계산
 cad.muffler({kind:'exp'(넓은 통 하나)|'two'(넓은 통 둘)|'helm'(목 달린 옆 통)|'side'(막힌 옆 관), d(관 안지름 mm) 또는 bodies:관 바디 id, 넓은 통: dOut(나가는 관), D(통 안지름), length(통 길이), inletIn·outletIn(관이 통 안으로 들어간 길이), position:'mid'|'off', wall   둘이면 length2, linkD·linkL(두 통을 잇는 관)   옆 통: D, length, neckD, neckL, necks   옆 관: branchD, length   줄일 소리: freq(Hz) 또는 source:'e4'(4행정)|'e2'(2행정·압축기)|'fan'(팬)과 rpm·count(실린더 수 또는 날개 수), temp(°C), soundSpeed(m/s), target(바라는 줄임 dB), flow(L/min), maxLoss(kPa), save}) → {freq, loss(dB), resonance, peak, over10(10 dB 넘게 줄이는 범위), pass(지나가는 높이), maxFreq, inRange, bestLength(mm), bestLoss, octaves, harmonics, pressureLoss(kPa), speed, volume(L), checks, ok}  소음기   cad.mufflers() → 저장한 계산
+cad.weir({kind:'rect'(네모난 홈)|'v'(삼각 홈)|'cip'(치폴레티)|'trap'(사다리꼴), channel(물길 폭 mm), crest(물길 바닥에서 홈 바닥까지), depth(홈의 깊이), width(홈 바닥 폭) 또는 angle(삼각 홈의 각 °), slope(사다리꼴 옆 기울기), head(물이 넘는 높이)·flow(물의 양)·width/angle 가운데 둘, unit:'lps'|'lpm'|'m3h', tail(아래쪽 물 높이), readError(mm), flowMin, flowMax, edge, save}) → {flow, head, width 또는 angle, flowFull, flowLeast, approach(m/s), gauge(mm), error(%), inRange, warnings, table, checks, ok}  위어   cad.weirs() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -21411,6 +21511,8 @@ function scriptAPI(logf) {
     flowMeter(o) { sync(); const r = fmCalcScript(o); if (o.save) stale = true; return r; }, // 벤투리·오리피스 유량계: 유량·압력 차이·좁은 곳 지름
     flowMeters(list) { return calcList('meter', 'flowMeters', list); },
     muffler(o) { sync(); const r = mfCalcScript(o); if (o.save) stale = true; return r; }, // 소음기: 소리 높이에 따른 줄임
+    weir(o) { sync(); const r = weCalcScript(o); if (o.save) stale = true; return r; }, // 위어: 물 높이 ↔ 유량
+    weirs(list) { return calcList('weir', 'weirs', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -25415,6 +25517,7 @@ function command(c) {
     case 'hxcalc': return openCalc(CALC.hx);
     case 'metercalc': return openCalc(CALC.meter);
     case 'mufflercalc': return openCalc(CALC.muf);
+    case 'weircalc': return openCalc(CALC.weir);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
