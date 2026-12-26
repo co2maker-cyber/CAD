@@ -17961,6 +17961,100 @@ function penCalcScript(o) {
   const { k, c } = calcScript(CALC.pend, 'pendulum', o), r = cRd, m = v => r(v == null ? null : v * 1e3);
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), period: r(c.T), smallSwing: r(c.T0), position: m(c.s), positionFor: m(c.to), rate: r(c.dev), beats: r(7200 / c.T), idealLength: m(c.Leq), perTurn: r(c.turn), faster: r(isFinite(c.up) ? c.up : null), slower: r(c.down), perDegree: r(c.deg), hot: r(c.hot), cold: r(c.cold), swingDrop: r(c.arc), swingLoss: r(c.circ), airLoss: r(c.airS), inertia: r(c.I), rodMass: r(c.mr), bobMass: r(c.q.mb), mass: r(c.M), center: m(c.cg), rodLength: m(c.L), sweep: m(c.sw), gravity: r(c.q.g), energy: r(c.E), energyPerDay: r(c.lose), materials: Object.fromEntries(penMats(c).map(x => [x.m, r(x.one)])) };
 }
+// ---------------------------------------------------------------- 스털링 엔진 계산
+// state.stircalcs = [{name, goal, Pt, kind, D, S, D2, S2, ph, vh, vr, vc, gas, Th, Tc, p, n, er, wi, em, qw, pL, cs}] — 숫자 칸은 변수 수식 가능
+// 슈미트 해석: 더운 곳·재생기·찬 곳의 온도가 저마다 일정하고 부피는 사인 모양, 압력은 어디나 같음 → 한 바퀴의 p·V를 720등분해 적분. 안쪽 계산은 SI 단위
+// 축 일 = 피스톤마다 (기체가 미는 일 × 기구 효율 − 플라이휠이 되미는 일 ÷ 기구 효율). 피스톤 뒤쪽 압력 = 기체 평균 압력
+const STI_GOAL = [['P', '나오는 동력'], ['p', '필요한 기체 압력'], ['n', '필요한 회전수'], ['s', '필요한 엔진 크기']], STI_KIND = [['g', '감마형'], ['b', '베타형'], ['a', '알파형']], STI_GAS = { air: ['공기', 287.05, 1004.7], he: ['헬륨', 2077.1, 5193], h2: ['수소', 4124.2, 14307], n2: ['질소', 296.8, 1040] }, STI_G = Object.entries(STI_GAS).map(([a, b]) => [a, b[0]]); // [이름, 기체 상수, 정압 비열 J/(kg·K)]
+const STI_DEF = { goal: 'P', Pt: '', kind: 'g', D: 60, S: 25, D2: 30, S2: 25, ph: 90, vh: 8, vr: 8, vc: 8, gas: 'air', Th: 350, Tc: 50, p: 101.3, n: 600, er: 50, wi: 50, em: 90, qw: 0, pL: '', cs: 10 };
+function stiIn(k) {
+  const a = k.kind === 'a', b = k.kind === 'b', N = (p, l, lo, hi, open) => cNum(k, p, l, lo, hi, open), opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : N(p, l, 0, hi, true), L = stiLbl(k), q = { goal: k.goal, kind: k.kind, D: N('D', L.D, 0, 5000, true) / 1e3, S: N('S', L.S, 0, 5000, true) / 1e3 };
+  q.D2 = b ? q.D : N('D2', L.D2, 0, 5000, true) / 1e3; q.S2 = N('S2', L.S2, 0, 5000, true) / 1e3; q.ph = N('ph', '위상각 (°)', 0, 180, true) * DEG; if (!(q.ph < Math.PI)) throw new Error('위상각은 180°보다 작아야 합니다');
+  for (const [p, l] of [['vh', '더운 쪽 남는 부피 (cm³)'], ['vr', '재생기 속 빈 부피 (cm³)'], ['vc', '찬 쪽 남는 부피 (cm³)']]) q[p] = N(p, l, 0, 1e6) / 1e6;
+  [, q.R, q.cp] = STI_GAS[k.gas]; q.Th = N('Th', '더운 쪽 기체 온도 (°C)', -200, 1500) + 273.15; q.Tc = N('Tc', '찬 쪽 기체 온도 (°C)', -200, 1500) + 273.15; if (!(q.Th > q.Tc)) throw new Error('더운 쪽이 찬 쪽보다 뜨거워야 합니다');
+  q.p = N('p', '기체 평균 압력 (kPa, 절대압)', 0, 5e4, true) * 1e3; q.f = N('n', '엔진 회전수 (rpm)', 0, 2e4, true) / 60; q.er = N('er', '재생기가 되돌려 주는 열 (%)', 0, 100) / 100; q.wi = N('wi', '이론 일에서 실제로 남는 비율 (%)', 0, 100, true) / 100; q.em = N('em', '기구 효율 (%)', 0, 100, true) / 100; q.qw = N('qw', '벽으로 새는 열 (W)', 0, 1e6); q.cs = N('cs', '회전수가 흔들려도 되는 폭 (%)', 0, 200, true) / 100;
+  q.Pt = k.goal === 'P' ? opt('Pt', '바라는 동력 (W)', 1e7) : N('Pt', '바라는 동력 (W)', 0, 1e7, true); const pl = opt('pL', '견디는 기체 압력 (kPa, 절대압)', 1e6); q.pL = pl && pl * 1e3; return q;
+}
+const stiLbl = k => k.kind === 'a' ? { D: '더운 실린더 안지름 (mm)', S: '더운 피스톤 행정 (mm)', D2: '찬 실린더 안지름 (mm)', S2: '찬 피스톤 행정 (mm)' } : { D: k.kind === 'b' ? '실린더 안지름 (mm)' : '디스플레이서 통 안지름 (mm)', S: '디스플레이서 행정 (mm)', D2: '동력 피스톤 지름 (mm)', S2: '동력 피스톤 행정 (mm)' };
+// 한 바퀴: 크랭크 각 t에서 [더운 쪽 부피, 찬 쪽 부피]. 더운 쪽이 ph만큼 앞섬. 베타형은 두 피스톤이 가장 가까울 때 틈이 0이 되도록 겹치는 만큼을 뺌
+function stiRun(q, N = 720) {
+  const A = Math.PI / 4 * q.D * q.D * q.S, B = Math.PI / 4 * q.D2 * q.D2 * q.S2, al = q.kind === 'a', ov = q.kind === 'b' ? (A + B - Math.sqrt(A * A + B * B - 2 * A * B * Math.cos(q.ph))) / 2 : 0, Tr = (q.Th - q.Tc) / Math.log(q.Th / q.Tc), h = 2 * Math.PI / N, e = [], c = [], P = []; let m = 0;
+  for (let i = 0; i < N; i++) { const t = i * h, x = B / 2 * (1 + Math.cos(t - q.ph)); e.push(q.vh + A / 2 * (1 + Math.cos(t))); c.push(q.vc + x + (al ? 0 : A / 2 * (1 - Math.cos(t)) - ov)); P.push(1 / (e[i] / q.Th + q.vr / Tr + c[i] / q.Tc)); m += P[i] / N; }
+  let W = 0, Qe = 0, back = 0, E = 0, lo = 0, hi = 0, V0 = Infinity, V1 = 0, p0 = Infinity, p1 = 0, g0 = Infinity, g1 = 0; const V = [], w = [];
+  for (let i = 0; i < N; i++) {
+    const t = i * h, p = P[i] *= q.p / m, da = -A / 2 * Math.sin(t) * h, db = -B / 2 * Math.sin(t - q.ph) * h, dp = p - q.p; let s = 0; // 피스톤마다 일
+    for (const d of al ? [da, db] : [db]) { const x = dp * d; if (x < 0) back -= x; s += x > 0 ? x * q.em : x / q.em; } W += p * (al ? da + db : db); Qe += p * da; w.push(s);
+    const v = e[i] + c[i] + q.vr, g = p * (e[i] / q.Th + q.vr / 2 / Tr) / q.R; V.push(v); V0 = Math.min(V0, v); V1 = Math.max(V1, v); p0 = Math.min(p0, p); p1 = Math.max(p1, p); g0 = Math.min(g0, g); g1 = Math.max(g1, g);
+  }
+  const Ws = W * q.em * q.wi - back * (1 / q.em - q.em), mean = w.reduce((a, b) => a + b, 0) / N; for (const x of w) { E += x - mean; lo = Math.min(lo, E); hi = Math.max(hi, E); }
+  return { A, B, W, Qe, back, Ws, V0, V1, p0, p1, V, P, swing: hi - lo, dm: g1 - g0, M: q.p / m / q.R, qr: (g1 - g0) * q.cp * (q.Th - q.Tc) }; // qr = 재생기를 한 번 지날 때 주고받는 열
+}
+const stiOff = r => r.Ws <= 1e-9 * Math.abs(r.W);
+function stiBest(q) { // 다른 값은 그대로 두고 동력이 가장 큰 위상각과 행정(피스톤 쪽). 찾는 범위 끝이면 null
+  const N = 180, w = o => stiRun({ ...q, ...o }, N).Ws, top = (L, f) => { let j = 0, v = -Infinity; L.forEach((x, i) => { const y = f(x); if (y > v) { v = y; j = i; } }); if (!j || j === L.length - 1 || v <= 0) return null; let a = L[j - 1], b = L[j + 1]; for (let i = 0; i < 24; i++) { const c = a + (b - a) / 3, d = b - (b - a) / 3; if (f(c) < f(d)) a = c; else b = d; } return (a + b) / 2; };
+  const ph = top(Array.from({ length: 34 }, (_, i) => (10 + 5 * i) * DEG), x => w({ ph: x })), S2 = top(Array.from({ length: 41 }, (_, i) => q.S2 * 0.05 * 400 ** (i / 40)), x => w({ S2: x })), g = o => w(o) * q.f;
+  return { ph, S2, Pph: ph && g({ ph }), PS2: S2 && g({ S2 }) };
+}
+function stiCalc(k) {
+  const q = stiIn(k); let r = stiRun(q), x = 1;
+  if (q.goal !== 'P') {
+    if (stiOff(r)) throw new Error('이 엔진은 스스로 돌지 못해 압력·회전수·크기를 바꿔도 동력이 나오지 않습니다 — 온도 차를 키우거나 동력 피스톤 행정을 줄이세요'); x = q.Pt / (r.Ws * q.f);
+    if (q.goal === 'p') q.p *= x; else if (q.goal === 'n') q.f *= x; else { x = Math.cbrt(x); for (const a of ['D', 'S', 'D2', 'S2']) q[a] *= x; for (const a of ['vh', 'vr', 'vc']) q[a] *= x ** 3; }
+    if (q.p > 5e7) throw new Error('필요한 기체 압력이 50 MPa를 넘습니다 — 엔진을 키우거나 회전수를 올리세요'); if (q.f > 2e4 / 60) throw new Error('필요한 회전수가 20000 rpm을 넘습니다 — 엔진을 키우거나 압력을 올리세요'); r = stiRun(q);
+  }
+  const f = q.f, Pi = r.W * f, P = r.Ws * f, Qi = r.Qe * f, Qr = (1 - q.er) * r.qr * f, Q = Qi + Qr + q.qw, run = !stiOff(r), om = 2 * Math.PI * f, west = 0.25 * q.p * (q.kind === 'a' ? r.A : r.B) * f * (q.Th - q.Tc) / (q.Th + q.Tc);
+  const rows = [{ id: 'run', val: r.back * (1 / q.em - q.em), lim: r.W * q.em * q.wi, u: 'J' }]; rows[0].ok = run; if (q.goal === 'P' && q.Pt) rows.push({ id: 'pow', val: P, lim: q.Pt, u: 'W', ge: 1, ok: P >= q.Pt * (1 - 1e-6) }); if (q.pL) rows.push({ id: 'pmax', val: r.p1 / 1e3, lim: q.pL / 1e3, u: 'kPa', ok: r.p1 <= q.pL * (1 + 1e-9) });
+  return { q, r, x, run, Pi, P, Q, Qi, Qr, Qout: Q - Math.max(P, 0), eta: run ? P / Q : null, car: 1 - q.Tc / q.Th, T: P / om, J: run ? r.swing / (q.cs * om * om) : null, west, best: stiBest(q), v: 2 * Math.max(q.S, q.S2) * f, rows, ok: rows.every(z => z.ok) };
+}
+const stiW = v => Math.abs(v) >= 1e3 ? `${bjF(v / 1e3)} kW` : Math.abs(v) < 1 ? `${bjF(v * 1e3)} mW` : `${bjF(v)} W`, stiJ = v => v < 1 ? `${bjF(v * 1e3)} mJ` : `${bjF(v)} J`, stiCc = v => `${bjF(v * 1e6)} cm³`;
+const stiHeat = c => { const d = c.q.Th - c.q.Tc; return [0.25, 0.5, 0.75, 1, 1.25, 1.5].map(i => { const q = { ...c.q, Th: c.q.Tc + d * i }, r = stiRun(q, 360), P = r.Ws * q.f, on = !stiOff(r); return { Th: q.Th - 273.15, on, P, eta: on ? P / (r.Qe * q.f + (1 - q.er) * r.qr * q.f + q.qw * i) : null, car: 1 - q.Tc / q.Th }; }); }; // 새는 열은 온도 차에 비례
+function stiSVG(c) { // 압력-부피 그림: 고리 안 넓이 = 한 바퀴의 이론 일
+  const { r, q } = c, n = v => +v.toFixed(1), t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, W = 640, a = 74, b = 24, dv = (r.V1 - r.V0) || 1, dp = (r.p1 - r.p0) || 1, X = v => a + 14 + (W - a - b - 28) * (v - r.V0) / dv, Y = p => 178 - 160 * (p - r.p0) / dp, L = []; for (let i = 0; i < r.V.length; i += 4) L.push(`${n(X(r.V[i]))} ${n(Y(r.P[i]))}`);
+  return `<div class="shg"><figure><figcaption><span>한 바퀴의 압력(kPa)과 부피(cm³)</span></figcaption><svg viewBox="0 0 ${W} 214" translate="no" aria-hidden="true" id="stiPV"><path class="shB" d="M${a} 8V190H${W - b}"/><path class="shB" stroke-dasharray="4 3" d="M${a} ${n(Y(q.p))}H${W - b}"/><path class="shS" d="M${L.join('L')}z"/>${t(a - 6, Y(r.p1) + 4, bjF(r.p1 / 1e3), 'end')}${t(a - 6, Y(r.p0) + 4, bjF(r.p0 / 1e3), 'end')}${t(X(r.V0), 206, bjF(r.V0 * 1e6))}${t(X(r.V1), 206, bjF(r.V1 * 1e6))}</svg></figure></div>`;
+}
+CALC.stir = {
+  key: 'stircalcs', pre: 'SE', def: STI_DEF, blank: new Set(['Pt', 'pL']), sel: { goal: STI_GOAL, kind: STI_KIND, gas: STI_G }, calc: stiCalc, title: '스털링 엔진 계산', csv: 'draftline-stirling.csv', i: 0, msg: '',
+  words: ['계산할 스털링 엔진', '스털링 엔진 계산 추가', '스털링 엔진 이름', '이 스털링 엔진 계산 지우기', '밖에서 데우고 식히는 것만으로 도는 엔진입니다. 실린더 크기와 더운 쪽·찬 쪽 온도를 넣으면 나오는 동력과 필요한 열을 계산합니다. [스털링 엔진 계산 추가]를 누르세요.'],
+  checks: { run: '플라이휠이 되미느라 잃는 일 (한 바퀴)', pow: '축에서 나오는 동력', pmax: '가장 높은 기체 압력' },
+  changed(k, f) { if (f === 'goal' && k.goal !== 'P' && k.Pt === '') { let P = 0; try { P = stiCalc({ ...k, goal: 'P' }).P; } catch (_) {} k.Pt = P > 0 ? +P.toPrecision(3) : 10; } },
+  form(k) {
+    const L = stiLbl(k);
+    return [['엔진 종류와 동력', [['goal', '구할 값', STI_GOAL], ['Pt', '바라는 동력 (W)', '–'], ['kind', '엔진 종류', STI_KIND], ['gas', '채운 기체', STI_G]]],
+      ['실린더와 피스톤', [['D', L.D], ['S', L.S], ...(k.kind === 'b' ? [] : [['D2', L.D2]]), ['S2', L.S2], ['ph', '위상각 (°)'], ['vh', '더운 쪽 남는 부피 (cm³)'], ['vr', '재생기 속 빈 부피 (cm³)'], ['vc', '찬 쪽 남는 부피 (cm³)']]],
+      ['온도와 운전 조건', [['Th', '더운 쪽 기체 온도 (°C)'], ['Tc', '찬 쪽 기체 온도 (°C)'], ['p', '기체 평균 압력 (kPa, 절대압)'], ['n', '엔진 회전수 (rpm)'], ['pL', '견디는 기체 압력 (kPa, 절대압)', '–']]],
+      ['손실', [['er', '재생기가 되돌려 주는 열 (%)'], ['wi', '이론 일에서 실제로 남는 비율 (%)'], ['em', '기구 효율 (%)'], ['qw', '벽으로 새는 열 (W)'], ['cs', '회전수가 흔들려도 되는 폭 (%)']]]];
+  },
+  main: c => [...(c.q.goal === 'p' ? [['필요한 기체 압력', `${bjF(c.q.p / 1e3)} kPa`]] : c.q.goal === 'n' ? [['필요한 회전수', `${bjF(c.q.f * 60)} rpm`]] : c.q.goal === 's' ? [['엔진을 키울 배율', `× ${bjF(c.x)}`]] : []), ['축에서 나오는 동력', stiW(c.P)]],
+  info(k, c) {
+    const { q, r } = c, a = q.kind === 'a', L = stiLbl(k), mm = v => bjF(v * 1e3);
+    return [...(q.goal === 's' ? [[L.D, mm(q.D)], [L.S, mm(q.S)], ...(q.kind === 'b' ? [] : [[L.D2, mm(q.D2)]]), [L.S2, mm(q.S2)], ['남는 부피 (더운 쪽 · 재생기 · 찬 쪽)', [q.vh, q.vr, q.vc].map(stiCc).join(' · ')]] : []),
+      ['이론 동력 (슈미트)', stiW(c.Pi)], ['흔한 엔진의 어림 동력 (웨스트 수 0.25)', stiW(c.west)], ...(c.run ? [['축 토크', c.T < 1 ? `${bjF(c.T * 1e3)} mN·m` : `${bjF(c.T)} N·m`]] : []), ['데우는 데 드는 열', stiW(c.Q)], ['그 가운데 재생기가 못 돌려준 열', stiW(c.Qr)], ['식혀서 버릴 열', stiW(c.Qout)], ...(c.run ? [['열이 축 동력이 되는 비율', `${bjF(c.eta * 100)} %`]] : []), ['이 온도에서 넘을 수 없는 효율 (카르노)', `${bjF(c.car * 100)} %`],
+      ['한 바퀴의 이론 일', stiJ(r.W)], ['플라이휠이 되미는 일 (한 바퀴)', stiJ(r.back)], [a ? '더운 피스톤이 미는 부피' : '디스플레이서가 옮기는 부피', stiCc(r.A)], [a ? '찬 피스톤이 미는 부피' : '동력 피스톤이 미는 부피', stiCc(r.B)], ['가장 큰 부피 ÷ 가장 작은 부피', bjF(r.V1 / r.V0)], ['기체 압력 범위', `${bjF(r.p0 / 1e3)} ~ ${bjF(r.p1 / 1e3)} kPa`], ['들어 있는 기체', r.M < 1e-3 ? `${bjF(r.M * 1e6)} mg` : `${bjF(r.M * 1e3)} g`], ['피스톤 평균 속도 (빠른 쪽)', `${bjF(c.v)} m/s`], ...(c.J == null ? [] : [['플라이휠 관성 모멘트', `${bjF(c.J * 1e6)} kg·mm²`]]),
+      ...(c.best.ph ? [['동력이 가장 큰 위상각', `${bjF(c.best.ph / DEG)}° (${stiW(c.best.Pph)})`]] : []), ...(c.best.S2 ? [[a ? '동력이 가장 큰 찬 피스톤 행정' : '동력이 가장 큰 피스톤 행정', `${bjF(c.best.S2 * 1e3)} mm (${stiW(c.best.PS2)})`]] : [])];
+  },
+  out(k, c) {
+    const { q, r } = c, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`;
+    return `<p class="hint" id="cBest">${this.main(c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}${q.goal === 'P' ? '' : ' <button class="btn" id="cUse">이 값으로 정하기</button>'}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>스털링 엔진 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(x => `<tr data-row="${x.id}"><td>${this.checks[x.id]}</td>${td(`${bjF(x.val)} ${x.u}`)}${td(`${x.ge ? '≥' : '<'} ${bjF(x.lim)} ${x.u}`)}<td>${cVd(x.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.run ? '' : e('stiStop', '스스로 돌지 못합니다 — 플라이휠이 피스톤을 되미느라 잃는 일이 기체가 해 주는 일보다 큽니다. 온도 차를 키우거나 동력 피스톤 행정을 줄이거나 마찰을 줄이세요.'))
+      + (c.run && c.P > 2.5 * c.west ? e('stiHigh', '흔한 엔진의 어림보다 훨씬 큰 동력입니다 — 남는 비율과 기구 효율을 낮춰 잡거나 온도가 실제 기체 온도인지 확인하세요.') : '')
+      + (q.Th > 923.15 ? e('stiHot', '더운 쪽이 650°C를 넘습니다 — 보통 스테인리스강은 오래 못 견디니 내열 합금이 필요합니다.') : '')
+      + (k.gas === 'h2' ? e('stiH2', '수소는 새기 쉽고 불이 붙으면 터집니다 — 밖에서 불로 데우는 엔진에 함부로 쓰지 마세요.') : '') + (k.gas === 'air' && r.p1 > 1e6 ? e('stiOil', '높은 압력의 공기가 뜨거운 기름과 만나면 폭발할 수 있습니다 — 기름 없이 돌리거나 질소·헬륨을 쓰세요.') : '')
+      + stiSVG(c)
+      + `<div class="cfgwrap"><table class="xtable" id="stiT"><thead><tr>${n('더운 쪽 기체 온도')}${n('축에서 나오는 동력')}${n('열이 축 동력이 되는 비율')}${n('카르노 효율')}</tr></thead><tbody>${stiHeat(c).map(x => `<tr>${td(`${bjF(x.Th)} °C`)}${x.on ? td(stiW(x.P)) : '<td class="n">돌지 못함</td>'}${td(x.on ? `${bjF(x.eta * 100)} %` : '–')}${td(`${bjF(x.car * 100)} %`)}</tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, nm = (L, a) => Object.fromEntries(L)[a]; return '\ufeff스털링 엔진 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['엔진 종류', nm(STI_KIND, k.kind)], ['채운 기체', nm(STI_G, k.gas)], ...this.main(c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n') + '\n\n더운 쪽 기체 온도 (°C),축에서 나오는 동력 (W),열이 축 동력이 되는 비율 (%)\n' + stiHeat(c).map(x => [bjF(x.Th), x.on ? bjF(x.P) : '', x.on ? bjF(x.eta * 100) : ''].join(',')).join('\n') + '\n\n크랭크 각 (°),부피 (cm³),압력 (kPa)\n' + Array.from({ length: 73 }, (_, i) => [i * 5, bjF(c.r.V[i * 10 % 720] * 1e6), bjF(c.r.P[i * 10 % 720] / 1e3)].join(',')).join('\n'); },
+  use(k) { const { q } = stiCalc(k), v = x => +x.toPrecision(7); if (k.goal === 'p') k.p = v(q.p / 1e3); else if (k.goal === 'n') k.n = v(q.f * 60); else { for (const a of ['D', 'S', 'S2', ...(k.kind === 'b' ? [] : ['D2'])]) k[a] = v(q[a] * 1e3); for (const a of ['vh', 'vr', 'vc']) k[a] = v(q[a] * 1e6); } k.goal = 'P'; },
+  hint: `<p class="hint">알파형은 더운 실린더와 찬 실린더에 피스톤이 하나씩 있습니다. 베타형은 한 실린더에 디스플레이서와 동력 피스톤이 함께 있고, 감마형은 동력 피스톤이 옆의 다른 실린더에 있습니다. 디스플레이서는 틈이 있는 헐거운 통으로, 기체를 더운 쪽과 찬 쪽으로 옮기기만 합니다. 위상각은 더운 쪽 움직임이 앞서는 각이고 보통 90°입니다.</p><p class="hint">남는 부피는 피스톤이 끝까지 가도 비지 않는 틈·관·가열기 속입니다. 작을수록 힘이 납니다. 재생기는 두 쪽 사이에 채운 철망으로, 기체가 식을 때 열을 맡았다가 돌려줍니다. 없으면 0%로 두세요.</p><p class="hint">온도는 벽이 아니라 안쪽 기체의 온도입니다. 빨리 돌수록 기체가 벽 온도를 따라가지 못해 작은 엔진은 벽보다 50 ~ 100°C 덜 뜨겁고 덜 차가울 수 있습니다. 그 차이, 관을 지나는 저항, 피스톤 틈으로 새는 기체는 따로 계산하지 않으니 '실제로 남는 비율'에 모아 넣으세요. 회전수를 올려도 동력이 그대로 비례해 커지는 것으로 나오지만 실제로는 어느 빠르기부터 줄어듭니다.</p><p class="hint">피스톤 뒤쪽 압력은 기체 평균 압력과 같다고 봅니다. 101.3 kPa이면 바깥 공기에 열린 엔진입니다. 기구 효율은 크랭크와 피스톤 링의 마찰로 보통 85 ~ 95%이고, 피스톤을 되밀 때도 들어갑니다. 알파형은 두 피스톤이 주고받는 일이 커서 마찰의 영향이 더 큽니다. 여기 나온 값은 처음 크기를 정하는 어림이니 시험 엔진으로 확인하세요.</p>`,
+};
+CALC.stir.args = { find: 'goal', power: 'Pt', type: 'kind', d: 'D', stroke: 'S', d2: 'D2', stroke2: 'S2', phase: 'ph', deadHot: 'vh', deadRegen: 'vr', deadCold: 'vc', gas: 'gas', hot: 'Th', cold: 'Tc', pressure: 'p', rpm: 'n', regen: 'er', workShare: 'wi', mechanism: 'em', leak: 'qw', maxPressure: 'pL', swing: 'cs' };
+CALC.stir.fix = (q, bad, o) => {
+  if (o.find && o.find !== 'P' && o.power == null) bad('power(바라는 동력)를 넣으세요'); if (q.kind === 'b' && o.d2 != null) bad("d2 — type:'b'에서는 쓰지 않는 항목입니다"); for (const [g, a] of [['p', 'pressure'], ['n', 'rpm']]) if (o.find === g && o[a] != null) bad(`${a} — find:'${g}'로 구하는 값입니다`);
+};
+function stiCalcScript(o) {
+  const { k, c } = calcScript(CALC.stir, 'stirling', o), r = cRd, { q } = c, m = v => r(v == null ? null : v * 1e3), cc = v => r(v * 1e6);
+  return { name: k.name, ok: c.ok, runs: c.run, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), power: r(c.P), idealPower: r(c.Pi), typicalPower: r(c.west), torque: r(c.T), efficiency: r(c.eta), carnot: r(c.car), heatIn: r(c.Q), heatOut: r(c.Qout), regenLoss: r(c.Qr), pressure: r(q.p / 1e3), rpm: r(q.f * 60), scale: r(c.x), d: m(q.D), stroke: m(q.S), d2: m(q.D2), stroke2: m(q.S2), dead: [cc(q.vh), cc(q.vr), cc(q.vc)], swept: [cc(c.r.A), cc(c.r.B)], workPerTurn: r(c.r.W), backWork: r(c.r.back), pMin: r(c.r.p0 / 1e3), pMax: r(c.r.p1 / 1e3), ratio: r(c.r.V1 / c.r.V0), gas: r(c.r.M), pistonSpeed: r(c.v), flywheelJ: r(c.J), bestPhase: r(c.best.ph && c.best.ph / DEG), bestStroke2: m(c.best.S2), table: stiHeat(c).map(x => ({ hot: r(x.Th), power: x.on ? r(x.P) : null, efficiency: r(x.eta) })) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -21043,6 +21137,7 @@ cad.flowMeter({kind:'mach'(깎은 벤투리)|'cast'(주물 벤투리)|'weld'(용
 cad.muffler({kind:'exp'(넓은 통 하나)|'two'(넓은 통 둘)|'helm'(목 달린 옆 통)|'side'(막힌 옆 관), d(관 안지름 mm) 또는 bodies:관 바디 id, 넓은 통: dOut(나가는 관), D(통 안지름), length(통 길이), inletIn·outletIn(관이 통 안으로 들어간 길이), position:'mid'|'off', wall   둘이면 length2, linkD·linkL(두 통을 잇는 관)   옆 통: D, length, neckD, neckL, necks   옆 관: branchD, length   줄일 소리: freq(Hz) 또는 source:'e4'(4행정)|'e2'(2행정·압축기)|'fan'(팬)과 rpm·count(실린더 수 또는 날개 수), temp(°C), soundSpeed(m/s), target(바라는 줄임 dB), flow(L/min), maxLoss(kPa), save}) → {freq, loss(dB), resonance, peak, over10(10 dB 넘게 줄이는 범위), pass(지나가는 높이), maxFreq, inRange, bestLength(mm), bestLoss, octaves, harmonics, pressureLoss(kPa), speed, volume(L), checks, ok}  소음기   cad.mufflers() → 저장한 계산
 cad.weir({kind:'rect'(네모난 홈)|'v'(삼각 홈)|'cip'(치폴레티)|'trap'(사다리꼴), channel(물길 폭 mm), crest(물길 바닥에서 홈 바닥까지), depth(홈의 깊이), width(홈 바닥 폭) 또는 angle(삼각 홈의 각 °), slope(사다리꼴 옆 기울기), head(물이 넘는 높이)·flow(물의 양)·width/angle 가운데 둘, unit:'lps'|'lpm'|'m3h', tail(아래쪽 물 높이), readError(mm), flowMin, flowMax, edge, save}) → {flow, head, width 또는 angle, flowFull, flowLeast, approach(m/s), gauge(mm), error(%), inRange, warnings, table, checks, ok}  위어   cad.weirs() → 저장한 계산
 cad.pendulum({period(바라는 왕복 시간, 초) 또는 position(매단 점에서 추 가운데까지 mm — 둘 다 넣으면 옮길 거리를 구함), swing(한쪽으로 흔들리는 각 °), rod:'flat'|'round', width(폭 또는 지름), thick, rodMat:'steel'|'ss'|'brass'|'al'|'fc'|'lead'|'invar'|'wood'|'quartz' 또는 rodDensity(g/cm³)·rodExpansion(10⁻⁶/°C), above(매단 점 위로 나온 막대), rodLength(매단 점 아래 막대), bob:'disk'(원판)|'lens'(렌즈)|'ball'(공)|'cyl'(세운 원통), bobD, bobH, bobMat 또는 bobDensity·bobExpansion, bobMass(kg), support:'bot'(추 바닥)|'mid'(추 가운데), nutMass(g), pitch(너트 피치), travel(위아래로 옮길 거리), latitude(°), altitude(m), tempRange(± °C), swingDrop(%), allow(하루에 틀려도 되는 초), Q, save}) → {period, position, positionFor, rate(초/일), beats, idealLength, perTurn(초/일), perDegree, hot, cold, swingDrop, swingLoss, airLoss, inertia(kg·m²), mass(kg), center, rodLength, sweep, gravity, energy(J), energyPerDay, materials, checks, ok}  진자·추시계   cad.pendulums() → 저장한 계산
+cad.stirling({type:'g'(감마형)|'b'(베타형)|'a'(알파형), d·stroke(디스플레이서 통 안지름과 행정 mm — 알파형은 더운 피스톤), d2·stroke2(동력 피스톤 — 알파형은 찬 피스톤, 베타형은 stroke2만), phase(위상각 °), deadHot·deadRegen·deadCold(남는 부피 cm³), gas:'air'|'he'|'h2'|'n2', hot·cold(기체 온도 °C), pressure(평균 압력 kPa 절대압), rpm, find:'P'(동력)|'p'(압력)|'n'(회전수)|'s'(크기), power(바라는 동력 W), regen(재생기 %), workShare(실제로 남는 비율 %), mechanism(기구 효율 %), leak(새는 열 W), maxPressure(kPa), swing(회전수가 흔들려도 되는 폭 %), save}) → {power(W), idealPower, typicalPower, torque(N·m), efficiency, carnot, heatIn, heatOut, pressure, rpm, scale, d, stroke, d2, stroke2, dead, swept, workPerTurn(J), backWork, pMin, pMax, ratio, pistonSpeed, flywheelJ(kg·m²), bestPhase, bestStroke2, table, runs, checks, ok}  스털링 엔진   cad.stirlings() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -22234,6 +22329,8 @@ function scriptAPI(logf) {
     weirs(list) { return calcList('weir', 'weirs', list); },
     pendulum(o) { sync(); const r = penCalcScript(o); if (o.save) stale = true; return r; }, // 진자: 모양 → 왕복 시간, 시간 → 추 자리
     pendulums(list) { return calcList('pend', 'pendulums', list); },
+    stirling(o) { sync(); const r = stiCalcScript(o); if (o.save) stale = true; return r; }, // 스털링 엔진: 크기·온도 → 동력
+    stirlings(list) { return calcList('stir', 'stirlings', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -26247,6 +26344,7 @@ function command(c) {
     case 'mufflercalc': return openCalc(CALC.muf);
     case 'weircalc': return openCalc(CALC.weir);
     case 'pendcalc': return openCalc(CALC.pend);
+    case 'stircalc': return openCalc(CALC.stir);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
