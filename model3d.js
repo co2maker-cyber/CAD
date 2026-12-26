@@ -16790,6 +16790,141 @@ function fmCalcScript(o) {
   const { k, c } = calcScript(CALC.meter, 'flowMeter', o), r = cRd;
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), flow: r(c.Q * 6e4), mass: r(c.qm), dp: r(c.dp / 1e3), d: r(c.d * 1e3), beta: r(c.be), C: r(c.C), expansibility: r(c.eps), Re: r(c.Re), speed: r(c.v), throatSpeed: r(c.vt), loss: r(c.loss / 1e3), inRange: !c.out && c.tau >= (c.q.gas ? 0.75 : -Infinity), error: r(c.u), straight: r(c.up * c.q.D * 1e3), others: fmOthers(c).map(x => ({ kind: x.kind, d: x.d == null ? null : r(x.d * 1e3), loss: x.d == null ? null : r(x.loss / 1e3) })) };
 }
+// ---------------------------------------------------------------- 소음기 계산
+// state.mufcalcs = [{name, kind, d, d2, D, L, L2, Li, Lo, dc, lc, dn, ln, nn, ds, wt, pos, temp, cs, src, f, rpm, num, want, Q, pl}] — 숫자 칸은 변수 수식 가능
+// 관과 통을 평면파 전달 행렬(압력, 질량 유속)로 이어 투과 손실 TL = 10·log10(들어온 소리 에너지 ÷ 빠져나간 소리 에너지)을 구함. 양쪽 관 끝에서 되돌아오는 소리는 없다고 봄. 안쪽 계산은 SI 단위
+const MF_KINDS = [['exp', '넓은 통 하나'], ['two', '넓은 통 둘'], ['helm', '목 달린 옆 통'], ['side', '막힌 옆 관']], MF_POS = [['mid', '통 한가운데'], ['off', '가운데에서 벗어남']], MF_SRC = [['f', '소리 높이 직접 입력'], ['e4', '4행정 엔진'], ['e2', '2행정 엔진·압축기'], ['fan', '날개 달린 팬']];
+const MF_DEF = { kind: 'exp', d: 40, d2: '', D: 120, L: 300, L2: 300, Li: 0, Lo: 0, dc: '', lc: 60, dn: 20, ln: 20, nn: 1, ds: 30, wt: 1.5, pos: 'mid', temp: 20, cs: '', src: 'f', f: 250, rpm: 3000, num: 4, want: '', Q: '', pl: '' };
+const MF_OCT = [63, 125, 250, 500, 1000, 2000, 4000, 8000];
+const cxM = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]], cxA = (a, b) => [a[0] + b[0], a[1] + b[1]], cxI = a => { const s = a[0] * a[0] + a[1] * a[1]; return [a[0] / s, -a[1] / s]; }, cxK = (a, s) => [a[0] * s, a[1] * s];
+const cxSin = a => [Math.sin(a[0]) * Math.cosh(a[1]), Math.cos(a[0]) * Math.sinh(a[1])], cxCos = a => [Math.cos(a[0]) * Math.cosh(a[1]), -Math.sin(a[0]) * Math.sinh(a[1])];
+const mfJoin = (M, N) => [cxA(cxM(M[0], N[0]), cxM(M[1], N[2])), cxA(cxM(M[0], N[1]), cxM(M[1], N[3])), cxA(cxM(M[2], N[0]), cxM(M[3], N[2])), cxA(cxM(M[2], N[1]), cxM(M[3], N[3]))];
+const mfArea = d => Math.PI / 4 * d * d;
+function mfIn(k) {
+  const mm = (p, l, zero) => cNum(k, p, l, 0, 1e5, !zero) / 1e3, opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), q = { kind: k.kind, pos: k.pos, d: mm('d', '들어오는 관 안지름 (mm)') }, TK = cNum(k, 'temp', '지나는 기체 온도 (°C)', -50, 1200) + 273.15;
+  q.c = opt('cs', '소리 속도 직접 입력 (m/s)', 5000) ?? Math.sqrt(1.4 * 287.05 * TK); q.rho = 101325 / (287.05 * TK); q.nu = 1.716e-5 * (TK / 273.15) ** 1.5 * 383.55 / (TK + 110.4) / q.rho; // 공기, 1기압, 서덜랜드 점도
+  if (k.src === 'f') q.f = cNum(k, 'f', '줄일 소리 높이 (Hz)', 0, 2e4, true); else { const r = cNum(k, 'rpm', '기계 회전수 (rpm)', 0, 1e6, true), n = cInt(k, 'num', k.src === 'fan' ? '팬 날개 수' : '실린더 수', 1, 200); q.f = r * n / (k.src === 'e4' ? 120 : 60); if (q.f > 2e4) throw new Error('줄일 소리가 20000 Hz를 넘습니다 — 회전수나 개수를 확인하세요'); }
+  const tube = k.kind === 'exp' || k.kind === 'two'; q.tube = tube; q.d2 = tube ? (opt('d2', '나가는 관 안지름 (mm)', 1e5) ?? q.d * 1e3) / 1e3 : q.d;
+  if (tube) {
+    q.D = mm('D', '넓은 통 안지름 (mm)'); q.L = mm('L', k.kind === 'two' ? '첫째 통 길이 (mm)' : '넓은 통 길이 (mm)'); q.Li = mm('Li', '들어오는 관이 통 안으로 들어간 길이 (mm)', true); q.Lo = mm('Lo', '나가는 관이 통 안으로 들어간 길이 (mm)', true); q.lc = 0;
+    if (k.kind === 'two') { q.L2 = mm('L2', '둘째 통 길이 (mm)'); q.dc = (opt('dc', '두 통을 잇는 관 안지름 (mm)', 1e5) ?? q.d * 1e3) / 1e3; q.lc = mm('lc', '두 통을 잇는 관 길이 (mm)', true); }
+    if (!(q.D > 1.05 * Math.max(q.d, q.d2, q.dc || 0))) throw new Error('넓은 통 안지름은 관 안지름보다 5% 넘게 커야 합니다');
+    const h = q.lc / 2; if (k.kind === 'two' ? q.Li + h >= q.L || q.Lo + h >= q.L2 : q.Li + q.Lo >= q.L) throw new Error('통 안으로 들어간 관끼리 닿거나 통 끝에 막힙니다 — 들어간 길이를 줄이세요');
+  } else if (k.kind === 'helm') {
+    q.D = mm('D', '옆 통 안지름 (mm)'); q.L = mm('L', '옆 통 길이 (mm)'); q.dn = mm('dn', '목 구멍 지름 (mm)'); q.ln = mm('ln', '목 길이 (mm)'); q.nn = cInt(k, 'nn', '목 개수', 1, 100);
+    if (q.dn > q.d) throw new Error('목 구멍 지름은 관 안지름보다 클 수 없습니다'); if (q.nn * q.dn ** 2 > 0.6 * q.D ** 2) throw new Error('목 구멍이 옆 통에 비해 너무 큽니다 — 구멍을 줄이거나 통을 키우세요');
+  } else { q.ds = mm('ds', '옆 관 안지름 (mm)'); q.L = mm('L', '옆 관 길이 (mm)'); if (q.ds > q.d) throw new Error('옆 관 안지름은 지나는 관 안지름보다 클 수 없습니다'); }
+  q.want = opt('want', '바라는 줄임 (dB)', 200); q.Q = opt('Q', '흐르는 기체의 양 (L/min)', 1e9); q.pl = opt('pl', '막히는 압력 한계 (kPa)', 1e5); if (q.pl != null && !tube) throw new Error('막히는 압력 한계는 넓은 통 소음기에서만 씁니다 — 비워 두세요'); if (q.pl != null && q.Q == null) throw new Error('막히는 압력을 검사하려면 흐르는 기체의 양을 넣으세요');
+  q.fc = (tube && q.pos === 'mid' ? 1.2197 : 0.5861) * q.c / Math.max(q.d, q.d2, q.D || 0, q.ds || 0); return q; // 이보다 높은 소리는 통 안에서 비스듬히도 나아가 평면파 식이 안 맞음
+}
+// 관 벽의 마찰과 열로 조금 잦아드는 몫을 넣은 파수 (a = 단면적 ÷ 둘레 × 2)
+const mfWave = (q, f, a) => { const w = TAU * f, al = Math.sqrt(w * q.nu / 2) / (a * q.c) * (1 + 0.4 / Math.sqrt(0.71)); return [w / q.c + al, -al]; };
+const mfNeck = q => q.ln + 0.425 * q.dn * (1 + Math.max(0, 1 - 1.25 * q.dn / q.D)); // 목 앞뒤 공기까지 함께 움직이는 길이
+const mfOpen = (l, d) => Math.min(l, 0.3 * d); // 통 안으로 들어간 관 끝의 덧길이
+// 소리 높이 f에서의 투과 손실 (dB)
+function mfTL(q, f) {
+  const w = TAU * f, S1 = mfArea(q.d), S2 = mfArea(q.d2); let M = [[1, 0], [0, 0], [0, 0], [1, 0]];
+  const pipe = (l, S, a) => { if (l <= 0) return; const x = cxK(mfWave(q, f, a), l), s = cxSin(x), c = cxCos(x), Z = q.c / S; M = mfJoin(M, [c, [-s[1] * Z, s[0] * Z], [-s[1] / Z, s[0] / Z], c]); };
+  const shunt = Y => { M = mfJoin(M, [[1, 0], [0, 0], Y, [1, 0]]); }, stubY = (l, S, a) => { const x = cxK(mfWave(q, f, a), l), t = cxM(cxSin(x), cxI(cxCos(x))); return [-t[1] * S / q.c, t[0] * S / q.c]; }; // 끝이 막힌 관
+  if (q.tube) {
+    const Sc = mfArea(q.D), R = q.D / 2, ring = (l, d) => { if (l > 0) shunt(stubY(l, Sc - mfArea(d), (q.D - d) / 2)); }, box = (L, a, da, b, db) => { const A = a + mfOpen(a, da), B = b + mfOpen(b, db), g = Math.min(1, L / (A + B || 1)); ring(A * g, da); pipe(L - (A + B) * g, Sc, R); ring(B * g, db); };
+    if (q.kind === 'exp') box(q.L, q.Li, q.d, q.Lo, q.d2); else { box(q.L, q.Li, q.d, q.lc / 2, q.dc); pipe(q.lc, mfArea(q.dc), q.dc / 2); box(q.L2, q.lc / 2, q.dc, q.Lo, q.d2); }
+  } else if (q.kind === 'helm') { const An = q.nn * mfArea(q.dn), Zc = cxI(stubY(q.L, mfArea(q.D), q.D / 2)); shunt(cxI(cxA(Zc, [Math.sqrt(8 * q.nu * w) * (1 + q.ln / q.dn) / An, w * mfNeck(q) / An]))); }
+  else shunt(stubY(q.L + 0.425 * q.ds, mfArea(q.ds), q.ds / 2));
+  const Z1 = q.c / S1, Z2 = q.c / S2, t = cxA(cxA(M[0], cxK(M[1], 1 / Z2)), cxA(cxK(M[2], Z1), cxK(M[3], Z1 / Z2))); return Math.max(0, 10 * Math.log10((t[0] ** 2 + t[1] ** 2) / 4 * Z2 / Z1));
+}
+// 옆 가지가 가장 잘 빨아들이는 소리 높이 (손실 없이, 처음 하나)
+function mfRes(q) {
+  if (q.tube) return null; if (q.kind === 'side') return q.c / (4 * (q.L + 0.425 * q.ds)); const A = q.nn * mfArea(q.dn), g = x => x * mfNeck(q) / q.L * Math.tan(x) - A / mfArea(q.D); let lo = 0, hi = Math.PI / 2; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (g(m) < 0) lo = m; else hi = m; } return hi * q.c / (TAU * q.L); // x = k·L
+}
+// 줄일 소리에 맞는 통·옆 관 길이 (m), 없으면 null
+function mfTune(q) {
+  const w = TAU * q.f / q.c, qw = q.c / (4 * q.f); if (q.kind === 'side') { const l = qw - 0.425 * q.ds; return l > 1e-3 ? l : null; }
+  if (q.kind === 'helm') return Math.atan(q.nn * mfArea(q.dn) / (mfArea(q.D) * w * mfNeck(q))) / w;
+  if (q.kind === 'exp' && !q.Li && !q.Lo) return qw;
+  const h = q.lc / 2, base = q.kind === 'exp' ? q.Li + q.Lo : Math.max(q.Li, q.Lo) + h, at = L => { const p = { ...q, L, L2: L }; let s = 0; for (const g of [0.95, 1, 1.05]) s += Math.min(60, mfTL(p, q.f * g)); return s; }; let best = 0, L = null; // 앞뒤 5%까지 고르게 잘 줄이는 길이
+  for (let i = 1; i <= 400; i++) { const x = base + 2 * qw * i / 400, v = at(x); if (v > best * (1 + 1e-6)) { best = v; L = x; } } return L;
+}
+function mfCalc(k) {
+  const q = mfIn(k), tl = mfTL(q, q.f), res = mfRes(q), P = [], N = 900, top = Math.min(2e4, Math.max(q.fc, 1.3 * q.f)), end = Math.min(top, Math.max(5 * q.f, 4 * (res || 0), 1000)), F = new Set([q.f]);
+  for (let i = 1; i <= N; i++) F.add(end * i / N); if (res) for (let j = -12; j <= 12; j++) F.add(res * (1 + 0.002 * j)); for (const f of [...F].filter(f => f <= end * (1 + 1e-12)).sort((a, b) => a - b)) P.push([f, mfTL(q, f)]);
+  const over = [], pass = []; let a = null, up = false; const lim = P.filter(p => p[0] <= q.fc), cross = (p, r) => p[0] + (r[0] - p[0]) * (10 - p[1]) / (r[1] - p[1]);
+  lim.forEach((p, i) => { const b = lim[i - 1]; if (p[1] >= 10 && a == null) a = b ? cross(b, p) : 0; else if (p[1] < 10 && a != null) { over.push([a, cross(b, p)]); a = null; } if (p[1] > 3) up = true; const n = lim[i + 1]; if (q.tube && up && b && n && p[1] < 3 && p[1] <= b[1] && p[1] < n[1]) pass.push(p[0]); }); if (a != null) over.push([a, lim.at(-1)[0]]);
+  const oct = MF_OCT.map(f => { if (f > q.fc) return { f, mean: null, min: null }; let s = 0, m = Infinity; for (let i = 0; i < 48; i++) { const t = mfTL(q, f * 2 ** ((i + 0.5) / 48 - 0.5)); s += 10 ** (-t / 10); m = Math.min(m, t); } return { f, mean: -10 * Math.log10(s / 48), min: m }; });
+  const har = [1, 2, 3, 4, 5].map(n => ({ n, f: n * q.f, tl: n * q.f > 2e4 ? null : mfTL(q, n * q.f), ok: n * q.f <= q.fc })), S = mfArea; let dp = null, v = null, mach = null;
+  if (q.Q != null) {
+    const U = q.Q / 6e4, dy = d => q.rho / 2 * (U / S(d)) ** 2, out = d => (1 - S(d) / S(q.D)) ** 2 * dy(d), inn = (d, l) => (l > 0 ? 0.8 : 0.5) * (1 - S(d) / S(q.D)) * dy(d); // 넓어질 때와 좁아질 때 잃는 압력
+    v = U / S(Math.min(q.d, q.d2, q.dc || 1e9)); mach = v / q.c; if (mach > 0.3) throw new Error('기체가 너무 빨라 이 식으로 계산할 수 없습니다 (소리 속도의 30% 넘음) — 관을 키우거나 흐르는 양을 줄이세요'); if (q.tube) dp = out(q.d) + inn(q.d2, q.Lo) + (q.kind === 'two' ? out(q.dc) + inn(q.dc, q.lc) : 0);
+  }
+  const rows = []; if (q.want != null) rows.push({ id: 'tl', val: tl, lim: q.want, ok: tl >= q.want * (1 - 1e-9), min: true, u: 'dB' }); if (q.pl != null) rows.push({ id: 'dp', val: dp / 1e3, lim: q.pl, ok: dp / 1e3 <= q.pl * (1 + 1e-9), u: 'kPa' });
+  const hi = Math.max(...lim.map(p => p[1])) - 0.5; let j = lim.findIndex(p => p[1] >= hi); while (j + 1 < lim.length && lim[j + 1][1] > lim[j][1]) j++; const pk = lim[j], best = mfTune(q); return { q, tl, res, P, end, over, pass, oct, har, dp, v, mach, rows, ok: rows.length ? rows.every(r => r.ok) : null, pk, best, bestTL: best == null ? null : mfTL({ ...q, L: best, L2: best }, q.f), vol: q.tube ? S(q.D) * (q.L + (q.L2 || 0)) : S(q.kind === 'helm' ? q.D : q.ds) * q.L };
+}
+// 회전축(X) 위쪽 반쪽 단면 (mm): 관·끝판·통을 한 윤곽으로
+function mfOutline(k, q) {
+  const t = cNum(k, 'wt', '소음기 벽 두께 (mm)', 0, 100, true), m = 1e3, r1 = q.d * 500, r2 = q.d2 * 500, R = q.D * 500, L = q.L * m, e = Math.max(20, q.d * m), two = q.kind === 'two', rc = two ? q.dc * 500 : 0, h = q.lc * 500, A = two ? L + t + q.L2 * m : L;
+  if (Math.max(r1, r2, rc) + t >= R) throw new Error('관 벽이 통 벽에 닿습니다 — 벽 두께를 줄이거나 통을 키우세요'); if (two ? q.Li * m + Math.max(0, h - t / 2) >= L || q.Lo * m + Math.max(0, h - t / 2) >= q.L2 * m : false) throw new Error('통 안으로 들어간 관끼리 닿거나 통 끝에 막힙니다 — 들어간 길이를 줄이세요');
+  const c = L + t / 2, j = Math.max(h, t / 2), P = [[-e, r1], [q.Li * m, r1], [q.Li * m, r1 + t], [0, r1 + t], [0, R], ...(two ? [[L, R], [L, rc + t], [c - j, rc + t], [c - j, rc], [c + j, rc], [c + j, rc + t], [L + t, rc + t], [L + t, R]] : []), [A, R], [A, r2 + t], [A - q.Lo * m, r2 + t], [A - q.Lo * m, r2], [A + e, r2], [A + e, r2 + t], [A + t, r2 + t], [A + t, R + t], [-t, R + t], [-t, r1 + t], [-e, r1 + t]];
+  const eq = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6; let O = P.filter((p, i) => !eq(p, P[(i + P.length - 1) % P.length])); O = O.filter((p, i) => { const a = O[(i + O.length - 1) % O.length], b = O[(i + 1) % O.length]; return Math.abs((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) > 1e-6; }); return { P: O, x0: -e, x1: A + e, R: R + t };
+}
+function mfToSketch(k) {
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const q = mfIn(k); if (!q.tube) throw new Error('옆 통과 옆 관은 회전하는 모양이 아니라 단면을 그리지 않습니다 — 넓은 통 소음기를 고르세요');
+  const o = mfOutline(k, q), bb = entBox(D.getEnts()), dx = (bb ? bb.x1 + 20 : 0) - o.x0; return D.addEnts([{ type: 'pline', closed: true, pts: o.P.map(p => ({ x: +(p[0] + dx).toFixed(4), y: +p[1].toFixed(4) })) }]);
+}
+function mfSVG(k, c) {
+  const { q } = c, n = v => +v.toFixed(1), t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, m = 1e3; let h = '', H = 0;
+  const flow = (x, y) => `<path class="shB" d="M${n(x)} ${n(y)}h22l-6 -4m6 4l-6 4"/>`;
+  if (q.tube) {
+    let o = null; try { o = mfOutline(k, q); } catch (_) {} if (o) { const w = o.x1 - o.x0, s = Math.min(520 / w, 130 / (2 * o.R)), ox = 320 - w * s / 2, oy = 8 + o.R * s, X = x => ox + (x - o.x0) * s, sh = g => 'M' + o.P.map(p => `${n(X(p[0]))} ${n(oy - g * p[1] * s)}`).join('L') + 'z', lab = q.kind === 'two' ? [[q.L * m / 2, q.L], [q.L * m + exprValue(k.wt) + q.L2 * m / 2, q.L2]] : [[q.L * m / 2, q.L]]; H = 2 * o.R * s + 32;
+      h = `<path class="shS" d="${sh(1)}${sh(-1)}"/>${flow(X(o.x0) - 26, oy)}${t(X(o.x0) - 4, oy + 18, `Ø${bjF(q.d * m)}`, 'end')}${t(X(o.x1) + 6, oy + 4, `Ø${bjF(q.d2 * m)}`, 'start')}${lab.map(([x, l]) => t(X(x), H - 4, `Ø${bjF(q.D * m)} × ${bjF(l * m)}`)).join('')}`; }
+  } else {
+    const hel = q.kind === 'helm', W = (hel ? q.D : q.ds) * m, up = (hel ? q.ln + q.L : q.L) * m, d = q.d * m, len = Math.max(2.2 * W, 3 * d, 0.8 * up), s = Math.min(440 / len, 150 / (up + d)), x = 320, y0 = 14 + up * s, y1 = y0 + d * s, a = x - len * s / 2, b = x + len * s / 2, g = (hel ? q.dn * m : W) * s / 2, w = W * s / 2, yn = y0 - (hel ? q.ln * m * s : 0); H = y1 + 14;
+    h = `<path class="shL" d="M${n(a)} ${n(y0)}H${n(x - g)}V${n(yn)}${hel ? `H${n(x - w)}V14H${n(x + w)}V${n(yn)}H${n(x + g)}` : `V14H${n(x + g)}`}V${n(y0)}H${n(b)}M${n(a)} ${n(y1)}H${n(b)}"/>${flow(a + 4, (y0 + y1) / 2)}${t(a - 6, (y0 + y1) / 2 + 4, `Ø${bjF(d)}`, 'end')}${t(x + w + 8, (14 + yn) / 2 + 4, `Ø${bjF(W)} × ${bjF(q.L * m)}`, 'start')}${hel ? t(x + w + 8, Math.min((yn + y0) / 2 + 4, y0 - 5), `${q.nn > 1 ? q.nn + ' × ' : ''}Ø${bjF(q.dn * m)} × ${bjF(q.ln * m)}`, 'start') : ''}`;
+  }
+  const fig = h ? `<figure><figcaption><span>길이 방향으로 자른 모양</span></figcaption><svg viewBox="0 0 640 ${n(H)}" translate="no" aria-hidden="true" id="mfFig">${h}</svg></figure>` : '';
+  const A = 46, B = 24, yT = Math.min(60, Math.max(20, 10 * Math.ceil(Math.max(...c.P.map(p => p[1])) / 10))), X = f => A + (640 - A - B) * f / c.end, Y = v => 136 - 120 * Math.min(v, yT) / yT, st = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000].find(x => c.end / x <= 8), tk = []; for (let f = 0; f <= c.end; f += st) tk.push(f);
+  const g = []; for (let v = 0; v <= yT; v += yT > 30 ? 20 : 10) g.push(v);
+  return `<div class="shg">${fig}<figure><figcaption><span>소리 높이(Hz)에 따른 줄임(dB)</span></figcaption><svg viewBox="0 0 640 158" translate="no" aria-hidden="true" id="mfCurve">${q.fc < c.end ? `<rect class="shS" x="${n(X(q.fc))}" y="16" width="${n(X(c.end) - X(q.fc))}" height="120" opacity=".35"/>` : ''}<path class="shB" d="M${A} 12V136H${640 - B}${g.map(v => `M${A - 4} ${n(Y(v))}h4`).join('')}${tk.map(f => `M${n(X(f))} 136v4`).join('')}"/>${g.map(v => t(A - 7, Y(v) + 4, v, 'end')).join('')}${tk.map(f => t(X(f), 153, f)).join('')}<path class="shL" d="M${n(X(0))} ${n(Y(mfTL(q, 0.01)))}L${c.P.map(p => `${n(X(p[0]))} ${n(Y(p[1]))}`).join('L')}"/><path class="shB" stroke-dasharray="4 3" d="M${n(X(q.f))} 136V${n(Y(c.tl))}"/><circle class="shD" cx="${n(X(q.f))}" cy="${n(Y(c.tl))}" r="4"/></svg></figure></div>`;
+}
+const mfHz = v => `${bjF(v)} Hz`, mfDb = v => v == null ? '–' : `${v.toFixed(1)} dB`, mfSpan = L => L.slice(0, 4).map(([a, b]) => `${bjF(a)} ~ ${bjF(b)} Hz`).join(', ') + (L.length > 4 ? ', …' : ''), mfUse = c => Math.round(c.best * 1e4) / 10;
+CALC.muf = {
+  key: 'mufcalcs', pre: 'MF', def: MF_DEF, blank: new Set(['d2', 'dc', 'cs', 'want', 'Q', 'pl']), sel: { kind: MF_KINDS, pos: MF_POS, src: MF_SRC }, calc: mfCalc, title: '소음기 계산', csv: 'draftline-muffler.csv', i: 0, msg: '',
+  words: ['계산할 소음기', '소음기 계산 추가', '소음기 이름', '이 소음기 계산 지우기', '관 중간에 넓은 통이나 옆 가지를 달면 특정한 높이의 소리가 줄어듭니다. 관과 통의 크기로 어느 높이의 소리가 얼마나 줄어드는지 계산합니다. [소음기 계산 추가]를 누르세요.', '고른 관에서 읽기'], read: ids => ({ d: flowRead(ids).di }),
+  checks: { tl: ['이 소리의 줄임'], dp: ['소음기에서 막히는 압력'] },
+  acts: [['반쪽 단면을 스케치로', k => { mfToSketch(k); closeSheet(); regen(); flash('반쪽 단면을 스케치에 넣었습니다 — 회전 피처에서 X축으로 돌리면 소음기 바디가 됩니다'); }]],
+  form(k) {
+    const x = k.kind, tube = x === 'exp' || x === 'two', d = (() => { try { return bjF(exprValue(k.d)); } catch (_) { return ''; } })();
+    return [['소음기 치수', [['kind', '소음기 종류', MF_KINDS], ['d', tube ? '들어오는 관 안지름 (mm)' : '지나는 관 안지름 (mm)'], ...(tube ? [['d2', '나가는 관 안지름 (mm)', d], ['D', '넓은 통 안지름 (mm)'], ['L', x === 'two' ? '첫째 통 길이 (mm)' : '넓은 통 길이 (mm)'], ...(x === 'two' ? [['L2', '둘째 통 길이 (mm)'], ['dc', '두 통을 잇는 관 안지름 (mm)', d], ['lc', '두 통을 잇는 관 길이 (mm)']] : []), ['Li', '들어오는 관이 들어간 길이 (mm)'], ['Lo', '나가는 관이 들어간 길이 (mm)'], ['pos', '관이 붙은 자리', MF_POS], ['wt', '소음기 벽 두께 (mm)']] : x === 'helm' ? [['D', '옆 통 안지름 (mm)'], ['L', '옆 통 길이 (mm)'], ['dn', '목 구멍 지름 (mm)'], ['ln', '목 길이 (mm)'], ['nn', '목 개수']] : [['ds', '옆 관 안지름 (mm)'], ['L', '옆 관 길이 (mm)']])]],
+      ['줄일 소리', [['src', '소리를 내는 것', MF_SRC], ...(k.src === 'f' ? [['f', '줄일 소리 높이 (Hz)']] : [['rpm', '기계 회전수 (rpm)'], ['num', k.src === 'fan' ? '팬 날개 수' : '실린더 수']]), ['want', '바라는 줄임 (dB)', '–'], ['temp', '지나는 기체 온도 (°C)'], ['cs', '소리 속도 직접 입력 (m/s)', '–']]],
+      ['기체의 흐름', [['Q', '흐르는 기체의 양 (L/min)', '–'], ...(tube ? [['pl', '막히는 압력 한계 (kPa)', '–']] : [])]]];
+  },
+  main: c => [['줄일 소리', mfHz(c.q.f)], ['이 소리의 줄임', mfDb(c.tl)], ['남는 소리 에너지', `${bjF(100 * 10 ** (-c.tl / 10))}%`]],
+  info(k, c) {
+    const { q } = c;
+    return [['소리 속도', `${bjF(q.c)} m/s`], ['줄일 소리의 파장', `${bjF(q.c / q.f * 1e3)} mm`], ...(c.res ? [['옆 가지가 울리는 높이', mfHz(c.res)]] : []), ['가장 많이 줄어드는 높이', `${mfHz(c.pk[0])} (${mfDb(c.pk[1])})`], ['10 dB 넘게 줄이는 범위', c.over.length ? mfSpan(c.over) : '–'], ...(q.tube ? [['거의 그대로 지나가는 높이', c.pass.length ? c.pass.slice(0, 5).map(f => bjF(f)).join(', ') + (c.pass.length > 5 ? ', …' : '') + ' Hz' : '–'], ['넓이 비 (통 ÷ 관)', bjF((q.D / q.d) ** 2)]] : []), ['식이 맞는 가장 높은 소리', mfHz(q.fc)], [q.tube ? '통 속 부피' : '옆 가지 속 부피', `${bjF(c.vol * 1e3)} L`], ...(c.v == null ? [] : [['가장 빠른 곳의 흐름', `${bjF(c.v)} m/s`]]), ...(c.dp == null ? [] : [['소음기에서 막히는 압력', `${bjF(c.dp / 1e3)} kPa`]])];
+  },
+  out(k, c) {
+    const { q } = c, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, two = q.kind === 'two', now = Math.abs(q.L - c.best) < 6e-5 && (!two || Math.abs(q.L2 - c.best) < 6e-5);
+    return `<p class="hint" id="cRow">${this.main(c).map(([a, b], i) => i === 1 ? `<b>${cIt(a, b)}</b>` : cIt(a, b)).join(' · ')}</p>`
+      + (c.rows.length ? `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>소음기 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id][0]}</td>${td(cLim(r.val, r.u))}${td(`${r.min ? '≥' : '≤'} ${cLim(r.lim, r.u)}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>` : '')
+      + (c.best == null ? e('cBest', '이 소리에 맞는 옆 관은 길이가 0보다 짧아집니다 — 더 가는 옆 관을 쓰세요.') : `<p class="hint" id="cBest">${cIt(q.kind === 'side' ? '이 소리에 맞는 옆 관 길이' : q.kind === 'helm' ? '이 소리에 맞는 옆 통 길이' : two ? '이 소리에 맞는 두 통 길이' : '이 소리에 맞는 넓은 통 길이', `${bjF(c.best * 1e3)} mm (${mfDb(c.bestTL)})`)}${now ? '' : ' <button class="btn" id="cUse">이 길이를 0.1 mm로 맞춰 쓰기</button>'}</p>`)
+      + (q.f > q.fc ? e('mfF', '줄일 소리가 식이 맞는 범위보다 높습니다 — 굵은 통에서는 높은 소리가 비스듬히 빠져나가 이만큼 줄지 않습니다.') : '') + (!q.tube && Math.abs(c.res / q.f - 1) > 0.1 ? e('mfN', '옆 가지가 울리는 높이가 줄일 소리와 10% 넘게 다릅니다 — 옆 가지는 울리는 높이 근처의 소리만 줄입니다.') : '') + (c.mach > 0.1 ? e('mfM', '기체가 소리 속도의 10%보다 빠릅니다 — 흐름 때문에 줄임이 달라지고 바람 소리도 새로 납니다. 관을 키우세요.') : '')
+      + mfSVG(k, c)
+      + `<div class="cfgwrap"><table class="xtable" id="mfH"><thead><tr><th>줄일 소리와 그 배음</th>${n('소리 높이')}${n('줄임')}</tr></thead><tbody>${c.har.map(r => `<tr><td translate="no">× ${r.n}</td>${td(mfHz(r.f))}${td(r.ok ? mfDb(r.tl) : '–')}</tr>`).join('')}</tbody></table></div>`
+      + `<div class="cfgwrap"><table class="xtable" id="mfO"><thead><tr><th>옥타브 띠</th>${n('평균 줄임')}${n('가장 적은 줄임')}</tr></thead><tbody>${c.oct.map(r => `<tr><td translate="no">${r.f} Hz</td>${td(mfDb(r.mean))}${td(mfDb(r.min))}</tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, v = x => x == null ? '' : x.toFixed(2); return '\ufeff소음기 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id][0]), bjF(r.val), bjF(r.lim), r.u, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['소음기 종류', Object.fromEntries(MF_KINDS)[k.kind]], ...this.main(c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n') + '\n\n옥타브 띠 (Hz),평균 줄임 (dB),가장 적은 줄임 (dB)\n' + c.oct.map(r => [r.f, v(r.mean), v(r.min)].join(',')).join('\n') + '\n\n소리 높이 (Hz),줄임 (dB)\n' + c.P.map(p => `${bjF(p[0])},${v(p[0] <= c.q.fc ? p[1] : null)}`).join('\n'); },
+  use: k => { const c = mfCalc(k); if (c.best == null) return; k.L = mfUse(c); if (k.kind === 'two') k.L2 = k.L; },
+  hint: `<p class="hint">넓은 통 소음기는 관이 갑자기 넓어지고 좁아지는 자리에서 소리를 되돌려 보냅니다. 통이 굵을수록 많이 줄고, 통 길이가 파장의 4분의 1일 때 가장 잘 줄어듭니다. 길이가 파장의 반이 되는 높이는 거의 그대로 지나갑니다. 관을 통 안으로 통 길이의 반과 4분의 1만큼 넣으면 이렇게 새는 높이가 많이 사라집니다.</p><p class="hint">목 달린 옆 통(헬름홀츠 공명기)과 막힌 옆 관은 울리는 높이 하나만 깊게 줄입니다. 팬이나 일정하게 도는 기계의 한 가지 소리를 잡을 때 씁니다. 회전수가 바뀌는 엔진에는 넓은 통이 맞습니다.</p><p class="hint">여기서 줄임은 투과 손실입니다. 3 dB면 소리 에너지가 반, 10 dB면 10분의 1이고 귀에는 10 dB가 대략 반으로 들립니다. 소음기 앞뒤 관 길이에 따른 울림은 넣지 않아 실제로 달기 전후의 차이와는 다를 수 있습니다.</p><p class="hint">통 벽이 떨려 나오는 소리, 바람 소리, 솜 같은 흡음재, 구멍 뚫린 관은 계산하지 않습니다. 계산이 40 dB를 넘어도 실제로는 벽과 틈으로 새는 소리 때문에 그만큼 줄지 않는 경우가 많습니다. 기체는 1기압 근처의 공기로 보며, 배기가스도 온도만 맞추면 거의 같습니다.</p><p class="hint">엔진 소리 높이는 1초에 터지는 횟수, 팬은 1초에 날개가 지나가는 횟수입니다. 뜨거운 기체에서는 소리가 빨라 같은 소리라도 통이 길어야 하니 온도를 맞게 넣으세요.</p>`,
+};
+CALC.muf.args = { kind: 'kind', d: 'd', dOut: 'd2', D: 'D', length: 'L', length2: 'L2', inletIn: 'Li', outletIn: 'Lo', linkD: 'dc', linkL: 'lc', neckD: 'dn', neckL: 'ln', necks: 'nn', branchD: 'ds', wall: 'wt', position: 'pos', temp: 'temp', soundSpeed: 'cs', source: 'src', freq: 'f', rpm: 'rpm', count: 'num', target: 'want', flow: 'Q', maxLoss: 'pl' };
+CALC.muf.fix = (q, bad, o) => {
+  const kd = q.kind ||= 'exp', only = { dOut: 'exp two', D: 'exp two helm', length2: 'two', inletIn: 'exp two', outletIn: 'exp two', linkD: 'two', linkL: 'two', neckD: 'helm', neckL: 'helm', necks: 'helm', branchD: 'side', wall: 'exp two', position: 'exp two' }; for (const a in only) if (o[a] != null && !only[a].split(' ').includes(kd)) bad(`${a} — kind:'${kd}'에서는 쓰지 않는 항목입니다`);
+  if (!('d' in q)) bad('d를 넣거나 bodies에 관 바디 id를 넣으세요'); const s = q.src ||= 'f', mach = ['rpm', 'count'].filter(a => o[a] != null); if (s === 'f') { if (mach.length) bad(`${mach[0]} — source:'e4'·'e2'·'fan'과 함께 쓰세요`); if (o.freq == null) bad('freq를 넣거나 source와 rpm·count를 넣으세요'); } else { if (o.freq != null) bad('freq — source와 함께 쓸 수 없습니다'); if (mach.length < 2) bad('rpm과 count를 함께 넣으세요'); }
+};
+function mfCalcScript(o) {
+  const { k, c } = calcScript(CALC.muf, 'muffler', o), r = cRd;
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), freq: r(c.q.f), loss: r(c.tl), soundSpeed: r(c.q.c), resonance: r(c.res), peak: { freq: r(c.pk[0]), loss: r(c.pk[1]) }, over10: c.over.map(x => x.map(r)), pass: c.pass.map(r), maxFreq: r(c.q.fc), inRange: c.q.f <= c.q.fc, bestLength: r(c.best == null ? null : c.best * 1e3), bestLoss: r(c.bestTL), octaves: c.oct.map(x => ({ freq: x.f, mean: r(x.mean), min: r(x.min) })), harmonics: c.har.map(x => ({ freq: r(x.f), loss: x.ok ? r(x.tl) : null })), pressureLoss: r(c.dp == null ? null : c.dp / 1e3), speed: r(c.v), volume: r(c.vol * 1e3) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -19863,6 +19998,7 @@ cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·row
 cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smooth'|'cast' 또는 rough(mm), 또는 bodies:배관 바디 id, elbows, bends, elbows45, tees, branches, gates, globes, checks(부속 수), K, entrance, exit, fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt), temp, flow(L/min), lift(m), pressure(kPa), maxSpeed, maxLoss(kPa), pumpEff, motorEff(%), pumpHead(m), pumpFlow(L/min), npshr, suctionHead, suctionLength, suctionK, surface, vapor, save}) → {speed, Re, friction, loss(kPa), head(m), power(W), actual:{flow, head}, npsh, smallest(안지름), schedule40, checks, ok}  관 압력 손실·펌프   cad.pipeFlows() → 저장한 계산
 cad.heatExchanger({kind:'dbl'(이중관)|'shell'(다관식), flow:'counter'|'para', d(관 안지름 mm), wall(벽 두께), length(m), shell(바깥 관 또는 통 안지름), 또는 bodies:[속 관, 바깥 관], 다관식: tubes(가닥 수), passes(1|2|4), pitch, layout:'tri'|'sq', baffle(칸막이판 간격), material:'cu'|'brass'|'al'|'steel'|'ss'|'ti'|'plas' 또는 k, 끝이 1이면 관 속·2면 관 바깥 유체: fluid1:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density1·viscosity1(cSt)·cp1·k1, in1(°C), flow1(L/min), fouling1, maxSpeed1, maxLoss1(kPa), 목표 하나: out1·out2(°C) 또는 heat(kW), save}) → {heat(kW), tube·outer:{in, out, speed, Re, h, loss}, U, area, lmtd, F, NTU, effectiveness, resistance, lengthNeeded(m), checks, ok}  열교환기   cad.heatExchangers() → 저장한 계산
 cad.flowMeter({kind:'mach'(깎은 벤투리)|'cast'(주물 벤투리)|'weld'(용접 벤투리)|'ori'(오리피스판)|'noz'(ISA 노즐), D(관 안지름 mm) 또는 bodies:관 바디 id, flow(유량 L/min)·dp(압력 차이, unit:'kPa'|'mm'(물기둥)|'bar')·d(좁은 곳 지름 mm) 가운데 둘 — 나머지 하나를 구함, taps:'corner'|'D'|'flange'(오리피스판), fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt)·kappa(기체의 비열비), temp, pressure(앞 압력 kPa 절대압), C(직접 잰 유출 계수), gauge(압력계 최대 눈금 kPa), accuracy(%), maxLoss(kPa), wall, plateD, save}) → {flow, mass(kg/s), dp(kPa), d, beta, C, expansibility, Re, speed, throatSpeed, loss(kPa), inRange, error(%), straight(곧게 둘 길이 mm), others, checks, ok}  벤투리·오리피스 유량계   cad.flowMeters() → 저장한 계산
+cad.muffler({kind:'exp'(넓은 통 하나)|'two'(넓은 통 둘)|'helm'(목 달린 옆 통)|'side'(막힌 옆 관), d(관 안지름 mm) 또는 bodies:관 바디 id, 넓은 통: dOut(나가는 관), D(통 안지름), length(통 길이), inletIn·outletIn(관이 통 안으로 들어간 길이), position:'mid'|'off', wall   둘이면 length2, linkD·linkL(두 통을 잇는 관)   옆 통: D, length, neckD, neckL, necks   옆 관: branchD, length   줄일 소리: freq(Hz) 또는 source:'e4'(4행정)|'e2'(2행정·압축기)|'fan'(팬)과 rpm·count(실린더 수 또는 날개 수), temp(°C), soundSpeed(m/s), target(바라는 줄임 dB), flow(L/min), maxLoss(kPa), save}) → {freq, loss(dB), resonance, peak, over10(10 dB 넘게 줄이는 범위), pass(지나가는 높이), maxFreq, inRange, bestLength(mm), bestLoss, octaves, harmonics, pressureLoss(kPa), speed, volume(L), checks, ok}  소음기   cad.mufflers() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -21003,6 +21139,8 @@ function scriptAPI(logf) {
     heatExchangers(list) { return calcList('hx', 'heatExchangers', list); },
     flowMeter(o) { sync(); const r = fmCalcScript(o); if (o.save) stale = true; return r; }, // 벤투리·오리피스 유량계: 유량·압력 차이·좁은 곳 지름
     flowMeters(list) { return calcList('meter', 'flowMeters', list); },
+    muffler(o) { sync(); const r = mfCalcScript(o); if (o.save) stale = true; return r; }, // 소음기: 소리 높이에 따른 줄임
+    mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
     motorCalcs(list) { return calcList('motor', 'motorCalcs', list); },
@@ -25001,6 +25139,7 @@ function command(c) {
     case 'pipeflow': return openCalc(CALC.flow);
     case 'hxcalc': return openCalc(CALC.hx);
     case 'metercalc': return openCalc(CALC.meter);
+    case 'mufflercalc': return openCalc(CALC.muf);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
