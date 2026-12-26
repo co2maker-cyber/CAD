@@ -18742,6 +18742,132 @@ function treCalcScript(o) {
   const { k, c } = calcScript(CALC.tre, 'trebuchet', o), r = cRd, m = v => r(v * 1e3), { q, B, e } = c, b = treBestLs(c), T = L => L.map(x => ({ range: r(x.R), speed: r(x.V) }));
   return { name: k.name, ok: c.ok, checks: cChecks(c), range: r(c.R), weight: r(c.M), mass: r(c.m), speed: r(c.fly.V), release: r(e.dir / DEG), pinAngle: q.cup ? null : r(c.pin / DEG), armAngle: r((Math.PI - c.arm) / DEG), time: r(e.t), height: r(e.p.y), top: r(c.fly.top), flight: r(c.fly.t), impact: r(c.fly.v), energy: r(c.E), efficiency: r(c.eta), rangeHigh: r(c.off[0]), rangeLow: r(c.off[1]), vacuum: r(c.vac), bestSling: b && { sling: m(b.L), range: r(b.R) }, weightSize: m(B.side), shotSize: m(B.dp), armMass: r(c.am), holdForce: r(treHold(c)), axleForce: r(c.Ra), cordForce: r(c.Tn / 2), armStress: r(c.sig / 1e6), slack: c.slack, table: treScan(c).map((x, i, A) => ({ weight: r(x.x), ...T(A)[i] })), slings: treSling(c).map((x, i, A) => ({ sling: m(x.x), ...T(A)[i] })) };
 }
+// ---------------------------------------------------------------- 현수선(처진 줄) 계산
+// state.catcalcs = [{name, by, W, dh, hl, f, H, L, kind, d, cm, cb, ce, ca, T0, Th, Tc, cr, ice, wv, Te, P, pp, sf, je, gc, Ra}] — 숫자 칸은 변수 수식 가능
+// 두 자리에 양 끝을 묶은 늘어나는 줄. 줄을 따라 잰 자리 s(당기지 않은 길이)에서 장력 T(s) = A + g·s (g = 줄 1 m의 하중을 뒤집은 벡터) → 위치는 닫힌 식, A 셋을 뉴턴법으로 맞춤. x = 오른쪽, y = 위, z = 바람 쪽. SI 단위
+const CAT_BY = [['s', '처지는 깊이'], ['H', '가로로 당기는 힘'], ['L', '자른 줄의 길이']];
+// [이름, 무게 kg/m, 늘어남 강성 EA N, 끊어지는 힘 N (셋 다 지름² mm²에 곱함), 선팽창 10⁻⁶/°C, 바람 받는 폭 ÷ 지름] 대표값
+const CAT_MAT = { wr: ['와이어로프 6×19 (강철)', 0.0037, 40e3, 584, 11.5, 1], ss: ['스테인리스 와이어 1×19', 0.00494, 65e3, 780, 16, 1], zn: ['철선 (외줄)', 0.00617, 157e3, 314, 11.7, 1], cu: ['구리 전선 (맨선)', 0.0053, 65e3, 230, 17, 1], al: ['알루미늄 송전선 (강심)', 0.00205, 45.5e3, 187, 18.9, 1], pes: ['폴리에스터 로프', 0.00075, 900, 160, 0, 1], ny: ['나일론 로프', 0.00062, 525, 210, 0, 1], pp: ['폴리프로필렌 로프', 0.00046, 750, 150, 0, 1], ch: ['사슬 (일반 강도)', 0.0219, 60e3, 471, 11.7, 2.2], custom: ['직접 입력', 0, 0, 0, 0, 1] };
+const CAT_M = Object.entries(CAT_MAT).map(([a, b]) => [a, b[0]]);
+const CAT_DEF = { by: 's', W: 20, dh: 0, hl: 4, f: 0.4, H: 200, L: 20.05, kind: 'wr', d: 6, cm: 130, cb: 20, ce: 15000, ca: 11.5, T0: 15, Th: 40, Tc: -15, cr: 0, ice: 0, wv: 20, Te: 0, P: 0, pp: 50, sf: 3, je: 80, gc: 2.5, Ra: '' };
+function catIn(k) {
+  const N = (p, l, lo, hi, open) => cNum(k, p, l, lo, hi, open), opt = (p, l, lo, hi, open) => k[p] === '' || k[p] == null ? null : N(p, l, lo, hi, open), q = { by: k.by };
+  q.W = N('W', '두 자리 사이의 가로 거리 (m)', 0, 5000, true); q.dh = N('dh', '오른쪽이 왼쪽보다 높은 만큼 (m)', -3000, 3000); q.hl = N('hl', '왼쪽 자리의 높이 (땅에서, m)', 0, 5000, true); q.c = Math.hypot(q.W, q.dh); if (!(q.hl + q.dh > 0)) throw new Error('오른쪽 자리가 땅보다 낮습니다 — 높이를 고치세요'); if (Math.abs(q.dh) > 5 * q.W) throw new Error('두 자리의 높이 차가 가로 거리의 5배를 넘습니다');
+  const M = CAT_MAT[k.kind], cu = k.kind === 'custom', d = q.d = N('d', '줄의 지름 (mm)', 0, 200, true), d2 = d * d;
+  q.m = cu ? N('cm', '줄 1 m의 무게 (g)', 0, 1e6, true) / 1e3 : M[1] * d2; q.Fb = cu ? N('cb', '줄이 끊어지는 힘 (kN)', 0, 1e5, true) * 1e3 : M[3] * d2; q.EA = cu ? N('ce', '줄을 1 % 늘이는 힘 (N)', 0, 1e9, true) * 100 : M[2] * d2; q.al = (cu ? N('ca', '줄의 선팽창 계수 (10⁻⁶/°C)', -50, 300) : M[4]) / 1e6; q.wd = d / 1e3 * M[5];
+  if (q.by === 's') q.f = N('f', '건 직후 처지는 깊이 (m)', 0, 3 * q.c, true); else if (q.by === 'H') q.H = N('H', '건 직후 가로로 당기는 힘 (N)', 0, 1e8, true); else q.L = N('L', '당기지 않고 잰 줄의 길이 (m)', q.c * 0.5, q.c * 8);
+  q.T0 = N('T0', '줄을 거는 날의 기온 (°C)', -60, 80); q.Th = N('Th', '가장 더울 때 줄의 온도 (°C)', -60, 250); q.Tc = N('Tc', '가장 추울 때 기온 (°C)', -80, 80); if (q.Tc > q.Th) throw new Error('가장 추울 때 기온이 가장 더울 때보다 높습니다'); q.cr = N('cr', '오래 써서 늘어나는 몫 (%)', 0, 20) / 100;
+  q.ice = N('ice', '줄에 붙는 얼음의 두께 (mm)', 0, 200) / 1e3; q.wv = N('wv', '옆에서 부는 바람 (m/s)', 0, 90); q.Te = N('Te', '바람과 얼음이 있을 때 기온 (°C)', -80, 80); q.P = N('P', '줄에 매단 짐 (kg)', 0, 1e6) * PL_G; q.pp = N('pp', '짐을 매단 자리 (왼쪽부터 줄 길이의 %)', 1, 99) / 100;
+  q.sf = N('sf', '필요한 안전율', 1, 20); q.je = N('je', '묶은 자리에 남는 강도 (%)', 10, 100) / 100; q.gc = opt('gc', '땅에서 띄울 높이 (m)', 0, 5000, true); q.Ra = opt('Ra', '기둥이나 고리가 견디는 힘 (N)', 0, 1e9, true); return q;
+}
+// 한 토막: 왼쪽 끝 장력 A, 1 m마다 g, 당기지 않은 길이 L → 끝까지의 변위 r, 늘어난 만큼 e, (J를 주면) 변위의 A 미분
+function catSeg(A, g, L, EA, J) {
+  const w = Math.hypot(...g), n = g.map(v => v / w), u0 = A[0] * n[0] + A[1] * n[1] + A[2] * n[2], u1 = u0 + w * L, P = A.map((v, i) => v - u0 * n[i]), p = Math.max(Math.hypot(...P), 1e-12), t0 = Math.hypot(u0, p), t1 = Math.hypot(u1, p);
+  const as = u0 * u1 > 0 ? Math.asinh(w * L * (u0 + u1) / (u1 * t0 + u0 * t1)) : Math.asinh(u1 / p) - Math.asinh(u0 / p); // 팽팽한 줄에서도 자릿수를 잃지 않게
+  const j = as / w, dt = L * (u0 + u1) / (t0 + t1), r = P.map((v, i) => v * j + n[i] * dt + (A[i] * L + g[i] * L * L / 2) / EA), e = (u1 * t1 - u0 * t0 + p * p * j * w) / (2 * w) / EA;
+  if (J) { const a = (u1 / t1 - u0 / t0) / w, b = -p * (1 / t1 - 1 / t0) / w, h = P.map(v => v / p); for (let i = 0; i < 3; i++) for (let l = 0; l < 3; l++) J[i][l] += (i === l ? j + L / EA : 0) - h[i] * h[l] * a - (h[i] * n[l] + n[i] * h[l]) * b - n[i] * n[l] * (j - a); }
+  return { r, e };
+}
+// 양 끝을 (W, dh)에 맞춘 줄: o = {L 당기지 않은 길이, wy 아래로 N/m, wz 옆으로 N/m, P 짐 N} → 모양과 힘
+function catSolve(q, o) {
+  const { L, P } = o, g = [0, o.wy, -(o.wz || 0)], D = [q.W, q.dh, 0], s1 = P ? L * q.pp : L, w = Math.hypot(...g) + (P ? P / L : 0), H = L > q.c * (1 + 1e-9) ? w * q.c / Math.sqrt(24 * (L / q.c - 1)) : q.EA * (q.c / L - 1) + w * q.c;
+  let A = D.map((v, i) => v / q.c * H - g[i] * L / 2 - (i === 1 ? P / 2 : 0));
+  const run = (A, J) => { const a = catSeg(A, g, s1, q.EA, J), B = A.map((v, i) => v + g[i] * s1 + (i === 1 ? P : 0)), b = P ? catSeg(B, g, L - s1, q.EA, J) : { r: [0, 0, 0], e: 0 }; return { B, r1: a.r, e: a.e + b.e, F: D.map((v, i) => a.r[i] + b.r[i] - v) }; };
+  let R = null, n = Infinity;
+  for (let i = 0; i < 200; i++) {
+    const J = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; R = run(A, J); n = Math.hypot(...R.F); if (n < 1e-11 * q.c) break;
+    const [[a, b, c], [, d, e], [, , f]] = J, x = d * f - e * e, y = c * e - b * f, z = b * e - c * d, D3 = a * x + b * y + c * z, F = R.F, dA = [x * F[0] + y * F[1] + z * F[2], y * F[0] + (a * f - c * c) * F[1] + (b * c - a * e) * F[2], z * F[0] + (b * c - a * e) * F[1] + (a * d - b * b) * F[2]].map(v => v / D3);
+    let t = 1, B; for (;; t /= 2) { B = A.map((v, j) => v - t * dA[j]); if (Math.hypot(...run(B).F) < n * (1 - 1e-4 * t) || t < 1e-9) break; } if (t < 1e-9) break; A = B;
+  }
+  if (!(n < 1e-7 * q.c)) throw new Error('줄의 모양을 구하지 못했습니다 — 값을 확인하세요');
+  const S = [{ A, s: 0, L: s1, r: [0, 0, 0] }, ...(P ? [{ A: R.B, s: s1, L: L - s1, r: R.r1 }] : [])], at = (S, s) => { const r = s > 0 ? catSeg(S.A, g, s, q.EA).r : [0, 0, 0]; return S.r.map((v, i) => v + r[i]); }, T = (S, s) => S.A.map((v, i) => v + g[i] * s), best = (n0, f) => { let m = null; for (const G of S) { const c0 = n0(G.A), c1 = n0(g), s = c1 ? -c0 / c1 : -1; for (const x of [0, G.L, ...(s > 0 && s < G.L ? [s] : [])]) { const p = at(G, x), v = f(p); if (!m || v > m.v) m = { v, p, s: G.s + x }; } } return m; };
+  const sl = q.dh / q.W, sag = best(v => v[1] - sl * v[0], p => sl * p[0] - p[1]), low = best(v => v[1], p => -p[1]), side = o.wz ? best(v => v[2], p => Math.abs(p[2])).v : 0, E = S.at(-1), R1 = T(E, E.L), Tm = Math.max(...S.flatMap(G => [Math.hypot(...G.A), Math.hypot(...T(G, G.L))]));
+  return { ...o, A, R: R1, TL: Math.hypot(...A), TR: Math.hypot(...R1), Tm, H: Math.hypot(A[0], A[2]), sag: sag.v, sagX: sag.p[0], low: +(q.hl + low.p[1]).toFixed(9), lowX: low.p[0], side, len: L + R.e, pts: n => S.flatMap(G => { const m = Math.max(2, Math.round(n * G.L / L)); return Array.from({ length: m + 1 }, (_, i) => at(G, G.L * i / m)); }), load: P ? R.r1 : null };
+}
+const catLen = (q, L, T, old) => L * (1 + q.al * (T - q.T0)) * (old ? 1 + q.cr : 1);
+const catAt = (q, L, T, o = {}) => { const M = catLen(q, L, T, o.old), wi = o.wind ? 900 * Math.PI * q.ice * (q.wd + q.ice) * PL_G : 0, wz = o.wind ? 0.6 * 101325 / (287.05 * (q.Te + 273.15)) * q.wv ** 2 * (q.wd + 2 * q.ice) : 0; return { t: T, ...catSolve(q, { L: M, wy: q.m * PL_G * L / M + wi, wz, P: o.load ? q.P : 0 }) }; };
+// 거는 조건 → 거는 날 기온에서 당기지 않은 길이
+function catFind(q, by = q.by, v = by === 's' ? q.f : q.H) {
+  if (by === 'L') return q.L; let lo = q.c * 0.4, hi = q.c + (by === 's' ? 2.2 * v + 0.01 * q.c : 8 * q.c); const F = L => { const r = catAt(q, L, q.T0); return by === 's' ? r.sag - v : v - r.H; };
+  if (by === 'H' && F(hi) < 0) throw new Error('가로로 당기는 힘이 너무 작아 줄이 너무 많이 처집니다 — 힘을 키우세요'); if (F(lo) > 0) throw new Error('이 줄로는 그렇게 팽팽하게 걸 수 없습니다 — 처지는 깊이를 늘리거나 당기는 힘을 줄이세요');
+  for (let i = 0; i < 70 && hi - lo > 1e-15 * q.c; i++) { const c = (lo + hi) / 2; if (F(c) > 0) hi = c; else lo = c; } return (lo + hi) / 2;
+}
+const catCases = (q, L) => [['set', catAt(q, L, q.T0)], ['hot', catAt(q, L, q.Th, { old: true })], ['cold', catAt(q, L, q.Tc)], ...(q.ice || q.wv ? [['wind', catAt(q, L, q.Te, { wind: true })]] : []), ...(q.P ? [['lhot', catAt(q, L, q.Th, { old: true, load: true })], ['lcold', catAt(q, L, q.Tc, { load: true })]] : [])].map(([id, r]) => ({ id, ...r }));
+const catLoadF = (q, S) => Math.max(...S.map(r => Math.max(r.Tm * q.sf / (q.Fb * q.je), q.Ra ? Math.max(r.TL, r.TR) / q.Ra : 0))), catLow = S => Math.min(...S.map(r => r.low));
+// 힘과 높이를 모두 지키는 처지는 깊이의 범위 [가장 팽팽하게, 가장 느슨하게]
+function catRange(q) {
+  const top = catFind(q, 's', 0.3 * q.c), ok = L => { try { return catLoadF(q, catCases(q, L)) <= 1; } catch (_) { return false; } }, up = L => catLow(catCases(q, L)) >= (q.gc || 0), sag = L => catAt(q, L, q.T0).sag, cut = (f, lo, hi) => { for (let i = 0; i < 34; i++) { const c = (lo + hi) / 2; if (f(c)) hi = c; else lo = c; } return [lo, hi]; };
+  if (!ok(top)) return { why: 'weak' }; const a = cut(ok, q.c * 0.4, top)[1], f0 = sag(a); if (!up(a)) return { f0, why: 'low' }; return { f0, f1: up(top) ? null : sag(cut(L => !up(L), a, top)[0]) };
+}
+function catCalc(k, lite) {
+  const q = catIn(k), L = catFind(q), set = catAt(q, L, q.T0), c = { q, L, set }; if (lite) return c; const S = c.S = catCases(q, L), rows = [], row = (id, u, val, lim, s, need, at) => rows.push({ id, u, val, lim, s, need, at, ok: s >= need * (1 - 1e-6) }), mx = (f, w) => S.reduce((a, r) => (f(r) - f(a)) * w > 0 ? r : a);
+  const t = mx(r => r.Tm, 1), e = mx(r => Math.max(r.TL, r.TR), 1), l = mx(r => r.low, -1), lim = q.Fb * q.je; row('str', 'N', t.Tm, lim, lim / t.Tm, q.sf, t.id); if (q.Ra) row('sup', 'N', Math.max(e.TL, e.TR), q.Ra, q.Ra / Math.max(e.TL, e.TR), 1, e.id); if (q.gc) row('clear', 'm', l.low, q.gc, Math.max(0, l.low) / q.gc, 1, l.id);
+  c.ground = l.low < 0; c.short = L < q.c; c.steep = t.Tm > lim / q.je * 0.6; return Object.assign(c, { rows, ok: rows.every(r => r.ok) && !c.ground });
+}
+const catWave = (q, r) => 6 * r.len * Math.sqrt(q.m / r.H); // 줄을 친 물결이 세 번 되돌아오는 시간
+const catChart = c => { const { q, L } = c, a = Math.min(q.Tc, q.T0), b = Math.max(q.Th, q.T0), n = b > a ? 6 : 0; return [...new Set([...Array.from({ length: n + 1 }, (_, i) => +(a + (b - a) * i / Math.max(n, 1)).toFixed(1)), q.T0])].sort((x, y) => x - y).map(T => ({ T, on: T === q.T0, ...catAt(q, L, T) })); };
+const catScan = c => { const { q, set } = c; return [0.5, 0.7, 1, 1.5, 2, 3].map(x => { const f = set.sag * x; try { if (f > 3 * q.c) return null; const S = catCases(q, catFind(q, 's', f)), T = Math.max(...S.map(r => r.Tm)); return { f, on: x === 1, H: S[0].H, T, s: q.Fb * q.je / T, low: catLow(S) }; } catch (_) { return null; } }).filter(Boolean); };
+const CAT_CASE = { set: '건 직후', hot: '가장 더울 때', cold: '가장 추울 때', wind: '바람과 얼음', lhot: '짐을 매달고 더울 때', lcold: '짐을 매달고 추울 때' };
+const catDeg = (x, y) => `${bjF(Math.atan2(y, x) / DEG)}°`, catKg = m => m < 1e-3 ? `${bjF(m * 1e6)} mg` : chuKg(m), catMn = v => Math.abs(v) < 1e-9 ? '0 m' : treM(v);
+function catToSketch(k) { // 앞에서 본 모습: 기둥 두 개, 땅, 건 직후의 줄과 가장 더울 때의 줄
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const { q, S } = catCalc(k), bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), dx = bb ? bb.x1 + 20 : 0, dy = bb ? bb.y0 : 0, P = (x, y) => ({ x: +(x * 1e3 + dx).toFixed(4), y: +(y * 1e3 + dy).toFixed(4) }), ln = (a, b) => ({ type: 'line', a, b, layer: lo }), pl = (r, layer) => ({ type: 'pline', closed: false, layer, pts: r.pts(64).map(p => P(p[0], p[1] + q.hl)) });
+  return D.addEnts([ln(P(0, 0), P(0, q.hl)), ln(P(q.W, 0), P(q.W, q.hl + q.dh)), ln(P(0, 0), P(q.W, 0)), pl(S[0], lo), ...(q.Th !== q.T0 || q.cr ? [pl(S[1], lh)] : [])]);
+}
+function catSVG(c) {
+  const { q, S } = c, n = v => +v.toFixed(1), tx = (x, y, t, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(t)}</text>`, G = (id) => S.find(r => r.id === id), L = [['set', 'shL'], ['hot', 'shB'], ['lhot', 'shF']].filter(a => G(a[0])).map(([id, cl]) => ({ r: G(id), cl, p: G(id).pts(80) })), hr = q.hl + q.dh, y1 = Math.max(q.hl, hr), y0 = Math.min(0, catLow(S));
+  const z = Math.min(520 / q.W, 230 / (y1 - y0)), h = (y1 - y0) * z, v = h < 110 ? Math.min(110 / h, 40) : 1, kv = v < 1.05 ? 1 : v < 10 ? Math.round(v * 2) / 2 : Math.round(v), ox = 320 - q.W * z / 2, X = x => n(ox + x * z), Y = y => n(22 + (y1 - y) * z * kv), set = L[0].r, xs = set.sagX, ys = q.hl + q.dh / q.W * xs, gy = Y(0);
+  const post = (x, y) => `<path class="shP" d="M${X(x)} ${gy}V${Y(y)}" fill="none" stroke="currentColor" stroke-width="5" opacity=".45"/><circle class="shD" cx="${X(x)}" cy="${Y(y)}" r="4"/>`, w = G('lhot');
+  const g = `<path class="shP" d="M${n(X(0) - 40)} ${gy}H${n(X(q.W) + 40)}" fill="none" stroke="currentColor" opacity=".6"/>${post(0, q.hl)}${post(q.W, hr)}<path class="shB" d="M${X(0)} ${Y(q.hl)}L${X(q.W)} ${Y(hr)}" opacity=".5"/>${L.map(a => `<path class="${a.cl}" d="M${a.p.map(p => `${X(p[0])} ${Y(p[1] + q.hl)}`).join('L')}"/>`).join('')}${w ? `<rect class="shS" x="${n(X(w.load[0]) - 7)}" y="${n(Y(w.load[1] + q.hl))}" width="14" height="14"/>` : ''}<path class="shP" d="M${X(xs)} ${Y(ys)}V${Y(ys - set.sag)}" fill="none" stroke="currentColor"/>${tx(X(xs), Y(ys) - 7, treM(set.sag))}${tx(320, gy + 17, treM(q.W))}${tx(X(0) - 10, (Y(q.hl) + gy) / 2, treM(q.hl), 'end')}${tx(X(q.W) + 10, (Y(hr) + gy) / 2, treM(hr), 'start')}`;
+  return `<div class="shg"><figure><figcaption><span>건 직후의 줄 (굵은 선)과 가장 더울 때 (점선)</span>${w ? ' · <span>색 선은 짐을 매달고 더울 때</span>' : ''}${kv > 1 ? ` · <span>위아래로 부풀려 그림</span> <b translate="no">× ${kv}</b>` : ''}</figcaption><svg viewBox="0 0 640 ${n(gy + 26)}" translate="no" aria-hidden="true" id="catFig">${g}</svg></figure></div>`;
+}
+CALC.cat = {
+  key: 'catcalcs', pre: 'CN', def: CAT_DEF, blank: new Set(['gc', 'Ra']), sel: { by: CAT_BY, kind: CAT_M }, calc: catCalc, title: '처진 줄 (현수선) 계산', csv: 'draftline-catenary.csv', i: 0, msg: '',
+  words: ['계산할 처진 줄', '처진 줄 계산 추가', '처진 줄 이름', '이 처진 줄 계산 지우기', '두 자리 사이에 건 줄이나 전선이 처지는 깊이와 당기는 힘을 계산합니다. 기온이 바뀔 때, 바람이 불거나 얼음이 붙을 때, 짐을 매달 때 줄과 기둥이 견디는지도 봅니다. [처진 줄 계산 추가]를 누르세요.'],
+  checks: { str: '줄에 걸리는 가장 큰 힘', sup: '기둥이나 고리를 당기는 힘', clear: '줄의 가장 낮은 높이' },
+  acts: [['처진 모양을 스케치로', k => { catToSketch(k); closeSheet(); regen(); flash('처진 줄을 앞에서 본 모습을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f === 'by') try { const c = catCalc({ ...k, by: was }, true); k.f = +c.set.sag.toPrecision(5); k.H = +c.set.H.toPrecision(5); k.L = +c.L.toPrecision(8); } catch (_) {} },
+  form(k) {
+    return [['거는 자리와 거는 방법', [['W', '두 자리 사이의 가로 거리 (m)'], ['hl', '왼쪽 자리의 높이 (땅에서, m)'], ['dh', '오른쪽이 왼쪽보다 높은 만큼 (m)'], ['by', '정해 둘 값', CAT_BY], k.by === 's' ? ['f', '건 직후 처지는 깊이 (m)'] : k.by === 'H' ? ['H', '건 직후 가로로 당기는 힘 (N)'] : ['L', '당기지 않고 잰 줄의 길이 (m)'], ['T0', '줄을 거는 날의 기온 (°C)']]],
+      ['줄의 성질과 한계', [['kind', '건 줄의 종류', CAT_M], ['d', k.kind === 'ch' ? '사슬 고리 선의 지름 (mm)' : '줄의 지름 (mm)'], ...(k.kind === 'custom' ? [['cm', '줄 1 m의 무게 (g)'], ['cb', '줄이 끊어지는 힘 (kN)'], ['ce', '줄을 1 % 늘이는 힘 (N)'], ['ca', '줄의 선팽창 계수 (10⁻⁶/°C)']] : []), ['cr', '오래 써서 늘어나는 몫 (%)'], ['je', '묶은 자리에 남는 강도 (%)'], ['sf', '필요한 안전율'], ['Ra', '기둥이나 고리가 견디는 힘 (N)', '–'], ['gc', '땅에서 띄울 높이 (m)', '–']]],
+      ['날씨와 매단 짐', [['Th', '가장 더울 때 줄의 온도 (°C)'], ['Tc', '가장 추울 때 기온 (°C)'], ['wv', '옆에서 부는 바람 (m/s)'], ['ice', '줄에 붙는 얼음의 두께 (mm)'], ['Te', '바람과 얼음이 있을 때 기온 (°C)'], ['P', '줄에 매단 짐 (kg)'], ['pp', '짐을 매단 자리 (왼쪽부터 줄 길이의 %)']]]];
+  },
+  main: (k, c) => { const L = { s: ['처지는 깊이', treM(c.set.sag)], H: ['가로로 당기는 힘', treN(c.set.H)], L: ['자를 줄의 길이', `${+c.L.toPrecision(6)} m`] }, o = ['s', 'H', 'L'].filter(a => a !== k.by); return [...o.map(a => L[a]), L[k.by], ['건 줄이 받는 가장 큰 힘', treN(c.rows[0].val)]]; },
+  info(k, c) {
+    const { q, set } = c, V = v => `${treN(Math.abs(v))} ${v < 0 ? '↑' : '↓'}`, up = q.dh ? [['왼쪽 기둥을 위아래로 당기는 힘', V(-set.A[1])], ['오른쪽 기둥을 위아래로 당기는 힘', V(set.R[1])]] : [['기둥 하나를 아래로 당기는 힘', treN(set.R[1])]];
+    return [['당겨서 늘어난 줄의 길이', `${+set.len.toPrecision(6)} m`], ['건 줄의 무게', catKg(q.m * c.L)], ['줄 1 m의 무게', catKg(q.m)], ['줄이 끊어지는 힘', treN(q.Fb)], ['걸 때 힘과 끊어지는 힘의 비', `${bjF(set.Tm / q.Fb * 100)} %`], ...up, ['왼쪽 끝에서 줄의 기울기', catDeg(set.A[0], set.A[1])], ['오른쪽 끝에서 줄의 기울기', catDeg(set.R[0], set.R[1])], ['줄이 가장 낮은 자리 (왼쪽에서)', catMn(set.lowX)], ['건 직후 가장 낮은 높이', treM(set.low)], ...(c.S.some(r => r.side) ? [['바람에 옆으로 밀리는 거리', treM(Math.max(...c.S.map(r => r.side)))]] : [])];
+  },
+  range(c) {
+    const r = c.rng ||= catRange(c.q), h = (t, e) => `<p class="hint${e ? ' err' : ''}" id="catRng">${t}</p>`, b = ' <button class="btn" id="cUse">가장 팽팽하게 걸기</button>';
+    if (r.why === 'weak') return h('이 줄로는 어떻게 걸어도 필요한 안전율이 나오지 않습니다 — 굵은 줄을 쓰거나 짐과 바람을 줄이세요.', 1); if (r.why) return h(cIt('줄이 견디는 가장 팽팽한 처짐', treM(r.f0)) + ' · <span>그래도 땅에서 띄울 높이가 모자랍니다 — 기둥을 높이거나 굵은 줄을 쓰세요.</span>' + b, 1);
+    return h(cIt('걸 수 있는 처짐의 범위', `${treM(r.f0)} ~ ${treM(r.f1 ?? 0.3 * c.q.c)}`) + b);
+  },
+  out(k, c) {
+    const { q } = c, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, u = (v, x) => x === 'N' ? treN(v) : treM(v), B = (on, s) => on ? `<b>${s}</b>` : s, T = (id, H, R) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${H.map((h, i) => id === 'catS' && !i ? `<th>${h}</th>` : n(h)).join('')}</tr></thead><tbody>${R.map(r => `<tr>${r.join('')}</tr>`).join('')}</tbody></table></div>`, side = c.S.some(r => r.side);
+    return `<p class="hint" id="cBest">${this.main(k, c).map(([a, b], i) => i > 1 ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>처진 줄 검사</th>${n('계산값')}${n('한계값')}${n('안전율')}${n('필요한 안전율')}<th>가장 나쁜 때</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(u(r.val, r.u))}${td(u(r.lim, r.u))}${td(bjS(r.s))}${td(r.need)}<td>${CAT_CASE[r.at]}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.ground ? e('catGround', '줄이 땅에 닿습니다 — 이 계산은 땅에 닿지 않을 때만 맞습니다.') : '') + (c.short ? e('catShort', '줄이 두 자리 사이보다 짧아 억지로 늘여야 걸립니다.') : '') + (c.steep ? e('catSteep', '끊어지는 힘의 60 %를 넘습니다 — 줄이 되돌아오지 않게 늘어날 수 있어 처짐이 더 커집니다.') : '') + this.range(c) + catSVG(c)
+      + T('catS', ['계산한 경우', '줄의 온도 (°C)', '처지는 깊이', '가로로 당기는 힘', '건 줄이 받는 가장 큰 힘', '가장 낮은 높이', ...(side ? ['옆으로 밀림'] : [])], c.S.map(r => [`<td>${CAT_CASE[r.id]}</td>`, td(bjF(r.t)), td(treM(r.sag)), td(treN(r.H)), td(treN(r.Tm)), td(treM(r.low)), ...(side ? [td(r.side ? treM(r.side) : '–')] : [])]))
+      + T('catT', ['거는 날 기온 (°C)', '처지는 깊이', '가로로 당기는 힘', '물결이 세 번 돌아오는 시간'], catChart(c).map(r => [td(B(r.on, bjF(r.T))), td(treM(r.sag)), td(treN(r.H)), td(`${bjF(catWave(q, r))} s`)]))
+      + T('catF', ['처지는 깊이', '가로로 당기는 힘', '건 줄이 받는 가장 큰 힘', '안전율', '가장 낮은 높이'], catScan(c).map(r => [td(B(r.on, treM(r.f))), td(treN(r.H)), td(treN(r.T)), td(bjS(r.s)), td(treM(r.low))]));
+  },
+  csvOf(k, c) {
+    const q = s => `"${String(s).replace(/"/g, '""')}"`, nm = (L, a) => Object.fromEntries(L)[a], t = (h, L) => `\n\n${h.join(',')}\n` + L.map(r => r.join(',')).join('\n');
+    return '\ufeff처진 줄 검사,계산값,한계값,단위,안전율,필요한 안전율,가장 나쁜 때,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, bjF(r.s), r.need, q(CAT_CASE[r.at]), r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['건 줄의 종류', nm(CAT_M, k.kind)], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n')
+      + t(['계산한 경우', '줄의 온도 (°C)', '처지는 깊이 (m)', '가로로 당기는 힘 (N)', '건 줄이 받는 가장 큰 힘 (N)', '가장 낮은 높이 (m)', '옆으로 밀림 (m)'], c.S.map(r => [q(CAT_CASE[r.id]), ...[r.t, r.sag, r.H, r.Tm, r.low, r.side].map(bjF)])) + t(['거는 날 기온 (°C)', '처지는 깊이 (m)', '가로로 당기는 힘 (N)', '물결이 세 번 돌아오는 시간 (s)'], catChart(c).map(r => [r.T, r.sag, r.H, catWave(c.q, r)].map(bjF)))
+      + t(['처지는 깊이 (m)', '가로로 당기는 힘 (N)', '건 줄이 받는 가장 큰 힘 (N)', '안전율', '가장 낮은 높이 (m)'], catScan(c).map(r => [r.f, r.H, r.T, r.s, r.low].map(bjF))) + t(['왼쪽에서 간 거리 (m)', '건 직후의 높이 (m)'], c.set.pts(40).map(p => [p[0], p[1] + c.q.hl].map(v => +v.toFixed(4))));
+  },
+  use(k) { const r = catRange(catIn(k)); if (r.f0 == null) throw new Error('이 줄로는 어떻게 걸어도 필요한 안전율이 나오지 않습니다 — 굵은 줄을 쓰거나 짐과 바람을 줄이세요.'); k.by = 's'; k.f = +(r.f0 * 1.002).toPrecision(4); },
+  hint: `<p class="hint">처지는 깊이는 두 자리를 이은 곧은 선에서 줄까지 위아래로 잰 거리입니다. 팽팽하게 걸수록 힘이 빠르게 커집니다 — 처짐이 반이 되면 힘은 두 배쯤 됩니다. 줄은 추울 때 줄어들어 가장 세게 당기고, 더울 때 가장 많이 처집니다.</p><p class="hint">걸 때는 표에서 그날 기온의 처짐에 맞추세요. 한쪽 끝 가까이를 툭 쳐서 물결이 세 번 돌아오는 시간을 재면 자를 대지 않고도 처짐을 알 수 있습니다.</p><p class="hint">무게와 강도, 늘어나는 정도는 흔한 대표값이니 산 줄의 표에 있는 값이 있으면 [직접 입력]으로 넣으세요. 섬유 로프는 온도로 거의 늘지 않는다고 보지만, 힘을 오래 받거나 젖으면 늘어나니 [오래 써서 늘어나는 몫]에 1 ~ 5를 넣어 보세요. 매듭은 로프의 강도를 반까지 줄입니다.</p><p class="hint">바람은 줄에 옆으로 고르게 분다고 봅니다. 바람과 매단 짐이 함께 있는 때는 따로 보지 않습니다. 돌풍의 덜컥거림, 줄의 떨림, 기둥이 휘거나 기우는 것, 짐이 움직이거나 떨어질 때의 충격은 계산하지 않습니다. 사람이 매달리는 줄이나 전기가 흐르는 송전선, 사람이 다니는 곳 위의 줄은 전문가에게 맡기세요.</p>`,
+};
+CALC.cat.args = { span: 'W', rise: 'dh', height: 'hl', sag: 'f', tension: 'H', length: 'L', line: 'kind', d: 'd', lineMass: 'cm', breaking: 'cb', stretch: 'ce', expansion: 'ca', temp: 'T0', hot: 'Th', cold: 'Tc', creep: 'cr', ice: 'ice', wind: 'wv', windTemp: 'Te', load: 'P', loadAt: 'pp', target: 'sf', jointShare: 'je', clearance: 'gc', support: 'Ra' };
+CALC.cat.fix = (q, bad, o) => {
+  const g = ['sag', 'tension', 'length'].filter(a => o[a] != null); if (g.length !== 1) bad('sag·tension·length 가운데 하나만 넣으세요'); q.by = { sag: 's', tension: 'H', length: 'L' }[g[0]]; if (o.span == null) bad('span — 두 자리 사이의 가로 거리(m)를 넣으세요');
+  const L = ['lineMass', 'breaking', 'stretch'], h = [...L, 'expansion'].filter(a => o[a] != null); if (h.length) { if (q.kind && q.kind !== 'custom') bad('line — lineMass·breaking·stretch·expansion과 함께 쓸 수 없습니다'); q.kind = 'custom'; } if (q.kind === 'custom' && L.some(a => o[a] == null)) bad('lineMass·breaking·stretch — 함께 넣으세요');
+};
+function catCalcScript(o) {
+  const { k, c } = calcScript(CALC.cat, 'catenary', o), r = cRd, { q, set } = c, g = catRange(q), V = A => ({ x: r(A[0]), y: r(A[1]) }), one = x => ({ temp: r(x.t), sag: r(x.sag), tension: r(x.H), maxTension: r(x.Tm), left: r(x.TL), right: r(x.TR), lowest: r(x.low), sideways: r(Math.abs(x.side)), length: r(x.len) });
+  return { name: k.name, ok: c.ok, checks: cChecks(c), sag: r(set.sag), tension: r(set.H), length: r(c.L), hungLength: r(set.len), mass: r(q.m * c.L), breaking: r(q.Fb), maxTension: r(c.rows[0].val), lowest: r(catLow(c.S)), lowestAt: r(set.lowX), left: V(set.A), right: V(set.R.map(v => -v)), tightest: r(g.f0), loosest: r(g.f1), cases: Object.fromEntries(c.S.map(x => [x.id, one(x)])), chart: catChart(c).map(x => ({ temp: x.T, sag: r(x.sag), tension: r(x.H), waveTime: r(catWave(q, x)) })), table: catScan(c).map(x => ({ sag: r(x.f), tension: r(x.H), maxTension: r(x.T), safety: r(x.s), lowest: r(x.low) })), points: set.pts(40).map(p => [r(p[0]), r(p[1] + q.hl)]) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -21831,6 +21957,7 @@ cad.pendulum({period(바라는 왕복 시간, 초) 또는 position(매단 점에
 cad.stirling({type:'g'(감마형)|'b'(베타형)|'a'(알파형), d·stroke(디스플레이서 통 안지름과 행정 mm — 알파형은 더운 피스톤), d2·stroke2(동력 피스톤 — 알파형은 찬 피스톤, 베타형은 stroke2만), phase(위상각 °), deadHot·deadRegen·deadCold(남는 부피 cm³), gas:'air'|'he'|'h2'|'n2', hot·cold(기체 온도 °C), pressure(평균 압력 kPa 절대압), rpm, find:'P'(동력)|'p'(압력)|'n'(회전수)|'s'(크기), power(바라는 동력 W), regen(재생기 %), workShare(실제로 남는 비율 %), mechanism(기구 효율 %), leak(새는 열 W), maxPressure(kPa), swing(회전수가 흔들려도 되는 폭 %), save}) → {power(W), idealPower, typicalPower, torque(N·m), efficiency, carnot, heatIn, heatOut, pressure, rpm, scale, d, stroke, d2, stroke2, dead, swept, workPerTurn(J), backWork, pMin, pMax, ratio, pistonSpeed, flywheelJ(kg·m²), bestPhase, bestStroke2, table, runs, checks, ok}  스털링 엔진   cad.stirlings() → 저장한 계산
 cad.parachute({mass(kg)·speed(내려오는 빠르기 m/s)·size(mm) 가운데 둘 — 나머지 하나를 구함, type:'flat'(평평한 둥근 천)|'cone'(원뿔)|'hemi'(반구)|'cross'(십자), coneAngle(°), armRatio(띠의 폭 ÷ 길이), vent(꼭대기 구멍 %), Cd(천 넓이 기준), height(펼치는 높이 m), openSpeed(m/s), openAngle(아래로 기운 각 °), fill(부푸는 거리 ÷ 기준 지름), wind(m/s), altitude(m), temp(°C), maxShock(무게의 몇 배), maxDrift(m), cloth:'ny'|'ny2'|'pes'|'pe'|'cot' 또는 clothMass(g/m²)·clothStrength(N/50 mm), lines(줄 수), lineLength(÷ 기준 지름), lineStrength(N), lineMass(g/m), riser(이음 줄 N), jointShare(%), target(안전율), seam(mm), save}) → {size, speed, mass, force(N), shock, fillTime, heightLost(m), time, drift, energy(J), area(m²), nominal, inflated, vent, lineLength(mm), lineForce, clothForce, clothArea, chuteMass(kg), density, pieces:[{count, width, length, sew, cut}], table, checks, ok}  낙하산   cad.parachutes() → 저장한 계산
 cad.trebuchet({weight(추 kg)·mass(던질 물건 kg)·range(바라는 거리 m) 가운데 둘 이상 — 빠진 하나를 구함, type:'hang'(매단 추 + 줄)|'fix'(팔에 붙인 추 + 줄)|'cup'(줄 없이 컵), shortArm·longArm(축에서 추·팔 끝까지 mm), sling(줄 길이), hanger(추를 매단 길이), pivot(축 높이), tip(장전할 때 팔 끝 높이), release(놓는 순간 나는 방향 ° — 빼면 가장 멀리 가는 때), weightMat:'steel'|'conc'|'sand'|'water'|'lead' 또는 weightDensity(kg/m³), shot:'water'|'pump'|'clay'|'wood'|'tennis'|'stone' 또는 shotDensity, Cd, armMat:'pine'|'oak'|'ply'|'al'|'steel' 또는 armDensity·armStrength(MPa), armWidth, armDepth, armMass(kg), axle(축 지름), axleMu, troughMu, cord(줄 한 가닥 N), jointShare(%), target(안전율), wind(뒤에서 부는 바람 m/s), altitude(m), temp(°C), save}) → {range(m), weight, mass, speed, release, pinAngle(팔과 줄 사이 °), armAngle, time, height, top, flight, impact, energy(J), efficiency, rangeHigh, rangeLow, vacuum, bestSling:{sling, range}, weightSize, shotSize, armMass, holdForce, axleForce, cordForce(N), armStress(MPa), slack, table, slings, checks, ok}  투석기   cad.trebuchets() → 저장한 계산
+cad.catenary({span(두 자리의 가로 거리 m), rise(오른쪽이 높은 만큼 m), height(왼쪽 높이 m), sag(처지는 깊이 m)·tension(가로 힘 N)·length(당기지 않은 줄 길이 m) 가운데 하나, line:'wr'(와이어로프)|'ss'(스테인리스)|'zn'(철선)|'cu'(구리)|'al'(송전선)|'pes'|'ny'|'pp'(섬유 로프)|'ch'(사슬), d(지름 mm) 또는 lineMass(g/m)·breaking(kN)·stretch(1 % 늘이는 힘 N)·expansion(10⁻⁶/°C), temp(거는 날 °C), hot·cold(°C), creep(오래 써서 늘어나는 %), wind(m/s), ice(mm), windTemp(°C), load(짐 kg), loadAt(왼쪽부터 %), jointShare(%), target(안전율), clearance(땅에서 띄울 높이 m), support(기둥이 견디는 N), save}) → {sag, tension, length, hungLength, mass(kg), breaking, maxTension(N), lowest, lowestAt(m), left·right:{x, y}(기둥을 당기는 힘 N), tightest·loosest(걸 수 있는 처짐 m), cases:{set, hot, cold, wind, lhot, lcold}, chart:[{temp, sag, tension, waveTime}], table, points:[[x, 높이]], checks, ok}  처진 줄(현수선)   cad.catenaries() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -23053,6 +23180,8 @@ function scriptAPI(logf) {
     parachutes(list) { return calcList('chute', 'parachutes', list); },
     trebuchet(o) { sync(); const r = treCalcScript(o); if (o.save) stale = true; return r; }, // 투석기: 팔 길이·추 무게 → 날아가는 거리
     trebuchets(list) { return calcList('tre', 'trebuchets', list); },
+    catenary(o) { sync(); const r = catCalcScript(o); if (o.save) stale = true; return r; }, // 처진 줄: 거리와 처짐·힘·길이 → 온도·바람·짐에 따른 힘
+    catenaries(list) { return calcList('cat', 'catenaries', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -27074,6 +27203,7 @@ function command(c) {
     case 'stircalc': return openCalc(CALC.stir);
     case 'chutecalc': return openCalc(CALC.chute);
     case 'trecalc': return openCalc(CALC.tre);
+    case 'catcalc': return openCalc(CALC.cat);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
