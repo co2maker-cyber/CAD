@@ -17429,6 +17429,114 @@ function weCalcScript(o) {
   const { k, c } = calcScript(CALC.weir, 'weir', o), r = cRd, m = v => r(v * 1e3), u = c.q.u;
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: x.val === Infinity ? 'infinite' : m(x.val), limit: m(x.lim), ok: x.ok }])), flow: r(c.Q / u), unit: k.qu, head: m(c.h), ...(weV(k.kind) ? { angle: r(c.q.th) } : { width: m(c.q.b) }), surface: m(c.W), flowFull: r(c.top / u), flowLeast: c.low == null ? null : r(c.low / u), approach: r(c.va), gauge: m(c.gauge), error: r(c.u), inRange: c.u != null, warnings: Object.keys(c.off).filter(a => c.off[a]), table: weScan(c).map(x => ({ head: m(x.h), flow: r(x.Q / u) })) };
 }
+// ---------------------------------------------------------------- 진자·추시계 계산
+// state.pendcalcs = [{name, goal, Tt, s, rs, w, t, rm, rhoR, aR, e, Lr, bs, D, H, bm, rhoB, aB, mb, sup, mn, pt, tv, A, dA, dT, er, lat, alt, Q}] — 숫자 칸은 변수 수식 가능
+// 막대 + 추 + 너트(점)를 한 덩어리로 보고 매단 점 둘레의 관성 I와 중력 모멘트 G로 왕복 시간을 구함: T = 2π√(I/(g·G)) ÷ agm(1, cos(A/2)). 안쪽 계산은 SI 단위, z = 매단 점에서 아래로
+const PEN_GOAL = [['s', '추를 달 자리'], ['T', '흔들리는 시간']], PEN_RS = [['flat', '납작한 막대'], ['round', '둥근 막대']], PEN_BS = [['disk', '원판 추'], ['lens', '렌즈 추'], ['ball', '공 모양 추'], ['cyl', '세운 원통 추']], PEN_SUP = [['bot', '추 바닥을 받침'], ['mid', '추 가운데를 받침']];
+const PEN_MATS = { steel: ['강철', 7.85, 11.5], ss: ['스테인리스강', 7.93, 17.3], brass: ['황동', 8.5, 19], al: ['알루미늄', 2.7, 23.6], fc: ['주철', 7.2, 10.5], lead: ['납 (순납)', 11.34, 28.9], invar: ['인바 (니켈 강)', 8.1, 1.2], wood: ['나무 (결 방향)', 0.5, 4], quartz: ['석영 유리', 2.2, 0.5], custom: ['직접 입력', 7.85, 11.5] }, PEN_M = Object.entries(PEN_MATS).map(([a, b]) => [a, b[0]]); // [이름, 밀도 g/cm³, 선팽창 10⁻⁶/°C] 대표값
+const PEN_DEF = { goal: 's', Tt: 2, s: 1000, rs: 'flat', w: 20, t: 8, rm: 'wood', rhoR: 7.85, aR: 11.5, e: 20, Lr: '', bs: 'disk', D: 120, H: 25, bm: 'brass', rhoB: 7.85, aB: 11.5, mb: '', sup: 'bot', mn: 20, pt: 1, tv: 10, A: 2, dA: 10, dT: 10, er: 5, lat: 37.5, alt: 50, Q: '' };
+const PEN_DAY = 86400, penAgm = (a, b) => { for (let i = 0; i < 40 && Math.abs(a - b) > 1e-15 * a; i++) [a, b] = [(a + b) / 2, Math.sqrt(a * b)]; return a; };
+const penG = (lat, alt) => { const s = Math.sin(lat * DEG) ** 2; return 9.7803253359 * (1 + 0.00193185265241 * s) / Math.sqrt(1 - 0.00669437999013 * s) - 3.086e-6 * alt; }; // 위도의 중력(WGS84) − 높이 보정
+// 추의 부피와 가운데 둘레 관성(밀도 1): 추 전체에서 막대가 지나는 구멍을 뺌
+function penBob(q) {
+  const R = q.D / 2, h = q.h, cyl = q.bs === 'cyl', half = q.H / 2, S = (R * R + half * half) / (2 * half); let V = 0, J = 0; // S = 렌즈 겉면의 구 반지름
+  const y = r => q.bs === 'disk' ? half : Math.max(0, Math.sqrt(Math.max(0, S * S - r * r)) - (S - half)), rad = v => q.bs === 'disk' ? R : Math.sqrt(Math.max(0, S * S - (v + S - half) ** 2)); // 반지름 r의 반 두께, 두께 자리 v의 반지름
+  if (cyl) { V = Math.PI * R * R * q.H; J = V * (3 * R * R + q.H * q.H) / 12; } else { const n = 200; for (let i = 0; i <= n; i++) { const u = i / n * Math.PI / 2, r = R * Math.sin(u), c = (i % n ? i % 2 ? 4 : 2 : 1) * Math.PI / 2 / n / 3 * 4 * Math.PI * r * y(r) * R * Math.cos(u); V += c; J += c * r * r; } }
+  let v = 0, j = 0; const n = 24, add = (x, yy, a) => { const c = cyl ? h : Math.sqrt(Math.max(0, rad(Math.abs(yy)) ** 2 - x * x)); v += a * 2 * c; j += a * 2 * c * (c * c / 3 + x * x); };
+  if (q.rs === 'flat') for (let i = 0; i < n; i++) for (let m = 0; m < n; m++) add(q.w * ((i + 0.5) / n - 0.5), q.t * ((m + 0.5) / n - 0.5), q.w * q.t / n / n);
+  else for (let i = 0; i < n; i++) for (let m = 0; m < 2 * n; m++) { const r = q.w / 2 * Math.sqrt((i + 0.5) / n), a = Math.PI * (m + 0.5) / n; add(r * Math.cos(a), r * Math.sin(a), Math.PI * q.w * q.w / 8 / n / n); }
+  return { V: V - v, J: J - j };
+}
+function penIn(k) {
+  const mm = (p, l, lo = 0, hi = 1e4, open = true) => cNum(k, p, l, lo, hi, open) / 1e3, opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), flat = k.rs === 'flat';
+  const mat = (m, a, b, who) => k[m] === 'custom' ? [cNum(k, a, who + ' 밀도 (g/cm³)', 0, 30, true) * 1e3, cNum(k, b, who + ' 선팽창 계수 (10⁻⁶/°C)', -10, 300) * 1e-6] : [PEN_MATS[k[m]][1] * 1e3, PEN_MATS[k[m]][2] * 1e-6];
+  const q = { goal: k.goal, rs: k.rs, bs: k.bs, sup: k.sup, w: mm('w', flat ? '막대 폭 (mm)' : '막대 지름 (mm)', 0, 1000), D: mm('D', '추 지름 (mm)'), e: mm('e', '매단 점 위로 나온 막대 (mm)', 0, 1e4, false) }; q.t = flat ? mm('t', '막대 두께 (mm)', 0, 1000) : q.w;
+  q.H = k.bs === 'ball' ? q.D : mm('H', k.bs === 'cyl' ? '추 높이 (mm)' : '추 두께 (mm)'); q.h = k.bs === 'cyl' ? q.H / 2 : q.D / 2; [q.rr, q.ar] = mat('rm', 'rhoR', 'aR', '막대'); [q.rb, q.ab] = mat('bm', 'rhoB', 'aB', '추');
+  if (k.bs === 'lens' && q.H > q.D * (1 + 1e-9)) throw new Error('렌즈 추의 두께가 지름보다 두껍습니다 — 공 모양 추를 고르거나 두께를 줄이세요');
+  if (k.bs === 'cyl' ? Math.hypot(q.w, flat ? q.t : 0) > 0.9 * q.D : q.t > 0.9 * q.H || q.w > 0.9 * q.D) throw new Error('막대가 추를 꿰기에 너무 굵습니다 — 추를 키우거나 막대를 가늘게 하세요');
+  q.Tt = k.goal === 's' ? cNum(k, 'Tt', '바라는 왕복 시간 (초)', 0, 60, true) : opt('Tt', '바라는 왕복 시간 (초)', 60); if (k.goal === 'T') q.s = mm('s', '매단 점에서 추 가운데까지 (mm)', 0, 1e5);
+  const L = opt('Lr', '매단 점 아래 막대 길이 (mm)', 1e5); q.Lr = L && L / 1e3; const mb = opt('mb', '추 무게를 잰 값 (kg)', 1e5); q.mn = cNum(k, 'mn', '너트 무게 (g)', 0, 1e5) / 1e3; q.pt = mm('pt', '너트 피치 (mm)', 0, 20); q.tv = mm('tv', '너트로 옮길 거리 (위아래로, mm)', 0, 1000, false);
+  q.A = cNum(k, 'A', '한쪽으로 흔들리는 각 (°)', 0, 90, true) * DEG; q.dA = cNum(k, 'dA', '흔들림이 줄어드는 비율 (%)', 0, 90) / 100; q.dT = cNum(k, 'dT', '온도가 변하는 폭 (± °C)', 0, 100); q.er = cNum(k, 'er', '하루에 틀려도 되는 시간 (초)', 0, PEN_DAY, true); q.g = penG(cNum(k, 'lat', '위도 (°, 남쪽은 −)', -90, 90), cNum(k, 'alt', '해발 높이 (m)', -500, 9000)); q.air = 1.204 * Math.exp(-exprValue(k.alt) / 8400); q.Q = opt('Q', '흔들림 품질 Q', 1e7);
+  const B = penBob(q); q.V = B.V; q.mb = mb || q.rb * B.V; q.J = q.mb / B.V * B.J; q.S = q.rs === 'flat' ? q.w * q.t : Math.PI * q.w * q.w / 4; return q;
+}
+const penLr = (q, s) => q.Lr || s + q.h + q.tv + 0.01; // 막대 길이를 비우면 너트가 움직일 자리 + 10 mm
+// 추 가운데가 s에 있을 때 [왕복 시간, 관성 I, 중력 모멘트 G, 막대 무게]. L = 막대 길이, dT = 온도 차, A = 한쪽 흔들림 각
+function penRun(q, s, L, dT = 0, A = q.A) {
+  const kr = 1 + q.ar * dT, kb = 1 + q.ab * dT, zn = (s + q.h) * kr, z = q.sup === 'bot' ? zn - q.h * kb : s * kr, l = (L + q.e) * kr, c = (L - q.e) / 2 * kr, m = q.rr * q.S * (L + q.e);
+  const I = m * ((l * l + (q.w * kr) ** 2 * (q.rs === 'flat' ? 1 : 0.75)) / 12 + c * c) + q.J * kb * kb + q.mb * z * z + q.mn * zn * zn, G = m * c + q.mb * z + q.mn * zn - q.air * (q.S * (L + q.e) * c + q.V * z);
+  return { T: G > 0 ? 2 * Math.PI * Math.sqrt(I / (q.g * G)) / penAgm(1, Math.cos(A / 2)) : Infinity, I, G, m };
+}
+function penSolve(q, Tt, fix) { // 바라는 시간 → 추 자리 (fix = 막대 길이를 그대로 둠). 가장 빠른 자리보다 아래쪽 답만 봄
+  const f = s => penRun(q, s, fix || penLr(q, s)).T, L = fix || q.Lr, a = q.h * 1.0001, b = L ? L - q.h : 2000; if (!(b > a)) return 'short'; const n = 240, at = i => a * (b / a) ** (i / n); let j = 0, v = Infinity;
+  for (let i = 0; i <= n; i++) { const x = f(at(i)); if (x < v) { v = x; j = i; } } if (v > Tt) return 'fast'; if (f(b) < Tt) return 'short'; let lo = at(j), hi = b; for (let i = 0; i < 100; i++) { const m = (lo + hi) / 2; if (f(m) < Tt) lo = m; else hi = m; } return (lo + hi) / 2;
+}
+const penRate = (T, t) => PEN_DAY * (T / t - 1); // 왕복 시간이 t일 때 T로 세는 시계가 하루에 빨라지는 초
+function penCalc(k) {
+  const q = penIn(k); let s = q.s;
+  if (q.goal === 's') { s = penSolve(q, q.Tt); if (s === 'fast') throw new Error('이 막대와 추로는 이렇게 빨리 흔들 수 없습니다 — 추를 작게 하거나 바라는 시간을 늘리세요'); if (s === 'short') throw new Error('막대가 짧아 이렇게 느리게 흔들 수 없습니다 — 막대 길이를 늘리거나 비워 두세요'); }
+  if (!(s > q.h)) throw new Error('추의 꼭대기가 매단 점보다 위에 있습니다 — 추를 내리거나 작게 하세요');
+  const L = penLr(q, s), at = (...a) => penRun(q, s, L, ...a), r = at(), T = r.T; if (!isFinite(T)) throw new Error('무게 중심이 매단 점보다 위에 있어 흔들리지 않습니다'); const T0 = T * penAgm(1, Math.cos(q.A / 2)), rate = x => penRate(T, x);
+  const move = d => s - d > 0 ? rate(penRun(q, s - d, L).T) : NaN, hot = rate(at(q.dT).T), cold = rate(at(-q.dT).T), arc = rate(at(0, q.A * (1 - q.dA)).T), M = r.m + q.mb + q.mn, E = q.g * r.G * (1 - Math.cos(q.A));
+  const rows = [{ id: 'fit', val: (s + q.h + q.tv) * 1e3, lim: L * 1e3, u: 'mm' }]; let to = null;
+  if (q.goal === 'T' && q.Tt) { to = penSolve(q, q.Tt, L); if (typeof to === 'string') to = null; rows.push({ id: 'adj', val: to == null ? Infinity : Math.abs(to - s) * 1e3, lim: q.tv * 1e3, u: 'mm' }); }
+  rows.push({ id: 'temp', val: Math.max(Math.abs(hot), Math.abs(cold)), lim: q.er, u: 's' }, { id: 'arc', val: Math.abs(arc), lim: q.er, u: 's' }); for (const x of rows) x.ok = x.val <= x.lim * (1 + 1e-9);
+  const lose = q.Q ? 2 * Math.PI * E / q.Q * PEN_DAY / T : null, sw = q.bs === 'cyl' ? 2 * ((s + q.h) * Math.sin(q.A) + q.D / 2 * Math.cos(q.A)) : 2 * (s * Math.sin(q.A) + q.D / 2);
+  return { q, s, L, T, T0, M, mr: r.m, I: r.I, G: r.G, cg: (r.m * (L - q.e) / 2 + q.mb * s + q.mn * (s + q.h)) / M, Leq: q.g * (T0 / 2 / Math.PI) ** 2, turn: move(q.pt), up: move(q.tv), down: move(-q.tv), move, to, dev: q.Tt ? penRate(q.Tt, T) : null, deg: rate(at(1).T), hot, cold, arc, circ: rate(T0), airS: PEN_DAY * (Math.sqrt((r.G + q.air * (q.S * (L + q.e) * (L - q.e) / 2 + q.V * s)) / r.G) - 1), E, lose, sw, rows, ok: rows.every(x => x.ok) };
+}
+const penSec = v => !isFinite(v) ? '–' : `${v > 0 ? '+' : ''}${bjF(v)} s`, penT = v => `${+v.toPrecision(7)} s`, penMm = v => `${+(v * 1e3).toFixed(2)} mm`, penKg = v => v < 1 ? `${bjF(v * 1e3)} g` : `${bjF(v)} kg`;
+const penMove = c => c.q.tv > 0 ? [1, 0.5, 0, -0.5, -1].map(i => ({ d: i * c.q.tv, r: c.move(i * c.q.tv) })) : [];
+const penMats = c => Object.keys(PEN_MATS).filter(m => m !== 'custom' && m !== 'lead').map(m => { const q = { ...c.q, rr: PEN_MATS[m][1] * 1e3, ar: PEN_MATS[m][2] * 1e-6 }, T = penRun(q, c.s, c.L).T; return { m, one: penRate(T, penRun(q, c.s, c.L, 1).T), all: penRate(T, penRun(q, c.s, c.L, q.dT).T) }; });
+function penToSketch(k) { // 앞에서 본 모습: 막대 네모 + 추 (매단 점 = 막대 가운데 선 위)
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = penCalc(k), { q } = c, m = 1e3, bb = entBox(D.getEnts()), R = Math.max(q.D, q.w) / 2 * m, x0 = (bb ? bb.x1 + 20 : 0) + R, y0 = c.L * m, v = x => +x.toFixed(4), box = (a, y1, y2) => ({ type: 'pline', closed: true, pts: [[-a, y1], [a, y1], [a, y2], [-a, y2]].map(p => ({ x: v(x0 + p[0]), y: v(y0 + p[1]) })) }), w = q.w / 2 * m;
+  return D.addEnts([box(w, -c.L * m, q.e * m), q.bs === 'cyl' ? box(q.D / 2 * m, -(c.s + q.h) * m, -(c.s - q.h) * m) : { type: 'circle', c: { x: v(x0), y: v(y0 - c.s * m) }, r: v(q.D / 2 * m) }]);
+}
+function penSVG(c) { // 눕혀 그린 진자: 왼쪽 = 매단 점, 오른쪽 = 아래
+  const { q } = c, m = 1e3, n = v => +v.toFixed(1), t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, end = Math.max(c.L, c.s + q.h) + q.e, R = Math.max(q.D, q.w) / 2, k = Math.min(560 / end, 75 / R), X = z => 40 + (z + q.e) * k, y = 12 + R * k, W = Math.max(1.5, q.w * k), H = y + R * k + 40, yb = H - 22;
+  const bob = q.bs === 'cyl' ? `<rect class="shS" x="${n(X(c.s - q.h))}" y="${n(y - R * k)}" width="${n(2 * q.h * k)}" height="${n(q.D * k)}"/>` : `<circle class="shS" cx="${n(X(c.s))}" cy="${n(y)}" r="${n(q.D / 2 * k)}"/>`;
+  return `<div class="shg"><figure><figcaption><span>눕혀 그린 진자 (왼쪽이 매단 점)</span></figcaption><svg viewBox="0 0 640 ${n(H)}" translate="no" aria-hidden="true" id="penFig"><rect class="shA" x="${n(X(-q.e))}" y="${n(y - W / 2)}" width="${n((c.L + q.e) * k)}" height="${n(W)}"/>${bob}<path class="shL" d="M${n(X(c.s + q.h) + 2)} ${n(y - W / 2 - 5)}V${n(y + W / 2 + 5)}"/><circle class="shD" cx="${n(X(0))}" cy="${n(y)}" r="4"/><path class="shB" stroke-dasharray="4 3" d="M${n(X(0))} ${n(y + 6)}V${n(yb + 4)}M${n(X(c.s))} ${n(y)}V${n(yb + 4)}"/><path class="shB" d="M${n(X(0))} ${n(yb)}H${n(X(c.s))}"/>${t((X(0) + X(c.s)) / 2, H - 5, `${+(c.s * m).toFixed(1)} mm`)}</svg></figure></div>`;
+}
+CALC.pend = {
+  key: 'pendcalcs', pre: 'PN', def: PEN_DEF, blank: new Set(['Tt', 'Lr', 'mb', 'Q']), sel: { goal: PEN_GOAL, rs: PEN_RS, bs: PEN_BS, rm: PEN_M, bm: PEN_M, sup: PEN_SUP }, calc: penCalc, title: '진자·추시계 계산', csv: 'draftline-pendulum.csv', i: 0, msg: '',
+  words: ['계산할 진자', '진자 계산 추가', '진자 이름', '이 진자 계산 지우기', '막대와 추의 모양을 넣으면 한 번 갔다 오는 시간을, 바라는 시간을 넣으면 추를 달 자리를 구합니다. 온도와 흔들림에 따라 시계가 틀리는 정도도 알려 줍니다. [진자 계산 추가]를 누르세요.'],
+  checks: { fit: '너트를 끝까지 내렸을 때 추 바닥', adj: '바라는 시간에 맞추려 추를 옮길 거리', temp: '온도가 변할 때 하루에 틀리는 시간', arc: '흔들림이 줄 때 하루에 틀리는 시간' },
+  acts: [['진자의 앞모습을 스케치로', k => { penToSketch(k); closeSheet(); regen(); flash('진자의 앞모습을 스케치에 넣었습니다 — 막대와 추를 따로 돌출하세요'); }]],
+  changed(k, f) { if (f === 'goal' && k.goal === 's' && k.Tt === '') k.Tt = PEN_DEF.Tt; },
+  form(k) {
+    let L = ''; try { const q = penIn({ ...k, Lr: '' }), s = q.goal === 's' ? penSolve(q, q.Tt) : q.s; if (s > 0) L = String(+(penLr(q, s) * 1e3).toFixed(1)); } catch (_) {} let mb = ''; try { mb = bjF(penIn({ ...k, mb: '' }).mb); } catch (_) {}
+    const cu = (m, a, b, who) => k[m] === 'custom' ? [[a, who + ' 밀도 (g/cm³)'], [b, who + ' 선팽창 계수 (10⁻⁶/°C)']] : [];
+    return [['흔들리는 시간', [['goal', '구할 값', PEN_GOAL], ['Tt', '바라는 왕복 시간 (초)', '–'], ...(k.goal === 'T' ? [['s', '매단 점에서 추 가운데까지 (mm)']] : []), ['A', '한쪽으로 흔들리는 각 (°)']]],
+      ['막대 치수', [['rs', '막대 모양', PEN_RS], ...(k.rs === 'flat' ? [['w', '막대 폭 (mm)'], ['t', '막대 두께 (mm)']] : [['w', '막대 지름 (mm)']]), ['rm', '진자 막대 재질', PEN_M], ...cu('rm', 'rhoR', 'aR', '막대'), ['e', '매단 점 위로 나온 막대 (mm)'], ['Lr', '매단 점 아래 막대 길이 (mm)', L]]],
+      ['추와 너트', [['bs', '추 모양', PEN_BS], ['D', '추 지름 (mm)'], ...(k.bs === 'ball' ? [] : [['H', k.bs === 'cyl' ? '추 높이 (mm)' : '추 두께 (mm)']]), ['bm', '추 재질', PEN_M], ...cu('bm', 'rhoB', 'aB', '추'), ['mb', '추 무게를 잰 값 (kg)', mb], ['sup', '너트가 받치는 곳', PEN_SUP], ['mn', '너트 무게 (g)'], ['pt', '너트 피치 (mm)'], ['tv', '너트로 옮길 거리 (위아래로, mm)']]],
+      ['시계가 놓이는 곳', [['lat', '위도 (°, 남쪽은 −)'], ['alt', '해발 높이 (m)'], ['dT', '온도가 변하는 폭 (± °C)'], ['dA', '흔들림이 줄어드는 비율 (%)'], ['er', '하루에 틀려도 되는 시간 (초)'], ['Q', '흔들림 품질 Q', '–']]]];
+  },
+  main: c => [['추를 달 자리 (매단 점에서 추 가운데)', penMm(c.s)], ['한 번 갔다 오는 시간', penT(c.T)]],
+  info(k, c) {
+    const { q } = c;
+    return [...(c.dev == null || q.goal === 's' ? [] : [['바라는 시간과 견주어 하루에 틀리는 시간', penSec(c.dev)]]), ...(c.to == null ? [] : [['바라는 시간이 되는 추 자리', penMm(c.to)]]), ['한 시간에 똑딱이는 수', bjF(7200 / c.T)], ['같은 시간의 이상적인 진자 길이', penMm(c.Leq)], ['너트를 한 바퀴 올리면 하루에', penSec(c.turn)], ...(c.turn > 0 ? [['하루 1초를 바꾸는 너트 각', `${bjF(360 / c.turn)}°`]] : []), ['1°C 더워지면 하루에', penSec(c.deg)], ['흔들림이 커서 하루에 늦는 시간', `${bjF(c.circ)} s`], ['공기 부력으로 하루에 늦는 시간', `${bjF(c.airS)} s`], ['막대 무게', penKg(c.mr)], ['추 무게', penKg(q.mb)], ['전체 무게', penKg(c.M)], ['매단 점에서 무게 중심까지', penMm(c.cg)], ['막대 전체 길이', penMm(c.L + q.e)], ['추가 쓸고 지나는 폭', penMm(c.sw)], ['이곳의 중력', `${q.g.toFixed(4)} m/s²`], ['흔들림에 든 에너지', `${bjF(c.E * 1e3)} mJ`], ...(c.lose == null ? [] : [['하루에 채워 줄 에너지', `${bjF(c.lose)} J`], ['1 kg 무게추가 하루에 내려오는 거리', penMm(c.lose / q.g)]])];
+  },
+  out(k, c) {
+    const { q } = c, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, v = (x, u) => x === Infinity ? '∞' : `${bjF(x)} ${u}`, name = m => PEN_MATS[m][0], mv = penMove(c);
+    return `<p class="hint" id="cBest">${this.main(c).map(([a, b], i) => i === (q.goal === 's' ? 0 : 1) ? `<b>${cIt(a, b)}</b>` : cIt(a, b)).join(' · ')}${q.goal === 's' ? ' <button class="btn" id="cUse">이 자리로 추를 정하기</button>' : ''}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>진자 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(v(r.val, r.u))}${td('≤ ' + v(r.lim, r.u))}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (q.A > 10 * DEG * (1 + 1e-9) ? e('penA', '흔들리는 각이 큽니다 — 흔들림이 조금만 변해도 시간이 많이 달라지고 공기 저항도 커집니다. 정확한 시계는 1 ~ 3°로 흔듭니다.') : '') + (k.rm === 'wood' ? e('penW', '나무는 습기를 먹으면 길이와 무게가 변합니다 — 온도보다 더 크게 틀릴 수 있으니 잘 말린 곧은결 나무에 칠을 하세요.') : '')
+      + penSVG(c)
+      + (mv.length ? `<div class="cfgwrap"><table class="xtable" id="penM"><thead><tr>${n('추를 올린 거리')}${n('너트를 돌린 수')}${n('하루에 빨라지는 시간')}</tr></thead><tbody>${mv.map(r => `<tr>${td(`${r.d > 0 ? '+' : ''}${penMm(r.d)}`)}${td(bjF(r.d / q.pt))}${td(penSec(r.r))}</tr>`).join('')}</tbody></table></div>` : '')
+      + `<div class="cfgwrap"><table class="xtable" id="penT"><thead><tr><th>막대를 바꾸면</th>${n('1°C 더워지면 하루에')}${n('온도가 가장 높을 때 하루에')}</tr></thead><tbody>${penMats(c).map(r => `<tr><td>${name(r.m)}</td>${td(penSec(r.one))}${td(penSec(r.all))}</tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, F = v => v === Infinity ? '∞' : bjF(v), nm = (L, a) => Object.fromEntries(L)[a]; return '\ufeff진자 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), F(r.val), F(r.lim), r.u, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['막대 모양', nm(PEN_RS, k.rs)], ['진자 막대 재질', nm(PEN_M, k.rm)], ['추 모양', nm(PEN_BS, k.bs)], ['추 재질', nm(PEN_M, k.bm)], ...this.main(c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n') + '\n\n추를 올린 거리 (mm),너트를 돌린 수,하루에 빨라지는 시간 (s)\n' + penMove(c).map(r => [bjF(r.d * 1e3), bjF(r.d / c.q.pt), isFinite(r.r) ? bjF(r.r) : ''].join(',')).join('\n'); },
+  use: k => { k.s = +(penCalc(k).s * 1e3).toFixed(3); k.goal = 'T'; },
+  hint: `<p class="hint">왕복 시간은 왼쪽 끝에서 오른쪽으로 갔다가 돌아오는 시간입니다. 2초로 하면 한 번 똑딱일 때마다 1초가 갑니다. 막대와 추의 두께까지 넣은 관성으로 셈하므로 실로 매단 점으로 보는 식보다 정확하지만, 마지막은 시계를 며칠 돌려 보고 너트로 맞추세요.</p><p class="hint">+는 시계가 빨라지고 −는 늦어진다는 뜻입니다. 추를 올리면 빨라집니다. 추 바닥을 받치면 더울 때 추가 위로 늘어나 막대가 늘어난 만큼을 조금 되돌립니다.</p><p class="hint">매단 점은 얇은 판 스프링이 휘는 곳이나 칼날이 닿는 곳입니다. 판 스프링의 탄성, 진자와 함께 움직이는 공기, 톱니가 미는 힘, 매단 곳의 흔들림은 넣지 않았습니다 — 하루에 몇 초에서 몇십 초까지 달라질 수 있습니다.</p><p class="hint">흔들림 품질 Q는 가만히 두었을 때 흔들림이 얼마나 오래 가는지를 나타냅니다. 흔들리는 폭이 절반이 될 때까지 센 왕복 수에 4.53을 곱하면 됩니다. 채워 줄 에너지에는 톱니바퀴의 마찰이 들어 있지 않습니다. 밀도와 선팽창 계수는 대표값이라 재료마다 다릅니다.</p>`,
+};
+CALC.pend.args = { period: 'Tt', position: 's', swing: 'A', rod: 'rs', width: 'w', thick: 't', rodMat: 'rm', rodDensity: 'rhoR', rodExpansion: 'aR', above: 'e', rodLength: 'Lr', bob: 'bs', bobD: 'D', bobH: 'H', bobMat: 'bm', bobDensity: 'rhoB', bobExpansion: 'aB', bobMass: 'mb', support: 'sup', nutMass: 'mn', pitch: 'pt', travel: 'tv', latitude: 'lat', altitude: 'alt', tempRange: 'dT', swingDrop: 'dA', allow: 'er', Q: 'Q' };
+CALC.pend.fix = (q, bad, o) => {
+  if (o.period == null && o.position == null) bad('period나 position을 넣으세요'); q.goal = o.position == null ? 's' : 'T'; if (q.goal === 'T' && o.period == null) q.Tt = '';
+  if (q.rs === 'round' && o.thick != null) bad("thick — rod:'round'에서는 쓰지 않는 항목입니다"); if (q.bs === 'ball' && o.bobH != null) bad("bobH — bob:'ball'에서는 쓰지 않는 항목입니다");
+  for (const [m, w] of [['rm', 'rod'], ['bm', 'bob']]) if (o[w + 'Density'] != null || o[w + 'Expansion'] != null) { if (q[m] && q[m] !== 'custom') bad(`${w}Mat — ${w}Density·${w}Expansion과 함께 쓸 수 없습니다`); q[m] = 'custom'; }
+};
+function penCalcScript(o) {
+  const { k, c } = calcScript(CALC.pend, 'pendulum', o), r = cRd, m = v => r(v == null ? null : v * 1e3);
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), period: r(c.T), smallSwing: r(c.T0), position: m(c.s), positionFor: m(c.to), rate: r(c.dev), beats: r(7200 / c.T), idealLength: m(c.Leq), perTurn: r(c.turn), faster: r(isFinite(c.up) ? c.up : null), slower: r(c.down), perDegree: r(c.deg), hot: r(c.hot), cold: r(c.cold), swingDrop: r(c.arc), swingLoss: r(c.circ), airLoss: r(c.airS), inertia: r(c.I), rodMass: r(c.mr), bobMass: r(c.q.mb), mass: r(c.M), center: m(c.cg), rodLength: m(c.L), sweep: m(c.sw), gravity: r(c.q.g), energy: r(c.E), energyPerDay: r(c.lose), materials: Object.fromEntries(penMats(c).map(x => [x.m, r(x.one)])) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -20507,6 +20615,7 @@ cad.heatExchanger({kind:'dbl'(이중관)|'shell'(다관식), flow:'counter'|'par
 cad.flowMeter({kind:'mach'(깎은 벤투리)|'cast'(주물 벤투리)|'weld'(용접 벤투리)|'ori'(오리피스판)|'noz'(ISA 노즐), D(관 안지름 mm) 또는 bodies:관 바디 id, flow(유량 L/min)·dp(압력 차이, unit:'kPa'|'mm'(물기둥)|'bar')·d(좁은 곳 지름 mm) 가운데 둘 — 나머지 하나를 구함, taps:'corner'|'D'|'flange'(오리피스판), fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt)·kappa(기체의 비열비), temp, pressure(앞 압력 kPa 절대압), C(직접 잰 유출 계수), gauge(압력계 최대 눈금 kPa), accuracy(%), maxLoss(kPa), wall, plateD, save}) → {flow, mass(kg/s), dp(kPa), d, beta, C, expansibility, Re, speed, throatSpeed, loss(kPa), inRange, error(%), straight(곧게 둘 길이 mm), others, checks, ok}  벤투리·오리피스 유량계   cad.flowMeters() → 저장한 계산
 cad.muffler({kind:'exp'(넓은 통 하나)|'two'(넓은 통 둘)|'helm'(목 달린 옆 통)|'side'(막힌 옆 관), d(관 안지름 mm) 또는 bodies:관 바디 id, 넓은 통: dOut(나가는 관), D(통 안지름), length(통 길이), inletIn·outletIn(관이 통 안으로 들어간 길이), position:'mid'|'off', wall   둘이면 length2, linkD·linkL(두 통을 잇는 관)   옆 통: D, length, neckD, neckL, necks   옆 관: branchD, length   줄일 소리: freq(Hz) 또는 source:'e4'(4행정)|'e2'(2행정·압축기)|'fan'(팬)과 rpm·count(실린더 수 또는 날개 수), temp(°C), soundSpeed(m/s), target(바라는 줄임 dB), flow(L/min), maxLoss(kPa), save}) → {freq, loss(dB), resonance, peak, over10(10 dB 넘게 줄이는 범위), pass(지나가는 높이), maxFreq, inRange, bestLength(mm), bestLoss, octaves, harmonics, pressureLoss(kPa), speed, volume(L), checks, ok}  소음기   cad.mufflers() → 저장한 계산
 cad.weir({kind:'rect'(네모난 홈)|'v'(삼각 홈)|'cip'(치폴레티)|'trap'(사다리꼴), channel(물길 폭 mm), crest(물길 바닥에서 홈 바닥까지), depth(홈의 깊이), width(홈 바닥 폭) 또는 angle(삼각 홈의 각 °), slope(사다리꼴 옆 기울기), head(물이 넘는 높이)·flow(물의 양)·width/angle 가운데 둘, unit:'lps'|'lpm'|'m3h', tail(아래쪽 물 높이), readError(mm), flowMin, flowMax, edge, save}) → {flow, head, width 또는 angle, flowFull, flowLeast, approach(m/s), gauge(mm), error(%), inRange, warnings, table, checks, ok}  위어   cad.weirs() → 저장한 계산
+cad.pendulum({period(바라는 왕복 시간, 초) 또는 position(매단 점에서 추 가운데까지 mm — 둘 다 넣으면 옮길 거리를 구함), swing(한쪽으로 흔들리는 각 °), rod:'flat'|'round', width(폭 또는 지름), thick, rodMat:'steel'|'ss'|'brass'|'al'|'fc'|'lead'|'invar'|'wood'|'quartz' 또는 rodDensity(g/cm³)·rodExpansion(10⁻⁶/°C), above(매단 점 위로 나온 막대), rodLength(매단 점 아래 막대), bob:'disk'(원판)|'lens'(렌즈)|'ball'(공)|'cyl'(세운 원통), bobD, bobH, bobMat 또는 bobDensity·bobExpansion, bobMass(kg), support:'bot'(추 바닥)|'mid'(추 가운데), nutMass(g), pitch(너트 피치), travel(위아래로 옮길 거리), latitude(°), altitude(m), tempRange(± °C), swingDrop(%), allow(하루에 틀려도 되는 초), Q, save}) → {period, position, positionFor, rate(초/일), beats, idealLength, perTurn(초/일), perDegree, hot, cold, swingDrop, swingLoss, airLoss, inertia(kg·m²), mass(kg), center, rodLength, sweep, gravity, energy(J), energyPerDay, materials, checks, ok}  진자·추시계   cad.pendulums() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -21673,6 +21782,8 @@ function scriptAPI(logf) {
     muffler(o) { sync(); const r = mfCalcScript(o); if (o.save) stale = true; return r; }, // 소음기: 소리 높이에 따른 줄임
     weir(o) { sync(); const r = weCalcScript(o); if (o.save) stale = true; return r; }, // 위어: 물 높이 ↔ 유량
     weirs(list) { return calcList('weir', 'weirs', list); },
+    pendulum(o) { sync(); const r = penCalcScript(o); if (o.save) stale = true; return r; }, // 진자: 모양 → 왕복 시간, 시간 → 추 자리
+    pendulums(list) { return calcList('pend', 'pendulums', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -25680,6 +25791,7 @@ function command(c) {
     case 'metercalc': return openCalc(CALC.meter);
     case 'mufflercalc': return openCalc(CALC.muf);
     case 'weircalc': return openCalc(CALC.weir);
+    case 'pendcalc': return openCalc(CALC.pend);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
