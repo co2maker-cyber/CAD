@@ -16292,6 +16292,138 @@ function hxCalcScript(o) {
   const { k, c } = calcScript(CALC.hx, 'heatExchanger', o), r = cRd, sd = i => ({ in: r(c.q.s[i - 1].T), out: r(c['o' + i]), speed: r(c['v' + i]), Re: r(c['Re' + i]), h: r(c['h' + i]), loss: r(c['p' + i] / 1e3) });
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), heat: r(Math.abs(c.Q) / 1e3), tube: sd(1), outer: sd(2), U: r(c.U), area: r(c.S), lmtd: r(Math.abs(c.lm)), F: r(c.F), NTU: r(c.N), effectiveness: r(c.e), resistance: c.Rs.map(x => r(x * c.U)), ...(c.need == null ? {} : { lengthNeeded: r(c.need) }), ...(c.q.sh ? { maxTubes: c.q.fit } : {}) };
 }
+// ---------------------------------------------------------------- 벤투리·오리피스 유량계 계산
+// state.metercalcs = [{name, kind, tap, D, d, wt, od, fluid, temp, rho, nu, kap, p1, goal, Q, dp, pu, Cd, lm, rng, acc}] — 숫자 칸은 변수 수식 가능
+// 관이 좁아지는 자리 앞뒤의 압력 차이 ↔ 유량. ISO 5167 식: qm = C·ε/√(1−β⁴)·π/4·d²·√(2·Δp·ρ). 유량은 유량계 앞 상태의 부피. 안쪽 계산은 SI 단위
+const FM_KINDS = [['mach', '벤투리 (깎은 것)'], ['cast', '벤투리 (주물)'], ['weld', '벤투리 (용접)'], ['ori', '오리피스판'], ['noz', 'ISA 노즐']], FM_TAPS = [['corner', '판 바로 앞뒤'], ['D', '앞 D · 뒤 D/2'], ['flange', '플랜지 탭']], FM_GOAL = [['Q', '유량'], ['dp', '압력 차이'], ['d', '좁은 곳 지름']], FM_PU = [['kPa', 'kPa'], ['mm', '물기둥 mm'], ['bar', 'bar']], FM_PA = { kPa: 1e3, mm: 9.80665, bar: 1e5 };
+const FM_DEF = { kind: 'mach', tap: 'corner', D: 77.93, d: 45, wt: 3, od: '', fluid: 'water', temp: 20, rho: 1000, nu: 1, kap: '', p1: 300, goal: 'Q', Q: 750, dp: 30, pu: 'kPa', Cd: '', lm: '', rng: '', acc: 0.5 };
+// 벤투리 유출 계수 [레이놀즈 수, C]: 20만 이상 = 규격의 고른 값, 4만 ~ 20만 = 규격 부록의 참고 값, 그 아래 = 전산 유체 해석 발표 값을 이은 어림
+const FM_LOW = [[100, 0.715], [200, 0.801], [500, 0.884], [1000, 0.914], [5000, 0.944], [1e4, 0.952]];
+const FM_VC = { mach: [...FM_LOW, [5e4, 0.97], [1e5, 0.977], [2e5, 0.995]], cast: [...FM_LOW, [4e4, 0.957], [6e4, 0.966], [1e5, 0.976], [1.5e5, 0.982], [2e5, 0.984]], weld: [...FM_LOW, [4e4, 0.96], [6e4, 0.97], [1e5, 0.98], [2e5, 0.985]] };
+// 식이 맞는 범위 [관 안지름 mm 최소, 최대, β 최소, 최대, 레이놀즈 수 최소, 최대], 벤투리 C의 오차 %
+const FM_LIM = { mach: [50, 250, 0.4, 0.75, 2e5, 1e6, 1], cast: [100, 800, 0.3, 0.75, 2e5, 2e6, 0.7], weld: [200, 1200, 0.4, 0.7, 2e5, 2e6, 1.5], ori: [50, 1000, 0.1, 0.75, 5000, 1e8], noz: [50, 500, 0.3, 0.8, 2e4, 1e7] };
+// 앞쪽에 곧게 두어야 할 길이 ÷ 관 안지름 (엘보 하나 뒤) [β, 배수], 벤투리의 남는 압력 손실 ÷ 압력 차이 [β, 관 65 mm, 관 500 mm]
+const FM_UP = { ven: [[0.3, 8], [0.4, 8], [0.5, 9], [0.6, 10], [0.7, 14], [0.75, 16]], ori: [[0.2, 6], [0.4, 16], [0.5, 22], [0.6, 42], [0.67, 44], [0.75, 44]], noz: [[0.2, 10], [0.4, 14], [0.5, 14], [0.6, 18], [0.7, 28], [0.75, 36], [0.8, 46]] };
+const FM_VL = [[0.3, 0.165, 0.0892], [0.4, 0.158, 0.0845], [0.5, 0.143, 0.0752], [0.6, 0.124, 0.0604], [0.65, 0.114, 0.0541], [0.7, 0.1, 0.0465], [0.75, 0.0876, 0.0399]];
+const fmLerp = (T, x, j = 1) => { if (x <= T[0][0]) return T[0][j]; for (let i = 1; i < T.length; i++) if (x <= T[i][0]) { const g = (x - T[i - 1][0]) / (T[i][0] - T[i - 1][0]); return T[i - 1][j] + g * (T[i][j] - T[i - 1][j]); } return T.at(-1)[j]; };
+const fmVen = k => k !== 'ori' && k !== 'noz';
+function fmIn(k) {
+  const opt = (p, l, lo, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, lo, hi, true), F = flowFluid(k), q = { kind: k.kind, tap: k.tap, goal: k.goal, D: cNum(k, 'D', '관 안지름 (mm)', 0, 1e4, true) / 1e3, p1: cNum(k, 'p1', '유량계 앞 압력 (kPa, 절대압)', 0, 1e6, true) * 1e3, ...F };
+  q.gas = k.fluid === 'air' || k.fluid === 'custom' && k.kap !== '' && k.kap != null; if (q.gas) q.kap = k.fluid === 'air' ? 1.4 : cNum(k, 'kap', '기체의 비열비', 1, 2, true);
+  if (k.fluid === 'air') { q.rho *= q.p1 / 101325; q.nu *= 101325 / q.p1; } // 밀도는 압력에 비례, 점도(μ)는 그대로
+  if (q.goal !== 'd') { q.d = cNum(k, 'd', '좁은 곳 지름 (mm)', 0, 1e4, true) / 1e3; if (!(q.d < 0.95 * q.D)) throw new Error('좁은 곳 지름은 관 안지름의 95%보다 작아야 합니다'); if (q.d < 0.02 * q.D) throw new Error('좁은 곳 지름이 관 안지름의 2%보다 작습니다'); }
+  if (q.goal !== 'Q') q.qm = cNum(k, 'Q', '흐르는 유량 (L/min)', 0, 1e8, true) / 6e4 * q.rho; if (q.goal !== 'dp') q.dp = cNum(k, 'dp', '잰 압력 차이', 0, 1e9, true) * FM_PA[k.pu];
+  if (q.goal !== 'dp' && q.gas && q.dp >= q.p1) throw new Error('압력 차이가 유량계 앞 압력보다 작아야 합니다');
+  q.Cd = opt('Cd', '직접 잰 유출 계수 C', 0, 1.2); q.lm = opt('lm', '남는 압력 손실 한계 (kPa)', 0, 1e6); q.rng = opt('rng', '압력계의 최대 눈금 (kPa)', 0, 1e6); q.acc = cNum(k, 'acc', '압력계 정확도 (최대 눈금의 %)', 0, 50); return q;
+}
+// 유출 계수
+function fmC(q, be, Re) {
+  if (q.Cd != null) return q.Cd; if (fmVen(q.kind)) return fmLerp(FM_VC[q.kind].map(([r, c]) => [Math.log(r), c]), Math.log(Re));
+  if (q.kind === 'noz') return 0.99 - 0.2262 * be ** 4.1 - (0.00175 * be ** 2 - 0.0033 * be ** 4.15) * (1e6 / Math.max(2e4, Re)) ** 1.15;
+  const R = Math.max(5000, Re), mm = q.D * 1e3, L1 = q.tap === 'corner' ? 0 : q.tap === 'D' ? 1 : 25.4 / mm, L2 = q.tap === 'D' ? 0.47 : L1, A = (19000 * be / R) ** 0.8, M = 2 * L2 / (1 - be), b4 = be ** 4; // 리더-해리스/갤러거
+  return 0.5961 + 0.0261 * be ** 2 - 0.216 * be ** 8 + 0.000521 * (1e6 * be / R) ** 0.7 + (0.0188 + 0.0063 * A) * be ** 3.5 * (1e6 / R) ** 0.3 + (0.043 + 0.08 * Math.exp(-10 * L1) - 0.123 * Math.exp(-7 * L1)) * (1 - 0.11 * A) * b4 / (1 - b4) - 0.031 * (M - 0.8 * M ** 1.1) * be ** 1.3 + (mm < 71.12 ? 0.011 * (0.75 - be) * (2.8 - mm / 25.4) : 0);
+}
+// 기체가 좁은 곳에서 부푸는 몫 (액체 1)
+function fmEps(q, be, dp) {
+  if (!q.gas || !(dp > 0)) return 1; const t = 1 - dp / q.p1, k = q.kap, b4 = be ** 4; if (q.kind === 'ori') return 1 - (0.351 + 0.256 * b4 + 0.93 * b4 * b4) * (1 - t ** (1 / k));
+  const w = t ** (2 / k); return Math.sqrt(k * w / (k - 1) * (1 - b4) / (1 - b4 * w) * -Math.expm1((k - 1) / k * Math.log(t)) / (1 - t));
+}
+function fmChoke(q, be) { // 목에서 소리 속도에 닿는 압력 차이 (Pa), 액체는 끝없음
+  if (!q.gas) return Infinity; const k = q.kap; let lo = 0.1, hi = 1; for (let i = 0; i < 60; i++) { const t = (lo + hi) / 2; if (t ** ((1 - k) / k) + (k - 1) / 2 * be ** 4 * t ** (2 / k) > (k + 1) / 2) lo = t; else hi = t; } return q.p1 * (1 - hi);
+}
+const fmRe = (q, qm) => 4 * qm / (Math.PI * q.D * q.rho * q.nu), fmGeo = (q, d) => Math.PI / 4 * d * d / Math.sqrt(1 - (d / q.D) ** 4);
+function fmFlow(q, d, dp) { // 압력 차이 → 질량 유량 kg/s
+  const be = d / q.D, K = fmGeo(q, d) * fmEps(q, be, dp) * Math.sqrt(2 * dp * q.rho); let m = K * 0.8; for (let i = 0; i < 200; i++) { const n = K * fmC(q, be, fmRe(q, m)); if (Math.abs(n - m) < 1e-13 * n) return n; m = n; } return m;
+}
+function fmDp(q, d, qm) { // 질량 유량 → 압력 차이, 기체가 막히면 Infinity
+  const be = d / q.D, x = (qm / (fmC(q, be, fmRe(q, qm)) * fmGeo(q, d))) ** 2 / (2 * q.rho); if (!q.gas) return x; // x = ε²·Δp
+  const g = p => fmEps(q, be, p) ** 2 * p; let lo = 0, hi = fmChoke(q, be); if (g(hi) < x) return Infinity; for (let i = 0; i < 100; i++) { const m = (lo + hi) / 2; if (g(m) < x) lo = m; else hi = m; } return hi;
+}
+function fmBore(q, qm, dp) { // 유량과 압력 차이 → 좁은 곳 지름 (m), 없으면 null
+  let lo = 0.05 * q.D, hi = 0.9 * q.D; if (!(fmDp(q, lo, qm) > dp && fmDp(q, hi, qm) < dp)) return null; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (fmDp(q, m, qm) > dp) lo = m; else hi = m; } return hi;
+}
+function fmLoss(q, be, C, dp) { // 유량계를 지난 뒤에도 돌아오지 않는 압력
+  if (fmVen(q.kind)) { const g = Math.min(1, Math.max(0, (q.D - 0.065) / 0.435)); return dp * ((1 - g) * fmLerp(FM_VL, be) + g * fmLerp(FM_VL, be, 2)); }
+  const s = Math.sqrt(1 - be ** 4 * (1 - C * C)), t = C * be * be; return dp * (s - t) / (s + t);
+}
+function fmCalc(k) {
+  const q = fmIn(k), at = 1e3; let { d, dp, qm } = q;
+  if (q.goal === 'd') { d = fmBore(q, qm, dp); if (d == null) throw new Error('이 유량과 압력 차이를 내는 지름이 없습니다 — 관 굵기나 압력 차이를 바꾸세요'); }
+  const be = d / q.D, ch = fmChoke(q, be); if (q.goal === 'dp') { dp = fmDp(q, d, qm); if (dp === Infinity) throw new Error('좁은 곳에서 기체가 소리 속도에 닿아 이만큼 흐를 수 없습니다 — 좁은 곳을 키우거나 앞 압력을 올리세요'); }
+  if (dp > ch * (1 + 1e-9)) throw new Error('압력 차이가 너무 커서 기체가 좁은 곳에서 소리 속도에 닿습니다 — 이 식으로 계산할 수 없습니다'); if (q.goal === 'Q') qm = fmFlow(q, d, dp);
+  const Re = fmRe(q, qm), C = fmC(q, be, Re), eps = fmEps(q, be, dp), loss = fmLoss(q, be, C, dp), Q = qm / q.rho, v = 4 * Q / (Math.PI * q.D ** 2), L = FM_LIM[q.kind], mm = q.D * at, rmin = q.kind === 'ori' ? Math.max(5000, q.tap === 'flange' ? 170 * be * be * mm : be > 0.56 ? 16000 * be * be : 0) : q.kind === 'noz' && be < 0.44 ? 7e4 : L[4], tau = 1 - dp / q.p1;
+  const off = q.Cd != null ? {} : { D: mm < L[0] - 1e-9 || mm > L[1] + 1e-9, be: be < L[2] - 1e-9 || be > L[3] + 1e-9, Re: Re < rmin || Re > L[5] }, out = off.D || off.be || off.Re;
+  const uC = q.Cd != null || out ? null : fmVen(q.kind) ? L[6] : q.kind === 'noz' ? (be <= 0.6 ? 0.8 : 2 * be - 0.4) : (be < 0.2 ? 0.7 - be : be <= 0.6 ? 0.5 : 1.667 * be - 0.5) + (mm < 71.12 ? 0.9 * (0.75 - be) * (2.8 - mm / 25.4) : 0);
+  const b4 = be ** 4, uE = !q.gas ? 0 : q.kind === 'ori' ? 3.5 * dp / (q.kap * q.p1) : (fmVen(q.kind) ? 4 + 100 * b4 * b4 : 2) * dp / q.p1, uG = q.rng == null ? 0 : q.acc * q.rng * at / dp, u = uC == null ? null : Math.hypot(uC, uE, 2 * b4 / (1 - b4) * 0.4, 2 / (1 - b4) * 0.07, uG / 2);
+  const rows = [], lim = (id, val, l, min) => { if (l != null) rows.push({ id, val: val / at, lim: l, ok: min ? val / at >= l : val / at <= l * (1 + 1e-9), min }); }; lim('loss', loss, q.lm); lim('range', dp, q.rng); if (!q.gas) lim('cav', q.p1 - dp, q.pv / at, true);
+  const up = Math.ceil(fmLerp(FM_UP[fmVen(q.kind) ? 'ven' : q.kind], be) - 1e-9);
+  return { q, d, dp, qm, Q, be, Re, C, eps, loss, v, vt: Q / (Math.PI / 4 * d * d), off, rmin, rmax: L[5], out, u, tau, rows, ok: rows.length ? rows.every(r => r.ok) : null, up, low: q.rng == null || !(q.acc > 0) ? null : (() => { const p = q.acc * q.rng * 100; return p < Math.min(ch, q.rng * at) ? fmFlow(q, d, p) / q.rho : null; })(), top: q.rng == null ? null : q.rng * at <= ch ? fmFlow(q, d, q.rng * at) / q.rho : null };
+}
+const fmUse = c => +(Math.round(c.d * 1e4) / 10).toFixed(1);
+// 같은 관에서 같은 유량·압력 차이가 나는 다른 유량계
+const fmOthers = c => [...new Set([fmVen(c.q.kind) ? c.q.kind : 'mach', 'ori', 'noz'])].map(kind => { const q = { ...c.q, kind, Cd: kind === c.q.kind ? c.q.Cd : null }, d = kind === c.q.kind ? c.d : fmBore(q, c.qm, c.dp); return d == null ? { kind } : { kind, d, loss: fmLoss(q, d / q.D, fmC(q, d / q.D, c.Re), c.dp) }; });
+const fmScan = c => [0.25, 0.5, 0.75, 1, 1.25, 1.5].map(x => { const qm = x * c.qm, dp = x === 1 ? c.dp : fmDp(c.q, c.d, qm); return { x, Q: qm / c.q.rho, dp, loss: dp === Infinity ? null : fmLoss(c.q, c.be, fmC(c.q, c.be, fmRe(c.q, qm)), dp) }; });
+// 회전축(X) 위쪽 반쪽 단면 (mm) — 벤투리는 들어가는 21°, 나가는 8° 원뿔, 오리피스판은 날 뒤를 45°로 깎음
+function fmOutline(k, c) {
+  const R = c.q.D * 500, r = c.d * 500, w = cNum(k, 'wt', k.kind === 'ori' ? '판 두께 (mm)' : '유량계 벽 두께 (mm)', 0, 1000, true);
+  if (k.kind === 'noz') return null;
+  if (k.kind === 'ori') { const o = k.od === '' || k.od == null ? 2 * R + 30 : cNum(k, 'od', '판 바깥지름 (mm)', 0, 2e4, true), e = Math.min(w, 0.04 * R); if (!(o > 2 * R)) throw new Error('판 바깥지름이 관 안지름보다 커야 합니다'); const rise = Math.min(w - e, (R - r) * 0.9); return { w, len: w, P: [[0, r], [e, r], ...(rise > 1e-6 ? [[e + rise, r + rise]] : []), ...(w - e - rise > 1e-6 ? [[w, r + rise]] : []), [w, o / 2], [0, o / 2]] }; }
+  const a = 2 * R, b = a + (R - r) / Math.tan(10.5 * DEG), t = b + 2 * r, z = t + (R - r) / Math.tan(4 * DEG), len = z + R / 2; return { w, len, taps: [[a - R, R], [b + r, r]], P: [[0, R], [a, R], [b, r], [t, r], [z, R], [len, R], [len, R + w], [0, R + w]] };
+}
+function fmToSketch(k) {
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const o = fmOutline(k, fmCalc(k)); if (!o) throw new Error('노즐은 단면을 그리지 않습니다 — 벤투리나 오리피스판을 고르세요');
+  const bb = entBox(D.getEnts()), dx = bb ? bb.x1 + 20 : 0; return D.addEnts([{ type: 'pline', closed: true, pts: o.P.map(p => ({ x: +(p[0] + dx).toFixed(4), y: +p[1].toFixed(4) })) }]);
+}
+function fmSVG(k, c) {
+  const n = v => +v.toFixed(1), t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`; let h = '', o = null; try { o = fmOutline(k, c); } catch (_) {}
+  if (o) {
+    const R = c.q.D * 500, top = Math.max(...o.P.map(p => p[1])), pipe = o.taps ? 0 : 1.6 * R, w = o.len + 2 * pipe, s = Math.min(500 / w, 130 / (2 * top)), ox = 320 - w * s / 2 + pipe * s, oy = 14 + top * s, X = x => n(ox + x * s), Y = y => n(oy - y * s), sh = g => 'M' + o.P.map(p => `${X(p[0])} ${Y(g * p[1])}`).join('L') + 'z', H = 2 * top * s + 34;
+    h = `<figure><figcaption><span>길이 방향으로 자른 모양</span></figcaption><svg viewBox="0 0 640 ${n(H)}" translate="no" aria-hidden="true" id="fmFig"><path class="shS" d="${sh(1)}${sh(-1)}"/>${o.taps ? o.taps.map(([x, y]) => `<path class="shL" d="M${X(x)} ${Y(y)}V${n(Y(R + o.w) - 8)}"/>`).join('') : [1, -1].map(g => `<path class="shB" d="M${X(-pipe)} ${Y(g * R)}H${X(0)}M${X(o.len)} ${Y(g * R)}H${X(o.len + pipe)}"/>`).join('')}<path class="shB" d="M${X(-pipe) - 26} ${n(oy)}H${X(-pipe) - 6}l-6 -4m6 4l-6 4"/>${t(X(-pipe) - 8, oy + 18, `Ø${bjF(R * 2)}`, 'end')}${o.taps ? t(X(o.taps[1][0]), oy + 4, `Ø${bjF(c.d * 1e3)}`) : t(X(o.len) + 10, oy + 4, `Ø${bjF(c.d * 1e3)}`, 'start')}${o.taps ? t(320, H - 4, `L ${bjF(o.len)} mm`) : ''}</svg></figure>`;
+  }
+  const W = 640, a = 62, b = 60, { q } = c, ch = fmChoke(q, c.be), Qx = 1.5 * c.Q, P = []; let ymax = 0; for (let i = 0; i <= 48; i++) { const Q = Qx * i / 48, p = i ? fmDp(q, c.d, Q * q.rho) : 0; if (p > ch) break; P.push([Q, p]); ymax = p; } const X = Q => a + (W - a - b) * Q / Qx, Y = p => 126 - 108 * p / ymax;
+  return `<div class="shg">${h}<figure><figcaption><span>유량(L/min)에 따른 압력 차이(kPa)</span></figcaption><svg viewBox="0 0 ${W} 146" translate="no" aria-hidden="true" id="fmCurve"><path class="shB" d="M${a} 8V126H${W - b + 14}"/><path class="shL" d="M${P.map(p => `${n(X(p[0]))} ${n(Y(p[1]))}`).join('L')}"/><path class="shB" d="M${a} ${n(Y(c.dp))}H${n(X(c.Q))}V126"/><circle class="shD" cx="${n(X(c.Q))}" cy="${n(Y(c.dp))}" r="4"/>${t(a - 6, Y(c.dp) + 4, bjF(c.dp / 1e3), 'end')}${t(X(c.Q), 142, bjF(c.Q * 6e4))}${t(a - 6, 130, '0', 'end')}</svg></figure></div>`;
+}
+CALC.meter = {
+  key: 'metercalcs', pre: 'VM', def: FM_DEF, blank: new Set(['od', 'kap', 'Cd', 'lm', 'rng']), sel: { kind: FM_KINDS, tap: FM_TAPS, fluid: PL_FLUIDS, goal: FM_GOAL, pu: FM_PU }, calc: fmCalc, title: '벤투리·오리피스 유량계 계산', csv: 'draftline-flowmeter.csv', i: 0, msg: '',
+  words: ['계산할 유량계', '유량계 계산 추가', '유량계 이름', '이 유량계 계산 지우기', '관을 좁혔을 때 앞뒤에 생기는 압력 차이로 유량을 재는 벤투리관·오리피스판·노즐을 계산합니다. [유량계 계산 추가]를 누르세요.', '고른 관에서 읽기'], read: ids => ({ D: flowRead(ids).di }),
+  checks: { loss: ['남는 압력 손실', 'kPa'], range: ['압력계에 걸리는 압력 차이', 'kPa'], cav: ['좁은 곳에 남는 압력 (끓지 않게)', 'kPa'] },
+  acts: [['반쪽 단면을 스케치로', k => { fmToSketch(k); closeSheet(); regen(); flash('반쪽 단면을 스케치에 넣었습니다 — 회전 피처에서 X축으로 돌리면 유량계 바디가 됩니다'); }]],
+  changed(k, f, was) { if (f === 'fluid' && (was === 'air') !== (k.fluid === 'air') && String(k.p1) === (was === 'air' ? '101.3' : '300')) k.p1 = k.fluid === 'air' ? 101.3 : 300; if (f === 'pu') { const v = exprValue(k.dp); if (!isExpr(k.dp) && v > 0) k.dp = +(v * FM_PA[was] / FM_PA[k.pu]).toPrecision(6); } },
+  form(k) {
+    const ori = k.kind === 'ori', g = k.goal;
+    return [['유량계 치수', [['kind', '유량계 종류', FM_KINDS], ...(ori ? [['tap', '압력 재는 자리', FM_TAPS]] : []), ['D', '관 안지름 (mm)'], ...(g === 'd' ? [] : [['d', '좁은 곳 지름 (mm)']]), ...(k.kind === 'noz' ? [] : [['wt', ori ? '판 두께 (mm)' : '유량계 벽 두께 (mm)']]), ...(ori ? [['od', '판 바깥지름 (mm)', (() => { try { return bjF(exprValue(k.D) + 30); } catch (_) { return ''; } })()]] : []), ['Cd', '직접 잰 유출 계수 C', '–']]],
+      ['유체와 유량', [['fluid', '흐르는 유체', PL_FLUIDS], ...(k.fluid === 'custom' ? [['rho', '유체 밀도 (kg/m³)'], ['nu', '동점성 계수 (cSt = mm²/s)'], ['kap', '기체의 비열비', '–']] : [['temp', '유체 온도 (°C)']]), ['p1', '유량계 앞 압력 (kPa, 절대압)'], ['goal', '구할 값', FM_GOAL], ...(g === 'Q' ? [] : [['Q', '흐르는 유량 (L/min)']]), ...(g === 'dp' ? [] : [['dp', g === 'd' ? '바라는 압력 차이' : '잰 압력 차이'], ['pu', '압력 차이 단위', FM_PU]])]],
+      ['압력계와 한계', [['rng', '압력계의 최대 눈금 (kPa)', '–'], ...(k.rng === '' ? [] : [['acc', '압력계 정확도 (최대 눈금의 %)']]), ['lm', '남는 압력 손실 한계 (kPa)', '–']]]];
+  },
+  main: c => [['유량', `${bjF(c.Q * 6e4)} L/min`], ['압력 차이', `${bjF(c.dp / 1e3)} kPa`], ['좁은 곳 지름', `${bjF(c.d * 1e3)} mm`]],
+  info(k, c) {
+    const { q } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`];
+    return [u('흐르는 무게', c.qm * 3600, 'kg/h'), u('물기둥 높이로 본 압력 차이', c.dp / 9.80665, 'mm'), ...(q.gas ? [] : [u('세운 관 둘의 수위 차 (이 유체)', c.dp / (q.rho * PL_G) * 1e3, 'mm')]), ['지름비 β', bjF(c.be)], ['유출 계수 C', c.C.toFixed(4)], ...(q.gas ? [['기체 팽창 보정 ε', c.eps.toFixed(4)]] : []), ['관의 레이놀즈 수', bjF(c.Re)], u('관 속 유속', c.v, 'm/s'), u('좁은 곳 유속', c.vt, 'm/s'), u('남는 압력 손실', c.loss / 1e3, 'kPa'), u('손실로 버리는 동력', c.loss * c.Q, 'W'), ...(c.u == null ? [] : [[q.rng == null ? '유량 오차 어림 (압력계 빼고)' : '유량 오차 어림 (압력계 넣어)', `± ${c.u.toFixed(1)}%`]]), ...(c.low == null ? [] : [u('압력계 몫이 5% 안인 가장 적은 유량', c.low * 6e4, 'L/min')]), ...(c.top == null ? [] : [u('압력계 최대 눈금일 때 유량', c.top * 6e4, 'L/min')]), ['앞쪽에 곧게 둘 길이 (엘보 뒤)', `${c.up} D = ${bjF(c.up * q.D * 1e3)} mm`], u('유체의 밀도', q.rho, 'kg/m³')];
+  },
+  out(k, c) {
+    const { q } = c, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, L = FM_LIM[q.kind], kp = v => v == null || v === Infinity ? '–' : `${bjF(v / 1e3)} kPa`, nm = Object.fromEntries(FM_KINDS), r1 = fmUse(c), E = exprValue(k.wt);
+    return `<p class="hint" id="cBest">${this.main(c).map(([a, b], i) => i === ['Q', 'dp', 'd'].indexOf(q.goal) ? `<b>${cIt(a, b)}</b>` : cIt(a, b)).join(' · ')}${q.goal === 'd' ? ' <button class="btn" id="cUse">이 지름을 0.1 mm로 맞춰 쓰기</button>' : ''}</p>`
+      + (c.rows.length ? `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>유량계 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id][0]}</td>${td(cLim(r.val, 'kPa'))}${td(`${r.min ? '≥' : '≤'} ${cLim(r.lim, 'kPa')}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>` : '')
+      + (c.off.D ? e('fmD', `이 유량계의 식은 관 안지름 ${L[0]} ~ ${L[1]} mm에서 확인된 것입니다 — 밖에서는 어림이니 한 번 재어 맞추세요.`) : '') + (c.off.be ? e('fmB', `지름비가 식의 범위 ${L[2]} ~ ${L[3]}를 벗어납니다 — 좁은 곳 지름을 바꾸세요.`) : '') + (c.off.Re ? e('fmR', c.Re < c.rmin ? `흐름이 느려 레이놀즈 수가 식의 범위(${bjF(c.rmin)} 이상)보다 작습니다 — 유출 계수가 어림이라 몇 % 넘게 틀릴 수 있습니다.` : `레이놀즈 수가 식의 범위(${bjF(c.rmax)} 이하)보다 큽니다 — 유출 계수는 어림입니다.`) : '')
+      + (q.gas && c.tau < 0.75 ? e('fmT', '좁은 곳에서 압력이 25% 넘게 떨어져 기체 보정식의 범위를 벗어납니다 — 압력 차이를 줄이세요.') : '') + (c.low != null && c.low > c.Q ? e('fmW', '압력 차이가 압력계 눈금에 비해 너무 작아 유량이 크게 틀립니다 — 최대 눈금이 작은 압력계를 쓰거나 좁은 곳을 더 좁히세요.') : '') + (q.kind === 'ori' && E > 0.05 * q.D * 1e3 + 1e-9 ? e('fmE', '판이 관 안지름의 5%보다 두껍습니다 — 식은 얇은 판에 맞춘 것이라 값이 달라질 수 있습니다.') : '')
+      + fmSVG(k, c)
+      + `<div class="cfgwrap"><table class="xtable" id="fmS"><thead><tr>${n('유량')}${n('압력 차이')}${n('물기둥 높이')}${n('남는 압력 손실')}</tr></thead><tbody>${fmScan(c).map(r => { const b = s => r.x === 1 ? `<b>${s}</b>` : s; return `<tr>${td(b(`${bjF(r.Q * 6e4)} L/min`))}${td(b(kp(r.dp)))}${td(b(r.dp === Infinity ? '–' : `${bjF(r.dp / 9.80665)} mm`))}${td(b(kp(r.loss)))}</tr>`; }).join('')}</tbody></table></div>`
+      + `<div class="cfgwrap"><table class="xtable" id="fmO"><thead><tr><th>같은 압력 차이를 내는 유량계</th>${n('좁은 곳 지름')}${n('남는 압력 손실')}</tr></thead><tbody>${fmOthers(c).map(r => `<tr><td>${nm[r.kind]}</td>${td(r.d == null ? '–' : `${bjF(r.d * 1e3)} mm`)}${td(kp(r.loss))}</tr>`).join('')}</tbody></table></div>`;
+  },
+  csvOf(k, c) { const q = s => `"${String(s).replace(/"/g, '""')}"`, v = x => x == null || x === Infinity ? '' : bjF(x / 1e3); return '\ufeff유량계 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id][0]), bjF(r.val), bjF(r.lim), 'kPa', r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['유량계 종류', Object.fromEntries(FM_KINDS)[k.kind]], ...this.main(c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n') + '\n\n유량 (L/min),압력 차이 (kPa),남는 압력 손실 (kPa)\n' + fmScan(c).map(r => [bjF(r.Q * 6e4), v(r.dp), v(r.loss)].join(',')).join('\n'); },
+  use: k => { const c = fmCalc(k); k.d = fmUse(c); k.goal = 'dp'; },
+  hint: `<p class="hint">관을 좁히면 그 자리에서 유체가 빨라지면서 압력이 떨어집니다. 넓은 곳과 좁은 곳의 압력 차이를 재면 유량을 알 수 있습니다. 유량은 압력 차이의 제곱근에 비례하므로, 유량이 반이 되면 압력 차이는 4분의 1이 됩니다.</p><p class="hint">오리피스판은 구멍 뚫린 얇은 판이라 싸고 갈아 끼우기 쉽지만 압력을 많이 잃습니다. 벤투리는 길고 비싸지만 압력 대부분이 돌아옵니다. 노즐은 그 중간입니다. 지름비는 0.5 ~ 0.7을 흔히 씁니다.</p><p class="hint">식은 ISO 5167을 따릅니다. 유체가 관을 가득 채워 고르게 흐르고, 앞쪽 관이 충분히 곧아야 맞습니다. 물결치는 흐름, 두 가지가 섞인 흐름(기포·물방울), 관이 비어 있는 흐름은 재지 못합니다. 곧게 둘 길이는 엘보 하나 뒤의 값이라 밸브나 엘보 여러 개 뒤에서는 더 길어야 합니다.</p><p class="hint">3D 프린터로 만든 작은 벤투리는 규격의 크기보다 작고 흐름도 느려 유출 계수가 몇 % 넘게 다를 수 있습니다. 양동이와 초시계로 유량을 한 번 재어 [직접 잰 유출 계수 C] 칸을 맞추면 훨씬 정확해집니다.</p><p class="hint">압력은 절대압입니다 — 압력계 눈금에 대기압 101.3 kPa를 더해 넣으세요. 기체의 유량은 유량계 앞의 압력과 온도에서 잰 부피입니다. 밀도·점도를 직접 넣는 유체는 비열비를 비우면 액체로 봅니다.</p>`,
+};
+CALC.meter.args = { kind: 'kind', taps: 'tap', D: 'D', d: 'd', wall: 'wt', plateD: 'od', C: 'Cd', fluid: 'fluid', temp: 'temp', density: 'rho', viscosity: 'nu', kappa: 'kap', pressure: 'p1', flow: 'Q', dp: 'dp', unit: 'pu', gauge: 'rng', accuracy: 'acc', maxLoss: 'lm' };
+CALC.meter.fix = (q, bad, o) => {
+  if (o.density != null || o.viscosity != null || o.kappa != null) { if (o.fluid != null && o.fluid !== 'custom') bad('fluid — density·viscosity·kappa와 함께 쓸 수 없습니다'); if (o.density == null || o.viscosity == null) bad('density와 viscosity는 함께 넣으세요'); if (o.temp != null) bad('temp — 밀도와 점도를 직접 넣을 때는 쓰지 않습니다'); q.fluid = 'custom'; } else if (o.fluid === 'custom') bad('density와 viscosity는 함께 넣으세요');
+  if (!('D' in q)) bad('D를 넣거나 bodies에 관 바디 id를 넣으세요'); if (q.kind !== 'ori') for (const a of ['taps', 'plateD']) if (o[a] != null) bad(`${a} — kind:'ori'에서만 씁니다`); if (o.accuracy != null && o.gauge == null) bad('accuracy — gauge와 함께 넣으세요'); if (o.unit != null && o.dp == null) bad('unit — dp와 함께 넣으세요');
+  const n = ['flow', 'dp', 'd'].filter(a => o[a] != null); if (n.length !== 2) bad('flow·dp·d 가운데 둘을 넣으세요 — 나머지 하나를 구합니다'); q.goal = o.flow == null ? 'Q' : o.dp == null ? 'dp' : 'd'; if (o.pressure == null) q.p1 = o.fluid === 'air' ? 101.3 : 300;
+};
+function fmCalcScript(o) {
+  const { k, c } = calcScript(CALC.meter, 'flowMeter', o), r = cRd;
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), flow: r(c.Q * 6e4), mass: r(c.qm), dp: r(c.dp / 1e3), d: r(c.d * 1e3), beta: r(c.be), C: r(c.C), expansibility: r(c.eps), Re: r(c.Re), speed: r(c.v), throatSpeed: r(c.vt), loss: r(c.loss / 1e3), inRange: !c.out && c.tau >= (c.q.gas ? 0.75 : -Infinity), error: r(c.u), straight: r(c.up * c.q.D * 1e3), others: fmOthers(c).map(x => ({ kind: x.kind, d: x.d == null ? null : r(x.d * 1e3), loss: x.d == null ? null : r(x.loss / 1e3) })) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -19362,6 +19494,7 @@ cad.voluteFor(임펠러 바디 id, {위와 같은 치수}) → {case, cover}  �
 cad.heatsinkCalc({kind:'plate'|'pin', w, l, base, height, n, thick 또는 d·rows, 또는 bodies:방열판 바디 id, heat(W), ambient, limit(°C), sourceW, sourceL(부품 크기), Rcs(접합면), Rjc(부품 안쪽), cooling:'nat'|'fan', speed(m/s), material:'al6063'|'al6061'|'al1050'|'adc12'|'cu' 또는 k, density, surface:'anod'|'bare' 또는 emissivity, make(바디 만들기), save}) → {temperature, base, resistance(K/W), spreading, needed, maxHeat, gap, efficiency, hEquivalent(열 해석에 넣을 h), fewest, coolest, pressureDrop(Pa), ok}  방열판 어림   cad.heatsinkCalcs() → 저장한 계산
 cad.pipeFlow({d(안지름 mm), length(m), pipe:'steel'|'galv'|'rust'|'ss'|'smooth'|'cast' 또는 rough(mm), 또는 bodies:배관 바디 id, elbows, bends, elbows45, tees, branches, gates, globes, checks(부속 수), K, entrance, exit, fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt), temp, flow(L/min), lift(m), pressure(kPa), maxSpeed, maxLoss(kPa), pumpEff, motorEff(%), pumpHead(m), pumpFlow(L/min), npshr, suctionHead, suctionLength, suctionK, surface, vapor, save}) → {speed, Re, friction, loss(kPa), head(m), power(W), actual:{flow, head}, npsh, smallest(안지름), schedule40, checks, ok}  관 압력 손실·펌프   cad.pipeFlows() → 저장한 계산
 cad.heatExchanger({kind:'dbl'(이중관)|'shell'(다관식), flow:'counter'|'para', d(관 안지름 mm), wall(벽 두께), length(m), shell(바깥 관 또는 통 안지름), 또는 bodies:[속 관, 바깥 관], 다관식: tubes(가닥 수), passes(1|2|4), pitch, layout:'tri'|'sq', baffle(칸막이판 간격), material:'cu'|'brass'|'al'|'steel'|'ss'|'ti'|'plas' 또는 k, 끝이 1이면 관 속·2면 관 바깥 유체: fluid1:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density1·viscosity1(cSt)·cp1·k1, in1(°C), flow1(L/min), fouling1, maxSpeed1, maxLoss1(kPa), 목표 하나: out1·out2(°C) 또는 heat(kW), save}) → {heat(kW), tube·outer:{in, out, speed, Re, h, loss}, U, area, lmtd, F, NTU, effectiveness, resistance, lengthNeeded(m), checks, ok}  열교환기   cad.heatExchangers() → 저장한 계산
+cad.flowMeter({kind:'mach'(깎은 벤투리)|'cast'(주물 벤투리)|'weld'(용접 벤투리)|'ori'(오리피스판)|'noz'(ISA 노즐), D(관 안지름 mm) 또는 bodies:관 바디 id, flow(유량 L/min)·dp(압력 차이, unit:'kPa'|'mm'(물기둥)|'bar')·d(좁은 곳 지름 mm) 가운데 둘 — 나머지 하나를 구함, taps:'corner'|'D'|'flange'(오리피스판), fluid:'water'|'vg32'|'vg46'|'vg68'|'air' 또는 density·viscosity(cSt)·kappa(기체의 비열비), temp, pressure(앞 압력 kPa 절대압), C(직접 잰 유출 계수), gauge(압력계 최대 눈금 kPa), accuracy(%), maxLoss(kPa), wall, plateD, save}) → {flow, mass(kg/s), dp(kPa), d, beta, C, expansibility, Re, speed, throatSpeed, loss(kPa), inRange, error(%), straight(곧게 둘 길이 mm), others, checks, ok}  벤투리·오리피스 유량계   cad.flowMeters() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -20478,6 +20611,8 @@ function scriptAPI(logf) {
     pipeFlows(list) { return calcList('flow', 'pipeFlows', list); },
     heatExchanger(o) { sync(); const r = hxCalcScript(o); if (o.save) stale = true; return r; }, // 열교환기: 주고받는 열·나가는 온도·필요한 길이
     heatExchangers(list) { return calcList('hx', 'heatExchangers', list); },
+    flowMeter(o) { sync(); const r = fmCalcScript(o); if (o.save) stale = true; return r; }, // 벤투리·오리피스 유량계: 유량·압력 차이·좁은 곳 지름
+    flowMeters(list) { return calcList('meter', 'flowMeters', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
     motorCalcs(list) { return calcList('motor', 'motorCalcs', list); },
@@ -24472,6 +24607,7 @@ function command(c) {
     case 'sinkcalc': return openCalc(CALC.sink);
     case 'pipeflow': return openCalc(CALC.flow);
     case 'hxcalc': return openCalc(CALC.hx);
+    case 'metercalc': return openCalc(CALC.meter);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
