@@ -20496,6 +20496,123 @@ function wrkCalcScript(o) {
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), water: r(q.Vw * 1e6), fill: r(c.pc), height: r(R.h), maxSpeed: r(R.vmax), maxG: r(R.gmax), waterTime: r(R.tw), burnTime: r(R.tb), waterEndSpeed: r(R.vw), waterEndHeight: r(R.zw), waterEndPressure: r(R.P1 / 1e3), burnoutHeight: r(R.zb), burnoutSpeed: r(R.vb), apogeeTime: r(R.ta), flightTime: r(R.tf), impactSpeed: r(R.vi), range: r(R.range), liftoffMass: r(R.m0 * 1e3), thrust: r(R.F0), thrustToWeight: r(R.twr), exhaust: r(R.ve0), waterLeft: r(R.left * 1e6),
     best: { water: r(c.best.Vw * 1e6), height: r(c.best.h) }, fills: c.fills.map(x => ({ water: r(x.Vw * 1e6), fill: x.f, height: r(x.h), maxSpeed: r(x.vmax), maxG: r(x.gmax) })), pressures: c.pres.map(x => ({ pressure: x.p, height: r(x.h), maxSpeed: r(x.vmax), maxG: r(x.gmax), ok: !x.over })) };
 }
+// ---------------------------------------------------------------- 물시계 계산
+// state.wclocks = [{name, goal, shape, D, Db, h1, h0, or, C, d, L, tt, tol, dm, gm, temp, Dr, Hr}] — 숫자 칸은 변수 수식 가능
+// 통 바닥의 구멍으로 물이 빠지며 내려가는 수면으로 시간을 잼. 구멍 위 물 높이 h = v²/2g × (1/C² + f·L/d) → 흐르는 양 Q(h), 걸리는 시간 = ∫ 통 넓이 dh ÷ Q. 안쪽 계산은 SI 단위
+const WCL_GOAL = [['t', '걸리는 시간'], ['d', '구멍 지름'], ['D', '통 위쪽 안지름']], WCL_SHAPE = [['cyl', '곧은 원통'], ['cone', '위아래가 다른 통'], ['even', '눈금이 고른 통']];
+const WCL_OR = { thin: ['얇은 판에 뚫음', 0.61], tube: ['짧은 관', 0.82], round: ['둥글린 관 입구', 0.97], custom: ['계수 직접 입력', 0.8] }; // 유량 계수 대표값 (관은 벽 마찰을 뺀 값)
+const WCL_DEF = { goal: 't', shape: 'cyl', D: 100, Db: 60, h1: 200, h0: 30, or: 'tube', C: 0.8, d: 1.5, L: 8, tt: '', tol: 2, dm: 1, gm: 3, temp: 20, Dr: '', Hr: '' };
+const WCL_TMAX = 120; // 눈금 수 상한
+const wclSig = T => { const x = 1 - (T + 273.15) / 647.096; return 0.2358 * x ** 1.256 * (1 - 0.625 * x); }; // 물의 표면 장력 N/m (IAPWS)
+function wclIn(k) {
+  const N = (p, l, lo, hi, open) => cNum(k, p, l, lo, hi, open), opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : N(p, l, 0, hi, true), q = { goal: k.goal, shape: k.shape, ...flowFluid({ ...k, fluid: 'water' }) };
+  q.T = exprValue(k.temp); q.h1 = N('h1', '처음 물 높이 (mm)', 0, 1e4, true) / 1e3; q.h0 = N('h0', '마지막 물 높이 (mm)', 0, 1e4, true) / 1e3; if (q.h0 >= q.h1 * (1 - 1e-9)) throw new Error('마지막 물 높이는 처음 물 높이보다 낮아야 합니다'); if (q.h0 < q.h1 / 1000) throw new Error('마지막 물 높이가 너무 낮습니다 — 처음 물 높이의 1000분의 1 이상이어야 합니다');
+  if (k.goal !== 'D') q.D = N('D', '통 위쪽 안지름 (mm)', 0, 1e4, true) / 1e3; q.Db = k.shape === 'cone' ? N('Db', '통 바닥 안지름 (mm)', 0, 1e4, true) / 1e3 : 0;
+  q.C = k.or === 'custom' ? N('C', '구멍 유량 계수', 0, 1, true) : WCL_OR[k.or][1]; if (k.goal !== 'd') q.d = N('d', '구멍 지름 (mm)', 0, 1000, true) / 1e3; q.L = k.or === 'thin' ? 0 : N('L', '구멍 길이 (mm)', 0, 1e4) / 1e3;
+  q.tt = (k.goal === 't' ? opt('tt', '맞출 시간 (분)', 1e6) : N('tt', '맞출 시간 (분)', 0, 1e6, true)); if (q.tt) q.tt *= 60; q.tol = N('tol', '시간 허용 오차 (%)', 0, 100, true); q.dm = N('dm', '눈금 하나의 시간 (분)', 0, 1e6, true) * 60; q.gm = N('gm', '읽을 수 있는 눈금 간격 (mm)', 0, 1000) / 1e3;
+  q.Dr = opt('Dr', '받는 통 안지름 (mm)', 1e4); q.Hr = opt('Hr', '받는 통 높이 (mm)', 1e4); if (q.Dr) q.Dr /= 1e3; if (q.Hr) q.Hr /= 1e3; if (q.Hr && !q.Dr) throw new Error('받는 통 높이를 넣었으면 받는 통 안지름도 넣으세요'); q.sig = wclSig(q.T); return q;
+}
+// 구멍 위 물 높이 h(m)에서 구멍을 지나는 빠르기. 층류는 닫힌 식, 그 위는 마찰 계수를 되풀이해 맞춤
+function wclV(q, h) {
+  const v0 = q.C * Math.sqrt(2 * PL_G * h); if (!(q.L > 0)) return v0;
+  const a = 1 / (2 * PL_G * q.C * q.C), b = 32 * q.nu * q.L / (PL_G * q.d * q.d); let v = 2 * h / (b + Math.sqrt(b * b + 4 * a * h)); if (v * q.d / q.nu <= 2300) return v;
+  for (let i = 0; i < 80; i++) { const w = Math.sqrt(2 * PL_G * h / (1 / (q.C * q.C) + flowF(Math.max(v * q.d / q.nu, 2300), 0) * q.L / q.d)); if (Math.abs(w - v) < 1e-13 * v) return w; v = w; } return v;
+}
+const wclQ = (q, h) => Math.PI * q.d * q.d / 4 * wclV(q, h);
+// 높이 h에서 통의 물 넓이. '눈금이 고른 통'은 흐르는 양에 비례하게(r ∝ h^¼, 마찰이 있으면 그만큼 다르게)
+function wclVessel(q) {
+  const at = Math.PI * q.D * q.D / 4; if (q.shape === 'cyl') return () => at; if (q.shape === 'cone') return h => Math.PI / 4 * (q.Db + (q.D - q.Db) * h / q.h1) ** 2;
+  const w = wclQ(q, q.h1) / at; return h => wclQ(q, h) / w;
+}
+// 처음 높이에서 마지막 높이까지. √h를 고르게 나눠 칸마다 심프슨으로 시간과 빠진 물을 더함
+function wclRun(q, A, n = 400) {
+  const u1 = Math.sqrt(q.h1), s = (u1 - Math.sqrt(q.h0)) / n, f = u => { const h = u * u, a = 2 * u * A(h); return [a / wclQ(q, h), a]; }, R = [{ u: u1, t: 0, V: 0, f: f(u1) }];
+  for (let i = 1; i <= n; i++) { const p = R[i - 1], u = u1 - s * i, m = f(u + s / 2), e = f(u); R.push({ u, t: p.t + s / 6 * (p.f[0] + 4 * m[0] + e[0]), V: p.V + s / 6 * (p.f[1] + 4 * m[1] + e[1]), f: e }); } return { R, s, T: R[n].t, V: R[n].V };
+}
+function wclAt(run, t) { // 시각 t의 물 높이와 그때까지 빠진 물 (칸 안은 기울기까지 맞춘 3차식)
+  const { R, s } = run; let a = 0, b = R.length - 1; while (b - a > 1) { const m = (a + b) >> 1; if (R[m].t <= t) a = m; else b = m; } const p = R[a], e = R[b], H = (x, y0, y1, g0, g1) => { const y = x * x, z = y * x; return (2 * z - 3 * y + 1) * y0 + (z - 2 * y + x) * s * g0 + (3 * y - 2 * z) * y1 + (z - y) * s * g1; };
+  let lo = 0, hi = 1; for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (H(m, p.t, e.t, p.f[0], e.f[0]) < t) lo = m; else hi = m; } const x = (lo + hi) / 2, u = p.u - s * x; return { t, h: u * u, V: H(x, p.V, e.V, p.f[1], e.f[1]) };
+}
+function wclFit(q, p, lo, hi, up) { // 맞출 시간이 되는 구멍 지름이나 통 지름. up = 커지면 시간이 길어짐
+  const T = x => { const o = { ...q, [p]: x }; return wclRun(o, wclVessel(o), 100).T; }, big = x => (T(x) > q.tt) === up; if (big(lo) || !big(hi)) throw new Error(up ? '통 지름을 바꿔서는 이 시간을 맞출 수 없습니다 — 구멍 지름이나 물 높이를 바꾸세요' : '구멍 지름을 바꿔서는 이 시간을 맞출 수 없습니다 — 통 크기나 물 높이를 바꾸세요');
+  for (let i = 0; i < 45; i++) { const m = Math.sqrt(lo * hi); if (big(m)) hi = m; else lo = m; } return Math.sqrt(lo * hi);
+}
+const WCL_TEMP = [5, 10, 15, 20, 25, 30, 40], WCL_HOLE = [-10, -5, -2, 0, 2, 5, 10];
+function wclCalc(k) {
+  const q = wclIn(k), small = '구멍 지름이 통 안지름보다 작아야 합니다';
+  if (q.goal === 'd') q.d = wclFit(q, 'd', 5e-5, Math.min(1, (q.shape === 'cone' ? Math.min(q.D, q.Db) : q.D) * 0.999), false); if (q.goal === 'D') q.D = wclFit(q, 'D', q.d * 1.001, 10, true);
+  if (q.d >= q.D || q.shape === 'cone' && q.d >= q.Db) throw new Error(small); const A = wclVessel(q), run = wclRun(q, A), dia = h => 2 * Math.sqrt(A(h) / Math.PI); if (q.shape === 'even' && dia(q.h0) <= q.d) throw new Error(small);
+  const n = Math.floor(run.T / q.dm + 1e-9), Ar = q.Dr ? Math.PI * q.Dr ** 2 / 4 : null; if (n > WCL_TMAX) throw new Error(`눈금이 ${WCL_TMAX}개를 넘습니다 — 눈금 하나의 시간을 늘리세요`);
+  const marks = Array.from({ length: n + 1 }, (_, i) => { const m = i ? wclAt(run, Math.min(i * q.dm, run.T)) : { t: 0, h: q.h1, V: 0 }; return { ...m, dia: dia(m.h), up: Ar ? m.V / Ar : null }; }); marks.forEach((m, i) => { m.gap = i ? marks[i - 1].h - m.h : null; });
+  const G = marks.slice(1).map(m => m.gap), g0 = G.length ? Math.min(...G) : null, g1 = G.length ? Math.max(...G) : null, drip = 4 * q.sig / (q.rho * PL_G * q.d), rows = [];
+  if (q.goal === 't' && q.tt) rows.push({ id: 'time', u: 't', val: run.T, lim: q.tt, ok: Math.abs(run.T / q.tt - 1) <= q.tol / 100 * (1 + 1e-9) }); rows.push({ id: 'drip', u: 'mm', val: q.h0, lim: drip, ok: q.h0 >= drip }); if (g0 != null) rows.push({ id: 'gap', u: 'mm', val: g0, lim: q.gm, ok: g0 >= q.gm * (1 - 1e-9) }); if (q.Hr) rows.push({ id: 'recv', u: 'mm', le: true, val: run.V / Ar, lim: q.Hr, ok: run.V / Ar <= q.Hr * (1 + 1e-9) });
+  const v1 = wclV(q, q.h1), v0 = wclV(q, q.h0), Re = v => v * q.d / q.nu, off = o => { const r = wclRun(o, A, 100); return { time: r.T, pc: (r.T / run.T - 1) * 100 }; };
+  const temps = [...new Set([...WCL_TEMP, +q.T.toPrecision(6)])].sort((a, b) => a - b).map(T => ({ T, on: Math.abs(T - q.T) < 1e-6, ...off({ ...q, ...flowFluid({ fluid: 'water', temp: T }) }) })), holes = WCL_HOLE.map(p => { const d = q.d * (1 + p / 100); return { p, d, on: !p, ...off({ ...q, d }) }; });
+  return { q, A, dia, run, marks, g0, g1, drip, rows, ok: rows.every(r => r.ok), v1, v0, Re1: Re(v1), Re0: Re(v0), Q1: wclQ(q, q.h1), Q0: wclQ(q, q.h0), temps, holes, short: q.L > 0 && q.L < 2 * q.d, slow: !q.L && Re(v0) < 1000, swing: q.L >= 10 * q.d && Re(v1) > 2300 && Re(v0) < 4000, even: g0 != null && g1 - g0 < 0.01 * g1 };
+}
+const wclMm = v => `${bjF(v * 1e3)} mm`, wclPc = p => `${p > 0 ? '+' : ''}${+p.toFixed(2)}%`, wclFl = Q => `${bjF(Q * 6e7)} mL/min`, wclMin = t => String(+(t / 60).toPrecision(6));
+function wclHalf(c) { // 통 안쪽 반쪽 모양 [반지름, 높이] (m), 바닥 → 물 윗면
+  const { q } = c; if (q.shape !== 'even') return [[(q.shape === 'cone' ? q.Db : q.D) / 2, 0], [q.D / 2, q.h1]];
+  return Array.from({ length: 41 }, (_, i) => { const h = q.h1 * (i / 40) ** 2; return [Math.max(q.d / 2, i ? c.dia(h) / 2 : 0), h]; });
+}
+function wclToSketch(k) { // 돌려서 쓸 통 안쪽 반쪽 모양 + 세워 붙일 시간 눈금 (1:1, mm)
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = wclCalc(k), { q } = c, bb = entBox(D.getEnts()), n = v => +v.toFixed(4), x0 = bb ? bb.x1 + 20 : 0, P = wclHalf(c).map(p => [p[0] * 1e3, p[1] * 1e3]), top = q.h1 * 1e3, rm = Math.max(...P.map(p => p[0])), E = [{ type: 'pline', closed: true, pts: [[0, 0], ...P, [0, top]].map(p => ({ x: n(x0 + p[0]), y: n(p[1]) })) }];
+  const bar = (x, L) => { const y = L.map(m => m[0] * 1e3), a = Math.min(...y), b = Math.max(...y), h = +Math.max(1.8, Math.min(4, (b - a) / 30)).toFixed(2), ln = (x1, y1, x2, y2) => ({ type: 'line', a: { x: n(x1), y: n(y1) }, b: { x: n(x2), y: n(y2) } }); let last = Infinity; if (!(b - a > 1e-3)) return; E.push(ln(x, a, x, b)); L.forEach(([, t], i) => { const far = Math.abs(y[i] - last) >= 1.3 * h; E.push(ln(x, y[i], x + (far ? 2.5 : 1.4) * h, y[i])); if (far) { last = y[i]; E.push({ type: 'text', p: { x: n(x + 3 * h), y: n(y[i] - h / 2) }, s: wclMin(t), h, rot: 0 }); } }); E.push({ type: 'text', p: { x: n(x), y: n(b + h) }, s: 'min', h, rot: 0 }); };
+  bar(x0 + rm + 15, c.marks.map(m => [m.h, m.t])); if (q.Dr) bar(x0 + rm + 55, c.marks.map(m => [m.up, m.t])); return D.addEnts(E);
+}
+function wclSVG(c) { // 옆에서 본 통과 눈금, 시간에 따른 물 높이
+  const { q, run, marks } = c, n = v => +v.toFixed(1), t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, P = wclHalf(c), rm = Math.max(...P.map(p => p[0])), z = Math.min(190 / q.h1, 170 / rm), X = r => 250 + r * z, Y = h => 16 + (q.h1 - h) * z, H = 16 + q.h1 * z + 30, side = s => P.map(p => `${n(X(s * p[0]))} ${n(Y(p[1]))}`), hole = Math.max(q.d / 2 * z, 1.5); let last = -99, tk = '';
+  marks.forEach(m => { const y = Y(m.h), far = y - last >= 13, r = m.dia / 2; tk += `<path class="shB" stroke-dasharray="none" d="M${n(X(r))} ${n(y)}H${n(X(rm) + (far ? 14 : 8))}"/>`; if (far) { last = y; tk += t(X(rm) + 18, y + 4, `${wclMin(m.t)} min · ${bjF(m.h * 1e3)}`, 'start'); } });
+  const W = 640, a = 66, b = 24, Xt = s => a + (W - a - b) * s / run.T, Yh = h => 126 - 104 * h / q.h1, S = run.R.filter((_, i) => i % 8 === 0).map(p => `${n(Xt(p.t))} ${n(Yh(p.u * p.u))}`).join('L');
+  const Tm = run.T / 60, e = 10 ** Math.floor(Math.log10(Tm / 4)), step = [1, 2, 5, 10].map(x => x * e).find(x => Tm / x <= 6), tick = Array.from({ length: Math.floor(Tm / step + 1e-9) + 1 }, (_, i) => +(i * step).toPrecision(6)); // 가로 눈금: 1·2·5 단위
+  const fig = (cap, id, h, body) => `<figure><figcaption>${cap}</figcaption><svg viewBox="0 0 ${W} ${n(h)}" translate="no" aria-hidden="true" id="${id}">${body}</svg></figure>`;
+  return `<div class="shg">` + fig('<span>옆에서 본 통과 눈금</span> · <span>눈금 글은 분과 물 높이 mm</span>', 'wclFig', H, `<path class="shA" d="M${side(1).join('L')}L${side(-1).reverse().join('L')}Z"/><path class="shL" d="M${side(1).join('L')}M${side(-1).join('L')}M${n(X(-P[0][0]))} ${n(Y(0))}H${n(250 - hole)}M${n(250 + hole)} ${n(Y(0))}H${n(X(P[0][0]))}"/><path class="shP" d="M250 ${n(Y(0))}v20" fill="none" stroke="currentColor"/><path class="shB" d="M${n(X(-rm))} ${n(Y(q.h0))}H${n(X(rm))}"/>${tk}${t(X(-rm) - 8, Y(q.h1) + 4, wclMm(q.h1), 'end')}${Y(q.h0) - Y(q.h1) > 14 ? t(X(-rm) - 8, Y(q.h0) + 4, wclMm(q.h0), 'end') : ''}`)
+    + fig('<span>시간에 따른 물 높이</span> · <span>가로 눈금은 분</span>', 'wclFig2', 146, `<path class="shB" stroke-dasharray="none" d="M${a} 12V126H${W - b}"/><path class="shB" d="M${a} ${n(Yh(q.h0))}H${W - b}"/><path class="shL" d="M${S}"/><circle class="shD" cx="${n(Xt(run.T))}" cy="${n(Yh(q.h0))}" r="3.5"/>${t(a - 6, 26, wclMm(q.h1), 'end')}${t(a - 6, 130, '0', 'end')}${tick.map(m => `<path class="shB" stroke-dasharray="none" d="M${n(Xt(m * 60))} 126v5"/>${t(Xt(m * 60), 142, bjF(m))}`).join('')}`) + `</div>`;
+}
+CALC.wclock = {
+  key: 'wclocks', pre: 'WK', def: WCL_DEF, blank: new Set(['tt', 'Dr', 'Hr']), sel: { goal: WCL_GOAL, shape: WCL_SHAPE, or: Object.entries(WCL_OR).map(([a, b]) => [a, b[0]]) }, calc: wclCalc, title: '물시계 계산', csv: 'draftline-waterclock.csv', i: 0, msg: '',
+  words: ['계산할 물시계', '물시계 계산 추가', '물시계 이름', '이 물시계 계산 지우기', '통 바닥의 작은 구멍으로 물이 빠지는 시간과, 통에 그을 시간 눈금 자리를 계산합니다. [물시계 계산 추가]를 누르세요.'],
+  checks: { time: '맞출 시간과 비교', drip: '마지막 물 높이', gap: '가장 좁은 눈금 간격', recv: '받는 통에 차는 높이' },
+  acts: [['통 모양과 눈금을 스케치로', k => { wclToSketch(k); closeSheet(); regen(); flash('물시계 통의 반쪽 모양과 눈금을 스케치에 넣었습니다'); }]],
+  form(k) {
+    const g = k.goal;
+    return [['물시계 통', [['goal', '구할 값', WCL_GOAL], ['shape', '물시계 통 모양', WCL_SHAPE], ...(g === 'D' ? [] : [['D', '통 위쪽 안지름 (mm)']]), ...(k.shape === 'cone' ? [['Db', '통 바닥 안지름 (mm)']] : []), ['h1', '처음 물 높이 (mm)'], ['h0', '마지막 물 높이 (mm)']]],
+      ['물이 빠지는 구멍', [['or', '구멍 모양', this.sel.or], ...(k.or === 'custom' ? [['C', '구멍 유량 계수']] : []), ...(g === 'd' ? [] : [['d', '구멍 지름 (mm)']]), ...(k.or === 'thin' ? [] : [['L', '구멍 길이 (mm)']]), ['temp', '유체 온도 (°C)']]],
+      ['시간과 눈금', [['tt', '맞출 시간 (분)', ...(g === 't' ? ['–'] : [])], ...(g === 't' ? [['tol', '시간 허용 오차 (%)']] : []), ['dm', '눈금 하나의 시간 (분)'], ['gm', '읽을 수 있는 눈금 간격 (mm)'], ['Dr', '받는 통 안지름 (mm)', '–'], ['Hr', '받는 통 높이 (mm)', '–']]]];
+  },
+  main: (k, c) => { const L = { t: ['물이 빠지는 시간', sipT(c.run.T)], d: ['구멍 지름', wclMm(c.q.d)], D: ['통 위쪽 안지름', wclMm(c.q.D)] }; return [L[k.goal], ...Object.keys(L).filter(a => a !== k.goal).map(a => L[a])]; },
+  info(k, c) {
+    const { q, run } = c;
+    return [['빠지는 물의 양', sipV3(run.V)], ['처음 흐르는 양', wclFl(c.Q1)], ['마지막 흐르는 양', wclFl(c.Q0)], ['처음 물이 나오는 빠르기', `${bjF(c.v1)} m/s`], ['수면이 처음 내려가는 빠르기', `${bjF(c.Q1 / c.A(q.h1) * 6e4)} mm/min`], ['수면이 마지막에 내려가는 빠르기', `${bjF(c.Q0 / c.A(q.h0) * 6e4)} mm/min`], ['처음 레이놀즈 수', bjF(c.Re1)], ['마지막 레이놀즈 수', bjF(c.Re0)], ...(c.g0 == null ? [] : [['가장 좁은 눈금 간격', wclMm(c.g0)], ['가장 넓은 눈금 간격', wclMm(c.g1)]]), ...(q.shape === 'even' ? [['마지막 높이에서 통 안지름', wclMm(c.dia(q.h0))]] : [])];
+  },
+  out(k, c) {
+    const { q } = c, n = t => `<th style="text-align:right">${t}</th>`, td = t => `<td class="n">${t}</td>`, e = (id, t) => `<p class="hint err" id="${id}">${t}</p>`, B = (on, t) => on ? `<b>${t}</b>` : t, T = (id, H, L) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${H.map(n).join('')}</tr></thead><tbody>${L.map(r => `<tr>${r.join('')}</tr>`).join('')}</tbody></table></div>`, U = (r, v) => r.u === 't' ? sipT(v) : wclMm(v);
+    return `<p class="hint" id="cBest">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}${q.goal === 't' ? '' : ` <button class="btn" id="cUse">${q.goal === 'd' ? '이 구멍 지름으로 정하기' : '이 통 지름으로 정하기'}</button>`}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>물시계 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(U(r, r.val))}${td(r.u === 't' ? `${U(r, r.lim)} ± ${bjF(q.tol)}%` : `${r.le ? '≤' : '≥'} ${U(r, r.lim)}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (q.h0 < c.drip ? e('wclDrip', '물이 낮아지면 물줄기가 끊겨 방울로 떨어지거나 멈출 수 있습니다 — 마지막 물 높이를 올리거나 구멍을 키우세요.') : '') + (c.g0 == null ? e('wclNo', '눈금 하나의 시간이 물이 빠지는 시간보다 깁니다 — 눈금 하나의 시간을 줄이세요.') : '') + (c.short ? e('wclShort', '구멍 길이가 지름의 두 배보다 짧아 물이 벽에서 떨어져 나올 수 있습니다 — 얇은 판 구멍으로 계산해 견줘 보세요.') : '') + (c.slow ? e('wclSlow', '흐름이 느려 얇은 판 구멍의 유량 계수가 일정하지 않습니다 — 물을 받아 재어 계수를 직접 넣으세요.') : '') + (c.swing ? e('wclSwing', '층류와 난류 사이를 지나 흐르는 양이 오락가락할 수 있습니다.') : '')
+      + wclSVG(c)
+      + T('wclM', ['지난 시간', '남은 물 높이', '앞 눈금과 간격', '그 높이의 통 안지름', ...(q.Dr ? ['받는 통 눈금 높이'] : [])], c.marks.map(m => [td(sipT(m.t)), td(wclMm(m.h)), td(m.gap == null ? '–' : wclMm(m.gap)), td(wclMm(m.dia)), ...(q.Dr ? [td(wclMm(m.up))] : [])]))
+      + T('wclT', ['그날의 물 온도', '물이 빠지는 시간', '시간 차이'], c.temps.map(r => [td(B(r.on, `${bjF(r.T)} °C`)), td(sipT(r.time)), td(wclPc(r.pc))]))
+      + T('wclH', ['구멍 지름', '지름 차이', '물이 빠지는 시간', '시간 차이'], c.holes.map(r => [td(B(r.on, wclMm(r.d))), td(wclPc(r.p)), td(sipT(r.time)), td(wclPc(r.pc))]));
+  },
+  csvOf(k, c) {
+    const q = s => `"${String(s).replace(/"/g, '""')}"`, t = (h, L) => `\n\n${h.map(q).join(',')}\n` + L.map(r => r.map(bjF).join(',')).join('\n'), V = (r, v) => bjF(r.u === 't' ? v : v * 1e3), x = c.q.Dr;
+    return '\ufeff물시계 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), V(r, r.val), V(r, r.lim), r.u === 't' ? 's' : 'mm', r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n')
+      + t(['지난 시간 (s)', '남은 물 높이 (mm)', '그 높이의 통 안지름 (mm)', ...(x ? ['받는 통 눈금 높이 (mm)'] : [])], c.marks.map(m => [m.t, m.h * 1e3, m.dia * 1e3, ...(x ? [m.up * 1e3] : [])]))
+      + t(['그날의 물 온도 (°C)', '물이 빠지는 시간 (s)', '시간 차이 (%)'], c.temps.map(r => [r.T, r.time, r.pc])) + t(['구멍 지름 (mm)', '물이 빠지는 시간 (s)', '시간 차이 (%)'], c.holes.map(r => [r.d * 1e3, r.time, r.pc]));
+  },
+  use(k) { const c = wclCalc(k); if (k.goal === 'd') k.d = Math.max(0.01, +(c.q.d * 1e3).toFixed(2)); else k.D = Math.max(0.1, +(c.q.D * 1e3).toFixed(1)); k.goal = 't'; },
+  hint: `<p class="hint">물이 깊을수록 구멍에서 빨리 나오므로, 곧은 통에서는 처음에 수면이 빨리 내려가고 갈수록 느려져 눈금이 아래로 갈수록 촘촘해집니다. [눈금이 고른 통]은 흐르는 양이 줄어드는 만큼 아래를 좁혀 수면이 늘 같은 빠르기로 내려가게 한 모양입니다(반지름이 높이의 네제곱근에 비례).</p><p class="hint">물 높이는 구멍이 물을 내보내는 자리에서 수면까지 잽니다. 관을 아래로 달았으면 관 끝에서 재세요. 물이 아주 낮아지면 물방울이 구멍에 매달려 흐름이 끊기니, 다 빠질 때까지 재지 말고 마지막 높이에서 멈추세요. 이 한계 높이는 표면 장력으로 어림한 값입니다.</p><p class="hint">시간은 구멍 지름의 제곱에 반비례해 구멍이 조금만 달라도 크게 달라집니다. 뚫은 뒤 물을 받아 시간을 재고, 구멍 유량 계수를 직접 넣어 맞춘 다음 눈금을 그으세요. 가늘고 긴 구멍은 물이 차가우면 끈끈해져 느려집니다 — 온도 표에서 볼 수 있습니다.</p><p class="hint">구멍 앞뒤로 잃는 몫은 유량 계수로, 구멍 벽의 마찰은 매끈한 관의 식으로 셈합니다. 유량 계수는 흔한 대표값입니다. 얇은 판 구멍의 계수가 온도와 빠르기에 따라 달라지는 것, 물때가 끼어 구멍이 좁아지는 것, 물이 증발하는 것, 통을 채우자마자 물이 출렁이는 것은 계산하지 않습니다. 통 바디는 스케치의 반쪽 모양을 회전해서 만드세요.</p>`,
+};
+CALC.wclock.args = { shape: 'shape', D: 'D', bottom: 'Db', start: 'h1', end: 'h0', hole: 'd', type: 'or', coeff: 'C', length: 'L', time: 'tt', tolerance: 'tol', interval: 'dm', minGap: 'gm', temp: 'temp', receiver: 'Dr', receiverHeight: 'Hr' };
+CALC.wclock.fix = (q, bad, o) => {
+  for (const a of ['start', 'end']) if (o[a] == null) bad(`${a}를 넣으세요`); if (o.D == null || o.hole == null) { if (o.D == null && o.hole == null || o.time == null) bad('D·hole·time 가운데 둘을 넣으세요 — 나머지 하나를 구합니다'); q.goal = o.D == null ? 'D' : 'd'; }
+  if (o.coeff != null) { if (o.type != null && o.type !== 'custom') bad('type — coeff와 함께 쓸 수 없습니다'); q.or = 'custom'; } if (o.length != null && o.type === 'thin') bad("length — type:'thin'에서는 쓰지 않습니다"); if (o.bottom != null && o.shape !== 'cone') bad("bottom — shape:'cone'에서만 씁니다");
+};
+function wclCalcScript(o) {
+  const { k, c } = calcScript(CALC.wclock, 'waterClock', o), r = cRd, { q, run } = c, m = v => r(v == null ? null : v * 1e3);
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: x.u === 't' ? r(x.val) : m(x.val), limit: x.u === 't' ? r(x.lim) : m(x.lim), ok: x.ok }])), time: r(run.T), D: m(q.D), hole: m(q.d), volume: r(run.V * 1e6), flowStart: r(c.Q1 * 6e7), flowEnd: r(c.Q0 * 6e7), speed: r(c.v1), ReStart: r(c.Re1), ReEnd: r(c.Re0), dripHeight: m(c.drip), gapMin: m(c.g0), gapMax: m(c.g1), warnings: ['short', 'slow', 'swing'].filter(a => c[a]), marks: c.marks.map(x => ({ time: r(x.t), height: m(x.h), dia: m(x.dia), received: m(x.up) })), profile: wclHalf(c).map(p => p.map(m)), temps: c.temps.map(x => ({ temp: x.T, time: r(x.time), percent: r(x.pc) })), holes: c.holes.map(x => ({ hole: m(x.d), time: r(x.time), percent: r(x.pc) })) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -23600,6 +23717,7 @@ cad.coaster({points(트랙 점 [[가로 자리, 높이], …] m 또는 '0:30; 40
 cad.pitot({dp(잰 압력 차이)·speed(m/s)·readings(여러 곳에서 잰 압력 차이 [..]) 가운데 하나, unit:'Pa'|'mm'(물기둥)|'kPa', kind:'std'(표준)|'s'(S형) 또는 C(계수), tube(머리 지름 mm), fluid:'air'|'water'|'vg32'|'vg46'|'vg68', temp(°C) 또는 density·viscosity(cSt)·kappa(기체의 비열비), pressure(kPa 절대압), D(둥근 관 안지름 mm) 또는 width·height(네모난 관), flowUnit:'m3h'|'lpm'|'lps', points(반지름마다 잴 점 수) 또는 nx·ny(칸 수), gauge:'man'(액주계)|'dig'(센서), liquid:'water'|'alc'|'oil'|'hg'(기본: 공기는 water, 그 밖은 hg) 또는 liquidDensity, tilt(유리관 각 °, 기본 90), resolution(가장 작은 눈금 mm 또는 Pa), range(눈금 길이 mm 또는 최대 압력 Pa), maxError(%), save}) → {speed, dp, unit, pascal, dynamic, mach, compressibility(%), density, C, tubeRe, flow, flowUnit, average, factor(평균 ÷ 가운데), Re, area(mm²), column(높이 차 mm), length(유리관을 따라 mm), readError(%), minSpeed, maxSpeed, speeds, uneven(%), points(잴 자리 mm), tubeDims, warnings, scale:[{speed, dp, length, flow}], checks, ok}  피토관   cad.pitots() → 저장한 계산
 cad.rainTank({area(지붕을 위에서 본 넓이 m²), rain:[달마다 내리는 비 mm ×12] 또는 값 하나, rainDays:[달마다 비 오는 날 수] 또는 값 하나, use(하루에 쓰는 물 L, 값 하나 또는 [×12]), tank(저수조 크기 L) 또는 target(빗물로 채울 비율 % — tank가 없으면 이 비율을 채우는 크기를 구함), roof:'metal'|'tile'|'flat'|'gravel'|'green' 또는 runoff(유출 계수), firstFlush(비 올 때마다 버리는 첫 비 mm), filter(거름 장치를 지나는 비율 %), tankD(둥근 저수조 지름 m), storm(큰비 mm/h), overflowD(넘침 관 안지름 mm), rise(넘침 관 바닥 위로 차도 되는 물 높이 mm), overflowLength(m), overflowDrop(m), save}) → {tank, reliability(%), dayReliability(%), rainfall(mm), roofWater·collected·used·overflow·demand·mains(L), shortDays, longestShort, fullDays, holdDays, firstFlush(L), level(m), storm·overflowFlow(L/s), overflowBy:'inlet'|'pipe', overflowD(큰비를 흘려보내는 가장 가는 관 mm), months:[{month, rain, collected, used, overflow, short, left}], sizes:[{tank, reliability, overflow(%), shortDays}], pipes:[{d, flow, by}], checks, ok}  빗물 저수조   cad.rainTanks() → 저장한 계산
 cad.waterRocket({volume(병 부피 L), mass(물을 뺀 로켓 무게 g), pressure(넣는 공기 압력 kPa, 게이지), water(넣는 물 mL — 빼면 가장 높이 올라가는 물 양을 구함), diameter(몸통 지름 mm), nozzle(노즐 구멍 지름 mm), cd(공기 저항 계수), nozzleCoeff(노즐 유량 계수), angle(쏘는 각 °, 기본 90), rail(발사대가 잡아 주는 길이 m), temp(°C), maxPressure(병에 넣어도 되는 압력 kPa), target(목표 높이 m), save}) → {water(mL), fill(%), height(m), maxSpeed(m/s), maxG, waterTime·burnTime·apogeeTime·flightTime(초), waterEndSpeed, waterEndHeight, waterEndPressure(kPa), burnoutHeight, burnoutSpeed, impactSpeed, range(m), liftoffMass(g), thrust(N), thrustToWeight, exhaust(m/s), waterLeft(mL), best:{water, height}, fills:[{water, fill, height, maxSpeed, maxG}], pressures:[{pressure, height, maxSpeed, maxG, ok}], checks, ok}  물로켓   cad.waterRockets() → 저장한 계산
+cad.waterClock({start(처음 물 높이 mm)·end(마지막 물 높이 mm), D(통 위쪽 안지름 mm)·hole(구멍 지름 mm)·time(맞출 시간, 분) 가운데 둘 — 나머지 하나를 구함(셋 다 넣으면 시간을 견줌), shape:'cyl'(곧은 원통)|'cone'(위아래가 다른 통)|'even'(눈금이 고른 통), bottom(통 바닥 안지름 mm, cone), type:'thin'(얇은 판)|'tube'(짧은 관)|'round'(둥글린 관 입구) 또는 coeff(유량 계수), length(구멍 길이 mm), temp(°C), interval(눈금 하나의 시간, 분), minGap(mm), tolerance(%), receiver·receiverHeight(받는 통 안지름·높이 mm), save}) → {time(초), D, hole, volume(mL), flowStart·flowEnd(mL/min), dripHeight(mm), gapMin·gapMax, marks:[{time, height, dia, received}], profile:[[반지름, 높이]..], temps, holes, checks, warnings}  물시계. cad.waterClocks()는 저장한 목록
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -24914,6 +25032,8 @@ function scriptAPI(logf) {
     rainTanks(list) { return calcList('rain', 'rainTanks', list); },
     waterRocket(o) { sync(); const r = wrkCalcScript(o); if (o.save) stale = true; return r; }, // 물로켓: 병·물·압력 → 올라가는 높이, 가장 좋은 물 양
     waterRockets(list) { return calcList('rocket', 'waterRockets', list); },
+    waterClock(o) { sync(); const r = wclCalcScript(o); if (o.save) stale = true; return r; }, // 물시계: 물이 빠지는 시간과 눈금 자리
+    waterClocks(list) { return calcList('wclock', 'waterClocks', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -28955,6 +29075,7 @@ function command(c) {
     case 'pitotcalc': return openCalc(CALC.pitot);
     case 'raincalc': return openCalc(CALC.rain);
     case 'rocketcalc': return openCalc(CALC.rocket);
+    case 'wclockcalc': return openCalc(CALC.wclock);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
