@@ -19868,6 +19868,112 @@ function pitCalcScript(o) {
     ...(c.Q == null ? {} : { flow: r(c.Q / q.qu), flowUnit: k.qu, average: r(c.vm), factor: c.prof ? r(c.prof.g) : null, Re: r(c.Red), area: r(q.A * 1e6) }), ...(q.man ? { column: r(c.len * Math.sin(q.ang * DEG) * 1e3), length: r(c.len * 1e3) } : {}), readError: r(100 * c.e), minSpeed: r(c.vlow), maxSpeed: r(c.vtop),
     ...(c.each ? { speeds: c.each.map(r), uneven: r(100 * c.un) } : {}), ...(P ? { points: P.x ? { x: P.x.map(r), y: P.y.map(r) } : P.y.map(r) } : {}), ...(T ? { tubeDims: { toHoles: r(T.a), toStem: r(T.b), staticHole: r(T.hs), staticHoles: T.n, frontHole: r(T.ht) } } : {}), warnings: Object.keys(c.off).filter(a => c.off[a]), scale: pitScale(c).map(x => ({ speed: x.v, dp: r(x.dp / q.u), ...(q.man ? { length: r(x.len * 1e3) } : {}), ...(x.Q == null ? {} : { flow: r(x.Q / q.qu) }) })) };
 }
+// ---------------------------------------------------------------- 빗물 저수조 계산
+// state.raincalcs = [{name, goal, A, roof, C, ff, fe, pr, rdy, use, V, rt, td, ri, od, oh, oL, oz}] — 숫자 칸과 글 속의 숫자는 변수 수식 가능
+// 하루 단위 물 수지(넘친 뒤에 씀): 비 오는 날마다 (그날 비 − 첫 비 버림) × 지붕 넓이 × 유출 계수 × 거름 비율이 들어오고, 통을 넘는 물은 버리고, 남은 물에서 그날 쓸 물을 뺌. 달마다의 비는 비 오는 날 수로 고르게 나눠 달 안에 고르게 놓고, 한 해가 되풀이된다고 봄. 부피는 L(1 mm × 1 m² = 1 L), 넘침 관은 SI 단위
+const RNW_GOAL = [['rel', '빗물로 채우는 비율'], ['V', '저수조 크기']];
+const RNW_ROOF = { metal: ['금속 지붕', 0.9], tile: ['기와·슬레이트 지붕', 0.8], flat: ['콘크리트 평지붕', 0.8], gravel: ['자갈 깐 평지붕', 0.6], green: ['풀 심은 지붕', 0.4], custom: ['계수 직접 입력', null] }, RNW_ROOFS = Object.entries(RNW_ROOF).map(([a, b]) => [a, b[0]]); // 유출 계수는 흔히 쓰는 대표값
+const RNW_DEF = { goal: 'rel', A: 100, roof: 'tile', C: 0.8, ff: 0.5, fe: 90, pr: '22, 29, 36, 73, 103, 130, 415, 348, 141, 52, 51, 23', rdy: '7, 6, 7, 8, 9, 10, 16, 15, 9, 6, 9, 8', use: '150', V: 2000, rt: 60, td: '', ri: 100, od: 100, oh: 150, oL: 3, oz: 0.5 };
+const RNW_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], RNW_V = [100, 200, 300, 500, 750, 1000, 1500, 2000, 3000, 5000, 7500, 10000, 15000, 20000, 30000, 50000, 75000, 100000], RNW_D = [40, 50, 65, 75, 100, 125, 150, 200, 250, 300, 400, 500]; // 흔한 통 크기 L, 관 안지름 mm
+const RNW_CD = 0.6, RNW_KIN = 0.5, RNW_NU = 1.14e-6, RNW_EPS = 1.5e-6, RNW_VMAX = 1e8; // 벽 구멍의 유량 계수, 관 입구 K, 15 °C 물의 동점성 계수, 매끈한 관의 거칠기 m
+function rnwList(s, what, hi) { // "300" 또는 "22, 29, L*2, …" → 달마다 값 12개 (괄호 속 쉼표는 나누지 않음)
+  const L = []; let d = 0, a = ''; for (const ch of String(s ?? '') + ',') { if (ch === '(') d++; else if (ch === ')') d--; if ((ch === ',' || ch === ';' || ch === '\n') && d <= 0) { if (a.trim()) L.push(a.trim()); a = ''; } else a += ch; }
+  if (!L.length) throw new Error(`${what}: 값을 넣으세요`); if (L.length !== 1 && L.length !== 12) throw new Error(`${what}: 값 하나나 달마다 하나씩 열두 개를 넣으세요`);
+  const v = L.map((t, i) => { let x; try { x = exprValue(t); } catch (e) { throw new Error(`${what} — ${i + 1}째 값: ${e.message}`); } if (!(x >= 0 && x <= hi)) throw new Error(`${what} — ${i + 1}째 값: 0 ~ ${hi} 사이의 값을 넣으세요`); return x; });
+  return v.length === 1 ? Array(12).fill(v[0]) : v;
+}
+function rnwIn(k) {
+  const N = (p, l, lo, hi, open) => cNum(k, p, l, lo, hi, open), q = { goal: k.goal };
+  q.A = N('A', '지붕을 위에서 본 넓이 (m²)', 0, 1e6, true); q.C = k.roof === 'custom' ? N('C', '지붕 유출 계수', 0, 1, true) : RNW_ROOF[k.roof][1]; q.ff = N('ff', '비 올 때마다 버리는 첫 비 (mm)', 0, 50); q.fe = N('fe', '거름 장치를 지나는 비율 (%)', 0, 100, true) / 100;
+  q.pr = rnwList(k.pr, '달마다 내리는 비 (mm)', 5000); q.rd = rnwList(k.rdy, '달마다 비 오는 날 수', 31).map((n, i) => Math.min(RNW_DAYS[i], Math.round(n))); q.use = rnwList(k.use, '하루에 쓰는 물 (L)', 1e7);
+  if (!q.pr.some(x => x > 0)) throw new Error('달마다 내리는 비 (mm): 비가 오는 달이 하나는 있어야 합니다'); if (!q.use.some(x => x > 0)) throw new Error('하루에 쓰는 물 (L): 물을 쓰는 달이 하나는 있어야 합니다');
+  if (k.goal !== 'V') q.V = N('V', '저수조 크기 (L)', 0, RNW_VMAX, true); q.rt = N('rt', '목표 비율 (%)', 0, 100, true) / 100; q.td = k.td === '' || k.td == null ? null : N('td', '둥근 저수조 지름 (m)', 0, 100, true);
+  q.ri = N('ri', '넘침 관을 정할 큰비 (mm/h)', 0, 1000, true); q.od = N('od', '넘침 관 안지름 (mm)', 0, 2000, true) / 1e3; q.oh = N('oh', '넘침 관 바닥 위로 차도 되는 물 높이 (mm)', 0, 5000, true) / 1e3; q.oL = N('oL', '넘침 관 길이 (m)', 0, 1000, true); q.oz = N('oz', '넘침 관 끝이 내려가는 높이 (m)', 0, 100);
+  if (q.oz > q.oL * (1 + 1e-9)) throw new Error('넘침 관 끝이 내려가는 높이가 관 길이보다 클 수 없습니다');
+  q.rain = []; q.dem = []; q.mon = []; // 날마다의 비 mm, 쓸 물 L, 달 번호
+  RNW_DAYS.forEach((D, m) => { const n = q.pr[m] > 0 ? Math.max(1, q.rd[m]) : 0, on = new Set(Array.from({ length: n }, (_, j) => Math.floor((j + 0.5) * D / n))); for (let d = 0; d < D; d++) { q.rain.push(on.has(d) ? q.pr[m] / n : 0); q.dem.push(q.use[m]); q.mon.push(m); } });
+  q.inf = q.rain.map(r => Math.max(0, r - q.ff) * q.A * q.C * q.fe); q.Qd = q.ri * q.A / 3.6e6; return q; // 통으로 들어오는 물 L, 큰비 때 지붕 물 m³/s (유출 계수 1로 넉넉히)
+}
+// 크기 V인 통으로 보낸 한 해. 해마다 같아질 때까지 되풀이한 뒤의 값 — 한 번이라도 비거나 넘친 해 다음부터는 처음 물과 상관없음, 비지도 넘치지도 않으면 해마다 같은 만큼 늘거나 줄어 건너뜀
+function rnwRun(q, V) {
+  let S = 0; for (let y = 0; y < 60; y++) { const s0 = S; let lo = Infinity, hi = 0, hit = false; for (let d = 0; d < 365; d++) { const a = S + q.inf[d]; if (a >= V) hit = true; hi = Math.max(hi, a); S = Math.min(V, a); if (S <= q.dem[d]) hit = true; S -= Math.min(S, q.dem[d]); lo = Math.min(lo, S); } const g = S - s0; if (Math.abs(g) <= 1e-9 * Math.max(1, Math.min(V, 1e6))) break; if (!hit) S += g > 0 ? g * Math.floor((V - hi) / g) : g * Math.floor(lo / -g); }
+  const M = Array.from({ length: 12 }, () => ({ rain: 0, inf: 0, sup: 0, ovf: 0, lack: 0, end: 0 })), r = { V, S0: S, inf: 0, sup: 0, ovf: 0, dem: 0, lackDays: 0, useDays: 0, fullDays: 0, run: 0, M, lv: [] }; let run = 0;
+  for (let d = 0; d < 730; d++) {
+    const i = d % 365, a = S + q.inf[i], o = Math.max(0, a - V), u = Math.min(a - o, q.dem[i]), lack = q.dem[i] - u > 1e-9 * q.dem[i]; S = a - o - u; run = lack ? run + 1 : 0; r.run = Math.max(r.run, Math.min(run, 365)); if (d >= 365) continue;
+    const m = M[q.mon[i]]; m.rain += q.rain[i]; m.inf += q.inf[i]; m.sup += u; m.ovf += o; m.lack += q.dem[i] - u; m.end = S; r.inf += q.inf[i]; r.sup += u; r.ovf += o; r.dem += q.dem[i]; if (q.dem[i] > 0) { r.useDays++; if (lack) r.lackDays++; } if (o > 0) r.fullDays++; r.lv.push(S);
+  }
+  r.rel = r.sup / r.dem; r.days = 1 - r.lackDays / r.useDays; return r;
+}
+function rnwSize(q) { // 목표 비율을 채우는 가장 작은 통 L (통이 클수록 비율은 줄지 않음 → 이분법)
+  const ok = V => rnwRun(q, V).rel >= q.rt * (1 - 1e-9), top = rnwRun(q, 1e12).rel; if (top < q.rt * (1 - 1e-9)) throw new Error(`이 지붕과 비로는 쓰는 물의 ${bjF(Math.floor(top * 1e4) / 100)}%까지만 채울 수 있습니다 — 지붕을 넓히거나 목표 비율을 낮추세요`);
+  let hi = 100; while (!ok(hi)) { hi *= 2; if (hi > RNW_VMAX) throw new Error('저수조가 너무 커집니다 — 목표 비율을 낮추세요'); } let lo = 0; for (let i = 0; i < 50; i++) { const m = (lo + hi) / 2; if (ok(m)) hi = m; else lo = m; } return Math.max(1, Math.ceil(hi - 1e-6));
+}
+// 가득 찬 통에서 안지름 d인 넘침 관이 흘려보내는 양 m³/s: 벽에 난 둥근 구멍으로 들어가는 양(물 높이 아래 조각마다 √(2g × 깊이)를 더함)과, 입구가 잠겼으면 가득 찬 관으로 흐르는 양 가운데 작은 쪽
+function rnwOver(q, d) {
+  const h = q.oh, n = 400, top = h >= d ? Math.PI : Math.acos(1 - 2 * h / d); let s = 0; for (let i = 0; i <= n; i++) { const f = top * i / n; s += (i % n ? i % 2 ? 4 : 2 : 1) * Math.sqrt(2 * PL_G * Math.max(0, h - d / 2 * (1 - Math.cos(f)))) * Math.sin(f) ** 2; }
+  const inl = RNW_CD * d * d / 2 * s * top / n / 3, pipe = h >= d ? Math.PI * d * d / 4 * sipV({ d, nu: RNW_NU, eps: RNW_EPS }, h - d / 2 + q.oz, q.oL, RNW_KIN) : Infinity; return { d, inl, pipe, Q: Math.min(inl, pipe), by: inl <= pipe ? 'in' : 'pipe' };
+}
+function rnwCalc(k) {
+  const q = rnwIn(k); if (q.goal === 'V') q.V = rnwSize(q); const R = rnwRun(q, q.V), o = rnwOver(q, q.od), rain = q.pr.reduce((a, b) => a + b, 0), day = R.dem / 365;
+  const rows = [{ id: 'rel', val: 100 * R.rel, lim: 100 * q.rt, u: '%', ok: R.rel >= q.rt * (1 - 1e-9) }, { id: 'over', val: o.Q * 1e3, lim: q.Qd * 1e3, u: 'L/s', ok: o.Q >= q.Qd * (1 - 1e-9) }];
+  return { q, R, o, rows, ok: rows.every(r => r.ok), rain, roof: rain * q.A, day, hold: q.V / day, first: q.ff * q.A, lvl: q.td ? q.V / 1e3 / (Math.PI * q.td ** 2 / 4) : null, pick: RNW_D.map(d => rnwOver(q, d / 1e3)).find(x => x.Q >= q.Qd * (1 - 1e-9)) || null };
+}
+const rnwSizes = c => { const V = c.q.V, i = RNW_V.findIndex(x => x >= V * (1 - 1e-9)), j = i < 0 ? RNW_V.length : i; return [...new Set([...RNW_V.slice(Math.max(0, j - 3), j + 4), +V.toPrecision(12)])].sort((a, b) => a - b).map(v => ({ ...rnwRun(c.q, v), on: Math.abs(v - V) <= 1e-6 * V })); };
+const rnwPipes = c => { const d = c.q.od * 1e3, i = RNW_D.findIndex(x => x >= d * (1 - 1e-9)), j = i < 0 ? RNW_D.length : i; return [...new Set([...RNW_D.slice(Math.max(0, j - 3), j + 4), +d.toPrecision(12)])].sort((a, b) => a - b).map(x => ({ ...rnwOver(c.q, x / 1e3), mm: x, on: Math.abs(x - d) <= 1e-6 * d })); };
+const rnwL = v => sipV3(v / 1e3), rnwPct = v => `${bjF(100 * v)}%`, rnwLs = v => v === Infinity ? '∞' : `${bjF(v * 1e3)} L/s`;
+function rnwSVG(c) { // 한 해 동안 날마다 하루 끝에 남은 물
+  const { q, R } = c, W = 640, a = 66, b = 20, n = v => +v.toFixed(1), t = (x, y, s, an = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${an}">${esc(s)}</text>`, X = d => a + (W - a - b) * d / 365, Y = s => 126 - 108 * s / q.V, P = R.lv.map((s, i) => `${n(X(i + 1))} ${n(Y(s))}`).join('L'); let d0 = 0, tk = '', lb = '';
+  RNW_DAYS.forEach((D, m) => { tk += `M${n(X(d0))} 126v4`; lb += t(X(d0 + D / 2), 142, String(m + 1)); d0 += D; });
+  return `<div class="shg"><figure><figcaption><span>한 해 동안 저수조에 남아 있는 물</span> · <span>아래 숫자는 달</span></figcaption><svg viewBox="0 0 ${W} 146" translate="no" aria-hidden="true" id="rnwFig"><path class="shB" d="M${a} 18H${W - b}"/><path class="shB" stroke-dasharray="none" d="M${a} 8V126H${W - b}${tk}M${W - b} 126v4"/><path class="shA" d="M${a} 126V${n(Y(R.S0))}L${P}V126Z"/><path class="shL" d="M${a} ${n(Y(R.S0))}L${P}"/>${t(a - 6, 22, rnwL(q.V), 'end')}${t(a - 6, 130, '0', 'end')}${lb}</svg></figure></div>`;
+}
+CALC.rain = {
+  key: 'raincalcs', pre: 'RW', def: RNW_DEF, blank: new Set(['td']), raw: { pr: pitTxt, rdy: pitTxt, use: pitTxt }, txt: ['pr', 'rdy', 'use'], sel: { goal: RNW_GOAL, roof: RNW_ROOFS }, calc: rnwCalc, title: '빗물 저수조 계산', csv: 'draftline-raintank.csv', i: 0, msg: '',
+  words: ['계산할 빗물 저수조', '빗물 저수조 계산 추가', '빗물 저수조 이름', '이 빗물 저수조 계산 지우기', '지붕 넓이와 달마다 내리는 비로 모이는 빗물, 쓰는 물을 채우는 저수조 크기와 큰비를 흘려보낼 넘침 관을 계산합니다. [빗물 저수조 계산 추가]를 누르세요.'],
+  checks: { rel: '쓰는 물 가운데 빗물로 채우는 비율', over: '넘침 관이 흘려보내는 양' },
+  form(k) {
+    return [['지붕과 내리는 비', [['A', '지붕을 위에서 본 넓이 (m²)'], ['roof', '빗물 받는 지붕', RNW_ROOFS], ...(k.roof === 'custom' ? [['C', '지붕 유출 계수']] : []), ['ff', '비 올 때마다 버리는 첫 비 (mm)'], ['fe', '거름 장치를 지나는 비율 (%)'], ['pr', '달마다 내리는 비 (mm)'], ['rdy', '달마다 비 오는 날 수']]],
+      ['쓰는 물과 저수조', [['goal', '구할 값', RNW_GOAL], ['use', '하루에 쓰는 물 (L)'], ...(k.goal === 'V' ? [] : [['V', '저수조 크기 (L)']]), ['rt', '목표 비율 (%)'], ['td', '둥근 저수조 지름 (m)', '–']]],
+      ['저수조 넘침 관', [['ri', '넘침 관을 정할 큰비 (mm/h)'], ['od', '넘침 관 안지름 (mm)'], ['oh', '넘침 관 바닥 위로 차도 되는 물 높이 (mm)'], ['oL', '넘침 관 길이 (m)'], ['oz', '넘침 관 끝이 내려가는 높이 (m)']]]];
+  },
+  main: (k, c) => { const L = [['빗물로 채우는 비율', rnwPct(c.R.rel)], ['저수조 크기', rnwL(c.q.V)]]; return [...(k.goal === 'V' ? L.reverse() : L), ['한 해에 쓰는 빗물', rnwL(c.R.sup)]]; },
+  info(k, c) {
+    const { q, R, o } = c;
+    return [['한 해에 내리는 비', `${bjF(c.rain)} mm`], ['지붕에 내리는 물', rnwL(c.roof)], ['저수조로 들어오는 물', rnwL(R.inf)], ['넘쳐서 버리는 물', rnwL(R.ovf)], ['한 해에 쓰려는 물', rnwL(R.dem)], ['수돗물로 채워야 하는 물', rnwL(R.dem - R.sup)], ['쓸 물이 다 나온 날의 비율', rnwPct(R.days)], ['물이 모자란 날 수', String(R.lackDays)], ['모자란 날이 가장 길게 이어진 날 수', String(R.run)], ['저수조가 넘친 날 수', String(R.fullDays)], ['가득 찬 저수조로 버티는 날 수', bjF(c.hold)], ['첫 비를 받아 버리는 통 크기', rnwL(c.first)], ...(c.lvl == null ? [] : [['가득 찼을 때 물 높이', treM(c.lvl)]]), ['가득 찬 물의 무게', `${bjF(q.V)} kg`],
+      ['큰비 때 지붕에서 내려오는 물', rnwLs(q.Qd)], ['넘침 관 입구로 들어가는 양', rnwLs(o.inl)], ...(o.pipe === Infinity ? [] : [['가득 찬 넘침 관으로 흐르는 양', rnwLs(o.pipe)]])];
+  },
+  out(k, c) {
+    const { q, R } = c, n = t => `<th style="text-align:right">${t}</th>`, td = t => `<td class="n">${t}</td>`, e = (id, t) => `<p class="hint err" id="${id}">${t}</p>`, B = (on, t) => on ? `<b>${t}</b>` : t, T = (id, H, L) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${H.map(n).join('')}</tr></thead><tbody>${L.map(r => `<tr>${r.join('')}</tr>`).join('')}</tbody></table></div>`, U = (r, v) => r.u === '%' ? `${bjF(v)}%` : `${bjF(v)} L/s`;
+    let best = ''; if (q.goal === 'rel' && !c.rows[0].ok) { try { best = `<p class="hint" id="rnwBest">${cIt('목표 비율을 채우는 가장 작은 저수조', rnwL(rnwSize(q)))} <button class="btn" id="cUse">이 크기로 정하기</button></p>`; } catch (x) { best = e('rnwBest', esc(x.message)); } }
+    return `<p class="hint" id="cBest">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}${q.goal === 'V' ? ' <button class="btn" id="cUse">이 크기로 정하기</button>' : ''}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>빗물 저수조 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(U(r, r.val))}${td(`≥ ${U(r, r.lim)}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>` + best
+      + (c.rows[1].ok ? '' : c.pick ? `<p class="hint err" id="rnwPipe">${cIt('이 큰비를 흘려보내는 가장 가는 넘침 관 안지름', `${bjF(c.pick.d * 1e3)} mm`)}</p>` : e('rnwPipe', '표의 가장 굵은 관으로도 이 큰비를 흘려보내지 못합니다 — 넘침 관 위로 차도 되는 물 높이를 키우거나 넘침 관을 여럿 다세요.'))
+      + (R.inf < R.dem ? `<p class="hint" id="rnwLow">한 해에 들어오는 빗물이 쓰려는 물보다 적습니다 — 저수조를 아무리 키워도 모자라는 만큼은 수돗물로 채워야 합니다.</p>` : '') + (R.fullDays ? '' : `<p class="hint" id="rnwBig">이 저수조는 한 해 내내 한 번도 넘치지 않습니다 — 더 키워도 쓰는 빗물은 늘지 않습니다.</p>`)
+      + rnwSVG(c)
+      + T('rnwM', ['달', '내리는 비', '들어오는 물', '쓰는 빗물', '넘치는 물', '모자라는 물', '달 끝에 남은 물'], R.M.map((m, i) => [td(String(i + 1)), td(`${bjF(m.rain)} mm`), td(rnwL(m.inf)), td(rnwL(m.sup)), td(rnwL(m.ovf)), td(rnwL(m.lack)), td(rnwL(m.end))]))
+      + T('rnwV', ['저수조 크기', '빗물로 채우는 비율', '들어온 물 가운데 넘치는 비율', '물이 모자란 날 수'], rnwSizes(c).map(r => [td(B(r.on, rnwL(r.V))), td(rnwPct(r.rel)), td(rnwPct(r.inf ? r.ovf / r.inf : 0)), td(String(r.lackDays))]))
+      + T('rnwD', ['넘침 관 안지름', '흘려보내는 양', '양을 정하는 곳', '넘침 관 판정'], rnwPipes(c).map(r => [td(B(r.on, `${bjF(r.mm)} mm`)), td(rnwLs(r.Q)), `<td>${r.by === 'in' ? '관 입구' : '관 속 마찰'}</td>`, `<td>${cVd(r.Q >= q.Qd * (1 - 1e-9))}</td>`]));
+  },
+  csvOf(k, c) {
+    const q = s => `"${String(s).replace(/"/g, '""')}"`, nm = (L, a) => Object.fromEntries(L)[a], t = (h, L) => `\n\n${h.map(q).join(',')}\n` + L.map(r => r.map(v => typeof v === 'string' ? q(v) : v === Infinity ? '∞' : bjF(v)).join(',')).join('\n');
+    return '\ufeff빗물 저수조 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['빗물 받는 지붕', nm(RNW_ROOFS, k.roof)], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n')
+      + t(['몇째 달', '내리는 비 (mm)', '들어오는 물 (L)', '쓰는 빗물 (L)', '넘치는 물 (L)', '모자라는 물 (L)', '달 끝에 남은 물 (L)'], c.R.M.map((m, i) => [i + 1, m.rain, m.inf, m.sup, m.ovf, m.lack, m.end]))
+      + t(['저수조 크기 (L)', '빗물로 채우는 비율 (%)', '들어온 물 가운데 넘치는 비율 (%)', '물이 모자란 날 수'], rnwSizes(c).map(r => [r.V, 100 * r.rel, r.inf ? 100 * r.ovf / r.inf : 0, r.lackDays]))
+      + t(['넘침 관 안지름 (mm)', '흘려보내는 양 (L/s)', '양을 정하는 곳'], rnwPipes(c).map(r => [r.mm, r.Q * 1e3, r.by === 'in' ? '관 입구' : '관 속 마찰']));
+  },
+  use(k) { const c = rnwCalc(k); k.V = Math.ceil((c.q.goal === 'V' ? c.q.V : rnwSize(c.q)) / 10 - 1e-9) * 10; k.goal = 'rel'; },
+  hint: `<p class="hint">지붕은 비탈진 겉넓이가 아니라 위에서 내려다본 넓이로 넣으세요. 내린 비 가운데 통까지 오는 몫이 유출 계수이고, 지붕 종류마다 넣어 둔 값은 흔히 쓰는 대표값입니다. 비가 오기 시작할 때 지붕의 먼지를 씻어 내린 첫 물은 버리는 것이 좋습니다 — 비 오는 날마다 넣은 만큼을 빼고 셈합니다.</p><p class="hint">달마다 내리는 비와 비 오는 날 수는 쉼표로 나눠 열두 개를 넣거나, 모든 달이 같으면 하나만 넣으세요(쓰는 물도 같음). 처음 들어 있는 값은 서울의 어림값입니다 — 사는 곳의 기상 자료로 바꾸세요. 한 달의 비를 비 오는 날 수로 고르게 나눠 하루씩 셈하므로, 한 번에 쏟아지는 비가 많은 곳에서는 실제로 더 많이 넘칩니다. 해마다 비가 다른 것도 보지 않으니 가문 해에는 이보다 모자랍니다.</p><p class="hint">저수조가 클수록 넘쳐 버리는 물이 줄지만, 어느 크기부터는 거의 늘지 않습니다 — 크기 표에서 비율이 더 오르지 않는 곳이 알맞은 크기입니다. 물은 1 L에 1 kg이니 큰 통은 바닥이 무게를 버티는지 확인하세요.</p><p class="hint">넘침 관은 통이 가득 찬 채로 큰비가 올 때 들어오는 물을 모두 내보내야 합니다. 큰비는 그 지역의 짧은 시간 강우 강도를 넣으세요(유출 계수는 넉넉하게 1로 봄). 흘려보내는 양은 통 벽에 난 둥근 구멍으로 들어가는 양(유량 계수 ${RNW_CD})이고, 물이 관 위까지 차면 가득 찬 관의 마찰로도 따져 작은 쪽을 씁니다. 넘침 관은 들어오는 관보다 가늘지 않게 하고, 끝에는 벌레와 쥐를 막는 망을 다세요.</p><p class="hint">물의 증발과 새는 것, 통 바닥에 가라앉은 찌꺼기 때문에 못 쓰는 물, 얼어서 못 쓰는 겨울은 계산하지 않습니다. 빗물은 그대로 마시면 안 됩니다. 저수조 바디는 만들지 않습니다.</p>`,
+};
+CALC.rain.args = { area: 'A', roof: 'roof', runoff: 'C', firstFlush: 'ff', filter: 'fe', rain: 'pr', rainDays: 'rdy', use: 'use', tank: 'V', target: 'rt', tankD: 'td', storm: 'ri', overflowD: 'od', rise: 'oh', overflowLength: 'oL', overflowDrop: 'oz' };
+CALC.rain.fix = (q, bad, o) => {
+  for (const a of ['area', 'rain', 'use']) if (o[a] == null) bad(`${a}를 넣으세요`);
+  if (o.runoff != null) { if (o.roof != null && o.roof !== 'custom') bad('roof — runoff와 함께 쓸 수 없습니다'); q.roof = 'custom'; } else if (o.roof === 'custom') bad('runoff를 넣으세요');
+  if (o.tank == null) { if (o.target == null) bad('tank나 target을 넣으세요 — tank가 없으면 target을 채우는 크기를 구합니다'); q.goal = 'V'; } else q.goal = 'rel';
+};
+function rnwCalcScript(o) {
+  const { k, c } = calcScript(CALC.rain, 'rainTank', o), r = cRd, { q, R } = c, P = x => ({ d: x.mm ?? r(x.d * 1e3), flow: r(x.Q * 1e3), by: x.by === 'in' ? 'inlet' : 'pipe' });
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), tank: r(q.V), reliability: r(100 * R.rel), dayReliability: r(100 * R.days), rainfall: r(c.rain), roofWater: r(c.roof), collected: r(R.inf), used: r(R.sup), overflow: r(R.ovf), demand: r(R.dem), mains: r(R.dem - R.sup), shortDays: R.lackDays, longestShort: R.run, fullDays: R.fullDays, holdDays: r(c.hold), firstFlush: r(c.first), level: r(c.lvl), runoff: q.C,
+    storm: r(q.Qd * 1e3), overflowFlow: r(c.o.Q * 1e3), overflowBy: c.o.by === 'in' ? 'inlet' : 'pipe', overflowD: c.pick && r(c.pick.d * 1e3), months: R.M.map((m, i) => ({ month: i + 1, rain: r(m.rain), collected: r(m.inf), used: r(m.sup), overflow: r(m.ovf), short: r(m.lack), left: r(m.end) })), sizes: rnwSizes(c).map(x => ({ tank: x.V, reliability: r(100 * x.rel), overflow: r(x.inf ? 100 * x.ovf / x.inf : 0), shortDays: x.lackDays })), pipes: rnwPipes(c).map(P) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -22966,6 +23072,7 @@ cad.catenary({span(두 자리의 가로 거리 m), rise(오른쪽이 높은 만�
 cad.siphon({crest(위 수면에서 꼭대기까지 m), riseLength(입구에서 꼭대기까지 관 길이 m), length(관 전체 길이 m), d(안지름 mm)·drop(낙차 m)·flow(물의 양) 가운데 둘 — 나머지 하나를 구함(셋 다 넣으면 flow는 필요한 양), unit:'lpm'|'lps'|'m3h', end:'air'(공기 중)|'sub'(물속), depth(입구가 잠긴 깊이 m), pipe:'smooth'|'steel'|'galv'|'rust'|'ss'|'cast' 또는 rough(mm), inlet:'pro'(자른 관)|'flush'(벽면)|'bell'(나팔)|'net'(거름망), bend:'soft'|'el', bendsUp, bendsDown, Kup, Kdown(끝 밸브), temp(°C) 또는 density·viscosity(cSt)·vapor(kPa), altitude(m), margin(여유 압력 kPa), tankArea(m²), lower(낮출 물 높이 m), lowerTankArea(m²), save}) → {flow, unit, d, drop, speed, Re, friction, crestPressure, lowestPressure, atmosphere, vapor(kPa 절대압), maxCrest(올릴 수 있는 꼭대기 m), limitHeight, suction(kPa), state:'full'|'choked'(끓어 막힘)|'none'(넘지 못함), throttle:{K, flow}, volume(L), depthNeeded(m), time(초), warnings, sizes, drops, levels, checks, ok}  사이펀   cad.siphons() → 저장한 계산
 cad.coaster({points(트랙 점 [[가로 자리, 높이], …] m 또는 '0:30; 40:3'), loops(세로 고리 [[점 번호, 높이 m], …]), shape:'tear'(물방울)|'round'(원), goal:'run'|'h'(출발 높이를 구함)|'v'(출발 빠르기를 구함), v0(출발 빠르기 m/s), cars(칸 수), pitch(칸 간격 m), carMass(한 칸 무게 kg), friction, dragArea(Cd·A m²), airDensity, minSpeed(m/s), minLoopG, maxG, minG(한계 G), brake(m/s²), save}) → {finished, stopAt(멈춘 가로 자리), startHeight, startSpeed, length, time, maxSpeed, minSpeed, endSpeed, brakeLength, lost(잃은 높이 m), airtime(초), max·min:{g, x, height, car}, points:[{x, height, speed, time, g:[앞, 가운데, 뒤]}], loops:[{point, entrySpeed, topSpeed, needSpeed, minG, maxG}], checks, ok}  롤러코스터   cad.coasters() → 저장한 계산
 cad.pitot({dp(잰 압력 차이)·speed(m/s)·readings(여러 곳에서 잰 압력 차이 [..]) 가운데 하나, unit:'Pa'|'mm'(물기둥)|'kPa', kind:'std'(표준)|'s'(S형) 또는 C(계수), tube(머리 지름 mm), fluid:'air'|'water'|'vg32'|'vg46'|'vg68', temp(°C) 또는 density·viscosity(cSt)·kappa(기체의 비열비), pressure(kPa 절대압), D(둥근 관 안지름 mm) 또는 width·height(네모난 관), flowUnit:'m3h'|'lpm'|'lps', points(반지름마다 잴 점 수) 또는 nx·ny(칸 수), gauge:'man'(액주계)|'dig'(센서), liquid:'water'|'alc'|'oil'|'hg'(기본: 공기는 water, 그 밖은 hg) 또는 liquidDensity, tilt(유리관 각 °, 기본 90), resolution(가장 작은 눈금 mm 또는 Pa), range(눈금 길이 mm 또는 최대 압력 Pa), maxError(%), save}) → {speed, dp, unit, pascal, dynamic, mach, compressibility(%), density, C, tubeRe, flow, flowUnit, average, factor(평균 ÷ 가운데), Re, area(mm²), column(높이 차 mm), length(유리관을 따라 mm), readError(%), minSpeed, maxSpeed, speeds, uneven(%), points(잴 자리 mm), tubeDims, warnings, scale:[{speed, dp, length, flow}], checks, ok}  피토관   cad.pitots() → 저장한 계산
+cad.rainTank({area(지붕을 위에서 본 넓이 m²), rain:[달마다 내리는 비 mm ×12] 또는 값 하나, rainDays:[달마다 비 오는 날 수] 또는 값 하나, use(하루에 쓰는 물 L, 값 하나 또는 [×12]), tank(저수조 크기 L) 또는 target(빗물로 채울 비율 % — tank가 없으면 이 비율을 채우는 크기를 구함), roof:'metal'|'tile'|'flat'|'gravel'|'green' 또는 runoff(유출 계수), firstFlush(비 올 때마다 버리는 첫 비 mm), filter(거름 장치를 지나는 비율 %), tankD(둥근 저수조 지름 m), storm(큰비 mm/h), overflowD(넘침 관 안지름 mm), rise(넘침 관 바닥 위로 차도 되는 물 높이 mm), overflowLength(m), overflowDrop(m), save}) → {tank, reliability(%), dayReliability(%), rainfall(mm), roofWater·collected·used·overflow·demand·mains(L), shortDays, longestShort, fullDays, holdDays, firstFlush(L), level(m), storm·overflowFlow(L/s), overflowBy:'inlet'|'pipe', overflowD(큰비를 흘려보내는 가장 가는 관 mm), months:[{month, rain, collected, used, overflow, short, left}], sizes:[{tank, reliability, overflow(%), shortDays}], pipes:[{d, flow, by}], checks, ok}  빗물 저수조   cad.rainTanks() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -24239,6 +24346,8 @@ function scriptAPI(logf) {
     coasters(list) { return calcList('coaster', 'coasters', list); },
     pitot(o) { sync(); const r = pitCalcScript(o); if (o.save) stale = true; return r; }, // 피토관: 압력 차이 ↔ 빠르기, 흐르는 양과 눈금
     pitots(list) { return calcList('pitot', 'pitots', list); },
+    rainTank(o) { sync(); const r = rnwCalcScript(o); if (o.save) stale = true; return r; }, // 빗물 저수조: 지붕·비·쓰는 물 → 채우는 비율, 통 크기, 넘침 관
+    rainTanks(list) { return calcList('rain', 'rainTanks', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -28274,6 +28383,7 @@ function command(c) {
     case 'siphcalc': return openCalc(CALC.siph);
     case 'coastercalc': return openCalc(CALC.coaster);
     case 'pitotcalc': return openCalc(CALC.pitot);
+    case 'raincalc': return openCalc(CALC.rain);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
