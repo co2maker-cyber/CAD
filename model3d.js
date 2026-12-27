@@ -19717,6 +19717,157 @@ function coaCalcScript(o) {
   const { k, c } = calcScript(CALC.coaster, 'coaster', o), r = v => v == null || !isFinite(v) ? null : cRd(v), w = x => ({ g: r(x.g), x: r(c.T.X[x.i]), height: r(c.T.Y[x.i]), car: x.j + 1 });
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), finished: c.stall == null, stopAt: c.stall == null ? null : r(c.T.X[Math.min(c.T.n, Math.round(c.stall / c.T.ds))]), startHeight: r(c.q.P[0][1]), startSpeed: r(c.q.v0), length: r(c.T.L), time: c.stall == null ? r(c.time) : null, maxSpeed: r(c.vx), minSpeed: r(c.vn), endSpeed: r(c.ve), brakeLength: c.stall == null ? r(c.brake) : null, lost: r(c.W / PL_G), airtime: r(c.air), max: w(c.hi), min: w(c.lo), lowest: r(c.y0), highest: r(c.y1), slope: r(c.slope), points: coaSpots(c).filter(x => !x.name.startsWith('↻')).map(x => ({ x: r(x.x), height: r(x.y), speed: r(x.v), time: r(x.t), g: x.G.map(r) })), loops: c.T.loops.map(l => ({ point: l.i + 1, height: r(l.H), entrySpeed: r(l.vi), topSpeed: r(l.v), needSpeed: r(l.need), minG: r(l.g), maxG: r(l.gx) })) };
 }
+// ---------------------------------------------------------------- 피토관 계산
+// state.pitotcalcs = [{name, kind, C, d, fluid, temp, rho, nu, kap, p, mode, goal, dp, v, rd, pu, duct, D, W, H, qu, np, nx, ny, gt, man, rm, ang, res, rng, er}] — 숫자 칸은 변수 수식 가능
+// 흐름을 마주 보는 구멍(전압)과 옆 구멍(정압)의 압력 차이 Δp ↔ 빠르기. 액체 v = C·√(2Δp/ρ), 기체는 등엔트로피 식(소리보다 빠르면 레일리 피토 식)에 C²·Δp를 넣음. 안쪽 계산은 SI 단위
+const PIT_KINDS = [['std', '표준 피토관 (L자)'], ['s', 'S형 피토관'], ['custom', '계수 직접 입력']], PIT_GOAL = [['v', '흐름의 빠르기'], ['dp', '압력 차이']], PIT_MODE = [['one', '한 곳에서 잼'], ['list', '여러 곳을 재어 평균']], PIT_DUCT = [['none', '열린 흐름 (관 없음)'], ['round', '둥근 관'], ['rect', '네모난 관']];
+const PIT_PU = [['Pa', 'Pa'], ['mm', '물기둥 mm'], ['kPa', 'kPa']], PIT_PA = { Pa: 1, mm: 9.80665, kPa: 1e3 }, PIT_UN = { Pa: 'Pa', mm: 'mmH₂O', kPa: 'kPa' }, PIT_GT = [['man', '액주계'], ['dig', '압력 센서']];
+const PIT_MAN = { water: ['물', 998.2], alc: ['알코올 (에탄올)', 789], oil: ['액주계용 붉은 기름', 826], hg: ['수은', 13546], custom: ['액체 밀도 직접 입력', 1000] }, PIT_ML = Object.entries(PIT_MAN).map(([a, b]) => [a, b[0]]); // [이름, 밀도 kg/m³ (20 °C 대표값)]
+const PIT_DEF = { kind: 'std', C: 1, d: 6, fluid: 'air', temp: 20, rho: 1.2, nu: 15, kap: '', p: 101.3, mode: 'one', goal: 'v', dp: 60, v: 10, rd: '52, 60, 63, 61, 55, 44', pu: 'Pa', duct: 'round', D: 200, W: 300, H: 200, qu: 'm3h', np: 3, nx: 4, ny: 4, gt: 'man', man: 'water', rm: 1000, ang: 15, res: 1, rng: '', er: 5 };
+const PIT_LOG = 3.75 / Math.sqrt(8), PIT_CS = 0.84, PIT_MMAX = 5, PIT_NMAX = 100, PIT_BLOCK = 30, PIT_RE = 100, PIT_SUP = '압력 차이가 너무 커서 이 식으로 빠르기를 구할 수 없습니다 (마하 5 초과)';
+const pitTxt = v => (Array.isArray(v) ? v.join(', ') : String(v ?? '')).trim().slice(0, 2000);
+function pitList(s, what) { // "52, 60, L*2" → 숫자들 (괄호 속 쉼표는 나누지 않음)
+  const L = []; let d = 0, a = ''; for (const ch of String(s ?? '') + ',') { if (ch === '(') d++; else if (ch === ')') d--; if ((ch === ',' || ch === ';' || ch === '\n') && d <= 0) { if (a.trim()) L.push(a.trim()); a = ''; } else a += ch; }
+  if (!L.length) throw new Error(`${what}: 값을 넣으세요`); if (L.length > PIT_NMAX) throw new Error(`잰 값은 ${PIT_NMAX}개까지 넣을 수 있습니다`);
+  return L.map((t, i) => { let x; try { x = exprValue(t); } catch (e) { throw new Error(`잰 값 ${i + 1}: ${e.message}`); } if (!(x >= 0) || !isFinite(x)) throw new Error(`잰 값 ${i + 1}: 0 이상의 숫자를 넣으세요`); return x; });
+}
+function pitIn(k) {
+  const opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : cNum(k, p, l, 0, hi, true), mm = (p, l, hi = 1e5) => cNum(k, p, l, 0, hi, true) / 1e3, F = flowFluid(k), man = k.gt === 'man', q = { kind: k.kind, goal: k.goal, list: k.mode === 'list', duct: k.duct, man, u: PIT_PA[k.pu], qu: WE_U[k.qu], ...F };
+  q.gas = k.fluid === 'air' || k.fluid === 'custom' && k.kap !== '' && k.kap != null;
+  if (q.gas) { q.kap = k.fluid === 'air' ? 1.4 : cNum(k, 'kap', '기체의 비열비', 1, 2, true); q.p = cNum(k, 'p', '흐름의 압력 (kPa, 절대압)', 0, 1e5, true) * 1e3; if (k.fluid === 'air') { q.rho *= q.p / 101325; q.nu *= 101325 / q.p; } q.a = Math.sqrt(q.kap * q.p / q.rho); } // 밀도는 압력에 비례, 점도(μ)는 그대로
+  q.C = k.kind === 'std' ? 1 : k.kind === 's' ? PIT_CS : cNum(k, 'C', '피토관 계수', 0.3, 1.5); q.d = mm('d', '피토관 머리 지름 (mm)', 500);
+  if (q.list) q.rd = pitList(k.rd, '잰 압력 차이들').map(x => x * q.u); else if (q.goal === 'v') q.dp = cNum(k, 'dp', '잰 압력 차이', 0, 1e9, true) * q.u; else q.v = cNum(k, 'v', '흐름의 빠르기 (m/s)', 0, 1e4, true);
+  if (k.duct === 'round') { q.D = mm('D', '관 안지름 (mm)'); q.A = Math.PI / 4 * q.D * q.D; q.Dh = q.small = q.D; q.np = cInt(k, 'np', '반지름마다 잴 점 수', 1, 20); }
+  else if (k.duct === 'rect') { q.W = mm('W', '관 안쪽 폭 (mm)'); q.H = mm('H', '관 안쪽 높이 (mm)'); q.A = q.W * q.H; q.Dh = 2 * q.W * q.H / (q.W + q.H); q.small = Math.min(q.W, q.H); q.nx = cInt(k, 'nx', '가로로 나눈 칸 수', 1, 20); q.ny = cInt(k, 'ny', '세로로 나눈 칸 수', 1, 20); }
+  if (man) {
+    q.rm = k.man === 'custom' ? cNum(k, 'rm', '액주계 액체 밀도 (kg/m³)', 0, 3e4, true) : PIT_MAN[k.man][1]; if (!(q.rm > 1.02 * q.rho)) throw new Error('액주계 액체가 흐르는 유체보다 무거워야 합니다 — 더 무거운 액체를 고르세요');
+    q.ang = cNum(k, 'ang', '유리관을 눕힌 각 (°, 세우면 90)', 1, 90); q.kp = (q.rm - q.rho) * PL_G * Math.sin(q.ang * DEG); // 유리관 길이 1 m에 해당하는 압력
+  }
+  const res = cNum(k, 'res', man ? '눈으로 읽는 가장 작은 눈금 (mm)' : '센서가 읽는 가장 작은 값 (Pa)', 0, 1e5, true), rng = opt('rng', man ? '유리관의 눈금 길이 (mm)' : '센서의 최대 압력 (Pa)', 1e7);
+  q.dpr = man ? res / 1e3 * q.kp : res; q.pmax = rng == null ? null : man ? rng / 1e3 * q.kp : rng; q.er = cNum(k, 'er', '빠르기에 허용하는 오차 (%)', 0, 100, true) / 100; return q;
+}
+// 수직 충격파 뒤의 전압 ÷ 앞의 정압 (레일리 피토 식), 마하 수 M ≥ 1
+const pitRay = (k, M) => ((k + 1) / 2 * M * M) ** (k / (k - 1)) * ((k + 1) / (2 * k * M * M - (k - 1))) ** (1 / (k - 1));
+function pitV(q, dp) { // 압력 차이 → {v, M} (못 구하면 v = Infinity)
+  const e = q.C * q.C * dp; if (!q.gas) return { v: Math.sqrt(2 * e / q.rho), M: 0 };
+  const k = q.kap, x = e / q.p, crit = ((k + 1) / 2) ** (k / (k - 1)) - 1;
+  if (x <= crit) { const M = Math.sqrt(2 / (k - 1) * Math.expm1((k - 1) / k * Math.log1p(x))); return { v: M * q.a, M }; }
+  if (pitRay(k, PIT_MMAX) - 1 < x) return { v: Infinity, M: Infinity }; let lo = 1, hi = PIT_MMAX; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (pitRay(k, m) - 1 < x) lo = m; else hi = m; } const M = (lo + hi) / 2; return { v: M * q.a, M };
+}
+function pitDp(q, v) { // 빠르기 → 압력 차이 (Pa)
+  if (!q.gas) return q.rho * v * v / 2 / (q.C * q.C); const k = q.kap, M = v / q.a;
+  return q.p * (M <= 1 ? Math.expm1(k / (k - 1) * Math.log1p((k - 1) / 2 * M * M)) : pitRay(k, M) - 1) / (q.C * q.C);
+}
+// 관 가운데 빠르기 → 평균 ÷ 가운데 (둥근 관: 층류 0.5, 난류 1/(1 + 3.75√(f/8)) — 로그 법칙 분포를 적분한 값, f = 매끈한 관의 마찰 계수; 네모난 관은 수력 지름으로 어림)
+function pitAvg(q, vc) {
+  let g = 0.82, Re = 0; for (let i = 0; i < 100; i++) { Re = Math.max(g * vc * q.Dh / q.nu, 10); let s = 0.15; for (let j = 0; j < 60; j++) s = 1 / Math.max(0.5, 2 * Math.log10(Re * s) - 0.8); const n = 1 / (1 + PIT_LOG * s); if (Math.abs(n - g) < 1e-13) break; g = n; } // s = √f
+  return Re >= 4000 ? { g, Re, lam: false, trans: false } : { g: 0.5, Re: 0.5 * vc * q.Dh / q.nu, lam: true, trans: Re > 2300 };
+}
+const pitFlow = (q, v) => q.A == null ? null : q.A * v * (q.list ? 1 : pitAvg(q, v).g); // 잰 빠르기 → 흐르는 양 m³/s
+const pitNice = x => { const p = 10 ** Math.floor(Math.log10(x)), m = x / p; return +((m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p).toPrecision(1); };
+function pitCalc(k) {
+  const q = pitIn(k); let dp, v, M, each = null;
+  if (q.list) { each = q.rd.map(p => pitV(q, p).v); if (each.some(x => !isFinite(x))) throw new Error(PIT_SUP); v = each.reduce((a, b) => a + b, 0) / each.length; if (!(v > 0)) throw new Error('잰 값이 모두 0입니다'); dp = pitDp(q, v); M = q.gas ? v / q.a : 0; }
+  else if (q.goal === 'v') { dp = q.dp; ({ v, M } = pitV(q, dp)); if (!isFinite(v)) throw new Error(PIT_SUP); }
+  else { v = q.v; M = q.gas ? v / q.a : 0; if (M > PIT_MMAX) throw new Error('마하 5보다 빠른 흐름은 계산하지 않습니다'); dp = pitDp(q, v); }
+  const at = p => pitV(q, p).v, prof = q.A == null || q.list ? null : pitAvg(q, v), vm = prof ? prof.g * v : v, Q = q.A == null ? null : q.A * vm, err = p => at(p + q.dpr) / at(p) - 1, e = err(dp);
+  let lo = q.dpr * 1e-6, hi = q.dpr * 1e6; for (let i = 0; i < 100; i++) { const m = Math.sqrt(lo * hi); if (err(m) > q.er) lo = m; else hi = m; } const vlow = at(hi), vtop = q.pmax == null ? null : isFinite(at(q.pmax)) ? at(q.pmax) : null; // 눈금 하나가 허용 오차가 되는 빠르기, 계기 끝의 빠르기
+  const rows = [{ id: 'read', val: 100 * e, lim: 100 * q.er, u: '%' }]; if (q.pmax != null) rows.push(q.man ? { id: 'len', val: dp / q.kp * 1e3, lim: q.pmax / q.kp * 1e3, u: 'mm' } : { id: 'range', val: dp, lim: q.pmax, u: 'Pa' }); if (q.A != null) rows.push({ id: 'block', val: q.d * 1e3, lim: q.small / PIT_BLOCK * 1e3, u: 'mm' }); for (const r of rows) r.ok = r.val <= r.lim * (1 + 1e-9);
+  const Ret = v * q.d / q.nu, big = each ? Math.max(...q.rd) : 0, off = { visc: Ret < PIT_RE, sup: M >= 1, trans: !!(prof && prof.trans), lam: !!(prof && prof.lam && !prof.trans), few: !!each && q.rd.filter(x => x > 0.1 * big).length < 0.75 * each.length, rect: !!prof && q.duct === 'rect' };
+  return { q, dp, v, M, each, prof, vm, Q, e, vlow, vtop, rows, ok: rows.every(r => r.ok), Ret, off, qd: q.rho * v * v / 2, comp: q.gas ? 100 * (v / (q.C * Math.sqrt(2 * dp / q.rho)) - 1) : 0, len: q.man ? dp / q.kp : null, Red: q.A == null ? null : vm * q.Dh / q.nu, un: each ? (Math.max(...each) - Math.min(...each)) / v : null };
+}
+// 빠르기 눈금: 계기 끝(없으면 지금의 1.5배)까지 고른 간격으로 [{v, dp, len(m), Q}]
+function pitScale(c, half) {
+  const { q } = c, top = Math.min(c.vtop ?? 1.5 * c.v, q.gas ? PIT_MMAX * q.a : Infinity), st = pitNice(top / 10) / (half ? 2 : 1), L = []; for (let i = 1; i * st <= top * (1 + 1e-9) && L.length < 40; i++) { const v = +(i * st).toPrecision(12), dp = pitDp(q, v); L.push({ v, dp, len: q.man ? dp / q.kp : null, Q: pitFlow(q, v), main: !half || i % 2 === 0 }); } return L;
+}
+// 잴 자리 (mm): 둥근 관 = 넓이가 같은 고리마다 가운데 반지름(지름 하나에 2N곳, 벽에서 잰 거리), 네모난 관 = 같은 크기 칸의 가운데
+function pitPoints(q) {
+  if (q.duct === 'round') { const R = q.D / 2 * 1e3, N = q.np, r = Array.from({ length: N }, (_, i) => R * Math.sqrt((2 * i + 1) / (2 * N))); return { y: [...r.map(x => R - x).reverse(), ...r.map(x => R + x)] }; }
+  if (q.duct === 'rect') { const f = (n, w) => Array.from({ length: n }, (_, i) => w * 1e3 * (2 * i + 1) / (2 * n)); return { x: f(q.nx, q.W), y: f(q.ny, q.H) }; } return null;
+}
+// 표준 피토관(L자)의 흔한 비율: 코끝 → 옆 구멍 8d, 옆 구멍 → 기둥 16d, 옆 구멍 8개 0.13d, 앞 구멍 0.4d
+const pitTube = d => ({ d, a: 8 * d, b: 16 * d, hs: 0.13 * d, ht: 0.4 * d, n: 8 });
+function pitToSketch(k) { // 액주계 유리관 옆에 붙일 빠르기 눈금 (1:1, mm)
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = pitCalc(k); if (!c.q.man) throw new Error('눈금은 액주계를 골랐을 때만 그립니다 — 압력 센서는 표의 압력 차이를 쓰세요');
+  const S = pitScale(c, true), top = S.at(-1).len * 1e3; if (!(top <= 3000)) throw new Error('눈금 길이가 3 m를 넘습니다 — 유리관의 눈금 길이를 넣거나 각을 세우세요'); if (!(top >= 5)) throw new Error('눈금 길이가 5 mm보다 짧습니다 — 유리관을 눕히거나 가벼운 액체를 고르세요');
+  const bb = entBox(D.getEnts()), x0 = bb ? bb.x1 + 20 : 0, n = v => +v.toFixed(4), h = +Math.max(1.8, Math.min(3.5, top / 40)).toFixed(2), ln = (x, y) => ({ type: 'line', a: { x: n(x0 + x), y: 0 }, b: { x: n(x0 + x), y: n(y) } });
+  const E = [{ type: 'line', a: { x: n(x0), y: 0 }, b: { x: n(x0 + top), y: 0 } }, ln(0, 2.5 * h), { type: 'text', p: { x: n(x0 - 0.3 * h), y: n(2.9 * h) }, s: '0', h, rot: 0 }];
+  for (const r of S) { const x = r.len * 1e3; E.push(ln(x, r.main ? 2.5 * h : 1.4 * h)); if (r.main) { const s = String(r.v); E.push({ type: 'text', p: { x: n(x0 + x - 0.3 * h * s.length), y: n(2.9 * h) }, s, h, rot: 0 }); } }
+  E.push({ type: 'text', p: { x: n(x0 + top + 1.5 * h), y: 0 }, s: 'm/s', h, rot: 0 }); return D.addEnts(E);
+}
+function pitSVG(k, c) {
+  const { q } = c, n = v => +v.toFixed(1), t = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`; let h = '';
+  if (q.kind === 'std') {
+    const T = pitTube(q.d * 1e3), s = 400 / (T.a + T.b + 3 * T.d), r = T.d / 2 * s, x0 = 120, y0 = 40, xs = x0 + T.a * s, xb = x0 + (T.a + T.b) * s, yb = y0 + 9 * T.d * s, f = v => bjF(v);
+    h = `<figure><figcaption><span>표준 피토관의 옆모습과 흔한 비율 (mm)</span></figcaption><svg viewBox="0 0 640 ${n(yb + 30)}" translate="no" aria-hidden="true" id="pitFig"><path class="shS" d="M${n(x0 + r)} ${n(y0 - r)}H${n(xb + r)}V${n(yb)}H${n(xb - r)}V${n(y0 + r)}H${n(x0 + r)}A${n(r)} ${n(r)} 0 0 1 ${n(x0 + r)} ${n(y0 - r)}z"/><path class="shB" d="M${n(x0 - 4)} ${y0}H${n(xb)}V${n(yb + 6)}"/><path class="shL" d="M30 ${y0}H${n(x0 - 14)}l-7 -4m7 4l-7 4"/><circle class="shD" cx="${n(xs)}" cy="${n(y0 - r)}" r="2.2"/><circle class="shD" cx="${n(xs)}" cy="${n(y0 + r)}" r="2.2"/><circle class="shD" cx="${n(x0)}" cy="${y0}" r="2.2"/>`
+      + `<path class="shB" stroke-dasharray="none" d="M${n(x0)} ${n(y0 + r + 8)}V${n(y0 + r + 26)}M${n(xs)} ${n(y0 + r + 8)}V${n(y0 + r + 26)}M${n(x0)} ${n(y0 + r + 20)}H${n(xs)}M${n(xs)} ${n(y0 + r + 20)}H${n(xb - r - 4)}"/>${t((x0 + xs) / 2, y0 + r + 36, `8d = ${f(T.a)}`)}${t((xs + xb) / 2, y0 + r + 36, `16d = ${f(T.b)}`)}${t(xb + r + 8, (y0 + yb) / 2, `Ø${f(T.d)}`, 'start')}${t(xs, y0 - r - 8, `${T.n} × Ø${f(T.hs)}`)}${t(x0 - 4, y0 - r - 8, `Ø${f(T.ht)}`, 'end')}</svg></figure>`;
+  }
+  const W = 640, a = 66, b = 60, top = Math.min(c.vtop ?? 1.5 * c.v, q.gas ? PIT_MMAX * q.a : Infinity), vx = Math.max(top, c.v * 1.05), px = pitDp(q, vx), X = v => a + (W - a - b) * v / vx, Y = p => 126 - 108 * p / px, P = []; for (let i = 0; i <= 48; i++) P.push([vx * i / 48, pitDp(q, vx * i / 48)]);
+  return `<div class="shg">${h}<figure><figcaption><span>빠르기(m/s)에 따른 압력 차이</span> <span translate="no">(${PIT_UN[k.pu]})</span></figcaption><svg viewBox="0 0 ${W} 146" translate="no" aria-hidden="true" id="pitCurve"><path class="shB" d="M${a} 8V126H${W - b + 14}"/><path class="shL" d="M${P.map(p => `${n(X(p[0]))} ${n(Y(p[1]))}`).join('L')}"/>${c.vlow < vx ? `<path class="shF" d="M${n(X(c.vlow))} 126V${n(Y(pitDp(q, c.vlow)))}"/>` : ''}<path class="shB" d="M${a} ${n(Y(c.dp))}H${n(X(c.v))}V126"/><circle class="shD" cx="${n(X(c.v))}" cy="${n(Y(c.dp))}" r="4"/>${t(a - 6, Math.min(Y(c.dp) + 4, 114), bjF(c.dp / q.u), 'end')}${t(X(c.v), 142, bjF(c.v))}${t(a - 6, 130, '0', 'end')}</svg></figure></div>`;
+}
+const pitP = (k, v) => `${bjF(v / PIT_PA[k.pu])} ${PIT_UN[k.pu]}`, pitMs = v => `${bjF(v)} m/s`, pitQ = (k, v) => `${bjF(v / WE_U[k.qu])} ${Object.fromEntries(WE_QU)[k.qu]}`;
+CALC.pitot = {
+  key: 'pitotcalcs', pre: 'PT', def: PIT_DEF, blank: new Set(['kap', 'rng']), raw: { rd: pitTxt }, txt: ['rd'], sel: { kind: PIT_KINDS, fluid: PL_FLUIDS, mode: PIT_MODE, goal: PIT_GOAL, pu: PIT_PU, duct: PIT_DUCT, qu: WE_QU, gt: PIT_GT, man: PIT_ML }, calc: pitCalc, title: '피토관 계산', csv: 'draftline-pitot.csv', i: 0, msg: '',
+  words: ['계산할 피토관', '피토관 계산 추가', '피토관 이름', '이 피토관 계산 지우기', '흐름을 마주 보는 구멍과 옆 구멍의 압력 차이로 바람이나 물의 빠르기를 재는 피토관을 계산합니다. [피토관 계산 추가]를 누르세요.'],
+  checks: { read: '눈금 하나만큼 틀리게 읽을 때 빠르기 오차', len: '유리관에서 액체가 움직인 길이', range: '센서에 걸리는 압력 차이', block: '피토관 머리 지름 (관을 막지 않게)' },
+  acts: [['빠르기 눈금을 스케치로', k => { pitToSketch(k); closeSheet(); regen(); flash('빠르기 눈금을 스케치에 넣었습니다 — 실제 크기로 인쇄해 유리관 옆에 붙이세요'); }]],
+  changed(k, f, was) {
+    if (f === 'fluid') { const liq = k.fluid !== 'air' && k.fluid !== 'custom'; if (liq && k.man !== 'hg' && k.man !== 'custom') k.man = 'hg'; else if (k.fluid === 'air' && k.man === 'hg') k.man = 'water'; } // 액체를 잴 때는 더 무거운 수은으로
+    if (f !== 'pu') return; const g = PIT_PA[was] / PIT_PA[k.pu]; if (k.dp !== '' && !isExpr(k.dp)) { const v = exprValue(k.dp); if (v > 0) k.dp = +(v * g).toPrecision(6); }
+    const L = String(k.rd).split(/[,;]/).map(s => s.trim()).filter(Boolean); if (L.length && L.every(s => isFinite(+s))) k.rd = L.map(s => +(+s * g).toPrecision(6)).join(', ');
+  },
+  form(k) {
+    const list = k.mode === 'list', man = k.gt === 'man', cu = k.fluid === 'custom', gas = k.fluid === 'air' || cu && k.kap !== '' && k.kap != null;
+    return [['피토관과 유체', [['kind', '피토관 종류', PIT_KINDS], ...(k.kind === 'custom' ? [['C', '피토관 계수']] : []), ['d', '피토관 머리 지름 (mm)'], ['fluid', '흐르는 유체', PL_FLUIDS], ...(cu ? [['rho', '유체 밀도 (kg/m³)'], ['nu', '동점성 계수 (cSt = mm²/s)'], ['kap', '기체의 비열비', '–']] : [['temp', '유체 온도 (°C)']]), ...(gas ? [['p', '흐름의 압력 (kPa, 절대압)']] : [])]],
+      ['잰 값', [['mode', '재는 방법', PIT_MODE], ...(list ? [['rd', '잰 압력 차이들 (쉼표로 나눔)']] : [['goal', '구할 값', PIT_GOAL], k.goal === 'v' ? ['dp', '잰 압력 차이'] : ['v', '흐름의 빠르기 (m/s)']]), ['pu', '압력 차이 단위', PIT_PU]]],
+      ['흐름이 지나는 관', [['duct', '관의 모양', PIT_DUCT], ...(k.duct === 'round' ? [['D', '관 안지름 (mm)'], ...(list ? [['np', '반지름마다 잴 점 수']] : [])] : k.duct === 'rect' ? [['W', '관 안쪽 폭 (mm)'], ['H', '관 안쪽 높이 (mm)'], ...(list ? [['nx', '가로로 나눈 칸 수'], ['ny', '세로로 나눈 칸 수']] : [])] : []), ...(k.duct === 'none' ? [] : [['qu', '흐르는 양 단위', WE_QU]])]],
+      ['압력을 읽는 계기', [['gt', '계기 종류', PIT_GT], ...(man ? [['man', '액주계 액체', PIT_ML], ...(k.man === 'custom' ? [['rm', '액주계 액체 밀도 (kg/m³)']] : []), ['ang', '유리관을 눕힌 각 (°, 세우면 90)']] : []), ['res', man ? '눈으로 읽는 가장 작은 눈금 (mm)' : '센서가 읽는 가장 작은 값 (Pa)'], ['rng', man ? '유리관의 눈금 길이 (mm)' : '센서의 최대 압력 (Pa)', '–'], ['er', '빠르기에 허용하는 오차 (%)']]]];
+  },
+  main: (k, c) => [[c.each ? '평균 빠르기' : '흐름의 빠르기', pitMs(c.v)], [c.each ? '평균 빠르기에 해당하는 압력 차이' : '압력 차이', pitP(k, c.dp)], ...(c.Q == null ? [] : [['흐르는 양', pitQ(k, c.Q)]])],
+  info(k, c) {
+    const { q } = c, u = (l, v, m) => [l, `${bjF(v)} ${m}`];
+    return [u('시속으로', c.v * 3.6, 'km/h'), u('흐름이 미는 압력 (동압)', c.qd, 'Pa'), ...(k.pu === 'Pa' ? [] : [u('파스칼로 본 압력 차이', c.dp, 'Pa')]), ...(q.gas ? [['마하 수', c.M.toFixed(3)], u('소리의 빠르기', q.a, 'm/s'), ['기체가 눌려서 달라지는 몫', `${c.comp < 0 ? '−' : '+'}${Math.abs(c.comp).toFixed(2)}%`]] : []), u('유체의 밀도', q.rho, 'kg/m³'), ['피토관 계수', bjF(q.C)], ['피토관 둘레의 레이놀즈 수', bjF(c.Ret)],
+      ...(c.each ? [['잰 점 수', String(c.each.length)], u('가장 빠른 곳', Math.max(...c.each), 'm/s'), u('가장 느린 곳', Math.min(...c.each), 'm/s'), ['빠르기가 고르지 않은 정도', `${bjF(100 * c.un)}%`]] : []),
+      ...(c.Q == null ? [] : [...(c.prof ? [u('관 속 평균 빠르기', c.vm, 'm/s'), ['평균 ÷ 가운데 빠르기', c.prof.g.toFixed(3)]] : []), ['관의 레이놀즈 수', bjF(c.Red)], u('관의 넓이', q.A * 1e4, 'cm²'), u('흐르는 무게', c.Q * q.rho * 3600, 'kg/h')]),
+      ...(q.man ? [u('두 액면의 높이 차', c.len * Math.sin(q.ang * DEG) * 1e3, 'mm'), ...(q.ang < 90 ? [u('유리관을 따라 잰 길이', c.len * 1e3, 'mm'), ['세운 관보다 눈금이 늘어난 배수', bjF(1 / Math.sin(q.ang * DEG))]] : [])] : []), u('허용 오차 안에서 잴 수 있는 가장 느린 빠르기', c.vlow, 'm/s'), ...(c.vtop == null ? [] : [u('계기 끝에서의 빠르기', c.vtop, 'm/s')])];
+  },
+  out(k, c) {
+    const { q, off } = c, e = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, n = s => `<th style="text-align:right">${s}</th>`, td = s => `<td class="n">${s}</td>`, P = c.each ? pitPoints(q) : null, mm = L => L.map(v => bjF(v)).join(' · '), S = pitScale(c);
+    return `<p class="hint" id="cBest">${this.main(k, c).map(([a, b], i) => i === (q.list || q.goal === 'v' ? 0 : 1) ? `<b>${cIt(a, b)}</b>` : cIt(a, b)).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>피토관 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(`${bjF(r.val)} ${r.u}`)}${td(`≤ ${bjF(r.lim)} ${r.u}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (off.sup ? e('pitS', '흐름이 소리보다 빠릅니다 — 피토관 앞에 충격파가 생겨 옆 구멍의 압력이 흐름의 압력과 다릅니다. 흐름의 압력을 벽에서 따로 재어 넣어야 이 값이 맞습니다.') : '') + (off.visc ? e('pitV', `흐름이 느려 피토관 둘레의 레이놀즈 수가 ${PIT_RE}보다 작습니다 — 끈끈함 때문에 압력 차이가 식보다 크게 나와 빠르기를 높게 읽습니다.`) : '')
+      + (off.trans ? e('pitT', '관 속 흐름이 고른 흐름과 소용돌이치는 흐름의 사이에 있습니다 — 가운데 한 곳으로 어림한 평균은 믿기 어려우니 여러 곳을 재세요.') : off.lam ? e('pitL', '관 속 흐름이 느려 고르게 미끄러지는 흐름(층류)으로 보고 평균을 가운데의 절반으로 셈했습니다.') : '') + (off.rect && !off.trans ? e('pitR', '네모난 관의 평균은 둥근 관의 식을 빌린 어림입니다 — 흐르는 양이 중요하면 여러 곳을 재세요.') : '')
+      + (off.few ? e('pitF', '가장 큰 값의 10분의 1도 안 되는 자리가 4분의 1을 넘습니다 — 흐름이 한쪽으로 쏠리거나 거꾸로 도는 곳이라 평균을 믿기 어렵습니다. 굽은 곳에서 더 멀리 떨어진 자리에서 재세요.') : '')
+      + pitSVG(k, c)
+      + `<div class="cfgwrap"><table class="xtable" id="pitT1"><thead><tr>${n('빠르기')}${n('압력 차이')}${q.man ? n('유리관 눈금 자리') : ''}${c.Q == null ? '' : n('흐르는 양')}</tr></thead><tbody>${S.map(r => `<tr>${td(pitMs(r.v))}${td(pitP(k, r.dp))}${q.man ? td(`${bjF(r.len * 1e3)} mm`) : ''}${r.Q == null ? '' : td(pitQ(k, r.Q))}</tr>`).join('')}</tbody></table></div>`
+      + (P ? `<p class="hint" id="pitPts">${P.x ? cIt('잴 자리 — 왼쪽 벽에서 (mm)', mm(P.x)) + ' · ' + cIt('바닥에서 (mm)', mm(P.y)) : cIt('잴 자리 — 한쪽 벽에서 지름을 따라 (mm)', mm(P.y))}</p>` : '')
+      + (c.each ? `<div class="cfgwrap"><table class="xtable" id="pitT2"><thead><tr>${n('잰 차례')}${n('압력 차이')}${n('빠르기')}${n('평균과의 차이')}</tr></thead><tbody>${c.each.map((v, i) => `<tr>${td(String(i + 1))}${td(pitP(k, q.rd[i]))}${td(pitMs(v))}${td(`${v >= c.v ? '+' : '−'}${bjF(Math.abs(100 * (v / c.v - 1)))}%`)}</tr>`).join('')}</tbody></table></div>` : '');
+  },
+  csvOf(k, c) {
+    const q = s => `"${String(s).replace(/"/g, '""')}"`, S = pitScale(c, true), man = c.q.man, U = PIT_UN[k.pu], QU = Object.fromEntries(WE_QU)[k.qu], P = c.each ? pitPoints(c.q) : null;
+    return '\ufeff피토관 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['피토관 종류', Object.fromEntries(PIT_KINDS)[k.kind]], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${q(a)},${q(b)}`).join('\n')
+      + `\n\n빠르기 (m/s),압력 차이 (${U})${man ? ',유리관 눈금 자리 (mm)' : ''}${c.Q == null ? '' : `,흐르는 양 (${QU})`}\n` + S.map(r => [r.v, bjF(r.dp / c.q.u), ...(man ? [bjF(r.len * 1e3)] : []), ...(r.Q == null ? [] : [bjF(r.Q / c.q.qu)])].join(',')).join('\n')
+      + (c.each ? `\n\n잰 차례,압력 차이 (${U}),빠르기 (m/s)\n` + c.each.map((v, i) => [i + 1, bjF(c.q.rd[i] / c.q.u), bjF(v)].join(',')).join('\n') : '') + (P ? (P.x ? `\n\n${q('잴 자리 — 왼쪽 벽에서 (mm)')},${P.x.map(bjF).join(',')}\n${q('바닥에서 (mm)')},${P.y.map(bjF).join(',')}` : `\n\n${q('잴 자리 — 한쪽 벽에서 지름을 따라 (mm)')},${P.y.map(bjF).join(',')}`) : '');
+  },
+  hint: `<p class="hint">피토관은 흐름을 똑바로 마주 보는 앞 구멍과, 흐름과 나란한 옆 구멍을 가진 가는 관입니다. 앞 구멍에서는 흐름이 멈추면서 압력이 오르고 옆 구멍에는 흐름 그대로의 압력이 걸리므로, 둘의 차이를 재면 빠르기를 알 수 있습니다. 압력 차이는 빠르기의 제곱에 비례해서, 빠르기가 반이면 압력 차이는 4분의 1입니다 — 느린 흐름일수록 재기 어렵습니다.</p><p class="hint">느린 바람은 압력 차이가 아주 작습니다. 유리관을 눕히면 같은 높이 차에서도 액체가 관을 따라 더 길게 움직여 눈금이 넓어집니다. [빠르기 눈금을 스케치로]는 눕힌 유리관 옆에 붙일 눈금을 실제 크기로 그립니다. 눈금은 두 액면의 높이 차를 재는 것이니, 한쪽이 넓은 통인 액주계에 쓰거나 U자 관이면 양쪽 움직임을 더해 읽으세요.</p><p class="hint">관 속 흐름은 가운데가 빠르고 벽 쪽이 느립니다. 가운데 한 곳만 재면 매끈하고 곧은 둥근 관의 식으로 평균을 어림하고, [여러 곳을 재어 평균]을 고르면 넓이가 같은 조각마다 한 곳씩 잴 자리를 알려 줍니다. 평균은 압력 차이가 아니라 자리마다 구한 빠르기를 평균합니다. 굽은 곳이나 팬에서 관 지름의 8배쯤 떨어진 곧은 자리에서 재세요.</p><p class="hint">표준 피토관은 흐름과 몇 도 어긋나도 거의 같은 값을 읽지만 10°를 넘으면 틀립니다. S형은 먼지가 많은 굴뚝 가스에 쓰는 굵은 관으로 계수 ${PIT_CS}는 대표값입니다 — 정확히 하려면 표준 피토관과 견주어 계수를 구해 넣으세요. 표준 피토관의 비율과, 머리 지름이 관 지름을 ${PIT_BLOCK}으로 나눈 값을 넘지 않게 하는 기준은 흔히 쓰는 값을 기억으로 넣은 것입니다.</p><p class="hint">기체는 앞 구멍에서 눌리는 것까지 넣어 셈합니다(온도는 흐르는 기체의 온도). 압력은 절대압입니다 — 압력계 눈금에 대기압 101.3 kPa를 더해 넣으세요. 밀도·점도를 직접 넣는 유체는 비열비를 비우면 액체로 봅니다. 물결치는 흐름, 소용돌이, 물방울이 섞인 기체, 구멍이 막힌 관은 재지 못합니다. 피토관 바디는 만들지 않습니다.</p>`,
+};
+CALC.pitot.args = { kind: 'kind', C: 'C', tube: 'd', fluid: 'fluid', temp: 'temp', density: 'rho', viscosity: 'nu', kappa: 'kap', pressure: 'p', dp: 'dp', speed: 'v', readings: 'rd', unit: 'pu', D: 'D', width: 'W', height: 'H', flowUnit: 'qu', points: 'np', nx: 'nx', ny: 'ny', gauge: 'gt', liquid: 'man', liquidDensity: 'rm', tilt: 'ang', resolution: 'res', range: 'rng', maxError: 'er' };
+CALC.pitot.fix = (q, bad, o) => {
+  if (o.density != null || o.viscosity != null || o.kappa != null) { if (o.fluid != null && o.fluid !== 'custom') bad('fluid — density·viscosity·kappa와 함께 쓸 수 없습니다'); if (o.density == null || o.viscosity == null) bad('density와 viscosity는 함께 넣으세요'); if (o.temp != null) bad('temp — 밀도와 점도를 직접 넣을 때는 쓰지 않습니다'); q.fluid = 'custom'; } else if (o.fluid === 'custom') bad('density와 viscosity는 함께 넣으세요');
+  const n = ['dp', 'speed', 'readings'].filter(a => o[a] != null); if (n.length !== 1) bad('dp·speed·readings 가운데 하나를 넣으세요'); q.mode = n[0] === 'readings' ? 'list' : 'one'; q.goal = n[0] === 'speed' ? 'dp' : 'v';
+  if (o.C != null) { if (o.kind != null && o.kind !== 'custom') bad('kind — C와 함께 쓸 수 없습니다'); q.kind = 'custom'; } else if (o.kind === 'custom') bad('C를 넣으세요');
+  if (o.D != null && (o.width != null || o.height != null)) bad('D — width·height와 함께 쓸 수 없습니다'); if ((o.width == null) !== (o.height == null)) bad('width와 height는 함께 넣으세요'); q.duct = o.D != null ? 'round' : o.width != null ? 'rect' : 'none';
+  if (q.duct !== 'round' && o.points != null) bad('points — D와 함께 넣으세요'); if (q.duct !== 'rect') for (const a of ['nx', 'ny']) if (o[a] != null) bad(`${a} — width·height와 함께 넣으세요`); if (q.duct === 'none' && o.flowUnit != null) bad('flowUnit — D나 width·height와 함께 넣으세요');
+  if (o.liquidDensity != null) { if (o.liquid != null && o.liquid !== 'custom') bad('liquid — liquidDensity와 함께 쓸 수 없습니다'); q.man = 'custom'; } else if (o.liquid === 'custom') bad('liquidDensity를 넣으세요');
+  if (o.liquid == null && o.liquidDensity == null && q.fluid && q.fluid !== 'air' && o.kappa == null) q.man = 'hg'; // 액체를 잴 때는 수은
+  if (q.gt === 'dig') for (const a of ['liquid', 'liquidDensity', 'tilt']) if (o[a] != null) bad(`${a} — gauge:'dig'에서는 쓰지 않는 항목입니다`); if (o.tilt == null) q.ang = 90;
+};
+function pitCalcScript(o) {
+  const { k, c } = calcScript(CALC.pitot, 'pitot', o), r = cRd, { q } = c, P = c.each ? pitPoints(q) : null, T = q.kind === 'std' ? pitTube(q.d * 1e3) : null;
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), speed: r(c.v), dp: r(c.dp / q.u), unit: k.pu, pascal: r(c.dp), dynamic: r(c.qd), mach: q.gas ? r(c.M) : null, compressibility: r(c.comp), density: r(q.rho), C: q.C, tubeRe: r(c.Ret),
+    ...(c.Q == null ? {} : { flow: r(c.Q / q.qu), flowUnit: k.qu, average: r(c.vm), factor: c.prof ? r(c.prof.g) : null, Re: r(c.Red), area: r(q.A * 1e6) }), ...(q.man ? { column: r(c.len * Math.sin(q.ang * DEG) * 1e3), length: r(c.len * 1e3) } : {}), readError: r(100 * c.e), minSpeed: r(c.vlow), maxSpeed: r(c.vtop),
+    ...(c.each ? { speeds: c.each.map(r), uneven: r(100 * c.un) } : {}), ...(P ? { points: P.x ? { x: P.x.map(r), y: P.y.map(r) } : P.y.map(r) } : {}), ...(T ? { tubeDims: { toHoles: r(T.a), toStem: r(T.b), staticHole: r(T.hs), staticHoles: T.n, frontHole: r(T.ht) } } : {}), warnings: Object.keys(c.off).filter(a => c.off[a]), scale: pitScale(c).map(x => ({ speed: x.v, dp: r(x.dp / q.u), ...(q.man ? { length: r(x.len * 1e3) } : {}), ...(x.Q == null ? {} : { flow: r(x.Q / q.qu) }) })) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -22814,6 +22965,7 @@ cad.trebuchet({weight(추 kg)·mass(던질 물건 kg)·range(바라는 거리 m)
 cad.catenary({span(두 자리의 가로 거리 m), rise(오른쪽이 높은 만큼 m), height(왼쪽 높이 m), sag(처지는 깊이 m)·tension(가로 힘 N)·length(당기지 않은 줄 길이 m) 가운데 하나, line:'wr'(와이어로프)|'ss'(스테인리스)|'zn'(철선)|'cu'(구리)|'al'(송전선)|'pes'|'ny'|'pp'(섬유 로프)|'ch'(사슬), d(지름 mm) 또는 lineMass(g/m)·breaking(kN)·stretch(1 % 늘이는 힘 N)·expansion(10⁻⁶/°C), temp(거는 날 °C), hot·cold(°C), creep(오래 써서 늘어나는 %), wind(m/s), ice(mm), windTemp(°C), load(짐 kg), loadAt(왼쪽부터 %), jointShare(%), target(안전율), clearance(땅에서 띄울 높이 m), support(기둥이 견디는 N), save}) → {sag, tension, length, hungLength, mass(kg), breaking, maxTension(N), lowest, lowestAt(m), left·right:{x, y}(기둥을 당기는 힘 N), tightest·loosest(걸 수 있는 처짐 m), cases:{set, hot, cold, wind, lhot, lcold}, chart:[{temp, sag, tension, waveTime}], table, points:[[x, 높이]], checks, ok}  처진 줄(현수선)   cad.catenaries() → 저장한 계산
 cad.siphon({crest(위 수면에서 꼭대기까지 m), riseLength(입구에서 꼭대기까지 관 길이 m), length(관 전체 길이 m), d(안지름 mm)·drop(낙차 m)·flow(물의 양) 가운데 둘 — 나머지 하나를 구함(셋 다 넣으면 flow는 필요한 양), unit:'lpm'|'lps'|'m3h', end:'air'(공기 중)|'sub'(물속), depth(입구가 잠긴 깊이 m), pipe:'smooth'|'steel'|'galv'|'rust'|'ss'|'cast' 또는 rough(mm), inlet:'pro'(자른 관)|'flush'(벽면)|'bell'(나팔)|'net'(거름망), bend:'soft'|'el', bendsUp, bendsDown, Kup, Kdown(끝 밸브), temp(°C) 또는 density·viscosity(cSt)·vapor(kPa), altitude(m), margin(여유 압력 kPa), tankArea(m²), lower(낮출 물 높이 m), lowerTankArea(m²), save}) → {flow, unit, d, drop, speed, Re, friction, crestPressure, lowestPressure, atmosphere, vapor(kPa 절대압), maxCrest(올릴 수 있는 꼭대기 m), limitHeight, suction(kPa), state:'full'|'choked'(끓어 막힘)|'none'(넘지 못함), throttle:{K, flow}, volume(L), depthNeeded(m), time(초), warnings, sizes, drops, levels, checks, ok}  사이펀   cad.siphons() → 저장한 계산
 cad.coaster({points(트랙 점 [[가로 자리, 높이], …] m 또는 '0:30; 40:3'), loops(세로 고리 [[점 번호, 높이 m], …]), shape:'tear'(물방울)|'round'(원), goal:'run'|'h'(출발 높이를 구함)|'v'(출발 빠르기를 구함), v0(출발 빠르기 m/s), cars(칸 수), pitch(칸 간격 m), carMass(한 칸 무게 kg), friction, dragArea(Cd·A m²), airDensity, minSpeed(m/s), minLoopG, maxG, minG(한계 G), brake(m/s²), save}) → {finished, stopAt(멈춘 가로 자리), startHeight, startSpeed, length, time, maxSpeed, minSpeed, endSpeed, brakeLength, lost(잃은 높이 m), airtime(초), max·min:{g, x, height, car}, points:[{x, height, speed, time, g:[앞, 가운데, 뒤]}], loops:[{point, entrySpeed, topSpeed, needSpeed, minG, maxG}], checks, ok}  롤러코스터   cad.coasters() → 저장한 계산
+cad.pitot({dp(잰 압력 차이)·speed(m/s)·readings(여러 곳에서 잰 압력 차이 [..]) 가운데 하나, unit:'Pa'|'mm'(물기둥)|'kPa', kind:'std'(표준)|'s'(S형) 또는 C(계수), tube(머리 지름 mm), fluid:'air'|'water'|'vg32'|'vg46'|'vg68', temp(°C) 또는 density·viscosity(cSt)·kappa(기체의 비열비), pressure(kPa 절대압), D(둥근 관 안지름 mm) 또는 width·height(네모난 관), flowUnit:'m3h'|'lpm'|'lps', points(반지름마다 잴 점 수) 또는 nx·ny(칸 수), gauge:'man'(액주계)|'dig'(센서), liquid:'water'|'alc'|'oil'|'hg'(기본: 공기는 water, 그 밖은 hg) 또는 liquidDensity, tilt(유리관 각 °, 기본 90), resolution(가장 작은 눈금 mm 또는 Pa), range(눈금 길이 mm 또는 최대 압력 Pa), maxError(%), save}) → {speed, dp, unit, pascal, dynamic, mach, compressibility(%), density, C, tubeRe, flow, flowUnit, average, factor(평균 ÷ 가운데), Re, area(mm²), column(높이 차 mm), length(유리관을 따라 mm), readError(%), minSpeed, maxSpeed, speeds, uneven(%), points(잴 자리 mm), tubeDims, warnings, scale:[{speed, dp, length, flow}], checks, ok}  피토관   cad.pitots() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -24085,6 +24237,8 @@ function scriptAPI(logf) {
     siphons(list) { return calcList('siph', 'siphons', list); },
     coaster(o) { sync(); const r = coaCalcScript(o); if (o.save) stale = true; return r; }, // 롤러코스터: 트랙 점·고리 → 빠르기와 몸이 받는 힘
     coasters(list) { return calcList('coaster', 'coasters', list); },
+    pitot(o) { sync(); const r = pitCalcScript(o); if (o.save) stale = true; return r; }, // 피토관: 압력 차이 ↔ 빠르기, 흐르는 양과 눈금
+    pitots(list) { return calcList('pitot', 'pitots', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -28119,6 +28273,7 @@ function command(c) {
     case 'catcalc': return openCalc(CALC.cat);
     case 'siphcalc': return openCalc(CALC.siph);
     case 'coastercalc': return openCalc(CALC.coaster);
+    case 'pitotcalc': return openCalc(CALC.pitot);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
