@@ -20049,6 +20049,145 @@ function rnwCalcScript(o) {
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), tank: r(q.V), reliability: r(100 * R.rel), dayReliability: r(100 * R.days), rainfall: r(c.rain), roofWater: r(c.roof), collected: r(R.inf), used: r(R.sup), overflow: r(R.ovf), demand: r(R.dem), mains: r(R.dem - R.sup), shortDays: R.lackDays, longestShort: R.run, fullDays: R.fullDays, holdDays: r(c.hold), firstFlush: r(c.first), level: r(c.lvl), runoff: q.C,
     storm: r(q.Qd * 1e3), overflowFlow: r(c.o.Q * 1e3), overflowBy: c.o.by === 'in' ? 'inlet' : 'pipe', overflowD: c.pick && r(c.pick.d * 1e3), months: R.M.map((m, i) => ({ month: i + 1, rain: r(m.rain), collected: r(m.inf), used: r(m.sup), overflow: r(m.ovf), short: r(m.lack), left: r(m.end) })), sizes: rnwSizes(c).map(x => ({ tank: x.V, reliability: r(100 * x.rel), overflow: r(x.inf ? 100 * x.ovf / x.inf : 0), shortDays: x.lackDays })), pipes: rnwPipes(c).map(P) };
 }
+// ---------------------------------------------------------------- 물로켓 계산
+// state.rockets = [{name, goal, V, D, dn, me, Cd, cn, Vw, P, pm, ht, ang, lr, T}] — 숫자 칸은 변수 수식 가능
+// 세 구간을 시간 걸음(RK4)으로 풂: ① 눌린 공기가 물을 밀어냄(공기는 단열 팽창, 물 빠르기 = 유량 계수 × √(2 × 압력 차 ÷ 물 밀도)) ② 물이 다 나간 뒤 남은 공기가 뿜어짐(압력비 1.893 위에서는 소리 빠르기로 막힌 흐름) ③ 미는 힘 없이 올라갔다 떨어짐(공기 저항 ½ρCdAv²). 안쪽 계산은 SI 단위
+const WRK_GOAL = [['h', '올라가는 높이'], ['w', '알맞은 물 양']];
+const WRK_DEF = { goal: 'h', V: 2, D: 105, dn: 21.5, me: 150, Cd: 0.35, cn: 0.97, Vw: 650, P: 400, pm: 700, ht: '', ang: 90, lr: 0.5, T: 20 };
+const WRK_K = 1.4, WRK_R = 287.05, WRK_PA = 101325, WRK_RW = 998, WRK_CRIT = ((WRK_K + 1) / 2) ** (WRK_K / (WRK_K - 1)); // 공기 비열비·기체 상수, 대기압 Pa, 물 밀도, 막힌 흐름이 되는 압력비
+function wrkIn(k) {
+  const N = (p, l, lo, hi, open) => cNum(k, p, l, lo, hi, open), q = { goal: k.goal };
+  q.V = N('V', '물로켓 병 부피 (L)', 0, 1000, true) / 1e3; q.D = N('D', '물로켓 몸통 지름 (mm)', 0, 2000, true) / 1e3; q.dn = N('dn', '노즐 구멍 지름 (mm)', 0, 500, true) / 1e3; q.me = N('me', '물을 뺀 로켓 무게 (g)', 0, 1e6, true) / 1e3;
+  if (q.dn > q.D * (1 + 1e-9)) throw new Error('노즐 구멍이 몸통 지름보다 클 수 없습니다');
+  q.Cd = N('Cd', '로켓 공기 저항 계수', 0, 5); q.cn = N('cn', '노즐 유량 계수', 0, 1, true); q.P = N('P', '넣는 공기 압력 (kPa)', 0, 5000, true) * 1e3; q.pm = N('pm', '병에 넣어도 되는 압력 (kPa)', 0, 10000, true) * 1e3;
+  q.ht = k.ht === '' || k.ht == null ? null : N('ht', '목표 높이 (m)', 0, 1e5, true); q.ang = N('ang', '쏘는 각 (°)', 10, 90); q.lr = N('lr', '발사대가 잡아 주는 길이 (m)', 0, 100); if (q.ang < 90 && q.lr < 0.05) throw new Error('비스듬히 쏠 때는 발사대가 잡아 주는 길이가 0.05 m 이상이어야 합니다'); q.T = N('T', '바깥 공기 온도 (°C)', -30, 50) + 273.15;
+  if (k.goal !== 'w') { q.Vw = N('Vw', '넣는 물 (mL)', 0, 1e6, true) / 1e6; if (q.Vw > q.V * 0.98) throw new Error('넣는 물이 병 부피의 98%를 넘을 수 없습니다 — 눌린 공기가 들어갈 자리가 있어야 합니다'); }
+  q.A = Math.PI * q.D ** 2 / 4; q.An = Math.PI * q.dn ** 2 / 4; q.ra = WRK_PA / (WRK_R * q.T); q.kd = q.ra * q.Cd * q.A / 2; return q;
+}
+// 병 속 공기(압력 P, 온도 T)가 노즐로 뿜어질 때 [나가는 양 kg/s, 미는 힘 N]
+function wrkAir(q, P, T) {
+  const K = WRK_K, R = WRK_R, pa = WRK_PA; if (P <= pa) return [0, 0];
+  if (P >= pa * WRK_CRIT) { const Tt = 2 * T / (K + 1), pe = P / WRK_CRIT, ve = Math.sqrt(K * R * Tt), md = q.cn * q.An * pe / (R * Tt) * ve; return [md, md * ve + (pe - pa) * q.An]; }
+  const M2 = 2 / (K - 1) * ((P / pa) ** ((K - 1) / K) - 1), Te = T / (1 + (K - 1) / 2 * M2), ve = Math.sqrt(M2 * K * R * Te), md = q.cn * q.An * pa / (R * Te) * ve; return [md, md * ve];
+}
+// 물 Vw(m³)를 넣고 쏜 한 번의 비행. o.full = 떨어져 땅에 닿을 때까지, o.trace = 그림에 쓸 점
+function wrkFly(q, Vw, o = {}) {
+  const g = PL_G, K = WRK_K, pa = WRK_PA, rw = WRK_RW, P0 = q.P + pa, Va0 = q.V - Vw, ca = Math.cos(q.ang * DEG), sa = Math.sin(q.ang * DEG), ma0 = P0 * Va0 / (WRK_R * q.T), pts = o.trace ? [[0, 0, 0]] : null;
+  let t = 0, y = [0, 0, 0, 0, Vw], gmax = 0, vmax = 0, zmax = 0, tmax = 0, n = 0, off = !(q.lr > 0); // off = 발사대를 떠남 // y = [x, z, vx, vz, 남은 물 m³ 또는 남은 공기 kg]
+  const Pw = w => P0 * (Va0 / (q.V - w)) ** K, vex = w => q.cn * Math.sqrt(2 * Math.max(0, Pw(w) - pa) / rw);
+  const push = (y, F, m, rate) => { // 발사대 위에서는 쏘는 방향으로만 움직임. 떠난 뒤 올라가는 동안은 날아가는 쪽으로 밂
+    const v = Math.hypot(y[2], y[3]), on = !off, turn = !on && q.ang < 90 && y[3] > 0 && v > 1e-6, ux = turn ? y[2] / v : ca, uz = turn ? y[3] / v : sa; let ax = (F * ux - q.kd * v * y[2]) / m, az = (F * uz - q.kd * v * y[3]) / m - g;
+    if (on) { const ap = ax * ca + az * sa; ax = ap * ca; az = ap * sa; } return [y[2], y[3], ax, az, rate];
+  };
+  const fW = y => { const w = Math.max(y[4], 0), ve = vex(w); return push(y, rw * q.An * ve * ve, q.me + rw * w + ma0, -q.An * ve); };
+  let P1 = 0, T1 = 0; const Pa = m => P1 * (m / ma0) ** K, fA = y => { const m = Math.max(y[4], 1e-12), P = Pa(m), [md, F] = wrkAir(q, P, T1 * (P / P1) ** ((K - 1) / K)); return push(y, F, q.me + m, -md); };
+  const mc = { m: 0 }, fC = y => push(y, 0, mc.m, 0);
+  const rk = (f, y, h) => { const a = f(y), b = f(y.map((v, i) => v + h / 2 * a[i])), c = f(y.map((v, i) => v + h / 2 * b[i])), d = f(y.map((v, i) => v + h * c[i])); return y.map((v, i) => v + h / 6 * (a[i] + 2 * b[i] + 2 * c[i] + d[i])); };
+  const go = (f, h) => { // 한 걸음. 발사대 끝을 지나는 걸음은 끝에서 끊음(그 자리에서 움직임의 규칙이 바뀜)
+    let yn = rk(f, y, h); const s0 = Math.hypot(y[0], y[1]); if (off || !(Math.hypot(yn[0], yn[1]) >= q.lr)) return [yn, h, false];
+    for (let j = 0; j < 6; j++) { const s1 = Math.hypot(yn[0], yn[1]); if (Math.abs(s1 - q.lr) < 1e-11 * q.lr) break; h *= (q.lr - s0) / (s1 - s0); yn = rk(f, y, h); } return [yn, h, true];
+  };
+  const seen = (f, yn, h) => { // 한 걸음 뒤: 발사대에 눌려 있으면 그대로, 가장 큰 값 기록
+    if (yn[1] <= 0 && yn[3] <= 0) { yn[0] = yn[1] = yn[2] = yn[3] = 0; } else { const a = f(yn); gmax = Math.max(gmax, Math.hypot(a[2], a[3] + g) / g); }
+    t += h; y = yn; vmax = Math.max(vmax, Math.hypot(y[2], y[3])); if (y[1] > zmax) { zmax = y[1]; tmax = t; } if (pts && (++n % 4 === 0)) pts.push([t, y[1], y[0]]);
+  };
+  // ① 물을 뿜는 구간
+  const ve0 = vex(Vw), F0 = rw * q.An * ve0 * ve0, m0 = q.me + rw * Vw + ma0; const h0 = Vw / (q.An * ve0) / 400, wEnd = q.V - Va0 * (P0 / pa) ** (1 / K); let h = h0, left = 0; // wEnd > 0이면 압력이 먼저 다 빠져 그만큼 물이 남음 — 끝으로 갈수록 흐름이 0으로 잦아드니 걸음을 줄임
+  { const a = fW(y); if (a[3] > 0 || a[2] > 0) gmax = Math.hypot(a[2], a[3] + g) / g; }
+  for (let i = 0; ; i++) {
+    if (Pw(y[4]) - pa < 1e-7 * pa || i > 9000) { left = y[4]; break; } // 압력이 다 빠졌는데 물이 남음
+    if (wEnd > 0) h = Math.min(h0, 0.1 * (y[4] - wEnd) / (q.An * vex(y[4]))); let [yn, hh, cut] = go(fW, h);
+    if (yn[4] <= 0) { for (let j = 0; j < 6 && Math.abs(yn[4]) > 1e-13 * Vw; j++) { hh *= y[4] / (y[4] - yn[4]); yn = rk(fW, y, hh); } yn[4] = 0; seen(fW, yn, hh); if (cut && Math.hypot(yn[0], yn[1]) >= q.lr * (1 - 1e-9)) off = true; break; }
+    seen(fW, yn, hh); if (cut) off = true;
+  }
+  const tw = t, zw = y[1], vw = Math.hypot(y[2], y[3]); P1 = Pw(left); T1 = q.T * (P1 / P0) ** ((K - 1) / K);
+  // ② 남은 공기를 뿜는 구간
+  let ma = ma0;
+  if (!left && P1 - pa > 1e-5 * pa) {
+    y[4] = ma0; const ha = ma0 / wrkAir(q, P1, T1)[0] / 300, mEnd = ma0 * (pa / P1) ** (1 / K); { const a = fA(y); if (y[1] > 0 || a[3] > 0) gmax = Math.max(gmax, Math.hypot(a[2], a[3] + g) / g); }
+    for (let i = 0; i < 9000 && Pa(y[4]) - pa > 1e-6 * pa; i++) { const P = Pa(y[4]); h = Math.min(ha, 0.1 * (y[4] - mEnd) / wrkAir(q, P, T1 * (P / P1) ** ((K - 1) / K))[0]); const [yn, hh, cut] = go(fA, h); seen(fA, yn, hh); if (cut) off = true; }
+    ma = y[4];
+  }
+  const tb = t, zb = y[1], vb = Math.hypot(y[2], y[3]);
+  // ③ 미는 힘 없이 올라갔다가 떨어짐
+  mc.m = q.me + ma + rw * left; let ta = tmax, top = 0, tf = null, vi = null, range = null; n = 0;
+  if (y[3] > 0) {
+    for (; ;) { const yo = y, [yn, hc, cut] = go(fC, 0.002); h = hc; if (cut) off = true; if (yn[3] <= 0) { const f = yo[3] / (yo[3] - yn[3]); top = yo[1] + yo[3] * f * h / 2; if (top > zmax) ta = t + f * h; if (pts) pts.push([ta, top, yo[0] + f * (yn[0] - yo[0])]); t += h; y = yn; break; } t += h; y = yn; if (pts && (++n % 25 === 0)) pts.push([t, y[1], y[0]]); if (t > 900) break; }
+  }
+  zmax = Math.max(zmax, top);
+  if (o.full && zmax > 0) {
+    for (n = 0; t < 1800;) { const yo = y, [yn, hc, cut] = go(fC, 0.005); h = hc; if (cut) off = true; if (yn[1] <= 0) { const f = yo[1] / (yo[1] - yn[1]); tf = t + f * h; vi = Math.hypot(yo[2] + f * (yn[2] - yo[2]), yo[3] + f * (yn[3] - yo[3])); range = yo[0] + f * (yn[0] - yo[0]); if (pts) pts.push([tf, 0, range]); break; } t += h; y = yn; if (pts && (++n % 10 === 0)) pts.push([t, y[1], y[0]]); }
+  }
+  return { Vw, h: zmax, ta, tw, tb, zw, vw, zb, vb, P1: P1 - pa, gmax, vmax, left, F0, m0, ve0, twr: F0 / (m0 * g), tf, vi, range, pts };
+}
+// 가장 높이 올라가는 물 양: 병 부피의 5% ~ 80%를 훑은 뒤 가장 좋은 칸 둘레를 황금 분할로 좁힘
+function wrkBest(q) {
+  const H = f => { try { return wrkFly(q, f * q.V).h; } catch (_) { return 0; } }, scan = []; for (let i = 1; i <= 16; i++) scan.push([i / 20, H(i / 20)]);
+  const b = scan.reduce((a, c) => c[1] > a[1] ? c : a); if (!(b[1] >= 0.01)) throw new Error('이 압력과 무게로는 로켓이 뜨지 못합니다 — 압력을 높이거나 로켓을 가볍게 하세요');
+  const r = (Math.sqrt(5) - 1) / 2; let lo = Math.max(0.01, b[0] - 0.05), hi = Math.min(0.9, b[0] + 0.05), a = hi - r * (hi - lo), c = lo + r * (hi - lo), fa = H(a), fc = H(c);
+  for (let i = 0; i < 30; i++) { if (fa < fc) { lo = a; a = c; fa = fc; c = lo + r * (hi - lo); fc = H(c); } else { hi = c; c = a; fc = fa; a = hi - r * (hi - lo); fa = H(a); } }
+  const f = (lo + hi) / 2; return { Vw: f * q.V, h: H(f), scan };
+}
+const WRK_FILL = [10, 15, 20, 25, 30, 35, 40, 45, 50, 60], WRK_P = [200, 300, 400, 500, 600, 700, 800];
+function wrkCalc(k) {
+  const q = wrkIn(k), best = wrkBest(q); if (q.goal === 'w') q.Vw = best.Vw; const R = wrkFly(q, q.Vw, { full: true, trace: true });
+  if (!(R.h >= 0.01)) throw new Error('이 압력과 무게로는 로켓이 뜨지 못합니다 — 압력을 높이거나 로켓을 가볍게 하세요');
+  const rows = [{ id: 'pres', val: q.P / 1e3, lim: q.pm / 1e3, u: 'kPa', ok: q.P <= q.pm * (1 + 1e-9), le: true }, ...(q.ht == null ? [] : [{ id: 'h', val: R.h, lim: q.ht, u: 'm', ok: R.h >= q.ht * (1 - 1e-6) }])];
+  const pc = 100 * q.Vw / q.V, fills = [...new Set([...WRK_FILL, +pc.toPrecision(10)])].sort((a, b) => a - b).filter(f => f < 98).map(f => { const on = Math.abs(f - pc) <= 1e-6 * pc, r = on ? R : wrkFly(q, f / 100 * q.V); return { f, Vw: r.Vw, h: r.h, vmax: r.vmax, gmax: r.gmax, on }; });
+  const kp = q.P / 1e3, pres = [...new Set([...WRK_P, +kp.toPrecision(10)])].sort((a, b) => a - b).map(p => { const on = Math.abs(p - kp) <= 1e-6 * kp, r = on ? R : wrkFly({ ...q, P: p * 1e3 }, q.Vw); return { p, h: r.h, vmax: r.vmax, gmax: r.gmax, on, over: p * 1e3 > q.pm * (1 + 1e-9) }; });
+  return { q, R, best, rows, ok: rows.every(r => r.ok), fills, pres, pc };
+}
+const wrkMl = v => `${bjF(v * 1e6)} mL`, wrkV = v => `${bjF(v)} m/s`, wrkS = t => t < 1 ? `${bjF(t * 1e3)} ms` : chuT(t);
+function wrkSVG(c) { // 왼쪽: 시간에 따른 높이, 오른쪽: 물 양에 따른 높이
+  const { R, best, q } = c, n = v => +v.toFixed(1), t = (x, y, s, an = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${an}">${esc(s)}</text>`, W = 640, a = 56, b = 24, T = R.tf || R.ta, X = s => a + (W - a - b) * s / T, Y = z => 126 - 104 * z / R.h, P = R.pts.map(p => `${n(X(p[0]))} ${n(Y(p[1]))}`).join('L');
+  const hm = Math.max(best.h, R.h), S = [[0, 0], ...best.scan.filter(s => s[1] > 0)], X2 = f => a + (W - a - b) * f / 0.8, Y2 = h => 126 - 104 * h / hm, P2 = S.map(s => `${n(X2(s[0]))} ${n(Y2(s[1]))}`).join('L'), fx = c.pc / 100;
+  const fig = (cap, id, body) => `<figure><figcaption>${cap}</figcaption><svg viewBox="0 0 ${W} 146" translate="no" aria-hidden="true" id="${id}">${body}</svg></figure>`, ax = `<path class="shB" stroke-dasharray="none" d="M${a} 12V126H${W - b}"/>`;
+  return `<div class="shg">` + fig('<span>시간에 따른 로켓 높이</span> · <span>가로 눈금은 초</span>', 'wrkFig', `${ax}<path class="shB" d="M${a} ${n(Y(R.h))}H${W - b}"/><path class="shA" d="M${P}V126H${a}Z"/><path class="shL" d="M${P}"/><circle class="shD" cx="${n(X(R.ta))}" cy="${n(Y(R.h))}" r="3.5"/>${t(a - 6, 26, treM(R.h), 'end')}${t(a - 6, 130, '0', 'end')}${t(X(R.ta), 142, bjF(R.ta))}${t(W - b, 142, bjF(T), 'end')}`)
+    + fig('<span>물 양에 따른 높이</span> · <span>가로 눈금은 병 부피에 대한 물의 비율 (%)</span>', 'wrkFig2', `${ax}<path class="shL" d="M${P2}"/>${fx <= 0.8 ? `<path class="shB" d="M${n(X2(fx))} 126V${n(Y2(R.h))}"/><circle class="shD" cx="${n(X2(fx))}" cy="${n(Y2(R.h))}" r="3.5"/>` : ''}${t(a - 6, 26, treM(hm), 'end')}${t(a - 6, 130, '0', 'end')}${[20, 40, 60, 80].map(f => t(X2(f / 100), 142, String(f))).join('')}`) + `</div>`;
+}
+CALC.rocket = {
+  key: 'rockets', pre: 'RK', def: WRK_DEF, blank: new Set(['ht']), sel: { goal: WRK_GOAL }, calc: wrkCalc, title: '물로켓 계산', csv: 'draftline-waterrocket.csv', i: 0, msg: '',
+  words: ['계산할 물로켓', '물로켓 계산 추가', '물로켓 이름', '이 물로켓 계산 지우기', '병 크기와 넣는 물, 공기 압력으로 물로켓이 올라가는 높이와 가장 높이 올라가는 물 양을 계산합니다. [물로켓 계산 추가]를 누르세요.'],
+  checks: { pres: '넣는 공기 압력', h: '로켓이 올라가는 높이' },
+  form(k) {
+    return [['물로켓 몸통', [['V', '물로켓 병 부피 (L)'], ['D', '물로켓 몸통 지름 (mm)'], ['dn', '노즐 구멍 지름 (mm)'], ['me', '물을 뺀 로켓 무게 (g)'], ['Cd', '로켓 공기 저항 계수'], ['cn', '노즐 유량 계수']]],
+      ['넣는 물과 공기', [['goal', '구할 값', WRK_GOAL], ...(k.goal === 'w' ? [] : [['Vw', '넣는 물 (mL)']]), ['P', '넣는 공기 압력 (kPa)'], ['pm', '병에 넣어도 되는 압력 (kPa)'], ['ht', '목표 높이 (m)', '–']]],
+      ['로켓을 쏘는 조건', [['ang', '쏘는 각 (°)'], ['lr', '발사대가 잡아 주는 길이 (m)'], ['T', '바깥 공기 온도 (°C)']]]];
+  },
+  main: (k, c) => { const L = [['로켓이 올라가는 높이', treM(c.R.h)], ['넣는 물', wrkMl(c.q.Vw)]]; return [...(k.goal === 'w' ? L.reverse() : L), ['가장 빠를 때 빠르기', wrkV(c.R.vmax)]]; },
+  info(k, c) {
+    const { q, R } = c;
+    return [['병 부피에 대한 물의 비율', `${bjF(c.pc)}%`], ['쏘기 전 로켓 무게', fmtMass(R.m0 * 1e3)], ['출발할 때 미는 힘', chuN(R.F0)], ['무게에 견준 미는 힘', `${bjF(R.twr)}×`], ['처음 물이 뿜어지는 빠르기', wrkV(R.ve0)], ['물이 다 나오는 시간', wrkS(R.tw)], ['물이 다 나왔을 때 빠르기', wrkV(R.vw)], ['물이 다 나왔을 때 높이', treM(R.zw)], ['물이 다 나왔을 때 남은 압력', `${bjF(R.P1 / 1e3)} kPa`], ['공기까지 다 나오는 시간', wrkS(R.tb)], ['미는 힘이 끝났을 때 높이', treM(R.zb)], ['가장 큰 가속도', `${bjF(R.gmax)} G`], ['꼭대기까지 걸리는 시간', wrkS(R.ta)],
+      ...(R.tf == null ? [] : [['떠 있는 시간', wrkS(R.tf)], ['땅에 닿을 때 빠르기', wrkV(R.vi)], ...(q.ang < 90 ? [['날아간 거리', treM(R.range)]] : [])])];
+  },
+  out(k, c) {
+    const { q, R, best } = c, n = t => `<th style="text-align:right">${t}</th>`, td = t => `<td class="n">${t}</td>`, B = (on, t) => on ? `<b>${t}</b>` : t, T = (id, H, L) => `<div class="cfgwrap"><table class="xtable" id="${id}"><thead><tr>${H.map(n).join('')}</tr></thead><tbody>${L.map(r => `<tr>${r.join('')}</tr>`).join('')}</tbody></table></div>`, U = (r, v) => `${bjF(v)} ${r.u}`;
+    const far = Math.abs(best.Vw - q.Vw) > 0.01 * best.Vw;
+    return `<p class="hint" id="cBest">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}${q.goal === 'w' ? ' <button class="btn" id="cUse">이 물 양으로 정하기</button>' : ''}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>물로켓 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td>${td(U(r, r.val))}${td(`${r.le ? '≤' : '≥'} ${U(r, r.lim)}`)}<td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (q.goal === 'h' ? `<p class="hint" id="wrkBest">${cIt('가장 높이 올라가는 물 양', wrkMl(best.Vw))} · ${cIt('그때의 높이', treM(best.h))}${far ? ' <button class="btn" id="cUse">이 물 양으로 정하기</button>' : ''}</p>` : '')
+      + (R.left > 0 ? `<p class="hint err" id="wrkLeft">${cIt('압력이 다 빠진 뒤에도 병에 남는 물', wrkMl(R.left))} — <span>물이 너무 많습니다. 남은 물은 짐이 될 뿐이니 물을 줄이세요.</span></p>` : '')
+      + (R.twr < 2 ? `<p class="hint err" id="wrkHeavy">출발할 때 미는 힘이 무게의 두 배가 안 됩니다 — 발사대를 느리게 떠나 옆으로 쓰러지기 쉽습니다.</p>` : '')
+      + wrkSVG(c)
+      + T('wrkW', ['넣는 물', '물의 비율', '올라가는 높이', '가장 빠를 때 빠르기', '가장 큰 가속도'], c.fills.map(r => [td(B(r.on, wrkMl(r.Vw))), td(`${bjF(r.f)}%`), td(treM(r.h)), td(wrkV(r.vmax)), td(`${bjF(r.gmax)} G`)]))
+      + T('wrkP', ['넣는 공기 압력', '올라가는 높이', '가장 빠를 때 빠르기', '가장 큰 가속도', '압력 판정'], c.pres.map(r => [td(B(r.on, `${bjF(r.p)} kPa`)), td(treM(r.h)), td(wrkV(r.vmax)), td(`${bjF(r.gmax)} G`), `<td>${cVd(!r.over)}</td>`]));
+  },
+  csvOf(k, c) {
+    const q = s => `"${String(s).replace(/"/g, '""')}"`, t = (h, L) => `\n\n${h.map(q).join(',')}\n` + L.map(r => r.map(v => typeof v === 'string' ? q(v) : bjF(v)).join(',')).join('\n');
+    return '\ufeff물로켓 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [q(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c), ['가장 높이 올라가는 물 양', wrkMl(c.best.Vw)]].map(([a, b]) => `${q(a)},${q(b)}`).join('\n')
+      + t(['넣는 물 (mL)', '물의 비율 (%)', '올라가는 높이 (m)', '가장 빠를 때 빠르기 (m/s)', '가장 큰 가속도 (G)'], c.fills.map(r => [r.Vw * 1e6, r.f, r.h, r.vmax, r.gmax]))
+      + t(['넣는 공기 압력 (kPa)', '올라가는 높이 (m)', '가장 빠를 때 빠르기 (m/s)', '가장 큰 가속도 (G)'], c.pres.map(r => [r.p, r.h, r.vmax, r.gmax]));
+  },
+  use(k) { const c = wrkCalc(k); k.Vw = Math.max(1, Math.round(c.best.Vw * 1e6)); k.goal = 'h'; },
+  hint: `<p class="hint">물이 많으면 뿜어낼 것은 많지만 무겁고 눌린 공기가 적어 압력이 빨리 떨어지고, 물이 적으면 가볍지만 금방 다 뿜습니다. 그 사이에 가장 높이 올라가는 물 양이 있고, 대개 병 부피의 4분의 1에서 3분의 1쯤입니다 — 아래 그림과 표에서 볼 수 있습니다.</p><p class="hint">노즐 구멍 지름은 흔한 페트병 입구가 21.5 mm쯤이고, 구멍을 줄인 노즐은 천천히 오래 밉니다. 물을 뺀 로켓 무게에는 병·날개·머리 덮개·낙하산을 모두 넣으세요. 공기 저항 계수는 매끈한 머리와 얇은 날개를 단 병이 0.3 ~ 0.5쯤이고, 병만 쏘면 더 큽니다. 압력은 대기압 위로 잰 값(펌프의 눈금)입니다.</p><p class="hint">탄산음료 페트병이 아닌 병(생수병 등)은 훨씬 낮은 압력에서 터집니다. 흠집 난 병은 쓰지 말고, 넣어도 되는 압력을 넘기지 마세요. 압력을 넣은 병에는 얼굴을 가까이 대지 말고, 사람이 없는 넓은 곳에서 쏘세요. 낙하산이 없으면 표에 나온 빠르기로 떨어집니다.</p><p class="hint">눌린 공기는 열을 주고받지 않고 부푼다고 보고, 물이 다 나간 뒤 남은 공기가 뿜어지는 것까지 셈합니다. 발사 관(로켓 속으로 들어가는 긴 관)이 미는 것, 병 속 물이 가속 때문에 더 눌리는 것, 물과 공기가 섞여 나오는 것, 바람, 로켓이 흔들리거나 도는 것은 계산하지 않습니다. 비스듬히 쏘면 발사대가 잡아 주는 길이만큼은 쏘는 방향으로만 움직이고, 그 뒤로는 날아가는 쪽을 본다고 봅니다. 실제 높이는 대개 이보다 낮습니다. 로켓 바디는 만들지 않습니다.</p>`,
+};
+CALC.rocket.args = { volume: 'V', diameter: 'D', nozzle: 'dn', mass: 'me', cd: 'Cd', nozzleCoeff: 'cn', water: 'Vw', pressure: 'P', maxPressure: 'pm', target: 'ht', angle: 'ang', rail: 'lr', temp: 'T' };
+CALC.rocket.fix = (q, bad, o) => { for (const a of ['volume', 'mass', 'pressure']) if (o[a] == null) bad(`${a}를 넣으세요`); q.goal = o.water == null ? 'w' : 'h'; };
+function wrkCalcScript(o) {
+  const { k, c } = calcScript(CALC.rocket, 'waterRocket', o), r = cRd, { q, R } = c;
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), water: r(q.Vw * 1e6), fill: r(c.pc), height: r(R.h), maxSpeed: r(R.vmax), maxG: r(R.gmax), waterTime: r(R.tw), burnTime: r(R.tb), waterEndSpeed: r(R.vw), waterEndHeight: r(R.zw), waterEndPressure: r(R.P1 / 1e3), burnoutHeight: r(R.zb), burnoutSpeed: r(R.vb), apogeeTime: r(R.ta), flightTime: r(R.tf), impactSpeed: r(R.vi), range: r(R.range), liftoffMass: r(R.m0 * 1e3), thrust: r(R.F0), thrustToWeight: r(R.twr), exhaust: r(R.ve0), waterLeft: r(R.left * 1e6),
+    best: { water: r(c.best.Vw * 1e6), height: r(c.best.h) }, fills: c.fills.map(x => ({ water: r(x.Vw * 1e6), fill: x.f, height: r(x.h), maxSpeed: r(x.vmax), maxG: r(x.gmax) })), pressures: c.pres.map(x => ({ pressure: x.p, height: r(x.h), maxSpeed: r(x.vmax), maxG: r(x.gmax), ok: !x.over })) };
+}
 // ---------------------------------------------------------------- 모터·감속기 고르기 계산
 // state.motors = [{name, load, m, J, ax, Te, Tf, lead, ds, Ls, D, Jp, mu, F, ang, eta, run, S, tm, ta, td, back, V, i, etg, Jg, kind, TN, Tmax, nN, nmax, Jm, Ts, brk, sf, rj}] — 숫자 칸은 변수 수식 가능
 // 사다리꼴 속도로 움직이는 부하의 토크를 모터 축으로 옮겨 최대·실효(RMS) 토크, 회전수, 관성비를 검사. 안쪽 계산은 SI 단위
@@ -23149,6 +23288,7 @@ cad.siphon({crest(위 수면에서 꼭대기까지 m), riseLength(입구에서 �
 cad.coaster({points(트랙 점 [[가로 자리, 높이], …] m 또는 '0:30; 40:3'), loops(세로 고리 [[점 번호, 높이 m], …]), shape:'tear'(물방울)|'round'(원), goal:'run'|'h'(출발 높이를 구함)|'v'(출발 빠르기를 구함), v0(출발 빠르기 m/s), cars(칸 수), pitch(칸 간격 m), carMass(한 칸 무게 kg), friction, dragArea(Cd·A m²), airDensity, minSpeed(m/s), minLoopG, maxG, minG(한계 G), brake(m/s²), save}) → {finished, stopAt(멈춘 가로 자리), startHeight, startSpeed, length, time, maxSpeed, minSpeed, endSpeed, brakeLength, lost(잃은 높이 m), airtime(초), max·min:{g, x, height, car}, points:[{x, height, speed, time, g:[앞, 가운데, 뒤]}], loops:[{point, entrySpeed, topSpeed, needSpeed, minG, maxG}], checks, ok}  롤러코스터   cad.coasters() → 저장한 계산
 cad.pitot({dp(잰 압력 차이)·speed(m/s)·readings(여러 곳에서 잰 압력 차이 [..]) 가운데 하나, unit:'Pa'|'mm'(물기둥)|'kPa', kind:'std'(표준)|'s'(S형) 또는 C(계수), tube(머리 지름 mm), fluid:'air'|'water'|'vg32'|'vg46'|'vg68', temp(°C) 또는 density·viscosity(cSt)·kappa(기체의 비열비), pressure(kPa 절대압), D(둥근 관 안지름 mm) 또는 width·height(네모난 관), flowUnit:'m3h'|'lpm'|'lps', points(반지름마다 잴 점 수) 또는 nx·ny(칸 수), gauge:'man'(액주계)|'dig'(센서), liquid:'water'|'alc'|'oil'|'hg'(기본: 공기는 water, 그 밖은 hg) 또는 liquidDensity, tilt(유리관 각 °, 기본 90), resolution(가장 작은 눈금 mm 또는 Pa), range(눈금 길이 mm 또는 최대 압력 Pa), maxError(%), save}) → {speed, dp, unit, pascal, dynamic, mach, compressibility(%), density, C, tubeRe, flow, flowUnit, average, factor(평균 ÷ 가운데), Re, area(mm²), column(높이 차 mm), length(유리관을 따라 mm), readError(%), minSpeed, maxSpeed, speeds, uneven(%), points(잴 자리 mm), tubeDims, warnings, scale:[{speed, dp, length, flow}], checks, ok}  피토관   cad.pitots() → 저장한 계산
 cad.rainTank({area(지붕을 위에서 본 넓이 m²), rain:[달마다 내리는 비 mm ×12] 또는 값 하나, rainDays:[달마다 비 오는 날 수] 또는 값 하나, use(하루에 쓰는 물 L, 값 하나 또는 [×12]), tank(저수조 크기 L) 또는 target(빗물로 채울 비율 % — tank가 없으면 이 비율을 채우는 크기를 구함), roof:'metal'|'tile'|'flat'|'gravel'|'green' 또는 runoff(유출 계수), firstFlush(비 올 때마다 버리는 첫 비 mm), filter(거름 장치를 지나는 비율 %), tankD(둥근 저수조 지름 m), storm(큰비 mm/h), overflowD(넘침 관 안지름 mm), rise(넘침 관 바닥 위로 차도 되는 물 높이 mm), overflowLength(m), overflowDrop(m), save}) → {tank, reliability(%), dayReliability(%), rainfall(mm), roofWater·collected·used·overflow·demand·mains(L), shortDays, longestShort, fullDays, holdDays, firstFlush(L), level(m), storm·overflowFlow(L/s), overflowBy:'inlet'|'pipe', overflowD(큰비를 흘려보내는 가장 가는 관 mm), months:[{month, rain, collected, used, overflow, short, left}], sizes:[{tank, reliability, overflow(%), shortDays}], pipes:[{d, flow, by}], checks, ok}  빗물 저수조   cad.rainTanks() → 저장한 계산
+cad.waterRocket({volume(병 부피 L), mass(물을 뺀 로켓 무게 g), pressure(넣는 공기 압력 kPa, 게이지), water(넣는 물 mL — 빼면 가장 높이 올라가는 물 양을 구함), diameter(몸통 지름 mm), nozzle(노즐 구멍 지름 mm), cd(공기 저항 계수), nozzleCoeff(노즐 유량 계수), angle(쏘는 각 °, 기본 90), rail(발사대가 잡아 주는 길이 m), temp(°C), maxPressure(병에 넣어도 되는 압력 kPa), target(목표 높이 m), save}) → {water(mL), fill(%), height(m), maxSpeed(m/s), maxG, waterTime·burnTime·apogeeTime·flightTime(초), waterEndSpeed, waterEndHeight, waterEndPressure(kPa), burnoutHeight, burnoutSpeed, impactSpeed, range(m), liftoffMass(g), thrust(N), thrustToWeight, exhaust(m/s), waterLeft(mL), best:{water, height}, fills:[{water, fill, height, maxSpeed, maxG}], pressures:[{pressure, height, maxSpeed, maxG, ok}], checks, ok}  물로켓   cad.waterRockets() → 저장한 계산
 cad.motorCalc({load:'rot'|'screw'|'belt', mass(kg) 또는 J(kg·cm²) 또는 bodies:바디 id, axis:'x'|'y'|'z', constTorque, friction(N·m), lead, screwD, screwL, d(풀리 지름 mm), pulleyJ, angle(°), mu, force(N), eff(%), stroke(mm 또는 °), time, accel, dwell(초), back 또는 speed(mm/s 또는 rpm), ratio, gearEff, gearJ, motor:'servo'|'step', rated, peak(N·m), ratedSpeed, maxSpeed(rpm), rotorJ, stepTorque, brake, target, inertiaRatio, save}) → {peak, rms, hold(N·m), rpm, power(W), inertiaRatio, regen(J), phases, bestRatio, servo, checks, ok}  모터·감속기 고르기   cad.motorCalcs() → 저장한 계산
 cad.cylCalc({kind:'hyd'|'pneu', action:'double'|'twin'|'single', bore, rod(또는 bodies:[관, 로드]), stroke(mm), pressure, back(MPa), eff(%), spring, push, pull(N), target, extend, retract(초), maxSpeed(m/s), pumpFlow, pumpEff 또는 compressor(L/min), cycles(1분), tube(cm³), mount:'pp'|'ff'|'fp'|'gg', length, yield, buckling, save}) → {push, pull(N), minPressure, flowOut, flowIn, power(kW) 또는 airPerCycle, airAverage, bucklingForce, smallest, checks, ok}  유압·공압 실린더   cad.cylCalcs() → 저장한 계산
 cad.keyCalc({kind:'key'|'spline'|'inv', torque(N·m), KA, length, 키: d(축 지름), b, h, t1(빼면 규격), count(1|2), ends:'round'|'square', keyMat   각형: spec:'8x36x40' 또는 teeth, minor, major, width   인벌류트: module, teeth, refD   share(%), bore, shaftMat, hubMat 또는 yieldShaft, yieldHub, yieldKey, pressure(허용 면압), target 또는 bodies:[축, 허브, 키], save}) → {checks, maxTorque(N·m), neededLength, length, compare, ok}  키·스플라인 강도   cad.keyCalcs() → 저장한 계산
@@ -24433,6 +24573,8 @@ function scriptAPI(logf) {
     pitots(list) { return calcList('pitot', 'pitots', list); },
     rainTank(o) { sync(); const r = rnwCalcScript(o); if (o.save) stale = true; return r; }, // 빗물 저수조: 지붕·비·쓰는 물 → 채우는 비율, 통 크기, 넘침 관
     rainTanks(list) { return calcList('rain', 'rainTanks', list); },
+    waterRocket(o) { sync(); const r = wrkCalcScript(o); if (o.save) stale = true; return r; }, // 물로켓: 병·물·압력 → 올라가는 높이, 가장 좋은 물 양
+    waterRockets(list) { return calcList('rocket', 'waterRockets', list); },
     mufflers(list) { return calcList('muf', 'mufflers', list); },
     turn(id, o = {}) { sync(); const r = turnScript(id, o); if (o.save) stale = true; return r; }, // CNC 선반: 둥근 바디 → 공정·G-code
     motorCalc(o) { sync(); const r = motorCalcScript(o); if (o.save) stale = true; return r; }, // 모터·감속기: 토크·회전수·관성비
@@ -28470,6 +28612,7 @@ function command(c) {
     case 'coastercalc': return openCalc(CALC.coaster);
     case 'pitotcalc': return openCalc(CALC.pitot);
     case 'raincalc': return openCalc(CALC.rain);
+    case 'rocketcalc': return openCalc(CALC.rocket);
     case 'motorcalc': return openCalc(CALC.motor);
     case 'cylcalc': return openCalc(CALC.cyl);
     case 'keycalc': return openCalc(CALC.key);
