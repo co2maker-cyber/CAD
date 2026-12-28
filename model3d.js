@@ -24002,6 +24002,129 @@ function wnCalcScript(o) {
   const { k, c } = calcScript(CALC.winch, 'winchCalc', o && o.grade != null ? { ...o, grade: String(o.grade) } : o), r = cRd, b = wnBest(c.q);
   return { name: k.name, ok: c.ok, checks: cChecks(c), lineForce: r(c.S), steadyForce: r(c.S0), lowerForce: r(c.Sd), breaking: r(c.Fb), torque: r(c.T), drumRpm: r(c.nd), power: r(c.P), peakPower: r(c.Pk), ratio: r(c.i), motorTorque: r(c.Tm), brakeTorque: r(c.brake), ropeLength: r(c.W.need / 1e3), ropeMass: r(c.mt - c.q.m), turnsPerLayer: c.W.z, layers: c.W.L.map(l => ({ d: r(l.D), length: r(l.len / 1e3), torque: r(c.S * l.D / 2e3), speed: r(c.nd * Math.PI * l.D / 1e3 / c.q.n) })), needFlange: r(c.DfN), stretch: r(c.sag), endForce: r(c.end), time: r(c.time), best: b ? { rope: b.q.d, drum: b.q.Dd, ...(b.q.Ds ? { sheave: b.q.Ds } : {}), flange: b.q.Df ?? r(b.DfN) } : null };
 }
+// ---------------------------------------------------------------- 거중기 계산 (사람 손으로 드는 도르래와 물레, 계산 창 틀 CALC)
+// state.hoistcalcs = [{name, goal, sys, m, mb, H, n, lead, Ds, dp, mu, s, D1, D2, d, Fb, sf, dr, Dd, B, dw, da, a, ig, eg, np, Fh, rv, vp, Pw, lg, Ll, th, dl, tl, lm, E, fc}] — 숫자 칸은 변수 수식 가능
+// 도르래 하나를 지날 때 당기는 쪽 힘 = 나가는 쪽 × k, k = (1 + 굽힘 손실)(1 + a)/(1 − a), a = sin(atan μ)·축 지름 ÷ 도르래 지름. 힘 N, 길이 mm(드는 높이만 m)
+const GJG_GOAL = [['F', '손에 드는 힘'], ['m', '들 수 있는 가장 무거운 짐']], GJG_SYS = [['two', '거중기 (로프 양 끝을 당김)'], ['one', '겹도르래 (한쪽 끝을 당김)'], ['step', '움직도르래를 차례로 이음'], ['diff', '차동 도르래 (고리 사슬)']], GJG_DR = [['yes', '물레에 감음'], ['no', '로프를 손으로 당김']], GJG_LG = [['no', '계산하지 않음'], ['3', '다리 셋'], ['4', '다리 넷']];
+const GJG_LM = { wood: ['소나무 통나무', 8000, 20], steel: ['일반 강', 205000, 235], al: ['알루미늄 6061', 69000, 240], custom: ['직접 입력'] }; // 탄성 계수, 누르는 세기 MPa — 흔한 대표값
+const GJG_DEF = { goal: 'F', sys: 'two', m: 1000, mb: 60, H: 3, n: 8, lead: 1, Ds: 240, dp: 30, mu: 0.15, s: 3, D1: 200, D2: 180, d: 20, Fb: 30, sf: 5, dr: 'yes', Dd: 200, B: 500, dw: 3, da: 50, a: 500, ig: 1, eg: 0.9, np: 2, Fh: 200, rv: 8, vp: 10, Pw: 75, lg: 'no', Ll: 4, th: 15, dl: 150, tl: '', lm: 'wood', E: 8000, fc: 20 };
+const GJG_MAXN = { one: 20, two: 20, step: 8 };
+function gjgIn(k) {
+  const pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), q = { goal: k.goal, sys: k.sys, drum: k.dr === 'yes' && k.sys !== 'diff', lg: k.lg === 'no' ? 0 : +k.lg };
+  if (k.goal === 'F') q.m = pos('m', '짐 무게 (kg)', 1e7); q.mb = cNum(k, 'mb', '움직이는 도르래 뭉치 무게 (kg)', 0, 1e5); q.H = pos('H', '드는 높이 (m)', 1000); const mu = cNum(k, 'mu', '도르래 축의 마찰 계수', 0, 1); q.sn = Math.sin(Math.atan(mu)); q.s = cNum(k, 's', '로프가 굽으며 잃는 힘 (%)', 0, 50) / 100; q.dp = pos('dp', '도르래 축 지름 (mm)', 5000);
+  if (q.sys === 'diff') { q.D1 = pos('D1', '큰 도르래 지름 (mm)', 1e4); q.D2 = pos('D2', '작은 도르래 지름 (mm)', 1e4); if (!(q.D2 < q.D1)) throw new Error('작은 도르래는 큰 도르래보다 작아야 합니다'); if (q.dp >= q.D2) throw new Error('도르래 축은 도르래보다 가늘어야 합니다'); q.n = 2; q.lead = 0; }
+  else {
+    q.n = cInt(k, 'n', q.sys === 'step' ? '움직도르래 수' : '짐을 매단 로프 가닥 수', 1, GJG_MAXN[q.sys]); if (q.sys === 'two' && q.n % 2) throw new Error('양 끝을 당기는 거중기의 가닥 수는 짝수여야 합니다'); q.lead = cInt(k, 'lead', '방향만 바꾸는 도르래 수', 0, 20); q.Ds = pos('Ds', '도르래 지름 (mm)', 1e4); q.d = pos('d', '로프 지름 (mm)', 200); if (q.dp >= q.Ds) throw new Error('도르래 축은 도르래보다 가늘어야 합니다');
+  }
+  q.Fb = pos('Fb', '로프 절단 하중 (kN)', 1e5) * 1e3; q.sf = cNum(k, 'sf', '로프 안전율', 1, 50);
+  if (q.drum) { q.Dd = pos('Dd', '감는 드럼 지름 (mm)', 1e4); q.B = pos('B', '플랜지 사이 폭 (mm)', 1e4); q.dw = cNum(k, 'dw', '늘 남겨 둘 감김 수', 1, 50); q.da = pos('da', '물레 축 지름 (mm)', 1e4); if (q.da > q.Dd) throw new Error('물레 축은 드럼보다 굵을 수 없습니다'); q.a = pos('a', '손잡이 길이 (물레 축에서, mm)', 1e4); q.ig = cNum(k, 'ig', '물레 기어비 (1 = 기어 없음)', 1, 1000); q.eg = q.ig === 1 ? 1 : cNum(k, 'eg', '기어의 효율', 0.1, 1); q.rv = pos('rv', '손잡이 빠르기 (바퀴/분)', 1000); }
+  else q.vp = pos('vp', '로프를 당기는 빠르기 (m/분)', 1000);
+  q.np = cInt(k, 'np', '줄 끝 하나에 붙는 사람 수', 1, 100); q.Fh = pos('Fh', '한 사람이 낼 힘 (N)', 1e5); q.Pw = pos('Pw', '한 사람이 낼 동력 (W)', 1e5);
+  if (q.lg) { q.Ll = pos('Ll', '다리 길이 (m)', 100) * 1e3; q.th = cNum(k, 'th', '다리가 벌어진 각 (세로에서, °)', 0, 60) * DEG; q.dl = pos('dl', '다리 바깥지름 (mm)', 1e4); q.tl = k.tl === '' ? 0 : pos('tl', '다리 관 두께 (mm)', 1e4); if (2 * q.tl > q.dl) throw new Error('다리 관 두께가 반지름보다 두껍습니다'); [q.E, q.fc] = k.lm === 'custom' ? [pos('E', '탄성 계수 (MPa)', 1e6), pos('fc', '다리가 견디는 누름 응력 (MPa)', 1e5)] : GJG_LM[k.lm].slice(1); }
+  return q;
+}
+// 도르래 뭉치: 끝 하나를 당길 힘 S(올릴 때)·SL(내릴 때 잡아 줄 힘)·S0(마찰 없이), 가닥마다의 힘, 끝 하나로 당길 길이 ÷ 드는 높이 r, 윗보에 걸리는 힘 V
+function gjgRope(q) {
+  const W = (q.m + q.mb) * PL_G;
+  if (q.sys === 'diff') { // 큰·작은 도르래가 한 몸으로 돎. 아래 도르래에서 T1 + T2 = W, 위 축에서 토크가 맞음
+    const R = q.D1 / 2, r = q.D2 / 2, f = q.sn * q.dp / 2, a = f / ((R + r) / 2), k = (1 + q.s) * (1 + a) / (1 - a), T2 = W / (1 + k), T1 = k * T2, S = (T1 * R * (1 + q.s) - T2 * r + f * W) / (R - f), t1 = T2, t2 = T1, SL = (t1 * R - t2 * r * (1 + q.s) - f * W) / (R + f); // 내릴 때는 두 가닥의 힘이 바뀜
+    return { W, k, S, SL, S0: W * (R - r) / (2 * R), falls: [T1, T2], r: 2 * R / (R - r), ends: 1, V: W + S };
+  }
+  const a = q.sn * q.dp / (q.Ds + q.d), k = (1 + q.s) * (1 + a) / (1 - a), up = k ** q.lead; let T, TL, T0, falls, r, all = W, ends = 1;
+  if (q.sys === 'step') { const go = c => { const L = []; let P = W; for (let i = 0; i < q.n; i++) { if (i) P += q.mb * PL_G; L.push(P / (1 + c), P * c / (1 + c)); P /= 1 + c; } return L; }, L = go(1 / k); falls = L; T = L[2 * q.n - 2]; TL = go(k)[2 * q.n - 2]; T0 = go(1)[2 * q.n - 2]; r = 2 ** q.n; all = W + (q.n - 1) * q.mb * PL_G; }
+  else { ends = q.sys === 'two' ? 2 : 1; const h = q.n / ends, P = W / ends, sum = c => { let t = 0; for (let i = 0; i < h; i++) t += c ** i; return t; }; T = P / sum(1 / k); TL = P / sum(k); T0 = P / h; r = h; falls = Array.from({ length: h }, (_, i) => T / k ** i); }
+  return { W, k, S: T * up, SL: TL / up, S0: T0, falls, r, ends, V: q.lead ? all + ends * T * k : Math.max(0, all - ends * T) };
+}
+function gjgSolve(q) {
+  const t = gjgRope(q), Le = t.r * q.H, row = (id, val, lim, s, need = 1) => ({ id, val, lim, need, s, ok: s >= need * (1 - 1e-9) }), c = { q, ...t, Le }; let F, hold, F0, vh;
+  if (q.drum) {
+    const w = c.wind = wnWind({ d: q.d, Dd: q.Dd, B: q.B, face: 'smooth', n: t.r, H: q.H, dw: q.dw }), D = c.D = w.L.at(-1).D, fr = q.sn * q.da / 2, z = q.a * q.np * q.ig; F = t.S * (D / 2 + fr) / z / q.eg; F0 = t.S0 * D / 2 / z; hold = t.SL * (D / 2 - fr) / z * q.eg;
+    c.turns = (w.L.reduce((s, l) => s + l.turns, 0) - q.dw) * q.ig; c.time = c.turns / q.rv * 60; vh = 2 * Math.PI * q.a / 1e3 * q.rv / 60; c.vr = t.r * 2 * q.a * q.ig / D;
+  } else { F = t.S / q.np; F0 = t.S0 / q.np; hold = t.SL / q.np; vh = q.vp / 60; c.time = Le / vh; c.vr = t.r; }
+  Object.assign(c, { F, F0, hold: Math.max(0, hold), P: F * vh, eta: q.m * PL_G / (F * q.np * t.ends * c.vr), gain: q.m * PL_G / F });
+  const rows = [row('hand', F, q.Fh, q.Fh / F), row('power', c.P, q.Pw, q.Pw / c.P), row('rope', t.S / 1e3, q.Fb / 1e3, q.Fb / t.S, q.sf)];
+  if (q.lg) { const A = Math.PI / 4 * (q.dl ** 2 - (q.tl ? q.dl - 2 * q.tl : 0) ** 2), I = Math.PI / 64 * (q.dl ** 4 - (q.tl ? q.dl - 2 * q.tl : 0) ** 4), N = t.V / q.lg / Math.cos(q.th), Ne = Math.PI ** 2 * q.E * I / q.Ll ** 2, Nc = 1 / (1 / Ne + 1 / (q.fc * A)); c.leg = { N, Nc, out: N * Math.sin(q.th) }; rows.push(row('leg', N / 1e3, Nc / 1e3, Nc / N, 3)); }
+  return { ...c, rows, ok: rows.every(r => r.ok) };
+}
+function gjgMax(q) { // 모든 검사를 통과하는 가장 무거운 짐 (힘은 모두 짐에 따라 커지기만 함)
+  const at = m => gjgSolve({ ...q, m }); let lo = 1e-3, hi = 1e7; if (!at(lo).ok) return null; if (at(hi).ok) return at(hi); for (let i = 0; i < 70; i++) { const m = Math.sqrt(lo * hi); if (at(m).ok) lo = m; else hi = m; } return at(lo);
+}
+function gjgCalc(k) { const q = gjgIn(k); if (q.goal === 'F') return gjgSolve(q); const c = gjgMax(q); if (!c) throw new Error('짐이 없어도 검사를 통과하지 못합니다 — 도르래 뭉치를 가볍게 하거나 다른 칸을 고치세요'); return c; }
+const gjgTry = q => { try { return q.goal === 'F' ? gjgSolve(q) : gjgMax(q); } catch (_) { return null; } }; // 드럼에 다 감지 못하는 가닥 수는 null
+function gjgTable(q) {
+  if (q.sys === 'diff') return [0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95].map(f => f * q.D1).filter(v => v > q.dp && Math.abs(v - q.D2) > 1e-6 * q.D1).concat(q.D2).sort((a, b) => a - b).map(v => ({ v, on: v === q.D2, c: gjgTry({ ...q, D2: v }) }));
+  const L = q.sys === 'two' ? [2, 4, 6, 8, 10, 12, 16] : q.sys === 'step' ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6, 8, 10, 12]; return [...new Set([...L, q.n])].sort((a, b) => a - b).map(v => ({ v, on: v === q.n, c: gjgTry({ ...q, n: v }) }));
+}
+function gjgBest(q) { if (q.sys === 'diff' || q.goal !== 'F') return null; for (let n = q.sys === 'two' ? 2 : 1; n <= GJG_MAXN[q.sys]; n += q.sys === 'two' ? 2 : 1) { const c = gjgTry({ ...q, n }); if (c && c.ok) return n; } return null; }
+function gjgIdle(c) { // 가닥을 더 늘려도 로프 힘이 5%도 줄지 않는가
+  const { q } = c, st = q.sys === 'two' ? 2 : 1; return q.sys !== 'diff' && q.n + st <= GJG_MAXN[q.sys] && gjgRope({ ...q, n: q.n + st }).S > 0.95 * c.S;
+}
+function gjgSVG(c) { // 알아보기 쉽게 그린 도르래와 줄 (치수 비율은 실제가 아님)
+  const { q } = c, r1 = v => +v.toFixed(1), tx = (x, y, s, an = 'middle') => `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${an}">${esc(s)}</text>`, ci = (x, y, r, cl = 'shB') => `<circle class="${cl}" style="stroke-dasharray:none" cx="${r1(x)}" cy="${r1(y)}" r="${r1(r)}"/>`; let rope = '', o = '', lx = 320, ly = 200;
+  const end = (x, y, up, s) => { // 줄 끝: 물레 또는 손 화살표
+    if (q.drum && !up) { o += ci(x - s * 18, 226, 18) + ci(x - s * 18, 226, 3, 'shD') + `<path class="shP" fill="none" stroke="currentColor" stroke-width="3" d="M${r1(x - s * 18)} 226l${-s * 34} -22v-12"/>`; rope += `M${r1(x)} ${r1(y)}V226`; o += tx(x - s * 58, 184, treN(c.F)); }
+    else { const y2 = up ? 6 : 226, d = up ? 7 : -7; rope += `M${r1(x)} ${r1(y)}V${y2}m-4 ${d}l4 ${-d}l4 ${d}`; o += tx(x - s * 8, up ? 16 : 222, treN(q.drum ? c.S : c.F), s > 0 ? 'end' : 'start'); }
+  };
+  const beam = (a, b) => { o += `<path class="shP" stroke="currentColor" stroke-width="5" d="M${r1(a)} 28H${r1(b)}"/>`; };
+  if (q.sys === 'diff') {
+    const R = 44, r = R * Math.max(0.3, q.D2 / q.D1), Rl = (R + r) / 2, x = 320 + (r - R) / 2; beam(250, 390); o += ci(320, 76, R) + ci(320, 76, r) + ci(320, 76, 3, 'shD') + `<path class="shP" stroke="currentColor" d="M320 28V76"/>` + ci(x, 176, Rl) + ci(x, 176, 3, 'shD'); rope += `M${r1(320 + R)} 76A${R} ${R} 0 0 0 ${r1(320 - R)} 76V176A${r1(Rl)} ${r1(Rl)} 0 0 0 ${r1(320 + r)} 176V76`; end(320 + R, 76, false, -1); lx = x; ly = 176;
+  } else if (q.sys === 'step') {
+    const r = Math.min(20, 170 / q.n), dy = Math.min(40, 110 / q.n), x0 = 320 - q.n * r / 2, Y = i => 196 - i * dy; beam(x0 - 2 * r - 10, x0 + (q.n + 3) * r + 10); for (let i = 0; i < q.n; i++) { const x = x0 + i * r, last = i === q.n - 1; o += ci(x, Y(i), r) + ci(x, Y(i), 3, 'shD'); rope += `M${r1(x - r)} 28V${r1(Y(i))}A${r1(r)} ${r1(r)} 0 0 0 ${r1(x + r)} ${r1(Y(i))}` + (last ? '' : `V${r1(Y(i + 1))}`); if (last) { if (q.lead) { rope += `V52A${r1(r)} ${r1(r)} 0 0 1 ${r1(x + 3 * r)} 52`; o += `<path class="shP" stroke="currentColor" d="M${r1(x + 2 * r)} 28V52"/>` + ci(x + 2 * r, 52, r) + ci(x + 2 * r, 52, 3, 'shD'); end(x + 3 * r, 52, false, -1); } else end(x + r, Y(i), true, -1); } } lx = x0; ly = 196;
+  } else {
+    const n = q.n, w = Math.min(36, 320 / Math.max(1, n + 1)), r = w / 2, x = i => 320 + (i - (n - 1) / 2) * w, yu = 28 + r + 10, yl = 190, two = q.sys === 'two'; beam(x(0) - w - 14, x(n - 1) + w + 14); // 0번 가닥이 당기는 끝에 이어짐
+    for (let i = 0; i < n; i++) { const dead = !two && i === n - 1; rope += `M${r1(x(i))} ${dead && n % 2 === 0 ? 28 : yu}V${yl}`; if (i < n - 1) { const y = i % 2 ? yu : yl, m = x(i) + r; o += (i % 2 ? `<path class="shP" stroke="currentColor" d="M${r1(m)} 28V${r1(y)}"/>` : '') + ci(m, y, r) + ci(m, y, 2.5, 'shD'); rope += `M${r1(x(i))} ${r1(y)}A${r1(r)} ${r1(r)} 0 0 ${i % 2} ${r1(x(i + 1))} ${r1(y)}`; } }
+    for (const s of two ? [1, -1] : [1]) { const e = s > 0 ? x(0) : x(n - 1); if (q.lead) { o += `<path class="shP" stroke="currentColor" d="M${r1(e - s * r)} 28V${r1(yu)}"/>` + ci(e - s * r, yu, r) + ci(e - s * r, yu, 2.5, 'shD'); rope += `M${r1(e)} ${r1(yu)}A${r1(r)} ${r1(r)} 0 0 ${s > 0 ? 0 : 1} ${r1(e - s * w)} ${r1(yu)}`; end(e - s * w, yu, false, s); } else end(e, yu, true, s); }
+    ly = yl; const a = x(0), b = x(n - 1); o += `<path class="shP" stroke="currentColor" stroke-width="3" d="M${r1(a)} ${yl}H${r1(b)}"/>`;
+  }
+  return `<div class="shg"><figure><figcaption><span>도르래와 로프가 걸린 모습</span> · <span>크기는 실제 비율이 아님</span></figcaption><svg viewBox="0 0 640 290" translate="no" aria-hidden="true" id="gjgFig">${o}<path class="shL" d="${rope}"/><path class="shP" stroke="currentColor" d="M${r1(lx)} ${ly}V244"/><rect class="shS" x="${r1(lx - 44)}" y="244" width="88" height="34"/>${tx(lx, 265, `${bjF(q.m)} kg`)}</svg></figure></div>`;
+}
+const gjgT = t => t < 7200 ? chuT(t) : `${bjF(t / 3600)} h`, gjgV = q => q.sys === 'diff' ? '작은 도르래 지름 (mm)' : q.sys === 'step' ? '움직도르래 수' : '짐을 매단 로프 가닥 수';
+const gjgH = q => [gjgV(q), ...(q.goal === 'm' ? ['가장 무거운 짐 (kg)'] : []), '로프를 당기는 힘 (N)', '한 사람이 드는 힘 (N)', '힘의 효율 (%)', '당길 로프 길이 (m)', '드는 시간 (초)'], gjgR = (q, r) => [bjF(r.v), ...(r.c ? [...(q.goal === 'm' ? [r.c.q.m] : []), r.c.S, r.c.F, r.c.eta * 100, r.c.Le, r.c.time].map(bjF) : Array(gjgH(q).length - 1).fill('–'))];
+const GJG_FH = ['로프 가닥', '가닥에 걸리는 힘 (N)', '마찰이 없을 때 (N)'], gjgF = c => { const z = gjgRope({ ...c.q, sn: 0, s: 0 }).falls; return c.falls.map((f, i) => [String(i + 1), bjF(f), bjF(z[i])]); };
+CALC.gjg = {
+  key: 'hoistcalcs', pre: 'HH', def: GJG_DEF, blank: new Set(['tl']), sel: { goal: GJG_GOAL, sys: GJG_SYS, dr: GJG_DR, lg: GJG_LG, lm: Object.entries(GJG_LM).map(([a, b]) => [a, b[0]]) }, calc: gjgCalc, title: '거중기 계산', csv: 'draftline-hand-hoist.csv', i: 0, msg: '',
+  words: ['계산할 거중기', '거중기 계산 추가', '거중기 이름', '이 거중기 계산 지우기', '도르래와 물레를 써서 사람 손으로 무거운 짐을 들 때 드는 힘과, 당겨야 할 로프 길이를 계산합니다. [거중기 계산 추가]를 누르세요.', '고른 바디에서 짐 무게 읽기'], read: wnRead,
+  checks: { hand: ['한 사람이 드는 힘', 'N'], power: ['한 사람이 내는 동력', 'W'], rope: ['로프에 걸리는 가장 큰 힘', 'kN'], leg: ['다리 하나를 누르는 힘', 'kN'] },
+  changed(k, f) { if (f === 'sys' && !isExpr(k.n)) { const n = Math.min(exprValue(k.n), GJG_MAXN[k.sys] || 20); k.n = k.sys === 'two' ? Math.max(2, Math.ceil(n / 2) * 2) : k.sys === 'step' ? Math.min(n, 3) : n; } },
+  form(k) {
+    const df = k.sys === 'diff', dr = !df && k.dr === 'yes', cu = k.lm === 'custom';
+    return [['짐과 드는 방식', [['goal', '구할 값', GJG_GOAL], ['sys', '도르래 거는 방식', GJG_SYS], ...(k.goal === 'F' ? [['m', '짐 무게 (kg)']] : []), ['mb', k.sys === 'step' ? '움직도르래 하나의 무게 (kg)' : '움직이는 도르래 뭉치 무게 (kg)'], ['H', '드는 높이 (m)']]],
+      ['도르래와 로프', [...(df ? [['D1', '큰 도르래 지름 (mm)'], ['D2', '작은 도르래 지름 (mm)']] : [['n', k.sys === 'step' ? '움직도르래 수' : '짐을 매단 로프 가닥 수'], ['lead', '방향만 바꾸는 도르래 수'], ['Ds', '도르래 지름 (mm)']]), ['dp', '도르래 축 지름 (mm)'], ['mu', '도르래 축의 마찰 계수'], ['s', '로프가 굽으며 잃는 힘 (%)'], ...(df ? [] : [['d', '로프 지름 (mm)']]), ['Fb', '로프 절단 하중 (kN)'], ['sf', '로프 안전율']]],
+      ['사람과 물레', [...(df ? [] : [['dr', '당기는 방법', GJG_DR]]), ...(dr ? [['Dd', '감는 드럼 지름 (mm)'], ['B', '플랜지 사이 폭 (mm)'], ['dw', '늘 남겨 둘 감김 수'], ['da', '물레 축 지름 (mm)'], ['a', '손잡이 길이 (물레 축에서, mm)'], ['ig', '물레 기어비 (1 = 기어 없음)'], ...(String(k.ig).trim() === '1' ? [] : [['eg', '기어의 효율']]), ['rv', '손잡이 빠르기 (바퀴/분)']] : [['vp', '로프를 당기는 빠르기 (m/분)']]), ['np', '줄 끝 하나에 붙는 사람 수'], ['Fh', '한 사람이 낼 힘 (N)'], ['Pw', '한 사람이 낼 동력 (W)']]],
+      ['받치는 다리', [['lg', '다리 계산', GJG_LG], ...(k.lg === 'no' ? [] : [['Ll', '다리 길이 (m)'], ['th', '다리가 벌어진 각 (세로에서, °)'], ['dl', '다리 바깥지름 (mm)'], ['tl', '다리 관 두께 (mm)', '–'], ['lm', '다리 재질', this.sel.lm], ...(cu ? [['E', '탄성 계수 (MPa)'], ['fc', '다리가 견디는 누름 응력 (MPa)']] : [])])]]];
+  },
+  info(k, c) {
+    const { q } = c, n = v => treN(v);
+    return [['짐 무게는 손힘의 몇 배', `${bjF(c.gain)} ×`], ['마찰이 없다면 한 사람이 드는 힘', n(c.F0)], ['힘의 효율', `${bjF(c.eta * 100)} %`], ['도르래 하나를 지날 때 커지는 힘', `${bjF((c.k - 1) * 100)} %`], ['로프를 당기는 힘 (끝 하나)', n(c.S)], ['당길 로프 길이 (끝 하나)', treM(c.Le)], ...(q.drum ? [['손잡이를 돌릴 바퀴 수', bjF(c.turns)], ['로프가 감기는 겹 수', String(c.wind.L.length)], ['가장 바깥 겹의 중심 지름', `${bjF(c.D)} mm`]] : []), ['드는 데 걸리는 시간', gjgT(c.time)], ['멈춘 짐을 한 사람이 잡고 있을 힘', c.hold ? n(c.hold) : '0 N'], ['모두 몇 사람', String(q.np * c.ends)], ['윗보에 걸리는 힘', n(c.V)], ...(c.leg ? [['다리 하나가 옆으로 벌어지려는 힘', n(c.leg.out)]] : []), ...(q.sys === 'step' && q.n > 1 ? [['마지막 움직도르래가 오르는 높이', treM(q.H * 2 ** (q.n - 1))]] : [])];
+  },
+  out(k, c) {
+    const { q } = c, ck = this.checks, E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, b = gjgBest(q), T = gjgTable(q), bold = (r, L) => r.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L;
+    return `<p class="hint" id="${q.goal === 'm' ? 'cBest' : 'gjgMain'}"><b>${q.goal === 'm' ? cIt('들 수 있는 가장 무거운 짐', `${bjF(q.m)} kg`) : cIt('한 사람이 드는 힘', treN(c.F))}</b>${q.goal === 'm' ? ' <button class="btn" id="cUse">이 무게로 정하기</button>' : ''}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>거중기 검사</th>${['계산값', '한계값', '안전율', '필요한 안전율'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.lim, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td class="n">${r.need}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (q.goal === 'F' && q.sys !== 'diff' ? b ? `<p class="hint" id="cBest">${cIt(q.sys === 'step' ? '검사를 모두 통과하는 가장 적은 움직도르래 수' : '검사를 모두 통과하는 가장 적은 가닥 수', b)}${b === q.n ? '' : ' <button class="btn" id="cUse">이 수로 정하기</button>'}</p>` : E('gjgNo', '가닥 수만 바꿔서는 검사를 통과하지 못합니다 — 사람을 늘리거나 손잡이를 길게, 로프를 세게 하세요.') : '')
+      + (c.hold ? E('gjgBack', '손을 놓으면 짐이 저절로 내려옵니다 — 물레에 멈춤쇠를 달거나 로프를 묶어 두세요.') : `<p class="hint" id="gjgLock">손을 놓아도 마찰 때문에 짐이 멈춰 있습니다. 흔들리거나 기름을 치면 미끄러질 수 있으니 따로 묶어 두세요.</p>`)
+      + (gjgIdle(c) ? E('gjgIdle', '더 늘려도 로프 힘이 5%도 줄지 않습니다 — 마찰이 다 먹으니 도르래를 크게, 축을 가늘게 하는 쪽이 낫습니다.') : '') + (q.sys !== 'diff' && Math.min(q.Ds, q.drum ? q.Dd : Infinity) < 8 * q.d ? E('gjgBend', '도르래나 드럼이 로프 지름의 8배보다 작아 로프가 심하게 굽습니다 — 빨리 닳고 힘도 더 듭니다.') : '')
+      + (q.sys === 'step' && q.n > 1 ? `<p class="hint" id="gjgRoom">움직도르래를 이으면 뒤쪽 도르래일수록 높이 올라갑니다 — 윗보가 그만큼 높아야 합니다.</p>` : '')
+      + gjgSVG(c) + wnTb('gjgN', gjgH(q), T.map(r => bold(r, gjgR(q, r))), q.goal === 'F' ? T.map(r => r.c ? cVd(r.c.ok) : '–') : null) + (T.some(r => !r.c) ? '<p class="hint" id="gjgDash">– 표시는 드럼이 작아 로프를 다 감지 못하거나 검사를 통과할 수 없는 경우입니다.</p>' : '') + wnTb('gjgF', GJG_FH, gjgF(c)) + (q.sys === 'two' ? '<p class="hint" id="gjgHalf">로프의 가운데는 움직이지 않으므로 한쪽 절반만 보였습니다. 1번이 당기는 끝에 가장 가깝습니다.</p>' : '');
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x ? '합격' : '불합격', ck = this.checks, { q } = c, T = gjgTable(q);
+    return '\ufeff거중기 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [ck[r.id][0], bjF(r.val), bjF(r.lim), ck[r.id][1], r.s > 1e9 ? '∞' : bjF(r.s), r.need, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['도르래 거는 방식', Object.fromEntries(GJG_SYS)[k.sys]], ['짐 무게', `${bjF(q.m)} kg`], ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + `\n\n${gjgH(q).join(',')}${q.goal === 'F' ? ',목표 판정' : ''}\n` + T.map(r => [...gjgR(q, r), ...(q.goal === 'F' ? [r.c ? o(r.c.ok) : '–'] : [])].join(',')).join('\n') + `\n\n${GJG_FH.join(',')}\n` + gjgF(c).map(r => r.join(',')).join('\n');
+  },
+  use(k) { if (k.goal === 'm') { const m = gjgCalc(k).q.m, p = 10 ** (Math.floor(Math.log10(m)) - 3); k.m = +(Math.floor(m / p + 1e-9) * p).toPrecision(4); k.goal = 'F'; } else { const b = gjgBest(gjgIn(k)); if (b) k.n = b; } },
+  hint: () => ['가닥 수는 움직이는 도르래 뭉치를 떠받치는 로프 줄 수입니다. 힘은 거의 가닥 수만큼 줄고, 당길 로프는 그만큼 길어집니다. 마지막에 위에서 아래로 방향을 바꾸는 도르래는 가닥 수에 넣지 말고 방향만 바꾸는 도르래로 세세요.', '거중기는 로프 하나의 양 끝을 물레 둘로 함께 감는 방식입니다. 두 쪽이 고르게 감는 것으로 봅니다. 한쪽만 빨리 감으면 그쪽 로프에 힘이 몰립니다.', '축의 마찰 계수는 기름 친 쇠 축이 0.1 ~ 0.15, 마른 나무 축이 0.3 ~ 0.5쯤이고, 구름 베어링이면 0.01 아래입니다. 굽으며 잃는 힘은 삼베 로프가 2 ~ 6%, 가는 합성 로프가 1 ~ 2%쯤입니다. 모두 흔한 어림값이니 한 번 당겨 재 보고 고치세요.', '한 사람이 오래 낼 수 있는 힘은 손잡이에서 100 ~ 150 N, 잠깐이면 200 ~ 300 N쯤, 동력은 75 W쯤입니다. 손잡이 힘은 로프가 가장 많이 감긴 겹에서 잰 값입니다.', '로프 무게는 셈에 넣지 않으니 높이 들 때는 짐에 더하세요. 다리는 양 끝이 핀으로 이어진 기둥으로 보고 좌굴과 눌림을 함께 봅니다. 다리가 벌어지지 않게 발을 묶으세요. 윗보가 휘는 것, 도르래 축과 이음의 세기, 바람과 충격, 흔들리는 짐은 보지 않습니다. 짐 아래로 사람이 지나게 하지 말고, 사람을 들어 올리는 데 쓰지 마세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.gjg.args = { mass: 'm', block: 'mb', height: 'H', system: 'sys', falls: 'n', guides: 'lead', pulley: 'Ds', pin: 'dp', friction: 'mu', bendLoss: 's', big: 'D1', small: 'D2', rope: 'd', breaking: 'Fb', safety: 'sf', windlass: 'dr', drum: 'Dd', width: 'B', deadWraps: 'dw', axle: 'da', handle: 'a', gear: 'ig', gearEff: 'eg', turnRate: 'rv', pullSpeed: 'vp', people: 'np', handForce: 'Fh', handPower: 'Pw', legs: 'lg', legLength: 'Ll', legAngle: 'th', legDiameter: 'dl', legWall: 'tl', legMaterial: 'lm', legE: 'E', legStrength: 'fc' };
+CALC.gjg.fix = (q, bad, o) => {
+  if (!('m' in q)) q.goal = 'm'; const df = q.sys === 'diff', no = (L, why) => { for (const a of L) if (o[a] != null) bad(`${a} — ${why}`); };
+  if (df) { no(['falls', 'guides', 'pulley', 'rope', 'windlass'], "system:'diff'에서는 쓰지 않는 항목입니다"); for (const a of ['big', 'small']) if (o[a] == null) bad(`${a} 값을 넣으세요`); } else { no(['big', 'small'], "system:'diff'에서만 쓰는 항목입니다"); if (o.falls == null) bad('falls 값을 넣으세요'); }
+  const W = ['drum', 'width', 'deadWraps', 'axle', 'handle', 'gear', 'gearEff', 'turnRate']; if (df || q.dr === 'no') no(W, '손으로 당길 때는 쓰지 않는 항목입니다'); else no(['pullSpeed'], '물레에 감을 때는 쓰지 않는 항목입니다');
+  if ('E' in q || 'fc' in q) { if (q.lm && q.lm !== 'custom') bad('legMaterial — legE·legStrength와 함께 쓸 수 없습니다'); if (!('E' in q && 'fc' in q)) bad('legE·legStrength는 함께 넣으세요'); q.lm = 'custom'; } if (!('lg' in q)) no(['legLength', 'legAngle', 'legDiameter', 'legWall', 'legMaterial', 'legE', 'legStrength'], 'legs를 함께 넣으세요');
+};
+function gjgCalcScript(o) {
+  const { k, c } = calcScript(CALC.gjg, 'handHoist', o && o.legs != null ? { ...o, legs: String(o.legs) } : o), r = cRd, { q } = c;
+  return { name: k.name, ok: c.ok, checks: cChecks(c), mass: r(q.m), handForce: r(c.F), idealForce: r(c.F0), holdForce: r(c.hold), holds: !c.hold, advantage: r(c.gain), efficiency: r(c.eta), pulleyFactor: r(c.k), ropeForce: r(c.S), pull: r(c.Le), turns: r(c.turns), layers: c.wind ? c.wind.L.length : null, time: r(c.time), power: r(c.P), people: q.np * c.ends, beamForce: r(c.V), legForce: r(c.leg && c.leg.N), falls: c.falls.map(r), fewest: gjgBest(q), table: gjgTable(q).filter(x => x.c).map(x => ({ [q.sys === 'diff' ? 'small' : 'falls']: r(x.v), mass: r(x.c.q.m), ropeForce: r(x.c.S), handForce: r(x.c.F), pull: r(x.c.Le), time: r(x.c.time), ok: x.c.ok })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -25945,6 +26068,7 @@ cad.armPose({kind:'art'(수직 다관절)|'scara'(수평 다관절), to:[x, y, z
 cad.flywheelCalc({work(J), perMin, workPct(힘쓰는 시간 %) 또는 torque:[[각°, N·m], …], period(°) 또는 energy(J), rpm, swing(허용 흔들림 %), J0(kg·m²), startTorque(N·m), shape:'disk'|'rim'|'J', d, width, rim, web, bore, hubD, hubL(mm) 또는 J(kg·m²), material:'fc250'|'fcd450'|'s45c'|'steel'|'al'… 또는 strength·nu·density, kt, overspeed(%), target, 또는 bodies:[바퀴], make, save}) → {energy, needJ, J, swing, maxRpm, minRpm, mass, rimSpeed, stress, limitRpm, bestWidth, power, torque, startTime, checks, ok, body}  플라이휠   cad.flywheelCalcs() → 저장한 계산
 cad.clutchCalc({kind:'disk'|'cone'|'cal'|'drum'|'band', mode:'brake'|'clutch'|'hold', hold(버틸 토크 N·m), target, force(N)   disk·cone·cal: od, id(mm), faces, angle(원뿔 반각°), pad(패드 각°), state:'wear'|'even'   drum: drum(지름), width, from, to(°), pin, arm(mm), shoes:'lt'|'2l'   band: drum, width, wrap(°)   J(kg·m²), rpm, rpm2, load(N·m), maxTime(초), motorJ, motorTorque   mass(kg), area(m²), cooling(W/m²K), cp, ambient(°C), perHour   material:'mold'|'pad'|'sint'|'cermet'|'cotton'|'paper'|'wsint' 또는 mu·pressure(MPa)·maxTemp(°C), 또는 bodies:[함께 도는 바디], save}) → {torque, reverseTorque, pressure, maxForce, needForce, time, turns, heat(J), endRpm, rise, maxTemp, minTemp, checks, ok}  클러치·브레이크   cad.clutchCalcs() → 저장한 계산
 cad.winchCalc({mass(kg), slope(비탈 각°, 90 = 똑바로), resistance, travel(m), speed(m/분), accelTime(초), rope(로프 지름 mm), construction:'6x19f'|'6x19i'|'6x36f'|'6x36i'|'19x7', grade:1770|1960|2160 또는 breaking(kN)·ropeMass(kg/m), safety, falls(가닥 수), guides, sheaveEff, sheave(mm), sheaveRatio, drum, width, flange(mm), face:'groove'|'smooth', deadWraps, drumRatio, distance(mm), wall(mm), yield(MPa), gearEff, motorRpm, motorPower(kW), 또는 bodies:[들어 올릴 바디], save}) → {lineForce(N), breaking, torque, drumRpm, power(kW), ratio, brakeTorque, ropeLength, layers, needFlange, stretch, best:{rope, drum, flange}, checks, ok}  와이어로프·윈치   cad.winchCalcs() → 저장한 계산
+cad.handHoist({mass(짐 kg — 안 넣으면 들 수 있는 가장 무거운 짐을 구함), system:'two'(거중기, 양 끝을 당김)|'one'(겹도르래)|'step'(움직도르래를 이음)|'diff'(차동 도르래), falls(짐을 매단 가닥 수, 'step'이면 움직도르래 수), guides(방향만 바꾸는 도르래 수), height(m), block(움직이는 도르래 무게 kg), pulley·pin(도르래와 축 지름 mm), friction(축의 마찰 계수), bendLoss(로프가 굽으며 잃는 힘 %), 차동이면 big·small(mm), rope(mm), breaking(kN), safety, windlass:'yes'|'no', drum·width·axle·handle(mm), deadWraps, gear, gearEff, turnRate(바퀴/분) 또는 pullSpeed(m/분), people(끝 하나에 붙는 사람), handForce(N), handPower(W), legs:3|4, legLength(m), legAngle(°), legDiameter·legWall(mm), legMaterial:'wood'|'steel'|'al' 또는 legE·legStrength(MPa), 또는 bodies:[들어 올릴 바디], save}) → {mass, handForce(N), idealForce, holdForce, holds(손을 놓아도 멈춤), advantage, efficiency, ropeForce, pull(m), turns, layers, time(초), power(W), beamForce, legForce, falls, fewest, table, checks, ok}  거중기   cad.handHoists() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -27437,6 +27561,8 @@ function scriptAPI(logf) {
     clutchCalcs(list) { return calcList('clutch', 'clutchCalcs', list); },
     winchCalc(o) { sync(); const r = wnCalcScript(o); if (o.save) stale = true; return r; }, // 와이어로프·윈치: 로프 안전율·드럼·감는 토크
     winchCalcs(list) { return calcList('winch', 'winchCalcs', list); },
+    handHoist(o) { sync(); const r = gjgCalcScript(o); if (o.save) stale = true; return r; }, // 거중기: 도르래와 물레로 드는 손힘
+    handHoists(list) { return calcList('gjg', 'handHoists', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -31485,6 +31611,7 @@ function command(c) {
     case 'flycalc': return openCalc(CALC.fly);
     case 'clutchcalc': return openCalc(CALC.clutch);
     case 'winchcalc': return openCalc(CALC.winch);
+    case 'gjgcalc': return openCalc(CALC.gjg);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
