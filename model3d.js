@@ -25419,6 +25419,109 @@ function hygCalcScript(o) {
   const { k, c } = calcScript(CALC.hyg, 'hygrometer', o), r = cRd;
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), humidity: r(c.RH), humidityRange: c.band.map(r), wet: r(c.Tw), dewPoint: r(c.Td), frostPoint: c.Tc !== c.Td ? r(c.Tc) : null, vaporPressure: r(c.e), pressure: r(c.q.p), water: r(c.abs), mixingRatio: r(c.mix), surface: r(c.Ts), surfaceHumidity: r(c.rs), maxHumidity: r(c.rmax), waterInRoom: r(c.air), waterChange: r(c.move), aired: r(c.vent), insulation: c.fit ? c.fit.v : null, differences: c.diffs.map(x => ({ difference: r(x.a), humidity: x.r ? r(x.r.RH) : null, dewPoint: x.r ? r(x.r.Td) : null, ok: x.r ? x.r.wall : null })), outsides: c.outs.map(x => ({ outside: r(x.a), surface: r(x.r.Ts), maxHumidity: r(x.r.rmax), ok: x.r.wall })) };
 }
+// ---------------------------------------------------------------- 썰매 계산 (언덕을 내려온 빠르기와 멈추는 거리, 계산 창 틀 CALC)
+// state.sleds = [{name, goal, H, xm, th, r, ph, v0, sn, mu, sr, mr, m, ms, A, T, R, gap, vm, gm}] — 숫자 칸은 변수 수식 가능. 안에서는 m·kg·s·rad
+// 곧은 비탈 → 둥근 굽이(반지름 r, 두 직선에 접함) → 아래 바닥. 마찰은 누르는 힘에 비례, 공기 저항은 빠르기 제곱에 비례 — 셋 다 v²에 대해 닫힌 식. 높이는 두 직선이 만나는 자리에서, 거리는 굽이가 끝나는 자리에서 잼
+const SLD_GOAL = [['S', '멈추는 거리 (언덕 높이에서)'], ['H', '언덕 높이 (빈 자리에서)'], ['M', '눈의 마찰 (멈춘 자리에서)']];
+const SLD_SN = [['ice', '얼음처럼 굳은 눈'], ['pack', '다져진 마른 눈'], ['fresh', '새로 내린 눈'], ['wet', '질척한 젖은 눈'], ['custom', '마찰 계수 직접 입력']], SLD_MU = { ice: 0.03, pack: 0.06, fresh: 0.1, wet: 0.15, straw: 0.4 }, SLD_SR = [['same', '비탈과 같은 눈'], ...SLD_SN.slice(0, 4), ['straw', '짚이나 모래를 깐 바닥'], SLD_SN[4]];
+const SLD_DEF = { goal: 'S', H: 6, xm: 60, th: 15, r: 15, ph: 0, v0: 0, sn: 'pack', mu: 0.06, sr: 'same', mr: 0.06, m: 40, ms: 5, A: 0.4, T: -3, R: 80, gap: 5, vm: 40, gm: 2 };
+function sldIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), q = { goal: k.goal, same: k.goal === 'M' || k.sr === 'same' };
+  if (q.goal === 'S') q.H = pos('H', '출발하는 높이 (m)', 300); if (q.goal === 'M') q.xm = pos('xm', '멈춘 거리 (굽이 끝에서, m)', 5000);
+  q.th = N('th', '비탈의 각 (°)', 1, 60) * DEG; q.r = N('r', '아래 굽이의 반지름 (m)', 0.5, 1000); q.ph = N('ph', '아래 바닥이 오르는 각 (°)', -20, 30) * DEG; if (q.th + q.ph < 0.5 * DEG) throw new Error('아래 바닥은 비탈보다 완만해야 합니다'); q.v0 = N('v0', '밀어 주는 빠르기 (km/h)', 0, 60) / 3.6;
+  if (q.goal !== 'M') { q.mu = k.sn === 'custom' ? N('mu', '비탈의 마찰 계수', 0, 1) : SLD_MU[k.sn]; q.mr = q.same ? q.mu : k.sr === 'custom' ? N('mr', '아래 바닥의 마찰 계수', 0, 2) : SLD_MU[k.sr]; }
+  q.m = pos('m', '타는 사람 몸무게 (모두 더해, kg)', 2000) + N('ms', '썰매 무게 (kg)', 0, 1000); q.A = N('A', '공기를 받는 넓이 (CdA, m²)', 0, 10); q.T = N('T', '언덕의 기온 (°C)', -50, 50); q.c = 101325 / 287.05 / (q.T + 273.15) * q.A / 2 / q.m; // 공기 저항으로 줄어드는 빠르기: c·v²
+  q.R = pos('R', '장애물까지 빈 자리 (굽이 끝에서, m)', 5000); q.gap = N('gap', '남겨 둘 거리 (m)', 0, 1000); if (q.gap >= q.R) throw new Error('남겨 둘 거리는 빈 자리보다 짧아야 합니다'); q.vm = pos('vm', '가장 빠른 빠르기의 한계 (km/h)', 200) / 3.6; q.gm = N('gm', '몸이 느끼는 무게의 한계 (배)', 1, 10);
+  q.t = q.r * Math.tan((q.th + q.ph) / 2); q.H0 = q.t * Math.sin(q.th); return q; // t = 모서리에서 굽이 끝까지, H0 = 굽이가 시작하는 높이
+}
+const sldY = (y, a, c, s) => c * s < 1e-9 ? y + 2 * (a - c * y) * s : y * Math.exp(-2 * c * s) - a * Math.expm1(-2 * c * s) / c; // 처음 v² = y, 끄는 가속도 a로 s만큼 간 뒤의 v²
+function sldRun(q, H) { // 높이 H에서 출발. 아래까지 못 가면 null, 끝없이 가면 x = Infinity
+  const { th, ph, r, c } = q, g = MT_G, L = (H - q.H0) / Math.sin(th), a1 = g * (Math.sin(th) - q.mu * Math.cos(th)), a2 = -g * (Math.sin(ph) + q.mr * Math.cos(ph)), y0 = q.v0 ** 2, yb = sldY(y0, a1, c, L); if (yb < 0 || (yb === 0 && a1 <= 0)) return null;
+  const k = q.mu + c * r, A = 2 * r * g * (q.mu + 2 * k) / (1 + 4 * k * k), B = 2 * r * g - 2 * k * A, C = yb - A * Math.sin(th) - B * Math.cos(th), D = th + ph, bend = b => A * Math.sin(th - b) + B * Math.cos(th - b) + C * Math.exp(-2 * k * b); // 굽이: 도는 힘만큼 더 눌려 마찰도 커짐
+  let ym = Math.max(y0, yb), n = 0; for (let i = 0; i <= 200; i++) { const b = D * i / 200, y = bend(b); if (i && y <= 0) return null; ym = Math.max(ym, y); n = Math.max(n, Math.cos(th - b) + y / r / g); }
+  const ye = bend(D); return { H, L, a1, a2, y0, yb, ye, ym, n, bend, D, x: a2 >= 0 ? Infinity : c * ye < 1e-9 * -a2 ? ye / -2 / a2 : Math.log1p(c * ye / -a2) / 2 / c, vt: a1 > 0 && c > 0 ? Math.sqrt(a1 / c) : null };
+}
+function sldEval(q, H) {
+  if (!(H > q.H0)) throw new Error(`굽이가 시작하는 높이보다 높은 곳에서 출발해야 합니다 — 높이를 올리거나 굽이를 줄이세요`); const s = sldRun(q, H);
+  if (!s) throw new Error(q.v0 ? '언덕 아래까지 가지 못하고 멈춥니다 — 비탈이 더 가파르거나 눈이 더 미끄러워야 합니다' : '눈이 뻑뻑해 저절로 미끄러지지 않습니다 — 비탈이 더 가파르거나 눈이 더 미끄러워야 합니다'); if (s.x === Infinity) throw new Error('아래 바닥이 내리막이라 멈추지 않습니다 — 바닥의 각이나 마찰을 바꾸세요');
+  const row = (id, val, lim, u) => ({ id, val, lim, u, ok: val <= lim + 1e-9 }), rows = [row('stop', s.x, q.R - q.gap, 'm'), row('speed', Math.sqrt(s.ym) * 3.6, q.vm * 3.6, 'km/h'), row('load', s.n, q.gm, '×')]; return { ...s, v: Math.sqrt(s.ym), rows, ok: rows.every(r => r.ok) };
+}
+const sldTry = (q, H, mu) => { try { return sldEval(mu == null ? q : { ...q, mu, mr: q.same ? mu : q.mr }, H); } catch (_) { return null; } };
+const sldTime = (f, S, n = 600) => { let t = 0, a = Math.sqrt(Math.max(0, f(0))); for (let i = 1; i <= n; i++) { const b = Math.sqrt(Math.max(0, f(S * i / n))); if (a + b > 0) t += 2 * S / n / (a + b); a = b; } return t; }; // 토막마다 가속도가 고르다고 봄
+const SLD_HS = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30], SLD_MS = [0.02, 0.03, 0.05, 0.06, 0.08, 0.1, 0.15, 0.2];
+function sldCalc(k) {
+  const q = sldIn(k); let H = q.H;
+  if (q.goal === 'H') {
+    const lim = q.R - q.gap, f = h => { const s = sldRun(q, h); return s ? s.x - lim : -lim; }, lo = q.H0 * (1 + 1e-9) + 1e-9; if (!q.v0 && Math.tan(q.th) <= q.mu) sldEval(q, 300); if (sldRun(q, 300)?.x === Infinity) sldEval(q, 300);
+    if (f(lo) > 0) throw new Error('빈 자리가 너무 짧아 낮은 곳에서 출발해도 넘어갑니다'); if (f(300) < 0) throw new Error('아주 높은 언덕에서 출발해도 빈 자리 안에서 멈추거나, 아래까지 가지 못합니다'); H = hmkRoot(f, lo, 300);
+  } else if (q.goal === 'M') {
+    q.H = H = cNum(k, 'H', '출발하는 높이 (m)', 0, 300, true); if (!(H > q.H0)) sldEval({ ...q, mu: 0, mr: 0 }, H); const f = u => { const s = sldRun({ ...q, mu: u, mr: u }, H); return q.xm - (s ? s.x : 0); };
+    if (f(0) > 0) throw new Error('마찰이 없어도 그렇게 멀리 가지 못합니다 — 높이와 거리, 공기를 받는 넓이를 다시 보세요'); q.mu = q.mr = hmkRoot(f, 0, 2); if (!sldRun(q, H)) { q.mu = q.mr = q.mu - 1e-12; }
+  }
+  const c = sldEval(q, H), near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6 * v), v].sort((a, b) => a - b), yr = s => sldY(c.ye, c.a2, q.c, s);
+  c.t1 = sldTime(s => sldY(c.y0, c.a1, q.c, s), c.L) + sldTime(s => c.bend(s / q.r), q.r * c.D); c.t = c.t1 + sldTime(yr, c.x); c.hit = c.x > q.R ? Math.sqrt(Math.max(0, yr(q.R))) : null; c.back = q.ph > 0 && Math.tan(q.ph) > q.mr; c.yr = yr;
+  c.highs = near(SLD_HS, H).map(a => ({ a, on: a === H, r: a === H ? c : sldTry(q, a) })); c.snows = near(SLD_MS, q.mu).map(a => ({ a, on: a === q.mu, r: a === q.mu ? c : sldTry(q, H, a) })); return { q, ...c, fit: c.ok ? null : sldFit(q, H) };
+}
+function sldFit(q, H) { for (let i = Math.ceil(H * 10 - 1e-6) - 1; i > 0 && i / 10 > q.H0; i--) { const r = sldTry(q, i / 10); if (r && r.ok) return { H: i / 10, r }; } return null; } // 모두 통과하는 가장 높은 자리 (0.1 m씩). 없으면 null
+const sldV = v => `${bjF(v * 3.6)} km/h`, sldS = t => `${bjF(t)} s`;
+function sldPts(c) { // 옆모습의 자리: 출발, 굽이 처음과 끝, 멈춘 곳, 장애물 (두 직선이 만나는 곳이 0, 0)
+  const { q } = c, R = (d, a) => [d * Math.cos(a), d * Math.sin(a)]; return { top: [-c.H / Math.tan(q.th), c.H], b0: [-q.t * Math.cos(q.th), q.H0], b1: R(q.t, q.ph), stop: R(q.t + c.x, q.ph), wall: R(q.t + q.R, q.ph) };
+}
+function sldToSketch(k) { // 옆에서 본 모습 1:1 (mm): 비탈과 굽이와 바닥, 멈춘 자리, 장애물
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = sldCalc(k), p = sldPts(c), bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), x0 = (bb ? bb.x1 / 1e3 + 0.05 : 0) - p.top[0], P = ([x, y], b) => ({ x: +((x0 + x) * 1e3).toFixed(4), y: +(y * 1e3).toFixed(4), ...(b ? { b } : {}) }), end = c.x > c.q.R ? p.stop : p.wall, up = (a, h, layer) => ({ type: 'line', a: P(a), b: P([a[0], a[1] + h]), layer });
+  return D.addEnts([{ type: 'pline', closed: false, layer: lo, pts: [P(p.top), P(p.b0, Math.tan(c.D / 4)), P(p.b1), P(end)] }, up(p.stop, 1, lh), up(p.wall, 2, lo)]);
+}
+function sldSVG(c) { // 위: 언덕의 옆모습, 아래: 자리마다 빠르기
+  const { q } = c, p = sldPts(c), n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, thin = d => `<path class="shB" stroke-dasharray="none" d="${d}"/>`, xa = p.top[0], xb = Math.max(p.stop[0], p.wall[0]), z = 560 / (xb - xa), yl = Math.min(0, p.stop[1], p.wall[1]), yh = Math.max(c.H, p.stop[1], p.wall[1]), e = Math.max(1, Math.min(10, Math.floor(110 / (yh - yl) / z))), zy = Math.min(z * e, 130 / (yh - yl)), X = x => n(50 + (x - xa) * z), Y = y => n(28 + (yh - y) * zy), y1 = Y(yl) + 30, V = v => n(y1 + 104 - v / c.v * 84), base = V(0);
+  const arc = [], sp = []; for (let i = 0; i <= 40; i++) { const y = sldY(c.y0, c.a1, q.c, c.L * i / 40), f = i / 40; sp.push([p.top[0] + (p.b0[0] - p.top[0]) * f, y]); } for (let i = 0; i <= 30; i++) { const b = c.D * i / 30, a = q.th - b, x = p.b0[0] + q.r * (Math.sin(q.th) - Math.sin(a)), y = p.b0[1] - q.r * (Math.cos(a) - Math.cos(q.th)); arc.push([x, y]); sp.push([x, c.bend(b)]); } for (let i = 1; i <= 60; i++) { const f = 1 - (1 - i / 60) ** 2; sp.push([p.b1[0] + (p.stop[0] - p.b1[0]) * f, c.yr(c.x * f)]); }
+  const end = c.x > q.R ? p.stop : p.wall;
+  return `<div class="shg"><figure><figcaption><span>언덕의 옆모습과 자리마다 빠르기</span>${e > 1 ? ` · <span>${`옆모습의 높이는 ${bjF(zy / z)}배로 늘려 그림`}</span>` : ''}<br><b translate="no">A</b> <span>썰매가 멈추는 자리</span> · <b translate="no">B</b> <span>장애물</span></figcaption><svg viewBox="0 0 640 ${n(base + 24)}" translate="no" aria-hidden="true" id="sldFig"><path class="shL" d="M${X(p.top[0])} ${Y(p.top[1])}L${arc.map(a => `${X(a[0])} ${Y(a[1])}`).join('L')}L${X(end[0])} ${Y(end[1])}"/><path class="shF" d="M${X(p.wall[0])} ${Y(p.wall[1])}v-16"/>${tx(X(p.wall[0]), Y(p.wall[1]) - 20, 'B')}<circle class="shD" cx="${X(p.stop[0])}" cy="${Y(p.stop[1])}" r="4"/>${tx(X(p.stop[0]), Y(p.stop[1]) + 16, 'A')}${tx(X(p.top[0]) + 8, Y(p.top[1]) - 6, hmkM(c.H), 'start')}`
+    + `${thin(`M50 ${base}H610M50 ${V(c.v)}H610`)}${tx(46, base + 4, '0', 'end')}${tx(610, V(c.v) - 5, sldV(c.v), 'end')}${thin(`M${X(p.b1[0])} ${Y(p.b1[1])}V${base}M${X(p.stop[0])} ${n(Y(p.stop[1]) + 20)}V${base}`)}<path class="shF" d="M${sp.map(a => `${X(a[0])} ${V(Math.sqrt(Math.max(0, a[1])))}`).join('L')}"/>${tx((X(p.b1[0]) + X(p.stop[0])) / 2, base + 17, hmkM(c.x))}</svg></figure></div>`;
+}
+const SLD_AH = ['출발하는 높이 (m)', '가장 빠를 때 (km/h)', '멈추는 거리 (m)', '몸이 느끼는 무게 (배)'], SLD_BH = ['비탈의 마찰 계수', ...SLD_AH.slice(1)], sldR = x => [bjF(x.a), ...(x.r ? [bjF(x.r.v * 3.6), bjF(x.r.x), bjF(x.r.n)] : ['–', '–', '–'])];
+CALC.sld = {
+  key: 'sleds', pre: 'SL', def: SLD_DEF, blank: new Set(), sel: { goal: SLD_GOAL, sn: SLD_SN, sr: SLD_SR }, calc: sldCalc, title: '썰매 계산', csv: 'draftline-sled.csv', i: 0, msg: '',
+  words: ['계산할 썰매', '썰매 계산 추가', '썰매 이름', '이 썰매 계산 지우기', '언덕의 높이와 눈의 미끄러운 정도로 썰매가 얼마나 빨라지고 어디에서 멈추는지 계산합니다. [썰매 계산 추가]를 누르세요.'],
+  checks: { stop: '장애물 앞에서 멈추는지', speed: '너무 빠르지 않은지', load: '아래 굽이에서 몸이 심하게 눌리지 않는지' },
+  acts: [['옆모습을 스케치로', k => { sldToSketch(k); closeSheet(); regen(); flash('썰매 언덕의 옆모습을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { // 구할 값이나 눈을 바꾸면 지금 모습에서 이어 감
+    if (f === 'sn' && k.sn === 'custom' && SLD_MU[was]) k.mu = SLD_MU[was]; if (f === 'sr' && k.sr === 'custom') k.mr = SLD_MU[was] ?? SLD_MU[k.sn] ?? k.mu;
+    if (f === 'goal') try { const c = sldCalc({ ...k, goal: was }); k.H = +c.H.toFixed(4); k.xm = +c.x.toFixed(4); if (was === 'M') { k.sn = 'custom'; k.mu = +c.q.mu.toFixed(6); k.sr = 'same'; } } catch (_) {}
+  },
+  form(k) {
+    const g = k.goal, M = g === 'M'; return [['썰매 언덕', [['goal', '썰매에서 구할 값', SLD_GOAL], ...(g === 'H' ? [] : [['H', '출발하는 높이 (m)']]), ...(M ? [['xm', '멈춘 거리 (굽이 끝에서, m)']] : []), ['th', '비탈의 각 (°)'], ['r', '아래 굽이의 반지름 (m)'], ['ph', '아래 바닥이 오르는 각 (°)'], ...(M ? [] : [['sn', '비탈의 눈', SLD_SN], ...(k.sn === 'custom' ? [['mu', '비탈의 마찰 계수']] : []), ['sr', '아래 바닥의 눈', SLD_SR], ...(k.sr === 'custom' ? [['mr', '아래 바닥의 마찰 계수']] : [])])]],
+      ['썰매와 타는 사람', [['m', '타는 사람 몸무게 (모두 더해, kg)'], ['ms', '썰매 무게 (kg)'], ['v0', '밀어 주는 빠르기 (km/h)'], ['A', '공기를 받는 넓이 (CdA, m²)'], ['T', '언덕의 기온 (°C)']]],
+      ['썰매 언덕의 한계', [['R', '장애물까지 빈 자리 (굽이 끝에서, m)'], ['gap', '남겨 둘 거리 (m)'], ['vm', '가장 빠른 빠르기의 한계 (km/h)'], ['gm', '몸이 느끼는 무게의 한계 (배)']]]];
+  },
+  main(k, c) { const a = ['썰매가 멈추는 거리 (굽이 끝에서)', hmkM(c.x)]; return [...(k.goal === 'H' ? [['출발해도 되는 가장 높은 자리', hmkM(c.H)], a] : k.goal === 'M' ? [['눈의 마찰 계수', bjF(c.q.mu)]] : [a]), ['가장 빠를 때', `${sldV(c.v)} (${bjF(c.v)} m/s)`], ['멈출 때까지 걸리는 시간', sldS(c.t)]]; },
+  info(k, c) {
+    const { q } = c; return [['비탈의 길이', hmkM(c.H / Math.sin(q.th))], ['굽이가 끝날 때 빠르기', sldV(Math.sqrt(c.ye))], ['굽이 끝까지 걸리는 시간', sldS(c.t1)], ['굽이에서 몸이 느끼는 무게', `${bjF(c.n)} ×`], ['멈춘 뒤 장애물까지 남는 거리', hmkM(q.R - c.x)], ...(c.vt ? [['이 비탈에서 더 빨라지지 않는 빠르기', sldV(c.vt)]] : []), ['저절로 미끄러지기 시작하는 각', `${bjF(Math.atan(q.mu) / DEG)}°`], ['가장 빠를 때 부딪히면 이만한 높이에서 떨어지는 것과 같음', hmkM(c.ym / 2 / MT_G)]];
+  },
+  out(k, c) {
+    const { fit: u } = c, E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, U = (r, v) => `${bjF(v)} ${r.u}`, n = t => `<th style="text-align:right">${t}</th>`, tb = (id, H, L) => wnTb(id, H, L.map(x => { const r = sldR(x); return x.on ? [`<b>${r[0]}</b>`, ...r.slice(1)] : r; }), L.map(x => cVd(x.r ? x.r.ok : null)));
+    return `<p class="hint" id="sldMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>썰매 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td><td class="n">${U(r, r.val)}</td><td class="n">≤ ${U(r, r.lim)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.hit != null ? E('sldHit', `<span>썰매가 장애물에 부딪힙니다.</span> ${cIt('부딪힐 때 빠르기', sldV(c.hit))}`) : '')
+      + (c.ok ? '' : u ? `<p class="hint" id="cBest">${cIt('모두 통과하는 가장 높은 자리', hmkM(u.H))} · ${cIt('이때 멈추는 거리', hmkM(u.r.x))} <button class="btn" id="cUse">이 높이로 정하기</button></p>` : `<p class="hint" id="cBest">출발하는 높이만 낮추어서는 모두 통과하지 않습니다 — 빈 자리를 늘리거나, 굽이를 완만하게 하거나, 아래에 짚을 까세요.</p>`)
+      + (c.back ? E('sldBack', '바닥이 가팔라 멈춘 뒤 뒤로 다시 미끄러집니다.') : '')
+      + sldSVG(c) + tb('sldA', SLD_AH, c.highs) + tb('sldB', SLD_BH, c.snows);
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x == null ? '' : x ? '합격' : '불합격', tb = (H, L) => `\n\n${H.map(s).join(',')},목표 판정\n` + L.map(x => [...sldR(x), o(x.r && x.r.ok)].join(',')).join('\n');
+    return '\ufeff썰매 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [s(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(SLD_AH, c.highs) + tb(SLD_BH, c.snows);
+  },
+  use(k) { const c = sldCalc(k), u = c.fit; if (!u) return; if (k.goal === 'M') Object.assign(k, { sn: 'custom', mu: +c.q.mu.toFixed(6), sr: 'same' }); Object.assign(k, { goal: 'S', H: u.H }); },
+  hint: () => ['눈의 마찰은 날마다, 시간마다 크게 다릅니다. 여기 넣은 값은 흔한 어림이니, 낮은 곳에서 한 번 타 보고 멈춘 자리를 재어 [눈의 마찰]을 구한 뒤 그 값으로 높은 곳을 셈하세요. 해가 지면 눈이 얼어 훨씬 멀리 갑니다.', '높이는 비탈과 바닥을 곧게 이은 두 선이 만나는 자리에서 재고, 거리는 둥근 굽이가 끝나는 자리에서 잽니다. 비탈의 각과 눈은 어디나 고르다고 봅니다. 울퉁불퉁한 곳에서 튀어 오르거나 옆으로 도는 것은 셈하지 않습니다.', '무거울수록 공기 저항에 덜 밀려 더 빠르고 멀리 갑니다. 여럿이 함께 탈 때는 몸무게를 모두 더해 다시 셈하세요.', '아래 굽이가 급하면 몸이 세게 눌립니다. 반지름을 두 배로 하면 더 눌리는 몫이 절반으로 줍니다.', '나무, 울타리, 찻길, 물가로 이어지는 언덕에서는 타지 마세요. 머리 보호대를 쓰고 발을 앞으로 두고 앉아 타세요. 사람이 타는 것이니 이 셈만 믿지 말고, 빈 자리를 넉넉히 두고 아래에 사람이 없을 때 출발하세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.sld.args = { height: 'H', stopped: 'xm', angle: 'th', bend: 'r', runoutAngle: 'ph', push: 'v0', snow: 'sn', friction: 'mu', runoutSnow: 'sr', runoutFriction: 'mr', mass: 'm', sledMass: 'ms', dragArea: 'A', temp: 'T', space: 'R', margin: 'gap', maxSpeed: 'vm', maxLoad: 'gm' };
+CALC.sld.fix = (q, bad, o) => {
+  const h = p => o[p] != null; q.goal = h('stopped') ? 'M' : h('height') ? 'S' : 'H'; if (h('stopped') && !h('height')) bad('stopped는 height와 함께 넣으세요'); if (h('stopped')) for (const p of ['snow', 'friction', 'runoutSnow', 'runoutFriction']) if (h(p)) bad(`${p} — stopped와 함께 쓸 수 없습니다`);
+  if (h('friction')) { if (h('snow') && o.snow !== 'custom') bad('snow — friction과 함께 쓸 수 없습니다'); q.sn = 'custom'; } if (h('runoutFriction')) { if (h('runoutSnow') && o.runoutSnow !== 'custom') bad('runoutSnow — runoutFriction과 함께 쓸 수 없습니다'); q.sr = 'custom'; }
+};
+function sldCalcScript(o) {
+  const { k, c } = calcScript(CALC.sld, 'sled', o), r = cRd, row = x => x.r ? { speed: r(x.r.v * 3.6), stop: r(x.r.x), load: r(x.r.n), ok: x.r.ok } : { ok: null };
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), height: r(c.H), friction: r(c.q.mu), stop: r(c.x), speed: r(c.v * 3.6), bottomSpeed: r(Math.sqrt(c.ye) * 3.6), time: r(c.t), slopeTime: r(c.t1), slopeLength: r(c.H / Math.sin(c.q.th)), load: r(c.n), left: r(c.q.R - c.x), hitSpeed: c.hit == null ? null : r(c.hit * 3.6), terminal: c.vt ? r(c.vt * 3.6) : null, slidesBack: c.back, maxHeight: c.fit ? c.fit.H : null, heights: c.highs.map(x => ({ height: r(x.a), ...row(x) })), frictions: c.snows.map(x => ({ friction: r(x.a), ...row(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -27373,6 +27476,7 @@ cad.lighthouse({height(불빛 높이, 바다에서 m), eye(보는 눈 높이 m),
 cad.hammock({distance(나무 사이 m), groundRise(오른쪽 땅이 높은 정도 m), length(해먹 길이 m), angle(매는 줄의 각 °)와 seat(앉는 높이 m) → 매는 높이, 또는 height(매는 높이 m)와 seat → 각, 또는 height와 strap(매는 줄 길이 m) → 매단 그대로, ridge(등줄 길이 m), ridgeBreaking(kN), load(몸무게 kg), hammockMass(kg), contact(몸이 닿는 폭 m), impact(털썩 앉는 배수), breaking(줄이 끊어지는 힘 kN), knot(매듭에서 남는 힘 %), safety, stretch(끊어질 때까지 늘어나는 %), strapWidth(mm), tree(나무 지름 mm), treeStrength(MPa), treeSafety, minSeat·maxSeat·reach(m), save}) → {height, heightRight, angle, strap, strapLoaded, seat, pull(줄 하나 N), side, down, peak, span, sag, ridgePull, treeStress, barkPressure, angleRange, angles, distances, checks, ok}  해먹   cad.hammocks() → 저장한 계산
 cad.fountain({height(바라는 물 높이 m), nozzles(노즐 수), d(구멍 지름 mm), nozzle('cone'|'tube'|'plate'), angle(수평에서 °), above(수면에서 노즐까지 m), pumpHead(펌프의 가장 높은 양정 m)와 pumpFlow(가장 많은 유량 L/min) → 그 펌프로 오르는 높이, 안 넣으면 필요한 펌프, pumpPower(W), efficiency(%), length(관 길이 m), pipe(관 안지름 mm), surface(관 안쪽 면), rough(mm), K(굽힘과 밸브), maxSpeed(관 속 빠르기 한계 m/s), hours(하루에 켜는 시간), edge(노즐에서 연못 가장자리까지 m), wind(m/s), drop(물방울 지름 mm), area(수면 넓이 m²), maxFall(수면이 낮아져도 되는 정도 mm), save}) → {height, flow(L/min), head(m), power(W), energy(한 달 kWh), jetSpeed, nozzlePressure(kPa), pipeLoss, pipeSpeed, noAirHeight, time, waterInAir(L), landing, windLanding, fit, holes, heights 또는 nozzleCounts, checks, ok}  분수   cad.fountains() → 저장한 계산
 cad.hygrometer({dry(마른 온도계 °C), wet(젖은 온도계 °C) 또는 humidity(방의 습도 %) → 젖은 온도계 눈금, vent('fan'|'still'|'calm'), accuracy(온도계 오차 °C), altitude(m) 또는 pressure(hPa), outside(바깥 기온 °C), outsideHumidity(%), wall('old'|'mid'|'new'|'g1'|'g2'|'g3') 또는 U(W/m²K), insulation(덧댄 단열재 mm), lambda(W/m·K), place('open'|'corner'|'furn'|'closet'), maxSurface(벽 표면의 습도 한계 %), low, high(바라는 습도 %), volume(방 m³), save}) → {humidity, humidityRange, wet, dewPoint, frostPoint, vaporPressure(hPa), pressure, water(g/m³), mixingRatio(g/kg), surface(벽 표면 °C), surfaceHumidity, maxHumidity(이 벽에서 견디는 습도), waterInRoom(g), waterChange(g, 음수 = 뺄 물), aired(환기했을 때 습도), insulation(통과하는 두께), differences, outsides, checks, ok}  습도계   cad.hygrometers() → 저장한 계산
+cad.sled({height(출발하는 높이 m) → 멈추는 거리, 안 넣으면 space에서 가장 높은 자리, stopped(잰 멈춘 거리 m, height와 함께 → 눈의 마찰), angle(비탈의 각 °), bend(아래 굽이의 반지름 m), runoutAngle(아래 바닥이 오르는 각 °), push(밀어 주는 빠르기 km/h), snow('ice'|'pack'|'fresh'|'wet') 또는 friction, runoutSnow('same'|'ice'|'pack'|'fresh'|'wet'|'straw') 또는 runoutFriction, mass(kg), sledMass(kg), dragArea(m²), temp(°C), space(장애물까지 빈 자리 m), margin(남겨 둘 거리 m), maxSpeed(km/h), maxLoad(배), save}) → {height, friction, stop(m), speed(km/h), bottomSpeed, time(초), slopeTime, slopeLength, load(배), left(남는 거리 m), hitSpeed(부딪힐 때 km/h), terminal, slidesBack, maxHeight(모두 통과하는 높이), heights, frictions, checks, ok}  썰매   cad.sleds() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -28939,6 +29043,8 @@ function scriptAPI(logf) {
     fountains(list) { return calcList('ftn', 'fountains', list); },
     hygrometer(o) { sync(); const r = hygCalcScript(o); if (o.save) stale = true; return r; }, // 습도계: 마른·젖은 온도계와 벽의 이슬
     hygrometers(list) { return calcList('hyg', 'hygrometers', list); },
+    sled(o) { sync(); const r = sldCalcScript(o); if (o.save) stale = true; return r; }, // 썰매: 빠르기와 멈추는 거리
+    sleds(list) { return calcList('sld', 'sleds', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -32998,6 +33104,7 @@ function command(c) {
     case 'hmkcalc': return openCalc(CALC.hmk);
     case 'ftncalc': return openCalc(CALC.ftn);
     case 'hygcalc': return openCalc(CALC.hyg);
+    case 'sledcalc': return openCalc(CALC.sld);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
