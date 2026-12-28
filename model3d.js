@@ -25807,6 +25807,103 @@ function sldCalcScript(o) {
   const { k, c } = calcScript(CALC.sld, 'sled', o), r = cRd, row = x => x.r ? { speed: r(x.r.v * 3.6), stop: r(x.r.x), load: r(x.r.n), ok: x.r.ok } : { ok: null };
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), height: r(c.H), friction: r(c.q.mu), stop: r(c.x), speed: r(c.v * 3.6), bottomSpeed: r(Math.sqrt(c.ye) * 3.6), time: r(c.t), slopeTime: r(c.t1), slopeLength: r(c.H / Math.sin(c.q.th)), load: r(c.n), left: r(c.q.R - c.x), hitSpeed: c.hit == null ? null : r(c.hit * 3.6), terminal: c.vt ? r(c.vt * 3.6) : null, slidesBack: c.back, maxHeight: c.fit ? c.fit.H : null, heights: c.highs.map(x => ({ height: r(x.a), ...row(x) })), frictions: c.snows.map(x => ({ friction: r(x.a), ...row(x) })) };
 }
+// ---------------------------------------------------------------- 디딜방아 계산 (밟는 힘과 찧는 세기, 계산 창 틀 CALC)
+// state.treadles = [{name, goal, a, b, mp, Et, H, d, rho, h, ax, mu, n, W, share, rest, dp, pen, kd, sa, sf, step, Emin, Pm}] — 숫자 칸은 변수 수식 가능
+// 몸채는 고른 둥근 나무(길이 a + b)가 받침점에서 도는 지렛대, 공이와 발은 점. 공이가 곡식에 닿은 자세가 수평. 안에서는 m·kg·N·rad
+const DDL_GOAL = [['F', '힘과 세기'], ['b', '발 쪽 길이'], ['m', '공이 무게']];
+const DDL_DEF = { goal: 'F', a: 1.8, b: 0.9, mp: 8, Et: 50, H: 0.3, d: 150, rho: 650, h: 0.35, ax: 60, mu: 0.2, n: 1, W: 60, share: 60, rest: 0.5, dp: 90, pen: 20, kd: 2, sa: 40, sf: 4, step: 0.3, Emin: 25, Pm: 80 };
+function ddlIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), g = k.goal;
+  const q = { goal: g, a: pos('a', '받침점에서 공이까지 (m)', 10), H: pos('H', '공이를 드는 높이 (m)', 3), d: pos('d', '몸채 나무의 지름 (mm)', 1000) / 1e3, rho: pos('rho', '몸채 나무의 밀도 (kg/m³)', 3000), h: pos('h', '받침점 높이 (m)', 3), ax: pos('ax', '가로 굴대의 지름 (mm)', 500) / 1e3, mu: N('mu', '굴대의 마찰 계수', 0, 1) };
+  if (g !== 'b') q.b = pos('b', '받침점에서 발 디디는 곳까지 (m)', 10); if (g !== 'm') q.mp = pos('mp', '공이 무게 (kg)', 500); else q.Et = pos('Et', '원하는 찧는 에너지 (J)', 1e5);
+  q.n = cInt(k, 'n', '밟는 사람 수', 1, 6); q.W = pos('W', '밟는 한 사람의 몸무게 (kg)', 300); q.share = pos('share', '발에 싣는 몸무게의 비율 (%)', 100) / 100; q.rest = N('rest', '찧고 나서 쉬는 시간 (초)', 0, 60);
+  q.dp = pos('dp', '공이 끝의 지름 (mm)', 1000) / 1e3; q.pen = pos('pen', '곡식이 눌리는 깊이 (mm)', 500) / 1e3; q.kd = N('kd', '몸채가 흔들리는 충격 배수', 1, 10); q.sa = pos('sa', '몸채 나무가 견디는 휨 응력 (MPa)', 1000) * 1e6; q.sf = pos('sf', '몸채의 필요한 안전율', 100);
+  q.step = pos('step', '발이 내려가기 편한 한도 (m)', 2); q.Emin = N('Emin', '한 번 찧는 에너지의 아래 한계 (J)', 0, 1e5); q.Pm = pos('Pm', '한 사람이 오래 내는 힘의 한도 (W)', 1000);
+  if (q.H > 0.7 * q.a) throw new Error('드는 높이가 공이 쪽 길이에 견주어 너무 큽니다'); q.th = Math.asin(q.H / q.a); q.Fp = q.n * q.W * q.share * MT_G; return q;
+}
+function ddlBody(q, b, mp) { // 받침점 둘레의 무게와 관성. S = 공이 쪽으로 기우는 1차 모멘트(kg·m)
+  const mb = q.rho * Math.PI * q.d ** 2 / 4 * (q.a + b), M = mb + mp, S = mp * q.a + mb * (q.a - b) / 2, I = mp * q.a ** 2 + mb * (q.a ** 2 - q.a * b + b ** 2) / 3, fr = q.mu * q.ax / 2;
+  return { b, mp, mb, M, S, I, fr, F: (S + fr * M) * MT_G / (b - fr), E: (S * Math.sin(q.th) - fr * M * q.th) * MT_G };
+}
+function ddlTime(th, w2) { let t = 0; const n = 200, um = Math.sqrt(th), du = um / n; for (let i = 0; i < n; i++) { const u = (i + 0.5) * du, v = w2(u * u); if (!(v > 0)) return null; t += 2 * u * du / Math.sqrt(v); } return t; } // 끝에서 멈춰 있다가 도는 시간 (x = u²)
+function ddlEval(q, b, mp) {
+  const s = ddlBody(q, b, mp); if (b <= s.fr) throw new Error('발 쪽 길이가 너무 짧습니다'); if (s.S <= 0) throw new Error('발 쪽이 더 무거워 공이가 내려오지 않습니다 — 발 쪽을 줄이거나 공이를 무겁게 하세요');
+  const g = MT_G, { th, a } = q, tf = s.fr * s.M * g, tu = s.fr * (s.M * g + q.Fp); if (s.S * g * Math.cos(th) <= tf) throw new Error('굴대의 마찰이 커서 공이가 내려오지 않습니다');
+  const down = ddlTime(th, x => 2 * (s.S * g * (Math.sin(th) - Math.sin(th - x)) - tf * x) / s.I); if (down == null || !(s.E > 0)) throw new Error('굴대의 마찰이 커서 공이가 내려오지 않습니다');
+  const up = q.Fp * b - s.S * g > tu ? ddlTime(th, x => 2 * ((q.Fp * b - s.S * g) * Math.sin(x) - tu * x) / s.I) : null, T = up == null ? null : up + down + q.rest, rate = T == null ? null : 60 / T;
+  const w = Math.sqrt(2 * s.E / s.I), v = w * a, work = q.Fp * b * th, power = T == null ? null : work / T / q.n, Fi = s.E / q.pen + s.S * g / a, press = Fi / (Math.PI * q.dp ** 2 / 4), Mb = q.kd * g * (mp * a + q.rho * Math.PI * q.d ** 2 / 4 * a * a / 2), sig = Mb / (Math.PI * q.d ** 3 / 32), drop = b * Math.sin(th);
+  const row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: val != null && (le ? val <= lim * (1 + 1e-9) : val >= lim * (1 - 1e-9)) });
+  const rows = [row('force', s.F, q.Fp, 'N', true), row('foot', drop, q.step, 'm', true), row('floor', drop, q.h, 'm', true), row('energy', s.E, q.Emin, 'J'), row('beam', q.sa / sig, q.sf, ''), row('power', power, q.Pm, 'W', true)];
+  return { ...s, th, down, up, T, rate, w, v, work, power, Fi, press, sig, drop, hit: Math.abs(s.S - s.I / a) * w, cop: s.I / s.S, rows, ok: rows.every(r => r.ok) };
+}
+const ddlTry = (q, b, mp) => { try { return ddlEval(q, b, mp); } catch (_) { return null; } };
+function ddlRoot(f, lo, hi) { for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (f(m) < 0) lo = m; else hi = m; } return (lo + hi) / 2; }
+const DDL_B = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.2], DDL_M = [2, 4, 6, 8, 10, 12, 15, 20, 25];
+function ddlCalc(k) {
+  const q = ddlIn(k); let { b, mp } = q;
+  if (q.goal === 'b') { const goal = 0.9 * q.Fp, f = x => goal - ddlBody(q, x, mp).F, lo = q.mu * q.ax / 2 + 0.01, hi = 3 * q.a; if (f(hi) < 0) throw new Error('발 쪽을 늘려도 밟는 힘이 모자랍니다 — 사람을 늘리거나 공이를 가볍게 하세요'); if (f(lo) > 0) throw new Error('밟는 힘이 넉넉해 발 쪽 길이를 정할 수 없습니다 — 사람 수나 비율을 줄이세요'); b = ddlRoot(f, lo, hi); }
+  if (q.goal === 'm') { const f = m => ddlBody(q, b, m).E - q.Et; if (f(0) >= 0) throw new Error('원하는 에너지가 작아 몸채만으로도 넘습니다'); if (f(500) < 0) throw new Error('원하는 에너지가 너무 큽니다 — 드는 높이를 키우세요'); mp = ddlRoot(f, 0, 500); }
+  const c = ddlEval(q, b, mp), near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6 * v), v].sort((x, y) => x - y);
+  c.arms = near(DDL_B, b).map(x => ({ a: x, on: x === b, r: ddlTry(q, x, mp) })); c.pestles = near(DDL_M, mp).map(x => ({ a: x, on: x === mp, r: ddlTry(q, b, x) })); return { q, ...c, fit: c.ok ? null : ddlFit(q, b, mp) };
+}
+function ddlFit(q, b, mp) { // 모든 검사를 통과하는 발 쪽 길이의 범위와 지금에 가장 가까운 값 (0.01 m 단위). 없으면 null
+  const L = []; for (let i = 20; i <= Math.round(q.a * 150); i++) { const r = ddlTry(q, i / 100, mp); if (r && r.ok) L.push(i / 100); } if (!L.length) return null; return { b: L.reduce((p, x) => Math.abs(x - b) < Math.abs(p - b) ? x : p), lo: L[0], hi: L.at(-1), mp };
+}
+const ddlM = v => `${bjF(v)} m`, ddlN = F => `${bjF(F)} N (${bjF(F / MT_G)} kgf)`;
+function ddlToSketch(k) { // 옆에서 본 모습 1:1 (mm): 땅, 받침, 내려놓은 몸채, 든 몸채, 공이, 확
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = ddlCalc(k), { q } = c, bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), x0 = (bb ? bb.x1 / 1e3 + 0.3 : 0) + c.b, P = (x, y) => ({ x: +((x0 + x) * 1e3).toFixed(4), y: +(y * 1e3).toFixed(4) }), ln = (a, b, layer = lo) => ({ type: 'line', a, b, layer }), r = q.d / 2;
+  const beam = (t, layer) => { const u = [Math.cos(t), Math.sin(t)], n = [-Math.sin(t), Math.cos(t)], at = (s, v) => P(s * u[0] + v * n[0], q.h + s * u[1] + v * n[1]); return { type: 'pline', closed: true, layer, pts: [at(-c.b, -r), at(q.a, -r), at(q.a, r), at(-c.b, r)] }; };
+  const Ph = Math.max(0.05, q.h - r), pl = (pts, layer = lo) => ({ type: 'pline', closed: false, layer, pts });
+  return D.addEnts([ln(P(-c.b - 0.3, 0), P(q.a + 0.4, 0)), pl([P(-q.ax, 0), P(0, q.h), P(q.ax, 0)]), { type: 'circle', c: P(0, q.h), r: +(q.ax * 500).toFixed(4), layer: lo }, beam(0, lo), beam(c.th, lh), pl([P(q.a - q.dp / 2, q.h - r), P(q.a - q.dp / 2, q.h - r - Ph * 0.6), P(q.a + q.dp / 2, q.h - r - Ph * 0.6), P(q.a + q.dp / 2, q.h - r)])]);
+}
+function ddlSVG(c) {
+  const { q } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, z = Math.min(520 / (q.a + c.b), 170 / (q.h + q.H + 0.2)), X = x => n(60 + (x + c.b) * z), Y = y => n(30 + (q.h + q.H - y) * z), r = q.d / 2;
+  const at = (s, t) => `${X(s * Math.cos(t))} ${Y(q.h + s * Math.sin(t))}`, thin = d => `<path class="shB" stroke-dasharray="none" d="${d}"/>`, w = Math.max(4, q.dp * z), foot = Math.max(0, q.h - r - (q.h - r) * 0.6);
+  return `<div class="shg"><figure><figcaption><span>옆에서 본 디딜방아</span> · <span>점선은 공이를 든 모습</span></figcaption><svg viewBox="0 0 640 ${n(Y(0) + 40)}" translate="no" aria-hidden="true" id="ddlFig">${thin(`M20 ${Y(0)}H620`)}<path class="shS" d="M${n(X(0) - 14)} ${Y(0)}L${X(0)} ${Y(q.h)}L${n(X(0) + 14)} ${Y(0)}Z"/>`
+    + `<rect class="shS" x="${n(X(q.a) - w / 2)}" y="${Y(q.h)}" width="${n(w)}" height="${n(Math.max(2, Y(foot) - Y(q.h)))}"/><path class="shL" d="M${at(-c.b, 0)}L${at(q.a, 0)}"/><path class="shB" d="M${at(-c.b, c.th)}L${at(q.a, c.th)}"/><circle class="shD" cx="${X(0)}" cy="${Y(q.h)}" r="4"/><circle class="shD" cx="${at(-c.b, 0).split(' ')[0]}" cy="${Y(q.h)}" r="4"/>`
+    + tx((X(-c.b) + X(0)) / 2, Y(0) + 16, ddlM(c.b)) + tx((X(0) + X(q.a)) / 2, Y(0) + 16, ddlM(q.a)) + tx(n(X(q.a) - w / 2 - 6), Y(q.h + q.H) + 4, ddlM(q.H), 'end') + `</svg></figure></div>`;
+}
+const DDL_AH = ['발 디디는 곳까지 (m)', '필요한 밟는 힘 (N)', '발이 내려가는 거리 (m)', '한 번 찧는 에너지 (J)', '1분에 찧는 번수'], DDL_PH = ['공이 무게 (kg)', '필요한 밟는 힘 (N)', '한 번 찧는 에너지 (J)', '닿을 때 공이 빠르기 (m/s)', '1분에 찧는 번수'];
+const ddlO = v => v == null ? '–' : bjF(v), ddlAR = x => [bjF(x.a), ...(x.r ? [bjF(x.r.F), bjF(x.r.drop), bjF(x.r.E), ddlO(x.r.rate)] : Array(4).fill('–'))], ddlPR = x => [bjF(x.a), ...(x.r ? [bjF(x.r.F), bjF(x.r.E), bjF(x.r.v), ddlO(x.r.rate)] : Array(4).fill('–'))];
+CALC.ddl = {
+  key: 'treadles', pre: 'DD', def: DDL_DEF, blank: new Set(), sel: { goal: DDL_GOAL }, calc: ddlCalc, title: '디딜방아 계산', csv: 'draftline-treadle.csv', i: 0, msg: '',
+  words: ['계산할 디딜방아', '디딜방아 계산 추가', '디딜방아 이름', '이 디딜방아 계산 지우기', '받침점에서 공이와 발까지의 길이, 공이 무게로 밟는 힘과 한 번 찧는 세기를 계산합니다. [디딜방아 계산 추가]를 누르세요.'],
+  checks: { force: '발에 실은 무게로 들 수 있는지', foot: '발이 내려가는 거리가 편한지', floor: '발판이 땅에 닿지 않는지', energy: '한 번 찧는 에너지', beam: '몸채의 안전율', power: '한 사람이 내는 일률' },
+  acts: [['디딜방아 옆모습 넣기', k => { ddlToSketch(k); closeSheet(); regen(); flash('디딜방아 옆모습을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = ddlCalc({ ...k, goal: was }); k.b = +c.b.toFixed(4); k.mp = +c.mp.toFixed(4); k.Et = +c.E.toFixed(3); } catch (_) {} },
+  form(k) {
+    const g = k.goal; return [['방아의 치수', [['goal', '디딜방아에서 구할 값', DDL_GOAL], ['a', '받침점에서 공이까지 (m)'], ...(g !== 'b' ? [['b', '받침점에서 발 디디는 곳까지 (m)']] : []), g !== 'm' ? ['mp', '공이 무게 (kg)'] : ['Et', '원하는 찧는 에너지 (J)'], ['H', '공이를 드는 높이 (m)'], ['h', '받침점 높이 (m)'], ['d', '몸채 나무의 지름 (mm)'], ['rho', '몸채 나무의 밀도 (kg/m³)'], ['ax', '가로 굴대의 지름 (mm)'], ['mu', '굴대의 마찰 계수']]],
+      ['밟는 사람', [['n', '밟는 사람 수'], ['W', '밟는 한 사람의 몸무게 (kg)'], ['share', '발에 싣는 몸무게의 비율 (%)'], ['rest', '찧고 나서 쉬는 시간 (초)'], ['step', '발이 내려가기 편한 한도 (m)'], ['Pm', '한 사람이 오래 내는 힘의 한도 (W)']]],
+      ['곡식과 검사', [['dp', '공이 끝의 지름 (mm)'], ['pen', '곡식이 눌리는 깊이 (mm)'], ['Emin', '한 번 찧는 에너지의 아래 한계 (J)'], ['kd', '몸채가 흔들리는 충격 배수'], ['sa', '몸채 나무가 견디는 휨 응력 (MPa)'], ['sf', '몸채의 필요한 안전율']]]];
+  },
+  main(k, c) { const L = [['필요한 밟는 힘', ddlN(c.F)], ['발 디디는 곳까지', ddlM(c.b)], ['공이 무게', `${bjF(c.mp)} kg`], ['한 번 찧는 에너지', `${bjF(c.E)} J`], ['1분에 찧는 번수', ddlO(c.rate)]]; return k.goal === 'b' ? [L[1], L[0], ...L.slice(2)] : k.goal === 'm' ? [L[2], L[0], L[1], ...L.slice(3)] : L; },
+  info(k, c) {
+    const { q } = c; return [['발에 실을 수 있는 힘', ddlN(q.Fp)], ['몸채 무게', `${bjF(c.mb)} kg`], ['공이를 드는 각', `${bjF(c.th / DEG)}°`], ['발이 내려가는 거리', ddlM(c.drop)], ['닿을 때 공이 빠르기', `${bjF(c.v)} m/s`], ['드는 데 걸리는 시간', c.up == null ? '–' : `${bjF(c.up)} s`], ['떨어지는 데 걸리는 시간', `${bjF(c.down)} s`], ['한 번 밟을 때 하는 일', `${bjF(c.work)} J`], ['곡식을 누르는 평균 힘', `${bjF(c.Fi / 1e3)} kN`], ['공이 끝의 평균 압력', `${bjF(c.press / 1e6)} MPa`], ['몸채의 휨 응력', `${bjF(c.sig / 1e6)} MPa`], ['받침에 전해지는 충격량', `${bjF(c.hit)} N·s`], ['받침점에서 타격 중심까지', ddlM(c.cop)]];
+  },
+  out(k, c) {
+    const { fit: u } = c, E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, U = (r, v) => v == null ? '–' : r.u === 'm' ? ddlM(v) : r.u ? `${bjF(v)} ${r.u}` : bjS(v), bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L, n = t => `<th style="text-align:right">${t}</th>`;
+    return `<p class="hint" id="ddlMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>디딜방아 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td><td class="n">${U(r, r.val)}</td><td class="n">${r.le ? '≤' : '≥'} ${U(r, r.lim)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.ok ? '' : u ? `<p class="hint" id="cBest">${cIt('모두 통과하는 발 쪽 길이', `${bjF(u.lo)} ~ ${bjF(u.hi)} m`)} <button class="btn" id="cUse">알맞은 발 쪽 길이로 정하기</button></p>` : `<p class="hint" id="cBest">발 쪽 길이만 바꾸어서는 모두 통과하지 않습니다 — 공이 무게나 드는 높이, 사람 수를 바꾸어 보세요.</p>`)
+      + (c.up == null ? E('ddlStuck', '지금 실은 무게로는 공이가 들리지 않습니다.') : '') + (c.cop < 0.85 * c.q.a || c.cop > 1.15 * c.q.a ? E('ddlShock', '타격 중심이 공이에서 멀어 받침이 크게 울립니다.') : '')
+      + ddlSVG(c) + wnTb('ddlA', DDL_AH, c.arms.map(x => bold(x, ddlAR(x))), c.arms.map(x => cVd(x.r ? x.r.ok : null))) + wnTb('ddlP', DDL_PH, c.pestles.map(x => bold(x, ddlPR(x))), c.pestles.map(x => cVd(x.r ? x.r.ok : null)));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x == null ? '' : x ? '합격' : '불합격', tb = (H, L) => `\n\n${H.map(s).join(',')},목표 판정\n` + L.join('\n');
+    return '\ufeff디딜방아 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [s(this.checks[r.id]), r.val == null ? '' : bjF(r.val), bjF(r.lim), r.u, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(DDL_AH, c.arms.map(x => [...ddlAR(x), o(x.r && x.r.ok)].join(','))) + tb(DDL_PH, c.pestles.map(x => [...ddlPR(x), o(x.r && x.r.ok)].join(',')));
+  },
+  use(k) { const u = ddlCalc(k).fit; if (u) Object.assign(k, { goal: 'F', b: u.b, mp: +u.mp.toFixed(4) }); },
+  hint: () => ['디딜방아는 가로 굴대에 걸친 긴 나무를 발로 밟아 공이를 들었다가 놓아 곡식을 찧는 방아입니다. 공이에서 받침점까지가 발 쪽보다 길면 공이는 높이 들리지만 밟는 힘이 더 듭니다.', '몸채는 지름이 고른 둥근 나무 하나로, 공이와 발은 점으로 봅니다. 갈라진 두 발판이나 깎은 모양은 셈하지 않습니다. 공이가 곡식에 닿을 때 몸채는 수평입니다.', '한 번 찧는 에너지는 떨어지는 동안 높이에서 얻는 일에서 굴대의 마찰을 뺀 값입니다. 누르는 평균 힘은 그 에너지를 곡식이 눌리는 깊이로 나눈 어림이며, 단단한 바닥에 바로 닿으면 훨씬 커집니다.', '발 쪽 길이를 구할 때는 밟는 힘이 실을 수 있는 힘의 90%가 되게 정합니다. 드는 시간은 처음부터 끝까지 같은 힘으로 밟는다고 본 값이라 실제 장단과 다릅니다.', '눌리는 깊이, 마찰 계수, 나무의 밀도와 견디는 응력, 오래 내는 힘의 한도는 흔한 어림입니다. 옹이나 갈라짐이 있는 나무, 굴대와 받침의 강도는 보지 않습니다.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.ddl.args = { solve: 'goal', pestleArm: 'a', footArm: 'b', pestle: 'mp', wanted: 'Et', lift: 'H', diameter: 'd', density: 'rho', pivotHeight: 'h', axle: 'ax', friction: 'mu', people: 'n', body: 'W', share: 'share', rest: 'rest', tip: 'dp', depth: 'pen', impact: 'kd', strength: 'sa', safety: 'sf', maxStep: 'step', minEnergy: 'Emin', maxPower: 'Pm' };
+CALC.ddl.fix = (q, bad, o) => {
+  if (o.solve == null) q.goal = o.wanted != null ? 'm' : 'F';
+  if (q.goal === 'b' && o.footArm != null) bad('footArm — solve b와 함께 쓸 수 없습니다'); if (q.goal === 'm' && o.pestle != null) bad('pestle — wanted와 함께 쓸 수 없습니다'); if (q.goal !== 'm' && o.wanted != null) bad('wanted — solve m과 함께 쓰세요');
+};
+function ddlCalcScript(o) {
+  const { k, c } = calcScript(CALC.ddl, 'treadle', o), r = cRd, or = v => v == null ? null : r(v), row = x => x.r ? { force: r(x.r.F), energy: r(x.r.E), rate: or(x.r.rate), ok: x.r.ok } : { ok: null };
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: or(x.val), limit: r(x.lim), ok: x.ok }])), force: r(c.F), available: r(c.q.Fp), footArm: r(c.b), pestle: r(c.mp), beamMass: r(c.mb), angle: r(c.th / DEG), footDrop: r(c.drop), energy: r(c.E), speed: r(c.v), upTime: or(c.up), downTime: r(c.down), perMinute: or(c.rate), power: or(c.power), pound: r(c.Fi), pressure: r(c.press / 1e6), stress: r(c.sig / 1e6), pivotImpulse: r(c.hit), percussion: r(c.cop), armRange: c.fit ? [c.fit.lo, c.fit.hi] : null, arms: c.arms.map(x => ({ footArm: r(x.a), ...row(x) })), pestles: c.pestles.map(x => ({ pestle: r(x.a), ...row(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -27764,6 +27861,7 @@ cad.hammock({distance(나무 사이 m), groundRise(오른쪽 땅이 높은 정�
 cad.fountain({height(바라는 물 높이 m), nozzles(노즐 수), d(구멍 지름 mm), nozzle('cone'|'tube'|'plate'), angle(수평에서 °), above(수면에서 노즐까지 m), pumpHead(펌프의 가장 높은 양정 m)와 pumpFlow(가장 많은 유량 L/min) → 그 펌프로 오르는 높이, 안 넣으면 필요한 펌프, pumpPower(W), efficiency(%), length(관 길이 m), pipe(관 안지름 mm), surface(관 안쪽 면), rough(mm), K(굽힘과 밸브), maxSpeed(관 속 빠르기 한계 m/s), hours(하루에 켜는 시간), edge(노즐에서 연못 가장자리까지 m), wind(m/s), drop(물방울 지름 mm), area(수면 넓이 m²), maxFall(수면이 낮아져도 되는 정도 mm), save}) → {height, flow(L/min), head(m), power(W), energy(한 달 kWh), jetSpeed, nozzlePressure(kPa), pipeLoss, pipeSpeed, noAirHeight, time, waterInAir(L), landing, windLanding, fit, holes, heights 또는 nozzleCounts, checks, ok}  분수   cad.fountains() → 저장한 계산
 cad.hygrometer({dry(마른 온도계 °C), wet(젖은 온도계 °C) 또는 humidity(방의 습도 %) → 젖은 온도계 눈금, vent('fan'|'still'|'calm'), accuracy(온도계 오차 °C), altitude(m) 또는 pressure(hPa), outside(바깥 기온 °C), outsideHumidity(%), wall('old'|'mid'|'new'|'g1'|'g2'|'g3') 또는 U(W/m²K), insulation(덧댄 단열재 mm), lambda(W/m·K), place('open'|'corner'|'furn'|'closet'), maxSurface(벽 표면의 습도 한계 %), low, high(바라는 습도 %), volume(방 m³), save}) → {humidity, humidityRange, wet, dewPoint, frostPoint, vaporPressure(hPa), pressure, water(g/m³), mixingRatio(g/kg), surface(벽 표면 °C), surfaceHumidity, maxHumidity(이 벽에서 견디는 습도), waterInRoom(g), waterChange(g, 음수 = 뺄 물), aired(환기했을 때 습도), insulation(통과하는 두께), differences, outsides, checks, ok}  습도계   cad.hygrometers() → 저장한 계산
 cad.sled({height(출발하는 높이 m) → 멈추는 거리, 안 넣으면 space에서 가장 높은 자리, stopped(잰 멈춘 거리 m, height와 함께 → 눈의 마찰), angle(비탈의 각 °), bend(아래 굽이의 반지름 m), runoutAngle(아래 바닥이 오르는 각 °), push(밀어 주는 빠르기 km/h), snow('ice'|'pack'|'fresh'|'wet') 또는 friction, runoutSnow('same'|'ice'|'pack'|'fresh'|'wet'|'straw') 또는 runoutFriction, mass(kg), sledMass(kg), dragArea(m²), temp(°C), space(장애물까지 빈 자리 m), margin(남겨 둘 거리 m), maxSpeed(km/h), maxLoad(배), save}) → {height, friction, stop(m), speed(km/h), bottomSpeed, time(초), slopeTime, slopeLength, load(배), left(남는 거리 m), hitSpeed(부딪힐 때 km/h), terminal, slidesBack, maxHeight(모두 통과하는 높이), heights, frictions, checks, ok}  썰매   cad.sleds() → 저장한 계산
+cad.treadle({solve('F' 밟는 힘|'b' 발 쪽 길이|'m' 공이 무게), pestleArm(받침점에서 공이까지 m), footArm(받침점에서 발까지 m), pestle(공이 kg), wanted(원하는 찧는 에너지 J → 공이 무게), lift(공이를 드는 높이 m), diameter(몸채 지름 mm), density(kg/m³), pivotHeight(m), axle(굴대 지름 mm), friction, people, body(한 사람 kg), share(발에 싣는 %), rest(초), tip(공이 끝 지름 mm), depth(곡식이 눌리는 깊이 mm), impact, strength(MPa), safety, maxStep(m), minEnergy(J), maxPower(W), save}) → {force(N), available, footArm, pestle, beamMass, angle(°), footDrop, energy(J), speed(m/s), upTime, downTime, perMinute, power(W), pound(N), pressure(MPa), stress(MPa), pivotImpulse, percussion, armRange, arms, pestles, checks, ok}  디딜방아   cad.treadles() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -29353,6 +29451,8 @@ function scriptAPI(logf) {
     hygrometers(list) { return calcList('hyg', 'hygrometers', list); },
     sled(o) { sync(); const r = sldCalcScript(o); if (o.save) stale = true; return r; }, // 썰매: 빠르기와 멈추는 거리
     sleds(list) { return calcList('sld', 'sleds', list); },
+    treadle(o) { sync(); const r = ddlCalcScript(o); if (o.save) stale = true; return r; }, // 디딜방아: 밟는 힘과 찧는 세기
+    treadles(list) { return calcList('ddl', 'treadles', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -33415,6 +33515,7 @@ function command(c) {
     case 'ftncalc': return openCalc(CALC.ftn);
     case 'hygcalc': return openCalc(CALC.hyg);
     case 'sledcalc': return openCalc(CALC.sld);
+    case 'ddlcalc': return openCalc(CALC.ddl);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
