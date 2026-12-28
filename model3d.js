@@ -24834,6 +24834,106 @@ function lthCalcScript(o) {
   const { k, c } = calcScript(CALC.lth, 'lighthouse', o), r = cRd, { q } = c, km = v => r(v / 1e3);
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), need: r(x.need), margin: r(x.s), ok: x.ok }])), range: km(c.D), geographic: km(c.Dg), luminous: km(c.Dl), limitedBy: c.Dg <= c.Dl ? 'height' : 'light', horizon: km(c.dl), eyeHorizon: km(c.de), needHeight: r(c.needH + q.tide), needIntensity: r(c.needI), intensity: r(q.I0), effective: r(q.Ie), nominal: r(c.nom / LTH_NM), illuminance: r(c.E), flash: r(q.tf), interval: r(q.gap), beam: r(q.dv / DEG), dip: r(q.dip / DEG), nearest: c.near == null ? null : km(c.near), air: lthAir(c).map(x => ({ visibility: r(x.v), luminous: km(x.Dl), range: km(x.D), needIntensity: r(x.I), ok: x.ok })), eyes: lthEyes(c).map(x => ({ eye: r(x.v), horizon: km(x.de), geographic: km(x.Dg), range: km(x.D), ok: x.ok })) };
 }
+// ---------------------------------------------------------------- 해먹 계산 (매는 높이와 줄이 받는 힘, 계산 창 틀 CALC)
+// state.hammocks = [{name, goal, D, dg, Lh, b, th, hs, Ha, L0, m, mh, kd, rl, Lr, Fr, Fb, kn, sf, eb, wd, dt, sT, st, g1, g2, hr}] — 숫자 칸은 변수 수식 가능
+// 매는 줄은 곧고, 해먹 천은 몸이 닿는 폭 b에서만 고르게 눌려 포물선, 그 바깥은 곧은 줄로 봄. t = 매는 줄의 기울기(tan). 안에서는 m·N·Pa·rad
+const HMK_GOAL = [['H', '매는 높이 (각과 앉는 높이에서)'], ['A', '매는 줄의 각 (매는 높이에서)'], ['L', '이미 매단 그대로 살피기']], HMK_RL = [['no', '없음'], ['yes', '있음 (두 끝 사이를 잡아 줌)']];
+const HMK_DEF = { goal: 'H', D: 4.5, dg: 0, Lh: 3, b: 1, th: 30, hs: 0.45, Ha: 1.6, L0: 1.05, m: 75, mh: 1, kd: 1.5, rl: 'no', Lr: 2.5, Fr: '', Fb: 10, kn: 70, sf: 5, eb: 5, wd: 25, dt: 200, sT: 30, st: 4, g1: 0.3, g2: 0.6, hr: 2 };
+const hmkArc = t => t < 1e-4 ? 1 + t * t / 6 : (Math.hypot(1, t) + Math.asinh(t) / t) / 2; // 끝 기울기 t인 포물선의 길이 ÷ 폭
+const hmkSpan = (q, t) => (q.Lh - q.b * hmkArc(t)) / Math.hypot(1, t) + q.b; // 천의 끝 기울기가 t일 때 해먹 두 끝 사이 거리
+const hmkRoot = (f, lo, hi) => { for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (f(m) < 0) lo = m; else hi = m; } return (lo + hi) / 2; }; // 커지는 f의 영점
+function hmkIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), q = { goal: k.goal, D: pos('D', '나무 사이 거리 (m)', 50), dg: N('dg', '오른쪽 땅이 높은 정도 (m)', -5, 5), Lh: pos('Lh', '해먹 길이 (끝에서 끝, m)', 20), b: pos('b', '몸이 천에 닿는 폭 (m)', 10) };
+  if (q.b >= q.Lh) throw new Error('몸이 닿는 폭은 해먹 길이보다 짧아야 합니다'); q.m = pos('m', '눕는 사람 몸무게 (모두 더해, kg)', 2000); q.W = (q.m + N('mh', '해먹과 이불 무게 (kg)', 0, 200)) * MT_G; q.kd = N('kd', '털썩 앉을 때를 보는 배수', 1, 10);
+  q.Fb = pos('Fb', '매는 줄이 끊어지는 힘 (kN)', 1e4) * 1e3; q.kn = pos('kn', '매듭과 고리에서 남는 힘 (%)', 100) / 100; q.sf = pos('sf', '매는 줄의 필요한 안전율', 100); q.eb = N('eb', '끊어질 때까지 늘어나는 정도 (%)', 0, 200) / 100; q.wd = pos('wd', '나무에 감는 띠의 폭 (mm)', 1000) / 1e3; q.dt = pos('dt', '나무 지름 (mm)', 5000) / 1e3; q.sT = pos('sT', '나무가 견디는 휨 응력 (MPa)', 1000) * 1e6; q.st = pos('st', '나무의 필요한 안전율', 100);
+  q.g1 = N('g1', '앉는 높이의 아래 한계 (m)', 0, 10); q.g2 = pos('g2', '앉는 높이의 위 한계 (m)', 10); if (q.g1 > q.g2) throw new Error('앉는 높이의 아래 한계가 위 한계보다 높습니다'); q.hr = pos('hr', '손이 닿는 높이 (m)', 20);
+  q.tm = Math.tan(80 * DEG); if (hmkSpan(q, q.tm) < q.b) q.tm = hmkRoot(t => q.b - hmkSpan(q, t), 0, q.tm);
+  if (k.rl === 'yes') { q.Lr = pos('Lr', '등줄 길이 (m)', 20); q.Fr = k.Fr === '' || k.Fr == null ? null : pos('Fr', '등줄이 끊어지는 힘 (kN)', 1e4) * 1e3; if (q.Lr >= q.Lh) throw new Error('등줄은 해먹보다 짧아야 합니다'); if (q.Lr <= hmkSpan(q, q.tm) * (1 + 1e-9)) throw new Error('등줄이 너무 짧습니다 — 해먹이 접힙니다'); q.tf = hmkRoot(t => q.Lr - hmkSpan(q, t), 0, q.tm); }
+  if (k.goal === 'H') { q.th = N('th', '매는 줄의 각 (수평에서, °)', 2, 80) * DEG; q.hs = pos('hs', '앉는 높이 (땅에서 가장 낮은 곳, m)', 10); } else { q.Ha = pos('Ha', '매는 높이 (왼쪽 나무, m)', 30); if (k.goal === 'A') q.hs = pos('hs', '앉는 높이 (땅에서 가장 낮은 곳, m)', 10); else q.L0 = pos('L0', '매는 줄 길이 (한쪽, 눕기 전, m)', 50); } return q;
+}
+function hmkAt(q, t) { // 매는 줄의 기울기가 t일 때의 모양과 힘
+  const free = hmkSpan(q, t), taut = q.Lr != null && free > q.Lr, c = taut ? q.Lr : free, tf = taut ? q.tf : t, a = (q.D - c) / 2, sag = tf * (c / 2 - q.b / 4), H = q.W / 2 / t, T = Math.hypot(H, q.W / 2), len = a * Math.hypot(1, t), e = q.eb * T / q.Fb;
+  return { t, c, taut, tf, a, sag, dep: a * t + sag, H, T, len, e, L0: len / (1 + e), R: taut ? H - q.W / 2 / tf : 0 };
+}
+function hmkEval(q, t, hs, Ha) { // 높이까지 넣어 검사. hs나 Ha 가운데 하나는 null
+  const s = hmkAt(q, t); if (s.a < 0) throw new Error('나무 사이가 좁아 이렇게 걸 수 없습니다 — 해먹이 더 짧거나 매는 줄의 각이 더 커야 합니다'); if (Ha == null) Ha = hs + q.dg / 2 + s.dep; else hs = Ha - q.dg / 2 - s.dep; const HR = Ha - q.dg, top = Math.max(Ha, HR); if (Math.min(Ha, HR) <= 0) throw new Error('한쪽 나무에서는 매는 자리가 땅속입니다 — 땅의 높이 차이를 확인하세요');
+  const sg = 32 * s.H * q.kd * top / (Math.PI * q.dt ** 3), row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim + 1e-9 : val >= lim * (1 - 1e-9) });
+  const rows = [row('low', hs, q.g1, 'm'), row('high', hs, q.g2, 'm', true), row('reach', top, q.hr, 'm', true), row('rope', q.Fb * q.kn / (s.T * q.kd), q.sf, ''), row('tree', q.sT / sg, q.st, ''), ...(s.taut && q.Fr ? [row('ridge', q.Fr / (s.R * q.kd), q.sf, '')] : [])];
+  return { ...s, hs, Ha, HR, top, sg, press: s.T * q.kd / (q.wd * q.dt), rows, ok: rows.every(r => r.ok) };
+}
+const hmkTry = (q, t, hs) => { try { return t <= q.tm ? hmkEval(q, t, hs, null) : null; } catch (_) { return null; } };
+const HMK_A = [10, 15, 20, 25, 30, 35, 40, 45, 50, 60], HMK_D = [3, 3.5, 4, 4.5, 5, 5.5, 6, 7, 8];
+function hmkCalc(k) {
+  const q = hmkIn(k), lo = Math.tan(2 * DEG); let c;
+  if (q.goal === 'H') { const t = Math.tan(q.th); if (t > q.tm) throw new Error('매는 줄의 각이 너무 커서 해먹이 접힙니다'); c = hmkEval(q, t, q.hs, null); }
+  else {
+    const A = q.goal === 'A', f = A ? t => hmkAt(q, t).dep - (q.Ha - q.dg / 2 - q.hs) : t => hmkAt(q, t).L0 - q.L0;
+    if (f(lo) > 0) throw new Error(A ? '매는 높이가 앉는 높이에 견주어 너무 낮습니다 — 더 높이 매세요' : '매는 줄이 너무 짧아 해먹이 닿지 않습니다 — 줄을 길게 하세요'); if (f(q.tm) < 0) throw new Error(A ? '매는 높이가 너무 높아 해먹이 접힙니다' : '매는 줄이 너무 길어 해먹이 접힙니다'); c = hmkEval(q, hmkRoot(f, lo, q.tm), A ? q.hs : null, A ? null : q.Ha); if (A) c.Ha = q.Ha;
+  }
+  const th = Math.atan(c.t) / DEG, near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6 * v), v].sort((a, b) => a - b), hs = c.hs > 0 ? c.hs : q.g1;
+  c.angs = near(HMK_A, th).map(a => ({ a, on: a === th, r: hmkTry(q, Math.tan(a * DEG), hs) })); c.dist = near(HMK_D, q.D).map(D => ({ D, on: D === q.D, r: hmkTry({ ...q, D }, c.t, hs) })); return { q, th, ...c, fit: c.ok ? null : hmkFit(q, c.hs) };
+}
+function hmkFit(q, h) { // 모든 검사를 통과하는 각의 범위와 30°에 가장 가까운 각. 없으면 null
+  const hs = +Math.min(q.g2, Math.max(q.g1, h, 0.01)).toFixed(3), L = []; for (let a = 5; a <= 75; a += 0.5) { const r = hmkTry(q, Math.tan(a * DEG), hs); if (r && r.ok) L.push(a); } if (!L.length) return null; return { hs, th: L.reduce((p, a) => Math.abs(a - 30) < Math.abs(p - 30) ? a : p), lo: L[0], hi: L.at(-1) };
+}
+const hmkM = v => `${bjF(v)} m`, hmkF = F => F >= 1e4 ? `${bjF(F / 1e3)} kN` : `${bjF(F)} N`, hmkG = F => `${hmkF(F)} (${bjF(F / MT_G)} kgf)`;
+function hmkPts(c, n = 24) { // 해먹 천의 점: 가운데가 0, 가장 낮은 곳이 0
+  const { b } = c.q, v = x => { const a = Math.abs(x); return a <= b / 2 ? c.tf * a * a / b : c.tf * (a - b / 4); }; return [-c.c / 2, ...Array.from({ length: n + 1 }, (_, i) => -b / 2 + b * i / n), c.c / 2].map(x => [x, v(x)]);
+}
+function hmkToSketch(k) { // 옆에서 본 모습 1:1 (mm): 나무, 땅, 매는 줄, 해먹, 등줄
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = hmkCalc(k), { q } = c, bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), r = q.dt, x0 = (bb ? bb.x1 / 1e3 + 0.05 : 0) + r + q.D / 2, P = (x, y) => ({ x: +((x0 + x) * 1e3).toFixed(4), y: +(y * 1e3).toFixed(4) }), ln = (a, b, layer = lo) => ({ type: 'line', a, b, layer }), X = q.D / 2, up = c.top + 0.4 + Math.max(0, q.dg), y0 = c.hs + q.dg / 2, F = hmkPts(c).map(([x, y]) => [x, y + y0]), e = F.at(-1);
+  const trunk = (x, g) => ({ type: 'pline', closed: true, layer: lo, pts: [P(x, g), P(x + r, g), P(x + r, up), P(x, up)] });
+  return D.addEnts([trunk(-X - r, 0), trunk(X, q.dg), ln(P(-X, 0), P(X, q.dg)), ln(P(-X, c.Ha), P(-e[0], e[1])), ln(P(X, c.Ha), P(e[0], e[1])), { type: 'pline', closed: false, layer: lo, pts: F.map(p => P(p[0], p[1])) }, ...(c.taut ? [ln(P(-e[0], e[1]), P(e[0], e[1]), lh)] : [])]);
+}
+function hmkSVG(c) {
+  const { q } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, ym = Math.max(c.Ha, c.Ha + Math.max(0, q.dg)) + 0.35, yl = Math.min(0, q.dg, c.hs + q.dg / 2), z = Math.min(460 / q.D, 250 / (ym - yl)), X = x => n(320 + x * z), Y = y => n(14 + (ym - y) * z), h = q.D / 2, w = Math.max(6, Math.min(40, q.dt * z)), y0 = c.hs + q.dg / 2, F = hmkPts(c), e = F.at(-1), ey = Y(y0 + e[1]), thin = d => `<path class="shB" stroke-dasharray="none" d="${d}"/>`;
+  const tree = (x, g, s) => `<rect class="shS" x="${n(s < 0 ? X(x) - w : X(x))}" y="6" width="${n(w)}" height="${n(Y(g) - 6)}"/>`, side = (x, g, s) => { const u = X(x) + s * (w + 12); return thin(`M${n(u)} ${Y(g)}V${Y(c.Ha)}`) + tx(u + s * 5, (Y(g) + Y(c.Ha)) / 2, hmkM(c.Ha - g), s < 0 ? 'end' : 'start'); }, by = Math.max(Y(0), Y(q.dg), Y(yl));
+  return `<div class="shg"><figure><figcaption><span>옆에서 본 해먹</span>${c.taut ? ' · <span>점선은 등줄</span>' : ''}</figcaption><svg viewBox="0 0 640 ${n(by + 28)}" translate="no" aria-hidden="true" id="hmkFig">${tree(-h, 0, -1)}${tree(h, q.dg, 1)}${thin(`M${n(X(-h) - 90)} ${Y(0)}H${X(-h)}L${X(h)} ${Y(q.dg)}H${n(X(h) + 90)}`)}${side(-h, 0, -1)}${side(h, q.dg, 1)}`
+    + `<path class="shF" d="M${X(-h)} ${Y(c.Ha)}L${X(-e[0])} ${ey}M${X(h)} ${Y(c.Ha)}L${X(e[0])} ${ey}"/><path class="shL" d="M${F.map(p => `${X(p[0])} ${Y(y0 + p[1])}`).join('L')}"/>${c.taut ? `<path class="shB" d="M${X(-e[0])} ${ey}H${X(e[0])}"/>` : ''}<circle class="shD" cx="${X(-h)}" cy="${Y(c.Ha)}" r="4"/><circle class="shD" cx="${X(h)}" cy="${Y(c.Ha)}" r="4"/>`
+    + `${thin(`M320 ${Y(y0)}V${Y(q.dg / 2)}`)}${tx(326, (Y(y0) + Y(q.dg / 2)) / 2 + 4, hmkM(c.hs), 'start')}${tx(X(-h) + 8, Y(c.Ha) - 6, `${bjF(c.th)}°`, 'start')}${tx(320, n(by + 20), hmkM(q.D))}</svg></figure></div>`;
+}
+const HMK_AH = ['매는 줄의 각 (°)', '줄 하나가 받는 힘 (N)', '나무를 옆으로 당기는 힘 (N)', '매는 높이 (m)', '매는 줄 길이 (m)', '매는 줄의 안전율'], HMK_DH = ['나무 사이 거리 (m)', '매는 높이 (m)', '매는 줄 길이 (m)', '나무의 안전율'];
+const hmkAR = x => [bjF(x.a), ...(x.r ? [bjF(x.r.T), bjF(x.r.H), bjF(x.r.Ha), bjF(x.r.L0), bjF(x.r.rows[3].val)] : Array(5).fill('–'))], hmkDR = x => [bjF(x.D), ...(x.r ? [bjF(x.r.Ha), bjF(x.r.L0), bjF(x.r.rows[4].val)] : Array(3).fill('–'))];
+CALC.hmk = {
+  key: 'hammocks', pre: 'HM', def: HMK_DEF, blank: new Set(['Fr']), sel: { goal: HMK_GOAL, rl: HMK_RL }, calc: hmkCalc, title: '해먹 계산', csv: 'draftline-hammock.csv', i: 0, msg: '',
+  words: ['계산할 해먹', '해먹 계산 추가', '해먹 이름', '이 해먹 계산 지우기', '두 나무 사이의 거리와 매는 줄의 각으로 해먹을 매는 높이와 줄 길이, 줄과 나무가 받는 힘을 계산합니다. [해먹 계산 추가]를 누르세요.'],
+  checks: { low: '앉는 높이가 너무 낮지 않은지', high: '앉는 높이가 너무 높지 않은지', reach: '매는 자리에 손이 닿는지', rope: '매는 줄의 안전율', tree: '나무의 안전율', ridge: '등줄의 안전율' },
+  acts: [['옆모습을 스케치로', k => { hmkToSketch(k); closeSheet(); regen(); flash('해먹 옆모습을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = hmkCalc({ ...k, goal: was }); k.Ha = +c.Ha.toFixed(4); k.L0 = +c.L0.toFixed(4); k.th = +c.th.toFixed(2); if (c.hs > 0) k.hs = +c.hs.toFixed(3) || k.hs; } catch (_) {} }, // 구할 값을 바꾸면 지금 모습에서 이어 감
+  form(k) {
+    const g = k.goal; return [['나무와 해먹', [['goal', '해먹에서 구할 값', HMK_GOAL], ['D', '나무 사이 거리 (m)'], ['dg', '오른쪽 땅이 높은 정도 (m)'], ['Lh', '해먹 길이 (끝에서 끝, m)'], ...(g === 'H' ? [['th', '매는 줄의 각 (수평에서, °)']] : [['Ha', '매는 높이 (왼쪽 나무, m)']]), g === 'L' ? ['L0', '매는 줄 길이 (한쪽, 눕기 전, m)'] : ['hs', '앉는 높이 (땅에서 가장 낮은 곳, m)'], ['rl', '해먹 등줄', HMK_RL], ...(k.rl === 'yes' ? [['Lr', '등줄 길이 (m)'], ['Fr', '등줄이 끊어지는 힘 (kN)', '–']] : [])]],
+      ['해먹에 눕는 사람', [['m', '눕는 사람 몸무게 (모두 더해, kg)'], ['mh', '해먹과 이불 무게 (kg)'], ['b', '몸이 천에 닿는 폭 (m)'], ['kd', '털썩 앉을 때를 보는 배수'], ['g1', '앉는 높이의 아래 한계 (m)'], ['g2', '앉는 높이의 위 한계 (m)'], ['hr', '손이 닿는 높이 (m)']]],
+      ['매는 줄과 나무', [['Fb', '매는 줄이 끊어지는 힘 (kN)'], ['kn', '매듭과 고리에서 남는 힘 (%)'], ['sf', '매는 줄의 필요한 안전율'], ['eb', '끊어질 때까지 늘어나는 정도 (%)'], ['wd', '나무에 감는 띠의 폭 (mm)'], ['dt', '나무 지름 (mm)'], ['sT', '나무가 견디는 휨 응력 (MPa)'], ['st', '나무의 필요한 안전율']]]];
+  },
+  main(k, c) { const L = [['매는 높이', hmkM(c.Ha)], ['매는 줄의 각', `${bjF(c.th)}°`], ['매는 줄 길이 (한쪽, 눕기 전)', hmkM(c.L0)], ['앉는 높이', hmkM(c.hs)], ['줄 하나가 받는 힘', hmkG(c.T)]]; return k.goal === 'A' ? [L[1], L[0], ...L.slice(2)] : k.goal === 'L' ? [L[3], ...L.slice(0, 3), L[4]] : L; },
+  info(k, c) {
+    const { q } = c; return [...(q.dg ? [['오른쪽 나무에서 매는 높이', hmkM(c.HR)]] : []), ['나무를 옆으로 당기는 힘', hmkG(c.H)], ['나무를 아래로 당기는 힘', hmkG(q.W / 2)], ['털썩 앉을 때 줄이 받는 힘', hmkG(c.T * q.kd)], ['해먹 두 끝 사이 거리', hmkM(c.c)], ['해먹 길이에 견준 두 끝 사이', `${bjF(c.c / q.Lh * 100)} %`], ['해먹이 처지는 깊이', hmkM(c.sag)], ['누웠을 때 매는 줄 길이', hmkM(c.len)], ['매는 줄이 늘어나는 길이', `${bjF((c.len - c.L0) * 1e3)} mm`], ...(q.Lr ? [['등줄이 받는 힘', hmkF(c.R)], ['등줄이 느슨해지는 각', `${bjF(Math.atan(q.tf) / DEG)}°`]] : []), ['나무 밑동의 휨 응력', `${bjF(c.sg / 1e6)} MPa`], ['띠가 나무껍질을 누르는 압력', `${bjF(c.press / 1e3)} kPa`]];
+  },
+  out(k, c) {
+    const { q, fit: u } = c, E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, U = (r, v) => r.u ? hmkM(v) : bjS(v), bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L, n = t => `<th style="text-align:right">${t}</th>`;
+    return `<p class="hint" id="hmkMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>해먹 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td><td class="n">${U(r, r.val)}</td><td class="n">${r.le ? '≤' : '≥'} ${U(r, r.lim)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.ok ? '' : u ? `<p class="hint" id="cBest">${cIt('모두 통과하는 각', `${u.lo}° ~ ${u.hi}°`)} · ${cIt('이때 앉는 높이', hmkM(u.hs))} <button class="btn" id="cUse">알맞은 각으로 정하기</button></p>` : `<p class="hint" id="cBest">각만 바꾸어서는 모두 통과하지 않습니다 — 더 튼튼한 줄이나 굵은 나무, 다른 간격을 고르세요.</p>`)
+      + (c.hs <= 0 ? E('hmkGnd', '누우면 해먹이 땅에 닿습니다 — 더 높이 매거나 줄을 짧게 하세요. 아래 힘은 땅에 닿지 않는다고 본 값입니다.') : '') + (c.th < 20 ? E('hmkFlat', '줄이 너무 팽팽합니다 — 각이 작을수록 줄과 나무가 받는 힘이 빠르게 커집니다. 줄을 느슨하게 하고 더 높이 매세요.') : c.th > 50 ? E('hmkDeep', '줄이 가파르게 서서 해먹이 깊게 접힙니다 — 몸이 굽고 눕기 불편합니다.') : '')
+      + (q.dt < 0.15 ? E('hmkThin', '나무가 가늡니다 — 살아 있고 굵은 나무를 고르세요.') : '') + (q.wd < 0.02 ? E('hmkBark', '가는 줄을 바로 감으면 나무껍질이 상합니다 — 넓은 띠를 쓰세요.') : '')
+      + hmkSVG(c) + wnTb('hmkA', HMK_AH, c.angs.map(x => bold(x, hmkAR(x))), c.angs.map(x => cVd(x.r ? x.r.ok : null))) + wnTb('hmkD', HMK_DH, c.dist.map(x => bold(x, hmkDR(x))), c.dist.map(x => cVd(x.r ? x.r.ok : null)));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x == null ? '' : x ? '합격' : '불합격', tb = (H, L) => `\n\n${H.map(s).join(',')},목표 판정\n` + L.join('\n');
+    return '\ufeff해먹 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [s(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(HMK_AH, c.angs.map(x => [...hmkAR(x), o(x.r && x.r.ok)].join(','))) + tb(HMK_DH, c.dist.map(x => [...hmkDR(x), o(x.r && x.r.ok)].join(',')));
+  },
+  use(k) { const u = hmkCalc(k).fit; if (u) Object.assign(k, { goal: 'H', th: u.th, hs: u.hs }); },
+  hint: () => ['매는 줄의 각은 누웠을 때 줄이 수평과 이루는 각입니다. 흔히 30°를 권하며, 이때 줄 하나가 받는 힘은 전체 무게와 같습니다. 각이 15°로 줄면 힘은 두 배 가까이 커집니다.', '해먹 천은 몸이 닿는 폭에서 고르게 눌리고 그 바깥은 곧게 펴진다고 봅니다. 폭이 좁을수록 (걸터앉을 때) 더 깊이 처집니다. 천이 늘어나는 것은 셈하지 않으므로 실제로는 더 낮게 앉게 됩니다 — 처음에는 낮은 곳에서 천천히 앉아 확인하세요.', '등줄은 해먹 두 끝 사이를 잡아 매는 각이 달라져도 해먹이 늘 같은 모양으로 처지게 하는 줄입니다. 매는 줄이 팽팽할수록 등줄이 받는 힘이 커지고, 각이 크면 느슨해져 일을 하지 않습니다.', '나무는 밑동이 단단히 박힌 둥근 기둥으로 보고 옆으로 당기는 힘의 휨만 셈합니다. 뿌리가 뽑히거나 속이 썩은 나무, 바람은 보지 않습니다. 나무가 견디는 응력은 종류와 상태에 따라 크게 다르고, 여기 넣은 값은 흔한 어림입니다.', '끊어지는 힘은 줄·고리·매듭 가운데 가장 약한 것으로 넣으세요. 죽은 나무나 담장 기둥, 물가나 돌 위에는 매지 마세요. 사람이 눕는 것이니 이 셈만 믿지 말고 파는 곳의 사용 설명과 한계 무게를 따르세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.hmk.args = { distance: 'D', groundRise: 'dg', length: 'Lh', angle: 'th', seat: 'hs', height: 'Ha', strap: 'L0', load: 'm', hammockMass: 'mh', contact: 'b', impact: 'kd', ridge: 'Lr', ridgeBreaking: 'Fr', breaking: 'Fb', knot: 'kn', safety: 'sf', stretch: 'eb', strapWidth: 'wd', tree: 'dt', treeStrength: 'sT', treeSafety: 'st', minSeat: 'g1', maxSeat: 'g2', reach: 'hr' };
+CALC.hmk.fix = (q, bad, o) => {
+  const h = p => o[p] != null; if (h('angle') && (h('height') || h('strap'))) bad('angle — height·strap과 함께 쓸 수 없습니다'); if (h('strap') && h('seat')) bad('strap — seat과 함께 쓸 수 없습니다'); if (h('strap') && !h('height')) bad('strap은 height와 함께 넣으세요');
+  q.goal = h('strap') ? 'L' : h('height') ? 'A' : 'H'; if (h('ridgeBreaking') && !h('ridge')) bad('ridgeBreaking은 ridge와 함께 넣으세요'); if (h('ridge')) q.rl = 'yes';
+};
+function hmkCalcScript(o) {
+  const { k, c } = calcScript(CALC.hmk, 'hammock', o), r = cRd, { q } = c, row = x => x.r ? { height: r(x.r.Ha), strap: r(x.r.L0), pull: r(x.r.T), side: r(x.r.H), ok: x.r.ok } : { ok: null };
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), height: r(c.Ha), heightRight: r(c.HR), angle: r(c.th), strap: r(c.L0), strapLoaded: r(c.len), seat: r(c.hs), pull: r(c.T), side: r(c.H), down: r(q.W / 2), peak: r(c.T * q.kd), span: r(c.c), sag: r(c.sag), ridgePull: q.Lr ? r(c.R) : null, treeStress: r(c.sg / 1e6), barkPressure: r(c.press / 1e3), angleRange: c.fit ? [c.fit.lo, c.fit.hi] : null, angles: c.angs.map(x => ({ angle: r(x.a), ...row(x) })), distances: c.dist.map(x => ({ distance: r(x.D), ...row(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -26783,6 +26883,7 @@ cad.clutchCalc({kind:'disk'|'cone'|'cal'|'drum'|'band', mode:'brake'|'clutch'|'h
 cad.winchCalc({mass(kg), slope(비탈 각°, 90 = 똑바로), resistance, travel(m), speed(m/분), accelTime(초), rope(로프 지름 mm), construction:'6x19f'|'6x19i'|'6x36f'|'6x36i'|'19x7', grade:1770|1960|2160 또는 breaking(kN)·ropeMass(kg/m), safety, falls(가닥 수), guides, sheaveEff, sheave(mm), sheaveRatio, drum, width, flange(mm), face:'groove'|'smooth', deadWraps, drumRatio, distance(mm), wall(mm), yield(MPa), gearEff, motorRpm, motorPower(kW), 또는 bodies:[들어 올릴 바디], save}) → {lineForce(N), breaking, torque, drumRpm, power(kW), ratio, brakeTorque, ropeLength, layers, needFlange, stretch, best:{rope, drum, flange}, checks, ok}  와이어로프·윈치   cad.winchCalcs() → 저장한 계산
 cad.handHoist({mass(짐 kg — 안 넣으면 들 수 있는 가장 무거운 짐을 구함), system:'two'(거중기, 양 끝을 당김)|'one'(겹도르래)|'step'(움직도르래를 이음)|'diff'(차동 도르래), falls(짐을 매단 가닥 수, 'step'이면 움직도르래 수), guides(방향만 바꾸는 도르래 수), height(m), block(움직이는 도르래 무게 kg), pulley·pin(도르래와 축 지름 mm), friction(축의 마찰 계수), bendLoss(로프가 굽으며 잃는 힘 %), 차동이면 big·small(mm), rope(mm), breaking(kN), safety, windlass:'yes'|'no', drum·width·axle·handle(mm), deadWraps, gear, gearEff, turnRate(바퀴/분) 또는 pullSpeed(m/분), people(끝 하나에 붙는 사람), handForce(N), handPower(W), legs:3|4, legLength(m), legAngle(°), legDiameter·legWall(mm), legMaterial:'wood'|'steel'|'al' 또는 legE·legStrength(MPa), 또는 bodies:[들어 올릴 바디], save}) → {mass, handForce(N), idealForce, holdForce, holds(손을 놓아도 멈춤), advantage, efficiency, ropeForce, pull(m), turns, layers, time(초), power(W), beamForce, legForce, falls, fewest, table, checks, ok}  거중기   cad.handHoists() → 저장한 계산
 cad.lighthouse({height(불빛 높이, 바다에서 m), eye(보는 눈 높이 m), target(바라는 거리 km), tide(밀물 m), visibility(가시거리 km), refraction(굴절 계수), background:'dark'|'some'|'much'(밤, 둘레 불빛)|'day' 또는 threshold(겨우 보이는 조도 lx), source:'I'(빛 세기를 직접)|'drum'(사방으로 비추는 렌즈)|'rot'(도는 렌즈), intensity(cd), beam(위아래 퍼짐 °), 렌즈면 lumens(lm), lampWidth·lampHeight(빛나는 곳 mm), focal·lensHeight(mm), lensEff, 도는 렌즈면 lensWidth(mm), panels, turn(한 바퀴 초), light:'fixed'|'flash', flash(켜져 있는 초), keep(때와 낡음 비율), tilt(아래로 숙인 각 °), save}) → {range(보이는 거리 km), geographic, luminous, limitedBy:'height'|'light', horizon, eyeHorizon, needHeight(m), needIntensity(cd), intensity, effective, nominal(해리), illuminance, flash, interval, beam, dip, nearest, air, eyes, checks, ok}  등대   cad.lighthouses() → 저장한 계산
+cad.hammock({distance(나무 사이 m), groundRise(오른쪽 땅이 높은 정도 m), length(해먹 길이 m), angle(매는 줄의 각 °)와 seat(앉는 높이 m) → 매는 높이, 또는 height(매는 높이 m)와 seat → 각, 또는 height와 strap(매는 줄 길이 m) → 매단 그대로, ridge(등줄 길이 m), ridgeBreaking(kN), load(몸무게 kg), hammockMass(kg), contact(몸이 닿는 폭 m), impact(털썩 앉는 배수), breaking(줄이 끊어지는 힘 kN), knot(매듭에서 남는 힘 %), safety, stretch(끊어질 때까지 늘어나는 %), strapWidth(mm), tree(나무 지름 mm), treeStrength(MPa), treeSafety, minSeat·maxSeat·reach(m), save}) → {height, heightRight, angle, strap, strapLoaded, seat, pull(줄 하나 N), side, down, peak, span, sag, ridgePull, treeStress, barkPressure, angleRange, angles, distances, checks, ok}  해먹   cad.hammocks() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -28323,6 +28424,8 @@ function scriptAPI(logf) {
     handHoists(list) { return calcList('gjg', 'handHoists', list); },
     lighthouse(o) { sync(); const r = lthCalcScript(o); if (o.save) stale = true; return r; }, // 등대: 불빛이 보이는 거리
     lighthouses(list) { return calcList('lth', 'lighthouses', list); },
+    hammock(o) { sync(); const r = hmkCalcScript(o); if (o.save) stale = true; return r; }, // 해먹: 매는 높이와 줄이 받는 힘
+    hammocks(list) { return calcList('hmk', 'hammocks', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -32377,6 +32480,7 @@ function command(c) {
     case 'winchcalc': return openCalc(CALC.winch);
     case 'gjgcalc': return openCalc(CALC.gjg);
     case 'lthcalc': return openCalc(CALC.lth);
+    case 'hmkcalc': return openCalc(CALC.hmk);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
