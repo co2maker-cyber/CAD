@@ -25205,6 +25205,92 @@ function ftnCalcScript(o) {
   const { k, c } = calcScript(CALC.ftn, 'fountain', o), r = cRd, row = x => x.r ? { height: r(x.r.h), flow: r(x.r.Q * 6e4), head: r(x.r.H), speed: r(x.r.u), ok: x.r.ok } : { ok: null };
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), height: r(c.h), flow: r(c.Q * 6e4), head: r(c.H), power: r(c.W), energy: r(c.kWh), jetSpeed: r(c.v), nozzlePressure: r(c.hn * WTG_RHO * MT_G / 1e3), pipeLoss: r(c.hf), pipeSpeed: r(c.u), noAirHeight: r(c.free), time: r(c.t), waterInAir: r(c.air * 1e3), landing: r(c.x), windLanding: r(c.xw), fit: c.fit ? { [c.fit.p === 'd' ? 'd' : 'pipe']: c.fit.v } : null, holes: c.holes.map(x => ({ d: r(x.a), ...row(x) })), [k.goal === 'P' ? 'nozzleCounts' : 'heights']: c.more.map(x => ({ [k.goal === 'P' ? 'nozzles' : 'wanted']: r(x.a), ...row(x) })) };
 }
+// ---------------------------------------------------------------- 습도계 계산 (마른·젖은 온도계와 벽의 이슬, 계산 창 틀 CALC)
+// state.hygrometers = [{name, goal, Ta, Tw, RH, vt, dt, alt, pa, To, RHo, wl, U, ti, lam, pl, ml, lo, hi, V}] — 숫자 칸은 변수 수식 가능. 안에서는 °C·hPa
+// 물의 포화 증기압은 마그누스 식(Sonntag 계수), 상대 습도와 이슬점은 물 위 기준, 0 °C 아래에서 맺히는 온도는 얼음 위 기준(서리점)
+const HYG_GOAL = [['W', '습도 (두 온도계에서)'], ['R', '젖은 온도계 눈금 (습도에서)']], HYG_VT = [['fan', '바람을 쐬는 온도계 (3 m/s 넘게)'], ['still', '바람이 약한 백엽상이나 방'], ['calm', '바람이 거의 없는 방']];
+const HYG_A = { fan: [6.62e-4, 5.94e-4], still: [8e-4, 7.2e-4], calm: [1.2e-3, 1.06e-3] }; // 건습계 계수 [젖은 천, 언 천] 1/°C
+const HYG_WL = [['old', '단열 없는 벽돌벽'], ['mid', '단열이 얇은 벽'], ['new', '단열이 두꺼운 벽'], ['g1', '한 겹 유리창'], ['g2', '두 겹 유리창'], ['g3', '코팅한 두 겹 유리창'], ['custom', '열관류율 직접 입력']], HYG_U = { old: 2, mid: 0.6, new: 0.25, g1: 5.8, g2: 2.8, g3: 1.4 };
+const HYG_PL = [['open', '트인 벽이나 창'], ['corner', '방 모서리나 커튼 뒤'], ['furn', '벽에서 뗀 가구 뒤'], ['closet', '붙박이장 뒤']], HYG_RI = { open: 0.13, corner: 0.25, furn: 0.5, closet: 1 }, HYG_RE = 0.04; // 표면 열저항 m²K/W
+const HYG_DEF = { goal: 'W', Ta: 22, Tw: 16, RH: 50, vt: 'still', dt: 0.2, alt: 0, pa: '', To: -5, RHo: '', wl: 'mid', U: 0.6, ti: 0, lam: 0.035, pl: 'corner', ml: 80, lo: 40, hi: 60, V: '' };
+const hygW = t => 6.112 * Math.exp(17.62 * t / (243.12 + t)), hygI = t => 6.112 * Math.exp(22.46 * t / (272.62 + t)), hygTw = e => { const x = Math.log(e / 6.112); return 243.12 * x / (17.62 - x); }, hygTi = e => { const x = Math.log(e / 6.112); return 272.62 * x / (22.46 - x); };
+const hygC = t => t < 0 ? hygI(t) : hygW(t), hygTc = e => e < 6.112 ? hygTi(e) : hygTw(e), hygG = (e, t) => 216.68 * e / (t + 273.15); // 맺히기 시작하는 증기압과 온도, 공기 속 물 g/m³
+const hygE = (q, Ta, Tw, ice = Tw < 0) => (ice ? hygI(Tw) : hygW(Tw)) - HYG_A[q.vt][+ice] * q.p * (Ta - Tw); // 두 눈금 → 증기압
+const hygWet = (q, Ta, e) => { const t = hmkRoot(x => hygE(q, Ta, x, false) - e, -90, Ta + 3); return t >= 0 ? t : hmkRoot(x => hygE(q, Ta, x, true) - e, -90, Ta + 3); };
+function hygIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), opt = (p, l, lo, hi) => k[p] === '' || k[p] == null ? null : N(p, l, lo, hi), q = { goal: k.goal, vt: k.vt, Ta: N('Ta', '마른 온도계 (°C)', -20, 60) };
+  if (q.goal === 'W') q.Tw = N('Tw', '젖은 온도계 (°C)', -30, 60); else q.RH = N('RH', '방의 습도 (%)', 1, 100);
+  q.dt = N('dt', '온도계마다 오차 (± °C)', 0, 3); q.pa = opt('pa', '잰 기압 (hPa)', 500, 1100); q.p = q.pa ?? 1013.25 * (1 - 2.25577e-5 * N('alt', '방의 해발 높이 (m)', -430, 5000)) ** 5.25588;
+  q.To = N('To', '바깥 기온 (°C)', -50, 60); q.RHo = opt('RHo', '바깥 습도 (%)', 1, 100); q.U = k.wl === 'custom' ? N('U', '벽의 열관류율 (W/m²K)', 0.05, 5.88) : HYG_U[k.wl]; q.ti = N('ti', '덧댄 단열재 두께 (mm)', 0, 1000); q.lam = N('lam', '단열재의 열전도율 (W/m·K)', 0.004, 1); q.Ri = HYG_RI[k.pl];
+  q.ml = N('ml', '벽 표면의 습도 한계 (%)', 50, 100); q.lo = N('lo', '바라는 가장 낮은 습도 (%)', 0, 100); q.hi = N('hi', '바라는 가장 높은 습도 (%)', 0, 100); if (!(q.hi > q.lo)) throw new Error('바라는 가장 높은 습도는 가장 낮은 습도보다 커야 합니다'); q.V = opt('V', '방의 부피 (m³)', 0.001, 1e6); return q;
+}
+function hygWall(q, e) { // 벽의 안쪽 표면: 온도, 그 자리의 습도, 이 벽에서 견디는 방의 습도
+  const Rb = 1 / q.U - 0.17 + q.ti / 1e3 / q.lam, Ts = q.Ta - (q.Ta - q.To) * q.Ri / (Rb + q.Ri + HYG_RE), w = hygW(q.Ta); return { Ts, rs: Math.min(100, 100 * e / hygW(Ts)), rmax: Math.min(100, q.ml * hygW(Ts) / w, 100 * hygC(Ts) / w) };
+}
+function hygSolve(q) {
+  const w = hygW(q.Ta), e = q.goal === 'W' ? hygE(q, q.Ta, q.Tw) : q.RH / 100 * w, RH = 100 * e / w;
+  if (RH > 100 + 1e-9) throw new Error('젖은 온도계가 마른 온도계보다 높습니다 — 두 눈금을 바꾸어 읽지 않았는지 보세요'); if (!(RH >= 0.5)) throw new Error('두 눈금의 차이가 너무 커서 습도가 나오지 않습니다 — 천이 젖어 있는지, 바람을 쐬는 정도를 맞게 골랐는지 보세요');
+  const Tw = q.goal === 'W' ? q.Tw : hygWet(q, q.Ta, e), ice = Tw < 0, at = s => Math.max(0, Math.min(100, 100 * hygE(q, q.Ta - s, Tw + s, ice) / hygW(q.Ta - s))), W = hygWall(q, e), Tc = hygTc(e), row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim + 1e-9 : val >= lim - 1e-9 });
+  const rows = [row('low', RH, q.lo, '%'), row('high', RH, q.hi, '%', true), row('dew', W.Ts, Tc, '°C'), row('mold', W.rs, q.ml, '%', true)], to = RH > q.hi ? q.hi : RH < q.lo ? q.lo : null;
+  return { q, e, RH, Tw, ice, band: [at(-q.dt), at(q.dt)], Td: hygTw(e), Tc, abs: hygG(e, q.Ta), mix: 622 * e / (q.p - e), ...W, air: q.V ? hygG(e, q.Ta) * q.V : null, move: q.V && to != null ? hygG(to / 100 * w - e, q.Ta) * q.V : null, vent: q.RHo == null ? null : q.RHo * hygW(q.To) / w, rows, ok: rows.every(r => r.ok), wall: rows[2].ok && rows[3].ok };
+}
+const hygTry = (q, o) => { try { return hygSolve({ ...q, ...o }); } catch (_) { return null; } };
+const HYG_TD = [0, 0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15], HYG_TO = [-20, -15, -10, -5, 0, 5, 10, 15, 20, 30], HYG_TC = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10];
+function hygCalc(k) {
+  const q = hygIn(k), c = hygSolve(q), near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6), v].sort((a, b) => a - b), d0 = +(q.Ta - c.Tw).toPrecision(9), t0 = Math.round(q.Ta);
+  return { ...c, diffs: near(HYG_TD, d0).map(a => ({ a, on: a === d0, r: a === d0 ? c : hygTry(q, { goal: 'W', Tw: q.Ta - a }) })), outs: near(HYG_TO, q.To).map(a => ({ a, on: a === q.To, r: hygTry(q, { To: a }) })),
+    chart: Array.from({ length: 11 }, (_, i) => t0 - 10 + 2 * i).map(t => ({ t, L: HYG_TC.map(d => { const h = 100 * hygE(q, t, t - d) / hygW(t); return h > 0 && h <= 100 ? h : null; }) })), fit: c.wall ? null : hygFit(q) };
+}
+function hygFit(q) { for (let t = Math.floor(q.ti) + 1; t <= 500; t++) { const r = hygTry(q, { ti: t }); if (r && r.wall) return { v: t, r }; } return null; } // 벽이 통과하는 가장 얇은 단열재 (1 mm씩). 없으면 null
+const hygT = v => `${+v.toFixed(2)} °C`, hygP = v => `${bjF(v)} %`;
+function hygSVG(c) { // 습공기 선도: 가로 온도, 세로 증기압
+  const { q } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, a = 5 * Math.floor((Math.min(c.Td, c.Ts, c.Tw) - 2) / 5), b = 5 * Math.ceil((Math.max(q.Ta, c.Ts) + 3) / 5), ym = Math.max(hygW(q.Ta), c.e) * 1.12, X = t => n(50 + (t - a) / (b - a) * 540), Y = e => n(270 - e / ym * 240), thin = d => `<path class="shB" stroke-dasharray="none" d="${d}"/>`;
+  let g = ''; for (const h of [20, 40, 60, 80, 100]) { const t1 = Math.min(b, hygTw(ym * 100 / h)), P = []; for (let i = 0; i <= 60; i++) { const t = a + (t1 - a) * i / 60; P.push(`${X(t)} ${Y(h / 100 * hygW(t))}`); } g += h === 100 ? `<path class="shL" d="M${P.join('L')}"/>` : thin('M' + P.join('L')); g += t1 < b ? tx(X(t1), 22, h + '%') : tx(X(b) + 6, Y(h / 100 * hygW(b)) + 4, h + '%', 'start'); }
+  const st = b - a > 60 ? 10 : 5; for (let t = a; t <= b; t += st) g += tx(X(t), 286, String(t)); const eT = Math.pow(10, Math.floor(Math.log10(ym / 2))), es = [1, 2, 5, 10].map(m => m * eT).find(s => ym / s <= 6); for (let e = es; e < ym; e += es) g += tx(44, Y(e) + 4, String(+e.toPrecision(3)), 'end');
+  const dot = (t, e, s, dy) => `<circle class="shD" cx="${X(t)}" cy="${Y(e)}" r="4"/>` + tx(X(t), Y(e) + dy, s), ew = hygW(c.Tw);
+  return `<div class="shg"><figure><figcaption><span>방 공기의 습도 그림</span> · <span>가로는 온도 (°C), 세로는 증기압 (hPa), 굽은 선은 같은 습도</span><br><b translate="no">Ta</b> <span>방 공기</span> · <b translate="no">Tw</b> <span>젖은 온도계</span> · <b translate="no">Td</b> <span>이슬점</span> · <b translate="no">Ts</b> <span>벽 표면</span></figcaption><svg viewBox="0 0 640 296" translate="no" aria-hidden="true" id="hygFig">${thin(`M50 24V270H${X(b)}`)}${g}<path class="shF" stroke-dasharray="5 4" d="M${X(q.Ta)} ${Y(c.e)}H${X(c.Td)}"/><path class="shF" d="M${X(q.Ta)} ${Y(c.e)}L${X(c.Tw)} ${Y(ew)}"/>${thin(`M${X(c.Ts)} ${Y(c.e)}V270`)}${dot(c.Td, c.e, 'Td', -9)}${q.Ta - c.Tw > 0.3 ? dot(c.Tw, ew, 'Tw', -9) : ''}${dot(q.Ta, c.e, 'Ta', -9)}<circle class="shD" cx="${X(c.Ts)}" cy="${Y(c.e)}" r="4"/>${tx(X(c.Ts) + 7, Y(c.e) + 16, 'Ts', 'start')}</svg></figure></div>`;
+}
+const HYG_AH = ['두 눈금의 차이 (°C)', '방의 습도 (%)', '이슬점 (°C)', '벽 표면의 습도 (%)', '벽의 판정'], HYG_BH = ['바깥 기온 (°C)', '벽 표면 온도 (°C)', '벽 표면의 습도 (%)', '견디는 방의 습도 (%)', '벽의 판정'], hygF = v => String(+v.toFixed(1)), hygRA = x => [bjF(x.a), ...(x.r ? [hygF(x.r.RH), hygF(x.r.Td), hygF(x.r.rs)] : ['–', '–', '–'])], hygRB = x => [bjF(x.a), ...(x.r ? [hygF(x.r.Ts), hygF(x.r.rs), hygF(x.r.rmax)] : ['–', '–', '–'])];
+CALC.hyg = {
+  key: 'hygrometers', pre: 'HY', def: HYG_DEF, blank: new Set(['pa', 'RHo', 'V']), sel: { goal: HYG_GOAL, vt: HYG_VT, wl: HYG_WL, pl: HYG_PL }, calc: hygCalc, title: '습도계 계산', csv: 'draftline-hygrometer.csv', i: 0, msg: '',
+  words: ['계산할 습도계', '습도계 계산 추가', '습도계 이름', '이 습도계 계산 지우기', '마른 온도계와 젖은 천을 감은 온도계의 눈금 차이로 방의 습도와 이슬점을 구하고, 벽에 물이 맺히거나 곰팡이가 필지 봅니다. [습도계 계산 추가]를 누르세요.'],
+  checks: { low: '방이 너무 건조하지 않은지', high: '방이 너무 습하지 않은지', dew: '벽 표면이 물이 맺히는 온도보다 따뜻한지', mold: '벽 표면이 곰팡이가 필 만큼 습하지 않은지' },
+  form(k) {
+    let p = ''; try { p = bjF(hygIn({ ...k, pa: '' }).p); } catch (_) {}
+    return [['두 온도계', [['goal', '습도계에서 구할 값', HYG_GOAL], ['Ta', '마른 온도계 (°C)'], k.goal === 'W' ? ['Tw', '젖은 온도계 (°C)'] : ['RH', '방의 습도 (%)'], ['vt', '온도계가 쐬는 바람', HYG_VT], ['dt', '온도계마다 오차 (± °C)'], ['alt', '방의 해발 높이 (m)'], ['pa', '잰 기압 (hPa)', p]]],
+      ['바깥벽', [['To', '바깥 기온 (°C)'], ['RHo', '바깥 습도 (%)', '–'], ['wl', '벽이나 창의 종류', HYG_WL], ...(k.wl === 'custom' ? [['U', '벽의 열관류율 (W/m²K)']] : []), ['ti', '덧댄 단열재 두께 (mm)'], ['lam', '단열재의 열전도율 (W/m·K)'], ['pl', '살펴볼 자리', HYG_PL], ['ml', '벽 표면의 습도 한계 (%)']]],
+      ['바라는 방', [['lo', '바라는 가장 낮은 습도 (%)'], ['hi', '바라는 가장 높은 습도 (%)'], ['V', '방의 부피 (m³)', '–']]]];
+  },
+  changed(k, f, was) { if (f === 'wl' && k.wl === 'custom' && HYG_U[was]) k.U = HYG_U[was]; if (f === 'goal') try { const c = hygCalc({ ...k, goal: was }); k.RH = +c.RH.toFixed(3); k.Tw = +c.Tw.toFixed(3); } catch (_) {} }, // 구할 값을 바꾸면 지금 공기에서 이어 감
+  main: (k, c) => { const a = ['방의 습도', hygP(c.RH)], b = ['젖은 온도계 눈금', hygT(c.Tw)]; return [...(k.goal === 'W' ? [a] : [b, a]), ['이슬점', hygT(c.Td)], ...(c.Tc !== c.Td ? [['서리점', hygT(c.Tc)]] : []), ['벽 표면 온도', hygT(c.Ts)]]; },
+  info(k, c) {
+    const { q } = c; return [['온도계 오차로 습도가 달라지는 범위', `${bjF(c.band[0])} ~ ${bjF(c.band[1])} %`], ['두 눈금의 차이', hygT(q.Ta - c.Tw)], ['공기 속 물', `${bjF(c.abs)} g/m³`], ['마른 공기에 섞인 물', `${bjF(c.mix)} g/kg`], ['증기압', `${bjF(c.e)} hPa`], ['셈에 쓴 기압', `${bjF(q.p)} hPa`], ['벽 표면의 습도', hygP(c.rs)], ['이 벽에서 견디는 방의 습도', hygP(c.rmax)],
+      ...(c.air != null ? [['방 공기에 든 물', `${bjF(c.air)} g`]] : []), ...(c.move != null ? [[c.move < 0 ? '방 공기에서 빼야 할 물' : '방 공기에 더해야 할 물', `${bjF(Math.abs(c.move))} g`]] : []), ...(c.vent != null ? [['바깥 공기로 모두 바꾸었을 때 습도', hygP(c.vent)]] : [])];
+  },
+  out(k, c) {
+    const { fit: u, q } = c, E = (id, s, e = ' err') => `<p class="hint${e}" id="${id}">${s}</p>`, bold = L => x => { const r = L(x); return x.on ? [`<b>${r[0]}</b>`, ...r.slice(1)] : r; }, n = t => `<th style="text-align:right">${t}</th>`, U = (r, v) => r.u === '%' ? hygP(v) : hygT(v), vd = (L, f) => L.map(x => [...bold(f)(x), cVd(x.r ? x.r.wall : null)]);
+    return `<p class="hint" id="hygMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>습도 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td><td class="n">${U(r, r.val)}</td><td class="n">${r.le ? '≤' : '≥'} ${U(r, r.lim)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.wall ? '' : (c.rows[2].ok ? E('hygMold', '물이 맺히지는 않아도 벽이 축축해 곰팡이가 피기 쉽습니다.') : E('hygDrip', c.Ts < 0 ? '벽에 서리가 앉습니다.' : '벽에 물이 맺힙니다.')) + E('cBest', (u ? `${cIt('벽이 통과하는 가장 얇은 단열재', `${u.v} mm`)} · ${cIt('이때 벽 표면 온도', hygT(u.r.Ts))} <button class="btn" id="cUse">이 두께로 정하기</button> · ` : '<span>단열재만 덧대어서는 통과하지 않습니다 — 방의 습도를 낮추세요.</span> ') + cIt('벽을 그대로 두려면 방의 습도를 이 아래로', hygP(c.rmax)), ''))
+      + (c.vent == null ? '' : E('hygVent', c.vent < c.RH - 0.5 ? '바깥 공기에 물이 더 적어 창을 열면 방이 마릅니다.' : c.vent > c.RH + 0.5 ? '바깥 공기에 물이 더 많아 창을 열면 방이 더 습해집니다.' : '바깥 공기에 든 물이 방과 비슷해 창을 열어도 습도가 거의 그대로입니다.', '')) + (c.band[1] - c.band[0] > 10 ? E('hygErr', '온도계 오차 때문에 습도가 크게 달라질 수 있습니다 — 두 온도계를 마른 채로 나란히 두고 눈금을 맞춘 뒤 쓰세요.') : '') + (c.ice ? E('hygIce', '젖은 천이 얼었다고 보고 셈했습니다. 물이 얼지 않은 채라면 값이 조금 다릅니다.', '') : '')
+      + hygSVG(c) + wnTb('hygA', HYG_AH, vd(c.diffs, hygRA)) + wnTb('hygB', HYG_BH, vd(c.outs, hygRB)) + `<p class="hint">습도표 (%) — 줄은 마른 온도계 (°C), 칸은 두 눈금의 차이 (°C)</p>` + wnTb('hygC', ['°C', ...HYG_TC.map(String)], c.chart.map(r => [r.t === Math.round(q.Ta) ? `<b>${r.t}</b>` : r.t, ...r.L.map(v => v == null ? '–' : v.toFixed(0))]));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x == null ? '' : x ? '합격' : '불합격', tb = (H, L, f) => `\n\n${H.map(s).join(',')}\n` + L.map(x => [...f(x), o(x.r && x.r.wall)].join(',')).join('\n');
+    return '\ufeff습도 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [s(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(HYG_AH, c.diffs, hygRA) + tb(HYG_BH, c.outs, hygRB) + `\n\n${s('습도표 (%) — 줄은 마른 온도계 (°C), 칸은 두 눈금의 차이 (°C)')}\n°C,${HYG_TC.join(',')}\n` + c.chart.map(r => [r.t, ...r.L.map(v => v == null ? '' : hygF(v))].join(',')).join('\n');
+  },
+  use(k) { const u = hygCalc(k).fit; if (u) k.ti = u.v; },
+  hint: () => ['젖은 온도계는 끝을 젖은 천으로 감은 온도계입니다. 물이 마르며 식는 만큼 눈금이 낮아지고, 공기가 건조할수록 차이가 큽니다. 깨끗한 물과 천을 쓰고, 부채질하면서 눈금이 더 내려가지 않을 때 읽으세요.', '바람을 쐬는 정도에 따라 같은 차이라도 습도가 다릅니다. 가장 믿을 만한 것은 바람을 쐬는 온도계입니다.', '벽 표면 온도는 바깥 기온이 오래 이어졌을 때의 값입니다. 해가 비치는 벽, 난방 배관이 지나는 벽, 철골이나 콘크리트가 단열을 뚫고 지나는 자리는 이 셈과 다릅니다.', '곰팡이는 벽 표면의 습도가 며칠 넘게 높을 때 핍니다. 모서리와 가구 뒤는 방 공기가 잘 닿지 않아 더 차가우므로 살펴볼 자리를 골라 확인하세요.', '빼거나 더할 물은 공기에 든 것만 센 값입니다. 벽과 옷, 가구도 물을 머금고 내놓으므로 실제로는 더 많습니다. 안쪽에 단열재를 덧대면 단열재와 벽 사이에 물이 맺힐 수 있으니 습기를 막는 막을 함께 쓰세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.hyg.args = { dry: 'Ta', wet: 'Tw', humidity: 'RH', vent: 'vt', accuracy: 'dt', altitude: 'alt', pressure: 'pa', outside: 'To', outsideHumidity: 'RHo', wall: 'wl', U: 'U', insulation: 'ti', lambda: 'lam', place: 'pl', maxSurface: 'ml', low: 'lo', high: 'hi', volume: 'V' };
+CALC.hyg.fix = (q, bad, o) => {
+  const h = p => o[p] != null; if (h('wet') === h('humidity')) bad('wet와 humidity 가운데 하나만 넣으세요'); q.goal = h('wet') ? 'W' : 'R'; if (h('pressure') && h('altitude')) bad('altitude — pressure와 함께 쓸 수 없습니다');
+  if (h('U')) { if (h('wall') && o.wall !== 'custom') bad('wall — U와 함께 쓸 수 없습니다'); q.wl = 'custom'; }
+};
+function hygCalcScript(o) {
+  const { k, c } = calcScript(CALC.hyg, 'hygrometer', o), r = cRd;
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), humidity: r(c.RH), humidityRange: c.band.map(r), wet: r(c.Tw), dewPoint: r(c.Td), frostPoint: c.Tc !== c.Td ? r(c.Tc) : null, vaporPressure: r(c.e), pressure: r(c.q.p), water: r(c.abs), mixingRatio: r(c.mix), surface: r(c.Ts), surfaceHumidity: r(c.rs), maxHumidity: r(c.rmax), waterInRoom: r(c.air), waterChange: r(c.move), aired: r(c.vent), insulation: c.fit ? c.fit.v : null, differences: c.diffs.map(x => ({ difference: r(x.a), humidity: x.r ? r(x.r.RH) : null, dewPoint: x.r ? r(x.r.Td) : null, ok: x.r ? x.r.wall : null })), outsides: c.outs.map(x => ({ outside: r(x.a), surface: r(x.r.Ts), maxHumidity: r(x.r.rmax), ok: x.r.wall })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -27157,6 +27243,7 @@ cad.handHoist({mass(짐 kg — 안 넣으면 들 수 있는 가장 무거운 짐
 cad.lighthouse({height(불빛 높이, 바다에서 m), eye(보는 눈 높이 m), target(바라는 거리 km), tide(밀물 m), visibility(가시거리 km), refraction(굴절 계수), background:'dark'|'some'|'much'(밤, 둘레 불빛)|'day' 또는 threshold(겨우 보이는 조도 lx), source:'I'(빛 세기를 직접)|'drum'(사방으로 비추는 렌즈)|'rot'(도는 렌즈), intensity(cd), beam(위아래 퍼짐 °), 렌즈면 lumens(lm), lampWidth·lampHeight(빛나는 곳 mm), focal·lensHeight(mm), lensEff, 도는 렌즈면 lensWidth(mm), panels, turn(한 바퀴 초), light:'fixed'|'flash', flash(켜져 있는 초), keep(때와 낡음 비율), tilt(아래로 숙인 각 °), save}) → {range(보이는 거리 km), geographic, luminous, limitedBy:'height'|'light', horizon, eyeHorizon, needHeight(m), needIntensity(cd), intensity, effective, nominal(해리), illuminance, flash, interval, beam, dip, nearest, air, eyes, checks, ok}  등대   cad.lighthouses() → 저장한 계산
 cad.hammock({distance(나무 사이 m), groundRise(오른쪽 땅이 높은 정도 m), length(해먹 길이 m), angle(매는 줄의 각 °)와 seat(앉는 높이 m) → 매는 높이, 또는 height(매는 높이 m)와 seat → 각, 또는 height와 strap(매는 줄 길이 m) → 매단 그대로, ridge(등줄 길이 m), ridgeBreaking(kN), load(몸무게 kg), hammockMass(kg), contact(몸이 닿는 폭 m), impact(털썩 앉는 배수), breaking(줄이 끊어지는 힘 kN), knot(매듭에서 남는 힘 %), safety, stretch(끊어질 때까지 늘어나는 %), strapWidth(mm), tree(나무 지름 mm), treeStrength(MPa), treeSafety, minSeat·maxSeat·reach(m), save}) → {height, heightRight, angle, strap, strapLoaded, seat, pull(줄 하나 N), side, down, peak, span, sag, ridgePull, treeStress, barkPressure, angleRange, angles, distances, checks, ok}  해먹   cad.hammocks() → 저장한 계산
 cad.fountain({height(바라는 물 높이 m), nozzles(노즐 수), d(구멍 지름 mm), nozzle('cone'|'tube'|'plate'), angle(수평에서 °), above(수면에서 노즐까지 m), pumpHead(펌프의 가장 높은 양정 m)와 pumpFlow(가장 많은 유량 L/min) → 그 펌프로 오르는 높이, 안 넣으면 필요한 펌프, pumpPower(W), efficiency(%), length(관 길이 m), pipe(관 안지름 mm), surface(관 안쪽 면), rough(mm), K(굽힘과 밸브), maxSpeed(관 속 빠르기 한계 m/s), hours(하루에 켜는 시간), edge(노즐에서 연못 가장자리까지 m), wind(m/s), drop(물방울 지름 mm), area(수면 넓이 m²), maxFall(수면이 낮아져도 되는 정도 mm), save}) → {height, flow(L/min), head(m), power(W), energy(한 달 kWh), jetSpeed, nozzlePressure(kPa), pipeLoss, pipeSpeed, noAirHeight, time, waterInAir(L), landing, windLanding, fit, holes, heights 또는 nozzleCounts, checks, ok}  분수   cad.fountains() → 저장한 계산
+cad.hygrometer({dry(마른 온도계 °C), wet(젖은 온도계 °C) 또는 humidity(방의 습도 %) → 젖은 온도계 눈금, vent('fan'|'still'|'calm'), accuracy(온도계 오차 °C), altitude(m) 또는 pressure(hPa), outside(바깥 기온 °C), outsideHumidity(%), wall('old'|'mid'|'new'|'g1'|'g2'|'g3') 또는 U(W/m²K), insulation(덧댄 단열재 mm), lambda(W/m·K), place('open'|'corner'|'furn'|'closet'), maxSurface(벽 표면의 습도 한계 %), low, high(바라는 습도 %), volume(방 m³), save}) → {humidity, humidityRange, wet, dewPoint, frostPoint, vaporPressure(hPa), pressure, water(g/m³), mixingRatio(g/kg), surface(벽 표면 °C), surfaceHumidity, maxHumidity(이 벽에서 견디는 습도), waterInRoom(g), waterChange(g, 음수 = 뺄 물), aired(환기했을 때 습도), insulation(통과하는 두께), differences, outsides, checks, ok}  습도계   cad.hygrometers() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -28711,6 +28798,8 @@ function scriptAPI(logf) {
     hammocks(list) { return calcList('hmk', 'hammocks', list); },
     fountain(o) { sync(); const r = ftnCalcScript(o); if (o.save) stale = true; return r; }, // 분수: 물줄기 높이와 펌프
     fountains(list) { return calcList('ftn', 'fountains', list); },
+    hygrometer(o) { sync(); const r = hygCalcScript(o); if (o.save) stale = true; return r; }, // 습도계: 마른·젖은 온도계와 벽의 이슬
+    hygrometers(list) { return calcList('hyg', 'hygrometers', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -32768,6 +32857,7 @@ function command(c) {
     case 'lthcalc': return openCalc(CALC.lth);
     case 'hmkcalc': return openCalc(CALC.hmk);
     case 'ftncalc': return openCalc(CALC.ftn);
+    case 'hygcalc': return openCalc(CALC.hyg);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
