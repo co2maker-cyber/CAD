@@ -25099,6 +25099,112 @@ function hmkCalcScript(o) {
   const { k, c } = calcScript(CALC.hmk, 'hammock', o), r = cRd, { q } = c, row = x => x.r ? { height: r(x.r.Ha), strap: r(x.r.L0), pull: r(x.r.T), side: r(x.r.H), ok: x.r.ok } : { ok: null };
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), height: r(c.Ha), heightRight: r(c.HR), angle: r(c.th), strap: r(c.L0), strapLoaded: r(c.len), seat: r(c.hs), pull: r(c.T), side: r(c.H), down: r(q.W / 2), peak: r(c.T * q.kd), span: r(c.c), sag: r(c.sag), ridgePull: q.Lr ? r(c.R) : null, treeStress: r(c.sg / 1e6), barkPressure: r(c.press / 1e3), angleRange: c.fit ? [c.fit.lo, c.fit.hi] : null, angles: c.angs.map(x => ({ angle: r(x.a), ...row(x) })), distances: c.dist.map(x => ({ distance: r(x.D), ...row(x) })) };
 }
+// ---------------------------------------------------------------- 분수 계산 (물줄기의 높이와 펌프, 계산 창 틀 CALC)
+// state.fountains = [{name, goal, Hw, n, d, nz, el, hz, Hm, Qm, Pw, eta, L, D, mat, eps, K, um, R, As, zs, wd, dd, hd}] — 숫자 칸은 변수 수식 가능. 물은 20 °C
+// 물줄기의 공기 저항: 곧게 선 물줄기가 오르는 높이의 류게르 어림 H/(1 + φH), φ = 0.25/(d + (0.1d)³) (d는 mm)과 같아지는 빠르기 제곱 저항 k를 찾아 기운 물줄기에도 씀. 안에서는 m·Pa·rad
+const FTN_GOAL = [['H', '펌프 고르기 (물 높이에서)'], ['P', '물 높이 (있는 펌프에서)']], FTN_NZ = [['cone', '매끈하게 좁아지는 노즐'], ['tube', '짧은 곧은 관'], ['plate', '얇은 판에 뚫은 구멍']];
+const FTN_C = { cone: [0.97, 1], tube: [0.82, 1], plate: [0.97, 0.63] }; // [빠르기 계수, 줄어드는 비율(넓이)]
+const FTN_DEF = { goal: 'H', Hw: 2, n: 1, d: 8, nz: 'cone', el: 90, hz: 0.1, Hm: 5, Qm: 60, Pw: '', eta: 35, L: 3, D: 25, mat: 'smooth', eps: 0.045, K: 3, um: 2, R: 1.5, As: '', zs: 30, wd: 2, dd: 3, hd: 8 };
+const ftnPhi = d => 0.25 / (d * 1e3 + (d * 100) ** 3); // 물줄기 지름 m → 1/m
+function ftnK(v, d) { // 곧게 쏘았을 때 ln(1 + 2kH)/(2k) = H/(1 + φH)가 되는 k
+  const p = ftnPhi(d), H = v * v / 2 / MT_G, x = p * H; if (x < 1e-6) return p; let hi = 2 * x + 1; while (Math.log1p(hi) / hi > 1 / (1 + x)) hi *= 2; return hmkRoot(y => 1 / (1 + x) - Math.log1p(y) / y, 0, hi) / (2 * H);
+}
+// 높이 h에서 각 el로 쏜 물이 수면(0)에 닿기까지. W = 물이 날아가는 쪽으로 부는 바람, D = 꼭대기부터 떨어지는 물방울 지름(0이면 물줄기 그대로)
+function ftnFly(v, el, h, k, W, D, path) {
+  const vy = v * Math.sin(el), dt0 = (vy + Math.sqrt(vy * vy + 2 * MT_G * h)) / MT_G / 200;
+  const acc = (a, b, drop) => { const u = a - W, s = Math.hypot(u, b); let q = k * s; if (drop) { const Re = Math.max(s * D / WTG_ANU, 1e-6), c = Re < 1000 ? 24 / Re * (1 + 0.15 * Re ** 0.687) : 0.44; q = 0.75 * WTG_AIR / WTG_RHO * c * s / D; } return [-q * u, -MT_G - q * b]; };
+  const step = ([x, y, a, b], t, m) => { const [a1, b1] = acc(a, b, m), [a2, b2] = acc(a + a1 * t / 2, b + b1 * t / 2, m), [a3, b3] = acc(a + a2 * t / 2, b + b2 * t / 2, m), [a4, b4] = acc(a + a3 * t, b + b3 * t, m); return [x + t * a + t * t / 6 * (a1 + a2 + a3), y + t * b + t * t / 6 * (b1 + b2 + b3), a + t / 6 * (a1 + 2 * a2 + 2 * a3 + a4), b + t / 6 * (b1 + 2 * b2 + 2 * b3 + b4)]; };
+  let s = [0, h, el > 89.9999 * DEG ? 0 : v * Math.cos(el), vy], t = 0, up = true, top = h, xt = 0; if (path) path.push([0, h]);
+  for (let i = 0; i < 20000; i++) {
+    const m = !up && D > 0, j = up ? 3 : 1, dt = Math.min(dt0, 0.05 / (k * Math.hypot(s[2] - W, s[3]) + 1e-9)), r = step(s, dt, m); if (r[j] > 0) { s = r; t += dt; if (path && i % 5 === 4) path.push([s[0], s[1]]); continue; }
+    const u = hmkRoot(z => -step(s, z, m)[j], 0, dt); s = step(s, u, m); t += u; if (path) path.push([s[0], up ? s[1] : 0]); if (!up) break; up = false; top = s[1]; xt = s[0]; if (path === null) break;
+  } return { top, xt, x: s[0], t };
+}
+const ftnRise = (v, el, d) => { const H = v * v / 2 / MT_G; return el > 89.9999 * DEG ? H / (1 + ftnPhi(d) * H) : ftnFly(v, el, 0, ftnK(v, d), 0, 0, null).top; }; // 노즐에서 꼭대기까지
+function ftnSpeed(h, el, d) { // 높이 h까지 오르는 빠르기 (할선과 이분을 섞음). 못 오르면 null
+  let a = 0, b = 150, A = -h, B = ftnRise(b, el, d) - h; if (B < 0) return null;
+  for (let i = 0; i < 100 && b - a > 1e-12 * b; i++) { const m = i % 3 === 2 ? (a + b) / 2 : Math.min(b, Math.max(a, (a * B - b * A) / (B - A))), M = ftnRise(m, el, d) - h; if (Math.abs(M) < 1e-11 * h) return m; if (M < 0) { a = m; A = M; } else { b = m; B = M; } } return (a + b) / 2;
+}
+function ftnIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), opt = (p, l, hi) => k[p] === '' || k[p] == null ? null : pos(p, l, hi), q = { goal: k.goal, Hw: pos('Hw', '바라는 물 높이 (노즐에서, m)', 100), n: N('n', '분수 노즐의 수', 1, 1000), d: N('d', '노즐 구멍 지름 (mm)', 0.5, 200) / 1e3, el: N('el', '물줄기의 각 (수평에서, °)', 15, 90) * DEG, hz: N('hz', '수면에서 노즐까지 높이 (m)', 0, 50) };
+  if (Math.abs(q.n - Math.round(q.n)) > 1e-9) throw new Error('분수 노즐의 수는 정수여야 합니다'); q.n = Math.round(q.n); [q.Cv, q.Cc] = FTN_C[k.nz]; q.dj = Math.sqrt(q.Cc);
+  if (q.goal === 'P') { q.Hm = pos('Hm', '펌프의 가장 높은 양정 (m)', 1000); q.Qm = pos('Qm', '펌프의 가장 많은 유량 (L/min)', 1e6) / 6e4; q.Pw = opt('Pw', '펌프가 쓰는 전기 (W)', 1e7); if (q.Hm <= q.hz) throw new Error('펌프가 노즐 높이까지 물을 올리지 못합니다 — 양정이 더 큰 펌프를 고르거나 노즐을 낮추세요'); } else q.eta = N('eta', '펌프와 모터의 효율 (%)', 1, 100) / 100;
+  q.L = N('L', '펌프에서 노즐까지 관 길이 (m)', 0, 1e4); q.D = pos('D', '분수 관의 안지름 (mm)', 2000) / 1e3; q.eps = (k.mat === 'custom' ? N('eps', '안쪽 거칠기 (mm)', 0, 50) : PL_MATS[k.mat][1]) / 1e3; q.K = N('K', '굽힘과 밸브의 K 합', 0, 1e4); q.um = pos('um', '관 속 물의 빠르기 한계 (m/s)', 20);
+  q.R = pos('R', '노즐에서 연못 가장자리까지 (m)', 500); q.As = opt('As', '연못의 수면 넓이 (m²)', 1e6); q.zs = q.As ? pos('zs', '수면이 낮아져도 되는 정도 (mm)', 5000) / 1e3 : null; q.wd = N('wd', '견딜 바람 빠르기 (m/s)', 0, 40); q.dd = N('dd', '떨어지는 물방울 지름 (mm)', 0.3, 6) / 1e3; q.hd = N('hd', '하루에 켜 두는 시간 (h)', 0, 24); return q;
+}
+function ftnHead(q, v) { // 노즐을 나오는 빠르기 → 유량, 관 속 빠르기, 필요한 양정
+  const Q = q.n * q.Cc * Math.PI * q.d ** 2 / 4 * v, u = 4 * Q / (Math.PI * q.D ** 2), hf = u > 0 ? (flowF(u * q.D / WTG_NU, q.eps / q.D) * q.L / q.D + q.K) * u * u / 2 / MT_G : 0, hn = (v / q.Cv) ** 2 / 2 / MT_G; return { v, Q, u, hf, hn, H: q.hz + hf + hn };
+}
+const ftnPump = (q, Q) => q.Hm * (1 - (Q / q.Qm) ** 2);
+function ftnSolve(q) {
+  const d = q.d * q.dj; let v;
+  if (q.goal === 'P') v = hmkRoot(x => { const s = ftnHead(q, x); return s.H - ftnPump(q, s.Q); }, 0, Math.sqrt(2 * MT_G * q.Hm) + 1);
+  else { v = ftnSpeed(q.Hw, q.el, d); if (v == null) throw new Error('이 구멍의 물줄기는 공기에 막혀 그 높이까지 오르지 못합니다 — 구멍을 키우거나 물줄기를 더 세우세요'); }
+  const s = ftnHead(q, v), k = ftnK(v, d), f = ftnFly(v, q.el, q.hz, k, 0, 0), w = q.wd ? ftnFly(v, q.el, q.hz, k, q.wd, q.dd) : f, air = s.Q * f.t, h = f.top - q.hz, row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim * (1 + 1e-9) : val >= lim * (1 - 1e-9) });
+  const rows = [...(q.goal === 'P' ? [row('high', h, q.Hw, 'm')] : []), row('edge', Math.max(f.x, w.x), q.R, 'm', true), row('pipe', s.u, q.um, 'm/s', true), ...(q.As ? [row('drop', air / q.As * 1e3, q.zs * 1e3, 'mm', true)] : [])];
+  const hyd = WTG_RHO * MT_G * s.Q * s.H, W = q.goal === 'P' ? q.Pw : hyd / q.eta; return { ...s, k, h, free: (v * Math.sin(q.el)) ** 2 / 2 / MT_G, x: f.x, xw: w.x, t: f.t, air, hyd, W, kWh: W == null ? null : W * q.hd * 30 / 1e3, rows, ok: rows.every(r => r.ok) };
+}
+const ftnTry = (q, o) => { try { return ftnSolve({ ...q, ...o }); } catch (_) { return null; } };
+const FTN_TD = [2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30], FTN_TH = [0.5, 1, 1.5, 2, 3, 4, 5, 7, 10, 15, 20], FTN_TN = [1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 30], FTN_PIPE = [10, 13, 16, 20, 25, 30, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300, 400];
+function ftnCalc(k) {
+  const q = ftnIn(k), c = ftnSolve(q), P = q.goal === 'P', near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6 * v), v].sort((a, b) => a - b), tb = (L, v, f) => near(L, v).map(a => ({ a, on: a === v, r: ftnTry(q, f(a)) }));
+  return { q, ...c, holes: tb(FTN_TD, +(q.d * 1e3).toPrecision(12), a => ({ d: a / 1e3 })), more: P ? tb(FTN_TN, q.n, a => ({ n: a })) : tb(FTN_TH, q.Hw, a => ({ Hw: a })), fit: c.ok ? null : ftnFit(q) };
+}
+function ftnFit(q) { // 모두 통과하는 것: 있는 펌프면 가장 큰 구멍 (0.1 mm씩), 펌프를 고를 때는 가장 가는 관. 없으면 null
+  if (q.goal === 'P') { for (let i = 600; i >= 10; i--) { const r = ftnTry(q, { d: i / 1e4 }); if (r && r.ok) return { p: 'd', v: i / 10, r }; } return null; }
+  for (const D of FTN_PIPE) { const r = ftnTry(q, { D: D / 1e3 }); if (r && r.ok) return { p: 'D', v: D, r }; } return null;
+}
+const ftnQ = Q => `${bjF(Q * 6e4)} L/min`, ftnMm = v => `${bjF(v)} mm`, ftnV = v => `${bjF(v)} m/s`;
+function ftnPaths(c) { const { q } = c, A = [], B = []; ftnFly(c.v, q.el, q.hz, c.k, 0, 0, A); if (q.wd) ftnFly(c.v, q.el, q.hz, c.k, q.wd, q.dd, B); return [A, B]; }
+function ftnToSketch(k) { // 옆에서 본 모습 1:1 (mm): 수면, 연못 가장자리, 노즐, 물줄기, 바람에 날린 물
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = ftnCalc(k), { q } = c, bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), x0 = (bb ? bb.x1 / 1e3 + 0.05 : 0) + q.R, P = ([x, y]) => ({ x: +((x0 + x) * 1e3).toFixed(4), y: +(y * 1e3).toFixed(4) }), ln = (a, b, layer = lo) => ({ type: 'line', a: P(a), b: P(b), layer }), [A, B] = ftnPaths(c), e = Math.min(0.2, q.R / 4);
+  const run = (L, layer) => Math.max(...L.map(p => p[0])) < 1e-3 ? ln([0, q.hz], [0, q.hz + c.h], layer) : { type: 'pline', closed: false, layer, pts: L.map(P) };
+  return D.addEnts([ln([-q.R, 0], [q.R, 0]), ln([-q.R, 0], [-q.R, e]), ln([q.R, 0], [q.R, e]), ...(q.hz > 0 ? [ln([0, 0], [0, q.hz])] : []), run(A, lo), ...(B.length ? [run(B, lh)] : [])]);
+}
+function ftnSVG(c) {
+  const { q } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, [A, B] = ftnPaths(c), xr = Math.max(q.R, c.x, c.xw), xl = Math.min(q.R, xr * 0.4), ym = q.hz + c.h, z = Math.min(500 / (xl + xr), 230 / ym), x0 = 320 + (xl - xr) * z / 2, X = x => n(x0 + x * z), Y = y => n(24 + (ym - y) * z), thin = d => `<path class="shB" stroke-dasharray="none" d="${d}"/>`, P = L => 'M' + L.map(p => `${X(p[0])} ${Y(p[1])}`).join('L'), b = Y(0), xt = A.reduce((m, p) => p[1] > m[1] ? p : m)[0], lx = X(0) - 46;
+  return `<div class="shg"><figure><figcaption><span>옆에서 본 물줄기</span>${B.length ? ' · <span>점선은 바람에 날린 물방울</span>' : ''}</figcaption><svg viewBox="0 0 640 ${n(b + 46)}" translate="no" aria-hidden="true" id="ftnFig"><rect class="shA" x="${X(-xl)}" y="${b}" width="${n((xl + q.R) * z)}" height="14"/>${thin(`M${X(-xl)} ${b}H${X(q.R)}M${X(q.R)} ${n(b - 10)}v26`)}<path class="shL" d="${P(A)}"/>${B.length ? `<path class="shF" stroke-dasharray="5 4" d="${P(B)}"/>` : ''}<path class="shF" d="M${X(0)} ${n(b + 10)}V${Y(q.hz)}"/><circle class="shD" cx="${X(0)}" cy="${Y(q.hz)}" r="3.5"/>`
+    + `${thin(`M${n(lx)} ${Y(q.hz)}V${Y(ym)}M${n(lx - 5)} ${Y(ym)}H${n(X(xt) - 4)}M${n(lx - 5)} ${Y(q.hz)}h10`)}${tx(lx - 6, (Y(q.hz) + Y(ym)) / 2 + 4, hmkM(c.h), 'end')}${thin(`M${X(0)} ${n(b + 22)}H${X(q.R)}M${X(0)} ${n(b + 17)}v10M${X(q.R)} ${n(b + 17)}v10`)}${tx((X(0) + X(q.R)) / 2, b + 38, hmkM(q.R))}</svg></figure></div>`;
+}
+const FTN_RH = ['물줄기 높이 (m)', '분수의 유량 (L/min)', '필요한 양정 (m)', '관 속 물의 빠르기 (m/s)'], FTN_AH = ['노즐 구멍 지름 (mm)', ...FTN_RH], ftnBH = c => [c.q.goal === 'P' ? '분수 노즐의 수' : '바라는 물 높이 (m)', ...FTN_RH], ftnRow = x => [bjF(x.a), ...(x.r ? [bjF(x.r.h), bjF(x.r.Q * 6e4), bjF(x.r.H), bjF(x.r.u)] : Array(4).fill('–'))];
+CALC.ftn = {
+  key: 'fountains', pre: 'FT', def: FTN_DEF, blank: new Set(['As', 'Pw']), sel: { goal: FTN_GOAL, nz: FTN_NZ, mat: Object.entries(PL_MATS).map(([a, b]) => [a, b[0]]) }, calc: ftnCalc, title: '분수 계산', csv: 'draftline-fountain.csv', i: 0, msg: '',
+  words: ['계산할 분수', '분수 계산 추가', '분수 이름', '이 분수 계산 지우기', '노즐 구멍의 크기와 수로 물줄기가 오르는 높이와 드는 물, 필요한 펌프를 계산하고 물이 연못 안에 떨어지는지 봅니다. [분수 계산 추가]를 누르세요.'],
+  checks: { high: '바라는 높이까지 오르는지', edge: '물이 연못 안에 떨어지는지', pipe: '관 속 물이 너무 빠르지 않은지', drop: '켰을 때 수면이 낮아지는 정도' },
+  acts: [['물줄기를 스케치로', k => { ftnToSketch(k); closeSheet(); regen(); flash('물줄기의 옆모습을 스케치에 넣었습니다'); }]],
+  form(k) {
+    const P = k.goal === 'P'; return [['물줄기와 노즐', [['goal', '분수에서 구할 값', FTN_GOAL], ['Hw', '바라는 물 높이 (노즐에서, m)'], ['n', '분수 노즐의 수'], ['d', '노즐 구멍 지름 (mm)'], ['nz', '분수 노즐의 모양', FTN_NZ], ['el', '물줄기의 각 (수평에서, °)'], ['hz', '수면에서 노즐까지 높이 (m)']]],
+      ['분수 펌프와 관', [...(P ? [['Hm', '펌프의 가장 높은 양정 (m)'], ['Qm', '펌프의 가장 많은 유량 (L/min)'], ['Pw', '펌프가 쓰는 전기 (W)', '–']] : [['eta', '펌프와 모터의 효율 (%)']]), ['L', '펌프에서 노즐까지 관 길이 (m)'], ['D', '분수 관의 안지름 (mm)'], ['mat', '관 안쪽 면', this.sel.mat], ...(k.mat === 'custom' ? [['eps', '안쪽 거칠기 (mm)']] : []), ['K', '굽힘과 밸브의 K 합'], ['um', '관 속 물의 빠르기 한계 (m/s)'], ['hd', '하루에 켜 두는 시간 (h)']]],
+      ['연못과 바람', [['R', '노즐에서 연못 가장자리까지 (m)'], ['wd', '견딜 바람 빠르기 (m/s)'], ['dd', '떨어지는 물방울 지름 (mm)'], ['As', '연못의 수면 넓이 (m²)', '–'], ...(k.As !== '' && k.As != null ? [['zs', '수면이 낮아져도 되는 정도 (mm)']] : [])]]];
+  },
+  main(k, c) { const L = [['물줄기 높이', hmkM(c.h)], ['분수의 유량', ftnQ(c.Q)], ['필요한 펌프 양정', hmkM(c.H)]]; return k.goal === 'P' ? [L[0], L[1], ['펌프가 내는 양정', hmkM(c.H)]] : [L[2], L[1], L[0], ['드는 전기', `${bjF(c.W)} W`]]; },
+  info(k, c) {
+    const { q } = c; return [['노즐을 나오는 빠르기', ftnV(c.v)], ['노즐 앞의 수압', `${bjF(c.hn * WTG_RHO * MT_G / 1e3)} kPa`], ['관에서 잃는 양정', hmkM(c.hf)], ['공기가 없을 때 높이', hmkM(c.free)], ['물이 떠 있는 시간', `${bjF(c.t)} s`], ['떠 있는 물의 양', `${bjF(c.air * 1e3)} L`], ['바람이 없을 때 떨어지는 자리', hmkM(c.x)], ...(q.wd ? [['바람이 불 때 떨어지는 자리', hmkM(c.xw)]] : []), ['물에 준 일률', `${bjF(c.hyd)} W`], ...(c.kWh != null ? [['한 달(30일)에 쓰는 전기', `${bjF(c.kWh)} kWh`]] : [])];
+  },
+  out(k, c) {
+    const { fit: u } = c, P = k.goal === 'P', E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, U = (r, v) => `${bjF(v)} ${r.u}`, bold = x => { const L = ftnRow(x); return x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L; }, n = t => `<th style="text-align:right">${t}</th>`, bad = id => c.rows.some(r => r.id === id && !r.ok);
+    return `<p class="hint" id="ftnMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>분수 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td><td class="n">${U(r, r.val)}</td><td class="n">${r.le ? '≤' : '≥'} ${U(r, r.lim)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.ok ? '' : u ? `<p class="hint" id="cBest">${cIt(P ? '모두 통과하는 가장 큰 구멍' : '모두 통과하는 가장 가는 관', ftnMm(u.v))} · ${cIt('이때 물 높이', hmkM(u.r.h))} · ${cIt('이때 유량', ftnQ(u.r.Q))} <button class="btn" id="cUse">이 크기로 정하기</button></p>` : `<p class="hint" id="cBest">${P ? '구멍만 바꾸어서는 모두 통과하지 않습니다 — 바라는 높이를 낮추거나 더 센 펌프, 더 굵은 관, 더 넓은 연못을 고르세요.' : '관만 바꾸어서는 모두 통과하지 않습니다 — 물 높이를 낮추거나 연못을 넓히세요.'}</p>`)
+      + (bad('edge') ? E('ftnOut', c.x > c.q.R ? '바람이 없어도 물이 연못 밖에 떨어집니다 — 물줄기를 더 세우거나 노즐을 안쪽으로 옮기세요.' : '바람이 불면 물이 연못 밖으로 나갑니다 — 바람이 센 날에는 끄거나 물 높이를 낮추세요.') : '') + (c.q.d < 0.00295 ? E('ftnClog', '구멍이 가늘어 이끼나 모래에 막히기 쉽습니다 — 펌프 앞에 거름망을 다세요.') : '')
+      + ftnSVG(c) + wnTb('ftnA', FTN_AH, c.holes.map(bold), c.holes.map(x => cVd(x.r ? x.r.ok : null))) + wnTb('ftnB', ftnBH(c), c.more.map(bold), c.more.map(x => cVd(x.r ? x.r.ok : null)));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x == null ? '' : x ? '합격' : '불합격', tb = (H, L) => `\n\n${H.map(s).join(',')},목표 판정\n` + L.map(x => [...ftnRow(x), o(x.r && x.r.ok)].join(',')).join('\n');
+    return '\ufeff분수 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [s(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(FTN_AH, c.holes) + tb(ftnBH(c), c.more);
+  },
+  use(k) { const u = ftnCalc(k).fit; if (u) k[u.p] = u.v; },
+  hint: () => ['물줄기의 높이는 노즐에서 꼭대기까지입니다. 공기에 부딪혀 낮아지는 정도는 소방 물줄기에서 얻은 어림식으로 셈하며, 가는 물줄기일수록 많이 낮아집니다. 이 식은 지름 10 mm보다 굵은 물줄기에서 얻은 것이라 가는 구멍에서는 덜 정확합니다.', '기운 물줄기도 곧게 선 물줄기와 같은 정도로 공기에 막힌다고 봅니다. 거품을 섞거나 넓게 퍼지는 노즐은 이 셈과 다릅니다 — 파는 곳의 표를 보세요.', '바람은 물줄기가 날아가는 쪽으로 분다고 보고, 꼭대기부터는 물방울로 쪼개져 떨어진다고 봅니다. 물방울이 작을수록 멀리 날립니다. 물이 튀는 것은 셈에 없으니 가장자리에 여유를 두세요.', '펌프의 양정과 유량은 상자에 적힌 가장 큰 값을 넣으세요. 두 값은 함께 나오지 않으며, 그 사이는 포물선으로 이어진다고 봅니다. 펌프에 딸린 곡선이 있으면 그것으로 확인하세요.', '노즐은 모두 같은 수압을 받는다고 봅니다. 노즐을 여럿 달면 나누는 관을 굵게 하세요. 물속에서 쓰는 전기는 위험하니 물속용 펌프와 누전 차단기를 쓰고 배선은 전문가에게 맡기세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.ftn.args = { height: 'Hw', nozzles: 'n', d: 'd', nozzle: 'nz', angle: 'el', above: 'hz', pumpHead: 'Hm', pumpFlow: 'Qm', pumpPower: 'Pw', efficiency: 'eta', length: 'L', pipe: 'D', surface: 'mat', rough: 'eps', K: 'K', maxSpeed: 'um', hours: 'hd', edge: 'R', wind: 'wd', drop: 'dd', area: 'As', maxFall: 'zs' };
+CALC.ftn.fix = (q, bad, o) => {
+  const h = p => o[p] != null; if (h('pumpHead') !== h('pumpFlow')) bad('pumpHead와 pumpFlow는 함께 넣으세요'); q.goal = h('pumpHead') ? 'P' : 'H'; if (q.goal === 'P' && h('efficiency')) bad('efficiency — pumpHead와 함께 쓸 수 없습니다'); if (q.goal === 'H' && h('pumpPower')) bad('pumpPower는 pumpHead와 함께 넣으세요');
+  if (h('rough')) { if (h('surface') && o.surface !== 'custom') bad('surface — rough와 함께 쓸 수 없습니다'); q.mat = 'custom'; } if (h('maxFall') && !h('area')) bad('maxFall은 area와 함께 넣으세요');
+};
+function ftnCalcScript(o) {
+  const { k, c } = calcScript(CALC.ftn, 'fountain', o), r = cRd, row = x => x.r ? { height: r(x.r.h), flow: r(x.r.Q * 6e4), head: r(x.r.H), speed: r(x.r.u), ok: x.r.ok } : { ok: null };
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), height: r(c.h), flow: r(c.Q * 6e4), head: r(c.H), power: r(c.W), energy: r(c.kWh), jetSpeed: r(c.v), nozzlePressure: r(c.hn * WTG_RHO * MT_G / 1e3), pipeLoss: r(c.hf), pipeSpeed: r(c.u), noAirHeight: r(c.free), time: r(c.t), waterInAir: r(c.air * 1e3), landing: r(c.x), windLanding: r(c.xw), fit: c.fit ? { [c.fit.p === 'd' ? 'd' : 'pipe']: c.fit.v } : null, holes: c.holes.map(x => ({ d: r(x.a), ...row(x) })), [k.goal === 'P' ? 'nozzleCounts' : 'heights']: c.more.map(x => ({ [k.goal === 'P' ? 'nozzles' : 'wanted']: r(x.a), ...row(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -27050,6 +27156,7 @@ cad.winchCalc({mass(kg), slope(비탈 각°, 90 = 똑바로), resistance, travel
 cad.handHoist({mass(짐 kg — 안 넣으면 들 수 있는 가장 무거운 짐을 구함), system:'two'(거중기, 양 끝을 당김)|'one'(겹도르래)|'step'(움직도르래를 이음)|'diff'(차동 도르래), falls(짐을 매단 가닥 수, 'step'이면 움직도르래 수), guides(방향만 바꾸는 도르래 수), height(m), block(움직이는 도르래 무게 kg), pulley·pin(도르래와 축 지름 mm), friction(축의 마찰 계수), bendLoss(로프가 굽으며 잃는 힘 %), 차동이면 big·small(mm), rope(mm), breaking(kN), safety, windlass:'yes'|'no', drum·width·axle·handle(mm), deadWraps, gear, gearEff, turnRate(바퀴/분) 또는 pullSpeed(m/분), people(끝 하나에 붙는 사람), handForce(N), handPower(W), legs:3|4, legLength(m), legAngle(°), legDiameter·legWall(mm), legMaterial:'wood'|'steel'|'al' 또는 legE·legStrength(MPa), 또는 bodies:[들어 올릴 바디], save}) → {mass, handForce(N), idealForce, holdForce, holds(손을 놓아도 멈춤), advantage, efficiency, ropeForce, pull(m), turns, layers, time(초), power(W), beamForce, legForce, falls, fewest, table, checks, ok}  거중기   cad.handHoists() → 저장한 계산
 cad.lighthouse({height(불빛 높이, 바다에서 m), eye(보는 눈 높이 m), target(바라는 거리 km), tide(밀물 m), visibility(가시거리 km), refraction(굴절 계수), background:'dark'|'some'|'much'(밤, 둘레 불빛)|'day' 또는 threshold(겨우 보이는 조도 lx), source:'I'(빛 세기를 직접)|'drum'(사방으로 비추는 렌즈)|'rot'(도는 렌즈), intensity(cd), beam(위아래 퍼짐 °), 렌즈면 lumens(lm), lampWidth·lampHeight(빛나는 곳 mm), focal·lensHeight(mm), lensEff, 도는 렌즈면 lensWidth(mm), panels, turn(한 바퀴 초), light:'fixed'|'flash', flash(켜져 있는 초), keep(때와 낡음 비율), tilt(아래로 숙인 각 °), save}) → {range(보이는 거리 km), geographic, luminous, limitedBy:'height'|'light', horizon, eyeHorizon, needHeight(m), needIntensity(cd), intensity, effective, nominal(해리), illuminance, flash, interval, beam, dip, nearest, air, eyes, checks, ok}  등대   cad.lighthouses() → 저장한 계산
 cad.hammock({distance(나무 사이 m), groundRise(오른쪽 땅이 높은 정도 m), length(해먹 길이 m), angle(매는 줄의 각 °)와 seat(앉는 높이 m) → 매는 높이, 또는 height(매는 높이 m)와 seat → 각, 또는 height와 strap(매는 줄 길이 m) → 매단 그대로, ridge(등줄 길이 m), ridgeBreaking(kN), load(몸무게 kg), hammockMass(kg), contact(몸이 닿는 폭 m), impact(털썩 앉는 배수), breaking(줄이 끊어지는 힘 kN), knot(매듭에서 남는 힘 %), safety, stretch(끊어질 때까지 늘어나는 %), strapWidth(mm), tree(나무 지름 mm), treeStrength(MPa), treeSafety, minSeat·maxSeat·reach(m), save}) → {height, heightRight, angle, strap, strapLoaded, seat, pull(줄 하나 N), side, down, peak, span, sag, ridgePull, treeStress, barkPressure, angleRange, angles, distances, checks, ok}  해먹   cad.hammocks() → 저장한 계산
+cad.fountain({height(바라는 물 높이 m), nozzles(노즐 수), d(구멍 지름 mm), nozzle('cone'|'tube'|'plate'), angle(수평에서 °), above(수면에서 노즐까지 m), pumpHead(펌프의 가장 높은 양정 m)와 pumpFlow(가장 많은 유량 L/min) → 그 펌프로 오르는 높이, 안 넣으면 필요한 펌프, pumpPower(W), efficiency(%), length(관 길이 m), pipe(관 안지름 mm), surface(관 안쪽 면), rough(mm), K(굽힘과 밸브), maxSpeed(관 속 빠르기 한계 m/s), hours(하루에 켜는 시간), edge(노즐에서 연못 가장자리까지 m), wind(m/s), drop(물방울 지름 mm), area(수면 넓이 m²), maxFall(수면이 낮아져도 되는 정도 mm), save}) → {height, flow(L/min), head(m), power(W), energy(한 달 kWh), jetSpeed, nozzlePressure(kPa), pipeLoss, pipeSpeed, noAirHeight, time, waterInAir(L), landing, windLanding, fit, holes, heights 또는 nozzleCounts, checks, ok}  분수   cad.fountains() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -28602,6 +28709,8 @@ function scriptAPI(logf) {
     lighthouses(list) { return calcList('lth', 'lighthouses', list); },
     hammock(o) { sync(); const r = hmkCalcScript(o); if (o.save) stale = true; return r; }, // 해먹: 매는 높이와 줄이 받는 힘
     hammocks(list) { return calcList('hmk', 'hammocks', list); },
+    fountain(o) { sync(); const r = ftnCalcScript(o); if (o.save) stale = true; return r; }, // 분수: 물줄기 높이와 펌프
+    fountains(list) { return calcList('ftn', 'fountains', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -32658,6 +32767,7 @@ function command(c) {
     case 'gjgcalc': return openCalc(CALC.gjg);
     case 'lthcalc': return openCalc(CALC.lth);
     case 'hmkcalc': return openCalc(CALC.hmk);
+    case 'ftncalc': return openCalc(CALC.ftn);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
