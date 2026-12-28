@@ -24125,6 +24125,106 @@ function gjgCalcScript(o) {
   const { k, c } = calcScript(CALC.gjg, 'handHoist', o && o.legs != null ? { ...o, legs: String(o.legs) } : o), r = cRd, { q } = c;
   return { name: k.name, ok: c.ok, checks: cChecks(c), mass: r(q.m), handForce: r(c.F), idealForce: r(c.F0), holdForce: r(c.hold), holds: !c.hold, advantage: r(c.gain), efficiency: r(c.eta), pulleyFactor: r(c.k), ropeForce: r(c.S), pull: r(c.Le), turns: r(c.turns), layers: c.wind ? c.wind.L.length : null, time: r(c.time), power: r(c.P), people: q.np * c.ends, beamForce: r(c.V), legForce: r(c.leg && c.leg.N), falls: c.falls.map(r), fewest: gjgBest(q), table: gjgTable(q).filter(x => x.c).map(x => ({ [q.sys === 'diff' ? 'small' : 'falls']: r(x.v), mass: r(x.c.q.m), ropeForce: r(x.c.S), handForce: r(x.c.F), pull: r(x.c.Le), time: r(x.c.time), ok: x.c.ok })) };
 }
+// ---------------------------------------------------------------- 등대 계산 (불빛이 보이는 거리, 계산 창 틀 CALC)
+// state.lightcalcs = [{name, Hf, tide, he, Dt, V, kr, bg, Et, src, I, dv, Fl, ds, hs, f, h, w, n, Tr, tau, sc, fl, tf, au, al}] — 숫자 칸은 변수 수식 가능
+// 지구 반지름은 공기가 빛을 굽히는 만큼 키움: R = 6371 km ÷ (1 − kr). 밝기는 알라르 식 E = I·e^(−σd) ÷ d², σ = −ln 0.05 ÷ 가시거리. 안에서는 m·cd·lx·rad
+const LTH_SRC = [['I', '빛 세기를 직접 넣음'], ['drum', '사방으로 비추는 렌즈 (통 모양)'], ['rot', '도는 렌즈 (판 여러 장)']], LTH_FL = [['fixed', '계속 켜 둠'], ['flash', '깜빡임']], LTH_AU = [['hor', '바다 끝(수평선)에 맞춤'], ['deg', '각을 직접 넣음']];
+const LTH_BG = { dark: ['밤, 둘레가 어두움', 2e-7, 0.2], some: ['밤, 둘레에 불빛이 조금', 2e-6, 0.2], much: ['밤, 도시 불빛이 많음', 2e-5, 0.2], day: ['해가 뜬 낮', 1e-3, 0.1], custom: ['직접 입력', 0, 0.2] }; // 눈에 겨우 보이는 조도 lx, 깜빡임 식의 시간 상수 초
+const LTH_DEF = { Hf: 40, tide: 0, he: 4, Dt: 30, V: 18.52, kr: 0.13, bg: 'dark', Et: 2e-7, src: 'I', I: 100000, dv: 3, Fl: 20000, ds: 20, hs: 20, f: 500, h: 700, w: 500, n: 4, Tr: 30, tau: 0.8, sc: 0.75, fl: 'fixed', tf: 0.5, au: 'hor', al: 0 };
+const LTH_NM = 1852, lthSig = V => -Math.log(0.05) / V;
+function lthIn(k) {
+  const pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), q = { src: k.src, tide: cNum(k, 'tide', '밀물로 높아지는 물 높이 (m)', 0, 50) }; q.H = pos('Hf', '불빛 높이 (바다에서, m)', 5000) - q.tide; if (!(q.H > 0)) throw new Error('불빛이 밀물보다 높아야 합니다');
+  q.he = cNum(k, 'he', '보는 눈 높이 (바다에서, m)', 0, 5000); q.Dt = pos('Dt', '바라는 거리 (km)', 500) * 1e3; q.V = pos('V', '가시거리 (km)', 500) * 1e3; q.R = 6371e3 / (1 - cNum(k, 'kr', '빛이 굽는 정도 (굴절 계수)', -0.5, 0.5)); [, q.Et, q.ta] = LTH_BG[k.bg]; if (k.bg === 'custom') q.Et = pos('Et', '눈에 겨우 보이는 조도 (lx)', 10);
+  if (k.src === 'I') { q.I0 = pos('I', '빛 세기 (cd)', 1e11); q.dv = pos('dv', '빛다발의 위아래 퍼짐 (°)', 180) * DEG; }
+  else {
+    const mm = (p, l) => pos(p, l, 1e4) / 1e3, Fl = pos('Fl', '전구의 빛의 양 (lm)', 1e8), ds = mm('ds', '빛나는 곳의 지름 (mm)'), hs = mm('hs', '빛나는 곳의 높이 (mm)'), f = mm('f', '렌즈 초점 거리 (mm)'), h = mm('h', '렌즈 높이 (mm)'), tau = pos('tau', '렌즈를 지나고 남는 빛의 비율', 1); if (ds >= f || hs >= f) throw new Error('빛나는 곳이 초점 거리보다 작아야 합니다');
+    q.L = Fl / (Math.PI ** 2 * ds * hs); q.dv = 2 * Math.atan(hs / 2 / f); let w = ds;
+    if (k.src === 'rot') { w = mm('w', '렌즈 판 하나의 폭 (mm)'); q.n = cInt(k, 'n', '렌즈 판 수', 1, 24); q.Tr = pos('Tr', '등이 한 바퀴 도는 시간 (초)', 3600); if (q.n > 2 && w > 2 * f * Math.tan(Math.PI / q.n) * (1 + 1e-9)) throw new Error(`렌즈 판이 서로 겹칩니다 — 판 폭을 ${bjF(Math.floor(2e3 * f * Math.tan(Math.PI / q.n)))} mm 이하로 하세요`); q.dh = 2 * Math.atan(ds / 2 / f); }
+    q.I0 = q.L * w * h * tau;
+  }
+  if (k.src === 'rot') { q.tf = q.Tr * q.dh / (2 * Math.PI); q.gap = q.Tr / q.n; } else if (k.fl === 'flash') q.tf = pos('tf', '한 번 켜져 있는 시간 (초)', 3600);
+  q.fk = q.tf ? q.tf / (q.ta + q.tf) : 1; q.sc = pos('sc', '때와 낡음을 셈한 비율', 1); q.Ie = q.I0 * q.fk * q.sc; q.dip = lthDip(q.R, q.H); q.aim = k.au === 'deg' ? cNum(k, 'al', '빛다발을 아래로 숙인 각 (°)', -45, 90) * DEG : q.dip; return q;
+}
+const lthDip = (R, h) => Math.atan2(Math.sqrt(h * (2 * R + h)), R), lthHor = (R, h) => R * lthDip(R, h); // 높이 h에서 바다 끝을 내려다보는 각, 바다 끝까지 거리
+const lthSlant = (q, s) => Math.hypot(q.H - q.he, 2 * Math.sqrt((q.R + q.H) * (q.R + q.he)) * Math.sin(s / 2 / q.R)); // 불빛에서 눈까지 곧은 거리
+const lthDep = (q, s) => Math.atan2(q.H - q.he + 2 * (q.R + q.he) * Math.sin(s / 2 / q.R) ** 2, (q.R + q.he) * Math.sin(s / q.R)); // 불빛에서 눈을 내려다보는 각
+function lthReach(I, V, Et) { // 빛 세기 I가 조도 Et로 떨어지는 거리 (m)
+  const g = lthSig(V), t = Math.log(I / Et); let lo = -30, hi = 30; for (let i = 0; i < 90; i++) { const u = (lo + hi) / 2; if (t - g * Math.exp(u) - 2 * u > 0) lo = u; else hi = u; } return Math.exp(lo);
+}
+function lthLum(q, V = q.V) { const L = lthReach(q.Ie, V, q.Et), d = q.H - q.he; return L <= Math.abs(d) ? 0 : 2 * q.R * Math.asin(Math.min(1, Math.sqrt((L * L - d * d) / (q.R + q.H) / (q.R + q.he)) / 2)); }
+function lthNeedI(q, V = q.V) { const L = lthSlant(q, q.Dt), v = Math.log(q.Et * L * L / (q.fk * q.sc)) + lthSig(V) * L; return v > Math.log(1e11) ? Infinity : Math.exp(v); } // 바라는 거리에서 보이려면 필요한 빛 세기 (깜빡임·낡음을 셈하기 전)
+function lthNear(q) { // 빛다발에 들어오기 시작하는 거리. 들어오지 않으면 null
+  const end = lthHor(q.R, q.H) + lthHor(q.R, q.he), hf = q.dv / 2, up = q.he >= q.H, s1 = up ? end : Math.min(end, q.R * Math.acos((q.R + q.he) / (q.R + q.H))), a = up ? q.aim - hf : q.aim + hf, ok = s => up ? lthDep(q, s) >= a : lthDep(q, s) <= a; // 눈이 낮으면 멀수록 각이 작아지고, 높으면 커짐
+  if (!ok(s1)) return null; let lo = 0, hi = s1; if (ok(1e-6)) return 0; for (let i = 0; i < 80; i++) { const m = (lo + hi) / 2; if (ok(m)) hi = m; else lo = m; } return hi;
+}
+function lthCalc(k) {
+  const q = lthIn(k), de = lthHor(q.R, q.he), Dg = lthHor(q.R, q.H) + de, Dl = lthLum(q), rest = q.Dt - de, needH = rest > 0 ? 2 * q.R * Math.sin(rest / 2 / q.R) ** 2 / Math.cos(rest / q.R) : 0, off = Math.abs(lthDep(q, Math.min(q.Dt, Dg)) - q.aim);
+  const row = (id, val, need) => ({ id, val, need, s: need > 0 ? val / need : Infinity, ok: val >= need * (1 - 1e-9) }), rows = [row('geo', Dg / 1e3, q.Dt / 1e3), row('lum', Dl / 1e3, q.Dt / 1e3), row('beam', q.dv / 2 / DEG, off / DEG < 1e-9 ? 0 : off / DEG)];
+  return { q, de, dl: Dg - de, Dg, Dl, D: Math.min(Dg, Dl), needH, needI: lthNeedI(q), near: lthNear(q), nom: lthReach(q.Ie, 10 * LTH_NM, 2e-7), E: q.Ie * Math.exp(-lthSig(q.V) * lthSlant(q, q.Dt)) / lthSlant(q, q.Dt) ** 2, rows, ok: rows.every(r => r.ok) };
+}
+const LTH_AIR = [[0.05, '짙은 안개'], [0.2, '두꺼운 안개'], [0.5, '보통 안개'], [1, '옅은 안개'], [2, '아주 옅은 안개'], [4, '뿌연 하늘'], [10, '조금 뿌연 하늘'], [20, '맑은 하늘'], [50, '아주 맑은 하늘']], LTH_EYE = [0, 1.5, 3, 5, 10, 15, 20, 30];
+const lthI = v => v === Infinity ? '∞' : `${bjF(v)} cd`, lthD = m => m < 1e3 ? `${bjF(m)} m` : `${bjF(m / 1e3)} km`, lthNM = m => `${lthD(m)} (${bjF(m / LTH_NM)} NM)`;
+const LTH_VH = ['가시거리 (km)', '하늘 모습', '빛이 닿는 거리 (km)', '불빛이 보이는 거리 (km)', '바라는 거리에 필요한 빛 세기 (cd)'], LTH_EH = ['눈 높이 (m)', '바다 끝까지 거리 (km)', '높이로 보이는 거리 (km)', '불빛이 보이는 거리 (km)'];
+function lthAir(c) { // 가시거리별: 지금 값도 끼움
+  const { q } = c, v0 = q.V / 1e3, L = LTH_AIR.map(([v, t]) => ({ v, t, on: Math.abs(v - v0) < 1e-9 * v })); if (!L.some(r => r.on)) L.push({ v: v0, t: '지금 넣은 값', on: true });
+  return L.sort((a, b) => a.v - b.v).map(r => { const V = r.v * 1e3, Dl = lthLum(q, V), I = lthNeedI(q, V); return { ...r, Dl, D: Math.min(Dl, c.Dg), I, ok: Math.min(Dl, c.Dg) >= q.Dt * (1 - 1e-9) }; });
+}
+function lthEyes(c) { const { q } = c; return [...new Set([...LTH_EYE, q.he])].sort((a, b) => a - b).map(v => { const z = { ...q, he: v }, de = lthHor(q.R, v), Dg = lthHor(q.R, q.H) + de, D = Math.min(Dg, lthLum(z)); return { v, on: v === q.he, de, Dg, D, ok: D >= q.Dt * (1 - 1e-9) }; }); }
+const lthVR = r => [bjF(r.v), r.t, bjF(r.Dl / 1e3), bjF(r.D / 1e3), r.I === Infinity ? '∞' : bjF(r.I)], lthER = r => [r.v, r.de / 1e3, r.Dg / 1e3, r.D / 1e3].map(bjF);
+function lthSVG(c) { // 보는 줄(바다 끝을 스치는 줄)을 가로로 놓은 그림. 거리는 비율대로, 높이는 크게 키움
+  const { q } = c, r1 = v => +v.toFixed(1), end = Math.max(c.Dg, q.Dt), X = d => 60 + 520 * d / end, y0 = 66, m = Math.max(c.dl, end - c.dl) ** 2, Y = d => y0 + 84 * (d - c.dl) ** 2 / m, tx = (x, y, s, an = 'middle') => `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${an}">${esc(s)}</text>`;
+  const pad = 40 * end / 520, sea = Array.from({ length: 61 }, (_, i) => { const d = -pad + (end + 2 * pad) * i / 60; return `${r1(X(d))} ${r1(Math.min(205, Y(d)))}`; });
+  const xs = X(q.Dt), ys = Y(q.Dt), eye = ys - 84 * c.de ** 2 / m, lit = Math.min(c.D, end), see = c.D >= q.Dt * (1 - 1e-9);
+  return `<div class="shg"><figure><figcaption><span>불빛이 바다 끝을 스쳐 가는 모습</span> · <span>높이는 크게 키워 그림</span></figcaption><svg viewBox="0 0 640 235" translate="no" aria-hidden="true" id="lthFig"><path class="shS" d="M${sea.join('L')}V215H20Z"/>`
+    + `<path class="shP" stroke="currentColor" stroke-width="7" d="M60 ${r1(Y(0))}V${y0}"/><circle cx="60" cy="${y0}" r="7" class="shD"/>${tx(60, 48, `${bjF(q.H)} m`)}`
+    + `<path stroke="#e8a200" stroke-width="4" opacity=".75" d="M60 ${y0}H${r1(X(lit))}"/><path class="shL" stroke-dasharray="4 4" d="M60 ${y0}H620"/>`
+    + `<path class="shP" fill="none" stroke="currentColor" stroke-width="2.5" d="M${r1(xs - 15)} ${r1(ys - 5)}h30l-5 8h-20zM${r1(xs)} ${r1(ys - 5)}V${r1(Math.min(ys - 6, eye))}"/><circle cx="${r1(xs)}" cy="${r1(eye)}" r="4" fill="${see ? '#1a9c50' : '#d33'}"/>${tx(Math.min(xs, 600), Math.min(eye, ys - 6) - 12, `${bjF(q.he)} m`)}${tx(Math.min(xs, 590), Math.min(ys + 22, 210), `${bjF(q.Dt / 1e3)} km`)}`
+    + `<path class="shP" stroke="currentColor" d="M${r1(X(c.dl))} ${y0 - 7}v14"/>${tx(X(c.dl), y0 - 14, `${bjF(c.dl / 1e3)} km`)}${tx(320, 231, `${bjF(c.D / 1e3)} km = ${bjF(c.D / LTH_NM)} NM`)}</svg></figure></div>`;
+}
+CALC.lth = {
+  key: 'lightcalcs', pre: 'LH', def: LTH_DEF, blank: new Set(), sel: { src: LTH_SRC, fl: LTH_FL, au: LTH_AU, bg: Object.entries(LTH_BG).map(([a, b]) => [a, b[0]]) }, calc: lthCalc, title: '등대 계산', csv: 'draftline-lighthouse.csv', i: 0, msg: '',
+  words: ['계산할 등대', '등대 계산 추가', '등대 이름', '이 등대 계산 지우기', '불빛 높이와 보는 눈 높이, 빛의 세기와 안개로 등대 불빛이 얼마나 멀리서 보이는지 계산합니다. [등대 계산 추가]를 누르세요.'],
+  checks: { geo: ['높이로 보이는 거리', 'km'], lum: ['빛이 닿는 거리', 'km'], beam: ['빛다발 안에 드는 각', '°'] },
+  form(k) {
+    const I = k.src === 'I', rot = k.src === 'rot';
+    return [['불빛과 보는 사람', [['Hf', '불빛 높이 (바다에서, m)'], ['tide', '밀물로 높아지는 물 높이 (m)'], ['he', '보는 눈 높이 (바다에서, m)'], ['Dt', '바라는 거리 (km)']]],
+      ['하늘과 둘레 밝기', [['V', '가시거리 (km)'], ['bg', '보는 때와 둘레 불빛', this.sel.bg], ...(k.bg === 'custom' ? [['Et', '눈에 겨우 보이는 조도 (lx)']] : []), ['kr', '빛이 굽는 정도 (굴절 계수)']]],
+      ['등대의 빛', [['src', '빛 세기를 정하는 방법', LTH_SRC], ...(I ? [['I', '빛 세기 (cd)'], ['dv', '빛다발의 위아래 퍼짐 (°)']] : [['Fl', '전구의 빛의 양 (lm)'], ['ds', '빛나는 곳의 지름 (mm)'], ['hs', '빛나는 곳의 높이 (mm)'], ['f', '렌즈 초점 거리 (mm)'], ['h', '렌즈 높이 (mm)'], ...(rot ? [['w', '렌즈 판 하나의 폭 (mm)'], ['n', '렌즈 판 수'], ['Tr', '등이 한 바퀴 도는 시간 (초)']] : []), ['tau', '렌즈를 지나고 남는 빛의 비율']]), ...(rot ? [] : [['fl', '켜는 방식', LTH_FL], ...(k.fl === 'flash' ? [['tf', '한 번 켜져 있는 시간 (초)']] : [])]), ['sc', '때와 낡음을 셈한 비율'], ['au', '빛다발의 방향', LTH_AU], ...(k.au === 'deg' ? [['al', '빛다발을 아래로 숙인 각 (°)']] : [])]]];
+  },
+  info(k, c) {
+    const { q } = c, dg = v => `${bjF(v / DEG)}°`;
+    return [['높이로 보이는 거리', lthNM(c.Dg)], ['빛이 닿는 거리', lthNM(c.Dl)], ['불빛에서 바다 끝까지', lthNM(c.dl)], ['눈에서 바다 끝까지', lthNM(c.de)], ['바라는 거리에 필요한 불빛 높이', `${bjF(c.needH + q.tide)} m`], ['바라는 거리에 필요한 빛 세기', lthI(c.needI)], ...(q.L ? [['렌즈가 모은 빛 세기', lthI(q.I0)]] : []), ['눈이 느끼는 빛 세기', lthI(q.Ie)], ...(q.tf ? [['깜빡여서 남는 비율', `${bjF(q.fk * 100)} %`]] : []), ...(q.gap ? [['불빛이 켜져 있는 시간', `${bjF(q.tf)} s`], ['불빛이 되돌아오는 시간', `${bjF(q.gap)} s`], ['빛다발의 좌우 퍼짐', dg(q.dh)]] : []), ...(q.L ? [['빛다발의 위아래 퍼짐', dg(q.dv)]] : []), ['표준 빛 거리 (가시거리 10 NM)', `${bjF(c.nom / LTH_NM)} NM`], ['바라는 거리에서 눈에 오는 조도', `${c.E < 1e-99 ? 0 : c.E.toExponential(2)} lx`], ['바다 끝을 내려다보는 각', dg(q.dip)], ['빛다발이 닿기 시작하는 거리', c.near == null ? '–' : lthD(c.near)]];
+  },
+  out(k, c) {
+    const { q } = c, ck = this.checks, E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, A = lthAir(c), B = lthEyes(c), bold = (r, L) => r.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L, [g, l] = c.rows, u = lthFit(k, c);
+    return `<p class="hint" id="lthMain"><b>${cIt('불빛이 보이는 거리', lthNM(c.D))}</b> · <span>${c.Dg <= c.Dl ? '더 멀리는 바다 끝에 가려 보이지 않습니다' : '더 멀리는 빛이 약해 보이지 않습니다'}</span></p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>등대 검사</th>${['계산값', '필요한 값', '여유 배수'].map(t => `<th style="text-align:right">${t}</th>`).join('')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${ck[r.id][0]}</td><td class="n">${cLim(r.val, ck[r.id][1])}</td><td class="n">${cLim(r.need, ck[r.id][1])}</td><td class="n">${bjS(r.s)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (u ? `<p class="hint" id="cBest">${[...('Hf' in u ? [cIt('필요한 불빛 높이', `${u.Hf} m`)] : []), ...('I' in u ? [cIt('필요한 빛 세기', `${u.I} cd`)] : [])].join(' · ')} <button class="btn" id="cUse">이 값으로 정하기</button></p>` : '')
+      + (!l.ok && c.needI === Infinity ? E('lthFog', '이 안개에서는 빛을 아무리 세게 해도 바라는 거리에서 보이지 않습니다 — 소리나 전파 신호가 필요합니다.') : !l.ok && k.src !== 'I' ? E('lthLens', '렌즈가 모은 빛이 모자랍니다 — 렌즈를 크게 하거나, 빛의 양이 많고 빛나는 곳이 작은 전구를 쓰세요.') : '')
+      + (c.rows[2].ok ? '' : E('lthAim', '바라는 거리의 배가 빛다발을 벗어납니다 — 빛다발의 방향을 바다 끝에 맞추거나 위아래로 더 퍼지게 하세요.')) + (q.tf && q.tf < 0.1 ? E('lthShort', '한 번 비추는 시간이 0.1초보다 짧아 놓치기 쉽습니다 — 천천히 돌리거나 더 오래 켜세요.') : '')
+      + lthSVG(c) + wnTb('lthV', LTH_VH, A.map(r => bold(r, lthVR(r))), A.map(r => cVd(r.ok))) + wnTb('lthE', LTH_EH, B.map(r => bold(r, lthER(r))), B.map(r => cVd(r.ok)));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x ? '합격' : '불합격', ck = this.checks;
+    return '\ufeff등대 검사,계산값,필요한 값,단위,여유 배수,목표 판정\n' + c.rows.map(r => [ck[r.id][0], bjF(r.val), bjF(r.need), ck[r.id][1], r.s > 1e9 ? '∞' : bjF(r.s), o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ['불빛이 보이는 거리', lthNM(c.D)], ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + `\n\n${LTH_VH.join(',')},목표 판정\n` + lthAir(c).map(r => [...lthVR(r), o(r.ok)].join(',')).join('\n') + `\n\n${LTH_EH.join(',')},목표 판정\n` + lthEyes(c).map(r => [...lthER(r), o(r.ok)].join(',')).join('\n');
+  },
+  use(k) { const u = lthFit(k, lthCalc(k)); if (u) Object.assign(k, u); },
+  hint: () => ['높이로 보이는 거리는 지구가 둥글어 바다 끝에 가리는 거리이고, 빛이 닿는 거리는 안개와 거리로 약해진 빛이 눈에 겨우 보이는 거리입니다. 둘 가운데 짧은 쪽이 실제로 보이는 거리입니다. 불빛 높이는 탑 높이가 아니라 바다에서 등까지의 높이입니다.', '가시거리는 낮에 큰 물체가 겨우 보이는 거리이며, 기상 정보에 나오는 값을 넣으세요. 등대표에 적는 빛 거리는 가시거리 10해리로 셈한 값입니다.', '겨우 보이는 조도는 어두운 밤 2e-7 lx, 둘레에 불빛이 있으면 그 10배나 100배, 낮에는 1e-3 lx로 봅니다. 짧게 깜빡이는 빛은 계속 켜진 빛보다 약하게 느껴지므로 그만큼 줄여 셈합니다. 색유리를 쓰면 지나고 남는 비율만큼 빛 세기를 줄여 넣으세요.', '렌즈의 빛 세기는 빛나는 곳의 밝기에 렌즈 넓이를 곱한 값입니다. 빛나는 곳은 고르게 빛나는 작은 원기둥으로 보고, 렌즈가 완전히 초점을 맞춘다고 봅니다. LED처럼 한쪽으로만 비추는 등은 제조사의 빛 세기를 직접 넣으세요.', '빛다발은 퍼짐 각 안에서 고르게 밝다고 봅니다. 공기가 빛을 굽히는 정도는 날씨와 물 온도에 따라 달라지고, 파도와 배의 흔들림, 창틀 그림자, 하늘에 비친 불빛은 보지 않습니다. 실제 항로표지는 관계 기관의 기준과 측정으로 정하고, 이 값으로 항해하지 마세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+function lthFit(k, c) { // 바라는 거리에 모자라는 높이와 빛 세기를 알맞게 올린 값. 고칠 것이 없으면 null
+  const up = v => { const p = 10 ** (Math.floor(Math.log10(v)) - 2); return +(Math.ceil(v / p - 1e-9) * p).toPrecision(3); }, u = {}, { q } = c; if (!c.rows[0].ok) { const v = up(c.needH + q.tide); if (v <= 5000) u.Hf = v; }
+  if (k.src === 'I') { const H = 'Hf' in u ? u.Hf - q.tide : q.H, n = lthNeedI({ ...q, H }); if (n > q.I0 * (1 + 1e-9) && n < 9e10) u.I = up(n); } return Object.keys(u).length ? u : null;
+}
+CALC.lth.args = { height: 'Hf', tide: 'tide', eye: 'he', target: 'Dt', visibility: 'V', refraction: 'kr', background: 'bg', threshold: 'Et', source: 'src', intensity: 'I', beam: 'dv', lumens: 'Fl', lampWidth: 'ds', lampHeight: 'hs', focal: 'f', lensHeight: 'h', lensWidth: 'w', panels: 'n', turn: 'Tr', lensEff: 'tau', keep: 'sc', light: 'fl', flash: 'tf', tilt: 'al' };
+CALC.lth.fix = (q, bad, o) => {
+  const no = (L, why) => { for (const a of L) if (o[a] != null) bad(`${a} — ${why}`); }, s = q.src || 'I', lens = ['lumens', 'lampWidth', 'lampHeight', 'focal', 'lensHeight', 'lensEff'], rot = ['lensWidth', 'panels', 'turn'];
+  if (s === 'I') no([...lens, ...rot], "source:'I'에서는 쓰지 않는 항목입니다"); else no(['intensity', 'beam'], "source:'I'에서만 쓰는 항목입니다"); if (s === 'drum') no(rot, "source:'rot'에서만 쓰는 항목입니다"); if (s === 'rot') no(['light', 'flash'], "source:'rot'에서는 쓰지 않는 항목입니다");
+  if ('tf' in q) { if (q.fl === 'fixed') bad("flash — light:'flash'에서만 쓰는 항목입니다"); q.fl = 'flash'; } if ('Et' in q) { if (q.bg && q.bg !== 'custom') bad('threshold — background와 함께 쓸 수 없습니다'); q.bg = 'custom'; } if ('al' in q) q.au = 'deg';
+};
+function lthCalcScript(o) {
+  const { k, c } = calcScript(CALC.lth, 'lighthouse', o), r = cRd, { q } = c, km = v => r(v / 1e3);
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), need: r(x.need), margin: r(x.s), ok: x.ok }])), range: km(c.D), geographic: km(c.Dg), luminous: km(c.Dl), limitedBy: c.Dg <= c.Dl ? 'height' : 'light', horizon: km(c.dl), eyeHorizon: km(c.de), needHeight: r(c.needH + q.tide), needIntensity: r(c.needI), intensity: r(q.I0), effective: r(q.Ie), nominal: r(c.nom / LTH_NM), illuminance: r(c.E), flash: r(q.tf), interval: r(q.gap), beam: r(q.dv / DEG), dip: r(q.dip / DEG), nearest: c.near == null ? null : km(c.near), air: lthAir(c).map(x => ({ visibility: r(x.v), luminous: km(x.Dl), range: km(x.D), needIntensity: r(x.I), ok: x.ok })), eyes: lthEyes(c).map(x => ({ eye: r(x.v), horizon: km(x.de), geographic: km(x.Dg), range: km(x.D), ok: x.ok })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -26069,6 +26169,7 @@ cad.flywheelCalc({work(J), perMin, workPct(힘쓰는 시간 %) 또는 torque:[[�
 cad.clutchCalc({kind:'disk'|'cone'|'cal'|'drum'|'band', mode:'brake'|'clutch'|'hold', hold(버틸 토크 N·m), target, force(N)   disk·cone·cal: od, id(mm), faces, angle(원뿔 반각°), pad(패드 각°), state:'wear'|'even'   drum: drum(지름), width, from, to(°), pin, arm(mm), shoes:'lt'|'2l'   band: drum, width, wrap(°)   J(kg·m²), rpm, rpm2, load(N·m), maxTime(초), motorJ, motorTorque   mass(kg), area(m²), cooling(W/m²K), cp, ambient(°C), perHour   material:'mold'|'pad'|'sint'|'cermet'|'cotton'|'paper'|'wsint' 또는 mu·pressure(MPa)·maxTemp(°C), 또는 bodies:[함께 도는 바디], save}) → {torque, reverseTorque, pressure, maxForce, needForce, time, turns, heat(J), endRpm, rise, maxTemp, minTemp, checks, ok}  클러치·브레이크   cad.clutchCalcs() → 저장한 계산
 cad.winchCalc({mass(kg), slope(비탈 각°, 90 = 똑바로), resistance, travel(m), speed(m/분), accelTime(초), rope(로프 지름 mm), construction:'6x19f'|'6x19i'|'6x36f'|'6x36i'|'19x7', grade:1770|1960|2160 또는 breaking(kN)·ropeMass(kg/m), safety, falls(가닥 수), guides, sheaveEff, sheave(mm), sheaveRatio, drum, width, flange(mm), face:'groove'|'smooth', deadWraps, drumRatio, distance(mm), wall(mm), yield(MPa), gearEff, motorRpm, motorPower(kW), 또는 bodies:[들어 올릴 바디], save}) → {lineForce(N), breaking, torque, drumRpm, power(kW), ratio, brakeTorque, ropeLength, layers, needFlange, stretch, best:{rope, drum, flange}, checks, ok}  와이어로프·윈치   cad.winchCalcs() → 저장한 계산
 cad.handHoist({mass(짐 kg — 안 넣으면 들 수 있는 가장 무거운 짐을 구함), system:'two'(거중기, 양 끝을 당김)|'one'(겹도르래)|'step'(움직도르래를 이음)|'diff'(차동 도르래), falls(짐을 매단 가닥 수, 'step'이면 움직도르래 수), guides(방향만 바꾸는 도르래 수), height(m), block(움직이는 도르래 무게 kg), pulley·pin(도르래와 축 지름 mm), friction(축의 마찰 계수), bendLoss(로프가 굽으며 잃는 힘 %), 차동이면 big·small(mm), rope(mm), breaking(kN), safety, windlass:'yes'|'no', drum·width·axle·handle(mm), deadWraps, gear, gearEff, turnRate(바퀴/분) 또는 pullSpeed(m/분), people(끝 하나에 붙는 사람), handForce(N), handPower(W), legs:3|4, legLength(m), legAngle(°), legDiameter·legWall(mm), legMaterial:'wood'|'steel'|'al' 또는 legE·legStrength(MPa), 또는 bodies:[들어 올릴 바디], save}) → {mass, handForce(N), idealForce, holdForce, holds(손을 놓아도 멈춤), advantage, efficiency, ropeForce, pull(m), turns, layers, time(초), power(W), beamForce, legForce, falls, fewest, table, checks, ok}  거중기   cad.handHoists() → 저장한 계산
+cad.lighthouse({height(불빛 높이, 바다에서 m), eye(보는 눈 높이 m), target(바라는 거리 km), tide(밀물 m), visibility(가시거리 km), refraction(굴절 계수), background:'dark'|'some'|'much'(밤, 둘레 불빛)|'day' 또는 threshold(겨우 보이는 조도 lx), source:'I'(빛 세기를 직접)|'drum'(사방으로 비추는 렌즈)|'rot'(도는 렌즈), intensity(cd), beam(위아래 퍼짐 °), 렌즈면 lumens(lm), lampWidth·lampHeight(빛나는 곳 mm), focal·lensHeight(mm), lensEff, 도는 렌즈면 lensWidth(mm), panels, turn(한 바퀴 초), light:'fixed'|'flash', flash(켜져 있는 초), keep(때와 낡음 비율), tilt(아래로 숙인 각 °), save}) → {range(보이는 거리 km), geographic, luminous, limitedBy:'height'|'light', horizon, eyeHorizon, needHeight(m), needIntensity(cd), intensity, effective, nominal(해리), illuminance, flash, interval, beam, dip, nearest, air, eyes, checks, ok}  등대   cad.lighthouses() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -27563,6 +27664,8 @@ function scriptAPI(logf) {
     winchCalcs(list) { return calcList('winch', 'winchCalcs', list); },
     handHoist(o) { sync(); const r = gjgCalcScript(o); if (o.save) stale = true; return r; }, // 거중기: 도르래와 물레로 드는 손힘
     handHoists(list) { return calcList('gjg', 'handHoists', list); },
+    lighthouse(o) { sync(); const r = lthCalcScript(o); if (o.save) stale = true; return r; }, // 등대: 불빛이 보이는 거리
+    lighthouses(list) { return calcList('lth', 'lighthouses', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -31612,6 +31715,7 @@ function command(c) {
     case 'clutchcalc': return openCalc(CALC.clutch);
     case 'winchcalc': return openCalc(CALC.winch);
     case 'gjgcalc': return openCalc(CALC.gjg);
+    case 'lthcalc': return openCalc(CALC.lth);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
