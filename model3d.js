@@ -26322,6 +26322,122 @@ function sblCalcScript(o) {
   const { k, c } = calcScript(CALC.sbl, 'soapBubble', o), r = cRd, { q } = c, t = v => isFinite(v) ? r(v) : 'infinite';
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: t(x.val), limit: r(x.lim), ok: x.ok }])), diameter: r(q.D * 1e3), wand: r(q.w * 1e3), life: t(c.life), count: c.count, blowNeeded: r(c.vmin), drain: r(q.tau), pressure: r(8 * q.sig / q.D), mass: r(c.fall.m * 1e6), fallSpeed: r(c.fall.v), fallTime: r(q.H / c.fall.v), viscosity: r(q.mu), filmTemperature: r(c.air.Ts), evaporation: r(c.air.e * 1e9), glycerinFit: c.fit ? c.fit.gl : null, wands: c.wands.map(x => ({ wand: r(x.x), diameter: r(x.r.D * 1e3), life: t(x.r.life), count: x.r.count })), humidities: c.hums.map(x => ({ humidity: r(x.x), filmTemperature: r(x.Ts), evaporation: r(x.e * 1e9), life: t(x.life) })) };
 }
+// ---------------------------------------------------------------- 볼링 계산 (공이 휘는 길과 핀에 닿는 각, 계산 창 틀 CALC)
+// state.bowls = [{name, goal, hand, v, rpm, rot, tilt, board, ang, oil, mo, md, m, D, rg, tp, tol, amin, vmin}] — 숫자 칸은 변수 수식 가능
+// 공은 딱딱한 구: 미끄러지는 동안 마찰 μ·m·g가 닿는 점의 미끄럼 방향을 거스르고, 그 방향은 바뀌지 않아 구간마다 포물선. 미끄럼이 없어지면 곧게 구름(구름 저항 없음)
+// x = 파울 선에서 핀 쪽, y = 던지는 손 쪽 거터에서 안쪽으로 (왼손은 거울상). 안에서는 m·s·rad
+const BWL_GOAL = [['P', '공이 가는 길'], ['A', '포켓 출발 각'], ['B', '포켓 출발 판']], BWL_HAND = [['R', '오른손'], ['L', '왼손']];
+const BWL_DEF = { goal: 'P', hand: 'R', v: 27, rpm: 400, rot: 60, tilt: 15, board: 20, ang: -3.35, oil: 13, mo: 0.04, md: 0.16, m: 6.8, D: 217, rg: 65, tp: 17.5, tol: 1, amin: 4, vmin: 22 };
+const BWL_W = 1.0541, BWL_B = BWL_W / 39, BWL_X = 18.288, BWL_LEG = 7.26; // 레인 너비, 판 하나, 파울 선 ~ 1번 핀, 규정 최대 무게(kg)
+function bwlIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), g = k.goal, q = { goal: g, hand: k.hand };
+  q.v = pos('v', '놓을 때 빠르기 (km/h)', 50) / 3.6; q.rpm = N('rpm', '공의 회전수 (rpm)', 0, 700); q.rot = N('rot', '회전축이 돌아간 각 (°)', 0, 90) * Math.PI / 180; q.tilt = N('tilt', '회전축이 선 각 (°)', 0, 60) * Math.PI / 180;
+  if (g !== 'B') q.board = N('board', '출발하는 판 번호', 1, 39); if (g !== 'A') q.ang = N('ang', '출발 각 (°)', -8, 8) * Math.PI / 180;
+  q.oil = N('oil', '기름을 칠한 길이 (m)', 0, BWL_X); q.mo = pos('mo', '기름 구간 마찰 계수', 0.6); q.md = pos('md', '마른 구간 마찰 계수', 0.6);
+  q.m = pos('m', '볼링공 무게 (kg)', 12); q.R = pos('D', '볼링공 지름 (mm)', 250) / 2000; q.rg = pos('rg', '볼링공 회전 반지름 (mm)', 100) / 1000;
+  if (q.rg > q.R * Math.sqrt(2 / 3)) throw new Error('회전 반지름이 속 빈 공보다 큽니다 — 공 지름과 회전 반지름을 확인하세요');
+  q.tp = N('tp', '목표 핀 앞 판', 1, 39); q.tol = pos('tol', '목표 판의 허용 폭 (± 판)', 10); q.amin = N('amin', '필요한 들어가는 각 (°)', 0, 15); q.vmin = N('vmin', '필요한 핀 앞 빠르기 (km/h)', 0, 50);
+  return q;
+}
+// q.ang, q.board가 정해진 한 번 던지기. path = 그림에 쓸 점을 모을지. 핀까지 못 가면 null
+function bwlRun(q, path) {
+  const a = q.ang, k = 1 + q.R ** 2 / q.rg ** 2, w = q.rpm * Math.PI / 30, wh = w * Math.cos(q.tilt), wz = w * Math.sin(q.tilt);
+  let x = 0, y = (q.board - 0.5) * BWL_B, vx = q.v * Math.cos(a), vy = q.v * Math.sin(a), t = 0, lo = y, hi = y, xlo = 0, roll = null;
+  const wx0 = wh * (-Math.cos(q.rot) * Math.sin(a) - Math.sin(q.rot) * Math.cos(a)), wy0 = wh * (Math.cos(q.rot) * Math.cos(a) - Math.sin(q.rot) * Math.sin(a));
+  let ux = vx - q.R * wy0, uy = vy + q.R * wx0, U = Math.hypot(ux, uy); const ex = U > 1e-9 ? ux / U : 0, ey = U > 1e-9 ? uy / U : 0, pts = path ? [[x, y]] : null;
+  if (U <= 1e-9) { U = 0; roll = 0; }
+  const see = (yy, xx) => { if (yy < lo) { lo = yy; xlo = xx; } if (yy > hi) hi = yy; };
+  for (let i = 0; i < 5 && x < BWL_X - 1e-9; i++) {
+    const end = x < q.oil - 1e-9 ? Math.min(q.oil, BWL_X) : BWL_X, mu = x < q.oil - 1e-9 ? q.mo : q.md, ax = U ? -mu * MT_G * ex : 0, ay = U ? -mu * MT_G * ey : 0;
+    const tr = U ? U / (mu * MT_G * k) : Infinity, D = vx * vx + 2 * ax * (end - x), te = D >= 0 && vx + Math.sqrt(D) > 0 ? 2 * (end - x) / (vx + Math.sqrt(D)) : Infinity, dt = Math.min(tr, te);
+    if (!isFinite(dt)) return null;
+    const X = s => x + vx * s + ax * s * s / 2, Y = s => y + vy * s + ay * s * s / 2;
+    if (ay) { const s = -vy / ay; if (s > 0 && s < dt) see(Y(s), X(s)); }
+    if (path) for (let j = 1; j <= 24; j++) pts.push([X(dt * j / 24), Y(dt * j / 24)]);
+    const nx = tr <= te ? X(dt) : end; y = Y(dt); x = nx; vx += ax * dt; vy += ay * dt; t += dt; see(y, x);
+    if (U) { if (tr <= te) { U = 0; roll = x; } else U -= mu * MT_G * k * dt; }
+    if (vx <= 1e-6) return null;
+  }
+  if (x < BWL_X - 1e-9) return null;
+  const wx = (U * ey - vy) / q.R, wy = (vx - U * ex) / q.R, v = Math.hypot(vx, vy), E = q.m * v * v / 2 + q.m * q.rg ** 2 * (wx * wx + wy * wy + wz * wz) / 2, E0 = q.m * q.v ** 2 / 2 + q.m * q.rg ** 2 * w * w / 2;
+  return { t, y, board: y / BWL_B + 0.5, entry: Math.atan2(vy, vx) * 180 / Math.PI, v, roll, low: lo / BWL_B + 0.5, lowX: xlo, margin: Math.min(lo, BWL_W - hi), rpm: Math.hypot(wx, wy, wz) * 30 / Math.PI, E, E0, pts };
+}
+function bwlAim(q) { // 핀 앞에서 목표 판에 닿는 출발 각(rad). 각이 커질수록 도착 위치도 커짐. 없으면 null
+  const f = a => { const r = bwlRun({ ...q, ang: a }); return r && r.board - q.tp; }, D = 8 * Math.PI / 180;
+  let lo = -D, hi = D; const fl = f(lo), fh = f(hi); if (fl == null || fh == null || fl > 0 || fh < 0) return null;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2, v = f(m); if (v == null) return null; if (v < 0) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+const BWL_V = [20, 23, 26, 29, 32, 35], BWL_OIL = [9, 10.5, 12, 13.5, 15, 16.5];
+function bwlRow(z) { const r = bwlRun(z), a = bwlAim(z); return { r, aim: a == null ? null : a * 180 / Math.PI }; }
+function bwlCalc(k) {
+  const q = bwlIn(k);
+  if (q.goal === 'A') { const a = bwlAim(q); if (a == null) throw new Error('이 조건에서는 출발 각을 바꿔도 목표 판에 닿지 않습니다 — 출발하는 판이나 회전을 바꾸세요'); q.ang = a; }
+  if (q.goal === 'B') { const r = bwlRun({ ...q, board: 20 }); if (!r) throw new Error('공이 핀까지 가지 못합니다 — 빠르기나 마찰을 확인하세요'); q.board = 20 + q.tp - r.board; if (!(q.board >= 1 && q.board <= 39)) throw new Error('이 출발 각으로는 레인 안에서 출발해 목표 판에 닿을 수 없습니다 — 출발 각을 바꾸세요'); }
+  const r = bwlRun(q, true); if (!r) throw new Error('공이 핀까지 가지 못합니다 — 빠르기나 마찰을 확인하세요');
+  const row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim + 1e-6 : val >= lim - 1e-6 });
+  const rows = [row('pocket', Math.abs(r.board - q.tp), q.tol, '', true), row('entry', r.entry, q.amin, '°'), row('speed', r.v * 3.6, q.vmin, 'km/h'), row('gutter', r.margin * 1000, 0, 'mm'), row('weight', q.m, BWL_LEG, 'kg', true)];
+  const near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6), v].sort((a, b) => a - b), v = q.v * 3.6;
+  const speeds = near(BWL_V, v).map(x => ({ x, on: x === v, ...bwlRow({ ...q, v: x / 3.6 }) })), oils = near(BWL_OIL, q.oil).map(x => ({ x, on: x === q.oil, ...bwlRow({ ...q, oil: x }) }));
+  const aim = rows[0].ok ? null : bwlAim(q);
+  return { q, r, rows, ok: rows.every(x => x.ok), speeds, oils, aim: aim == null ? null : aim * 180 / Math.PI };
+}
+function bwlPins() { // 핀 10개의 가운데 [x, y(가운데 선 기준)] — 1번 핀이 앞, 간격 12인치
+  const s = 0.3048, P = []; for (let i = 0; i < 4; i++) for (let j = 0; j <= i; j++) P.push([BWL_X + i * s * Math.sqrt(3) / 2, (j - i / 2) * s]); return P;
+}
+function bwlToSketch(k) { // 위에서 본 레인 1:1 (mm): 레인 두 옆선, 파울 선, 기름 끝, 핀, 공이 가는 길
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const { q, r } = bwlCalc(k), bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1);
+  const x0 = bb ? bb.x1 + 500 : 0, Lp = BWL_X + 0.9, P = (x, y) => ({ x: +(x0 + x * 1000).toFixed(3), y: +((q.hand === 'L' ? BWL_W - y : y) * 1000).toFixed(3) }), line = (a, b, layer) => ({ type: 'line', a, b, layer });
+  return D.addEnts([line(P(0, 0), P(Lp, 0), lo), line(P(0, BWL_W), P(Lp, BWL_W), lo), line(P(0, 0), P(0, BWL_W), lo), ...(q.oil > 0 && q.oil < BWL_X ? [line(P(q.oil, 0), P(q.oil, BWL_W), lh)] : []),
+    ...bwlPins().map(p => ({ type: 'circle', c: P(p[0], BWL_W / 2 + p[1]), r: 60.3, layer: lo })), { type: 'pline', closed: false, layer: lo, pts: r.pts.filter((p, i, L) => !i || Math.hypot(p[0] - L[i - 1][0], p[1] - L[i - 1][1]) > 1e-6).map(p => P(p[0], p[1])) }]);
+}
+function bwlSVG(c) { // 위에서 본 레인 (가로와 세로의 배율이 다름)
+  const { q, r } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`;
+  const X = x => n(40 + 560 * x / (BWL_X + 0.9)), Y = y => n(30 + 180 * (q.hand === 'L' ? y : BWL_W - y) / BWL_W);
+  return `<div class="shg"><figure><figcaption><span>위에서 본 레인 (너비를 늘여 그림)</span><br><span>점선: 기름 끝과 가운데 선</span></figcaption><svg viewBox="0 0 640 240" translate="no" aria-hidden="true" id="bwlFig"><path class="shB" stroke-dasharray="none" d="M40 30H${X(BWL_X + 0.9)}M40 210H${X(BWL_X + 0.9)}M40 30V210"/><path class="shB" d="M40 120H600${q.oil > 0 && q.oil < BWL_X ? `M${X(q.oil)} 30V210` : ''}"/>`
+    + bwlPins().map(p => `<circle class="shD" cx="${X(p[0])}" cy="${Y(BWL_W / 2 + p[1])}" r="3.5"/>`).join('') + `<path class="shL" d="M${r.pts.map(p => `${X(p[0])} ${Y(Math.max(-0.06, Math.min(BWL_W + 0.06, p[1])))}`).join('L')}"/>${tx(40, 228, '0 m', 'start')}${q.oil > 0 && q.oil < BWL_X ? tx(X(q.oil), 228, `${bjF(q.oil)} m`) : ''}${tx(X(BWL_X), 228, '18.29 m')}</svg></figure></div>`;
+}
+const BWL_AH = ['놓을 때 빠르기 (km/h)', '핀 앞의 판 번호', '핀에 들어가는 각 (°)', '구르기 시작하는 거리 (m)', '포켓에 넣는 출발 각 (°)'], BWL_BH = ['기름을 칠한 길이 (m)', ...BWL_AH.slice(1)];
+const bwlDash = (v, f = bjF) => v == null ? '–' : f(v), bwlN = v => String(+v.toFixed(2));
+const bwlAR = x => { const g = x.r && x.r.margin < 0, r = g ? null : x.r; return [bwlN(x.x), g ? '거터 빠짐' : bwlDash(r && r.board, bwlN), bwlDash(r && r.entry, bwlN), r && r.roll != null ? bwlN(r.roll) : '–', bwlDash(x.aim, bwlN)]; };
+CALC.bwl = {
+  key: 'bowls', pre: 'BW', def: BWL_DEF, blank: new Set(), sel: { goal: BWL_GOAL, hand: BWL_HAND }, calc: bwlCalc, title: '볼링 계산', csv: 'draftline-bowling.csv', i: 0, msg: '',
+  words: ['계산할 투구', '투구 계산 추가', '투구 이름', '이 투구 계산 지우기', '던지는 빠르기와 회전, 레인의 기름으로 볼링공이 휘는 길과 핀에 닿는 각을 계산합니다. [투구 계산 추가]를 누르세요.'],
+  checks: { pocket: '포켓에서 벗어난 판 수', entry: '핀에 들어가는 각이 넉넉한지', speed: '핀 앞에서 빠르기가 남는지', gutter: '거터까지 남은 거리', weight: '공 무게가 규정 안인지' },
+  acts: [['레인을 스케치로', k => { bwlToSketch(k); closeSheet(); regen(); setView(); flash('레인과 공이 가는 길을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = bwlCalc({ ...k, goal: was }); k.board = +c.q.board.toFixed(2); k.ang = +(c.q.ang * 180 / Math.PI).toFixed(3); } catch (_) {} }, // 구할 값을 바꾸면 지금 모습에서 이어 감
+  form(k) {
+    const g = k.goal; return [['공과 던지기', [['goal', '볼링에서 구할 값', BWL_GOAL], ['hand', '던지는 손', BWL_HAND], ['v', '놓을 때 빠르기 (km/h)'], ['rpm', '공의 회전수 (rpm)'], ['rot', '회전축이 돌아간 각 (°)'], ['tilt', '회전축이 선 각 (°)'], ...(g === 'B' ? [] : [['board', '출발하는 판 번호']]), ...(g === 'A' ? [] : [['ang', '출발 각 (°)']])]],
+      ['레인과 볼링공', [['oil', '기름을 칠한 길이 (m)'], ['mo', '기름 구간 마찰 계수'], ['md', '마른 구간 마찰 계수'], ['m', '볼링공 무게 (kg)'], ['D', '볼링공 지름 (mm)'], ['rg', '볼링공 회전 반지름 (mm)']]],
+      ['바라는 값', [['tp', '목표 핀 앞 판'], ['tol', '목표 판의 허용 폭 (± 판)'], ['amin', '필요한 들어가는 각 (°)'], ['vmin', '필요한 핀 앞 빠르기 (km/h)']]]];
+  },
+  main(k, c) {
+    const { q, r } = c, L = [['핀 앞의 판 번호', bwlN(r.board)], ['핀에 들어가는 각', `${bwlN(r.entry)}°`], ['구르기 시작하는 거리', r.roll == null ? '–' : `${bwlN(r.roll)} m`], ['가장 바깥으로 간 판', bwlN(r.low)], ['핀 앞 빠르기', `${bwlN(r.v * 3.6)} km/h`]];
+    return k.goal === 'A' ? [['출발 각', `${bwlN(q.ang * 180 / Math.PI)}°`], ...L] : k.goal === 'B' ? [['출발하는 판 번호', bwlN(q.board)], ...L] : L;
+  },
+  info(k, c) {
+    const { r } = c; return [['가장 바깥에 닿는 거리', `${bwlN(r.lowX)} m`], ['핀까지 걸리는 시간', `${bwlN(r.t)} s`], ['핀 앞에서의 회전수', `${bjF(r.rpm)} rpm`], ['핀 앞의 운동 에너지', `${bjF(r.E)} J`], ['마찰로 잃은 에너지', `${bjF(r.E0 - r.E)} J`]];
+  },
+  out(k, c) {
+    const { r } = c, U = (x, v) => x.u ? `${bwlN(v)} ${x.u}` : bwlN(v), bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L;
+    return `<p class="hint" id="bwlMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>투구 검사</th><th style="text-align:right">계산값</th><th style="text-align:right">한계값</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(x => `<tr data-row="${x.id}"><td>${this.checks[x.id]}</td><td class="n">${U(x, x.val)}</td><td class="n">${x.le ? '≤' : '≥'} ${U(x, x.lim)}</td><td>${cVd(x.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.ok || c.rows[0].ok ? '' : c.aim != null ? `<p class="hint" id="cBest">${cIt('포켓에 넣는 출발 각', `${bwlN(c.aim)}°`)} <button class="btn" id="cUse">이 출발 각으로 정하기</button></p>` : `<p class="hint" id="cBest">출발 각만 바꿔서는 포켓에 닿지 않습니다 — 출발하는 판이나 회전을 바꾸세요.</p>`)
+      + (r.margin < 0 ? `<p class="hint err" id="bwlGut">공이 레인 밖으로 나갑니다 — 거터에 빠지면 그 뒤의 길과 값은 맞지 않습니다.</p>` : '') + (r.roll == null ? `<p class="hint" id="bwlSkid">핀에 닿을 때까지 미끄러집니다 — 마른 구간의 마찰이나 회전을 확인하세요.</p>` : '')
+      + bwlSVG(c) + wnTb('bwlA', BWL_AH, c.speeds.map(x => bold(x, bwlAR(x)))) + wnTb('bwlB', BWL_BH, c.oils.map(x => bold(x, bwlAR(x))));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, tb = (H, L) => `\n\n${H.map(s).join(',')}\n` + L.join('\n');
+    return '\ufeff투구 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(x => [s(this.checks[x.id]), bwlN(x.val), bwlN(x.lim), x.u, x.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(BWL_AH, c.speeds.map(x => bwlAR(x).join(','))) + tb(BWL_BH, c.oils.map(x => bwlAR(x).join(',')));
+  },
+  use(k) { const c = bwlCalc(k); if (c.aim != null) { if (k.goal === 'A') return; k.goal = 'P'; k.board = +c.q.board.toFixed(2); k.ang = +c.aim.toFixed(3); } },
+  hint: () => ['공은 고른 딱딱한 구로 보고, 미끄러지는 동안만 휩니다. 미끄럼이 없어지면 곧게 구른다고 봅니다. 실제 볼링공의 속 무게추, 표면 거칠기, 기름이 옮겨 묻는 것, 판마다 다른 기름 양은 셈하지 않으니 휘는 양은 실제와 다를 수 있습니다.', '판 번호는 던지는 손 쪽 거터에서부터 셉니다. 레인은 39판이고 가운데가 20번 판입니다. 출발 각은 판 번호가 커지는 쪽이 +입니다. 맨 앞 핀까지의 거리는 18.29 m입니다.', '회전축이 돌아간 각이 0°이면 곧게 구르는 회전, 90°이면 옆으로만 도는 회전입니다. 회전축이 선 각이 클수록 레인에 닿아 일하는 회전이 줄어듭니다. 마찰 계수는 흔한 어림값이니 공이 실제로 간 판을 보고 맞추세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.bwl.args = { hand: 'hand', speed: 'v', revs: 'rpm', rotation: 'rot', tilt: 'tilt', board: 'board', angle: 'ang', oil: 'oil', oilFriction: 'mo', dryFriction: 'md', mass: 'm', diameter: 'D', gyration: 'rg', target: 'tp', tolerance: 'tol', minEntry: 'amin', minSpeed: 'vmin', solve: 'goal' };
+function bwlCalcScript(o) {
+  const { k, c } = calcScript(CALC.bwl, 'bowling', o), r = cRd, { q, r: z } = c, row = x => ({ board: x.r ? r(x.r.board) : null, entry: x.r ? r(x.r.entry) : null, roll: x.r && x.r.roll != null ? r(x.r.roll) : null, aim: x.aim == null ? null : r(x.aim) });
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), board: r(q.board), angle: r(q.ang * 180 / Math.PI), pinBoard: r(z.board), entry: r(z.entry), roll: z.roll == null ? null : r(z.roll), breakBoard: r(z.low), breakDistance: r(z.lowX), speed: r(z.v * 3.6), rpm: r(z.rpm), time: r(z.t), energy: r(z.E), lost: r(z.E0 - z.E), margin: r(z.margin * 1000), aim: c.aim == null ? null : r(c.aim), speeds: c.speeds.map(x => ({ speed: r(x.x), ...row(x) })), oils: c.oils.map(x => ({ oil: r(x.x), ...row(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -28283,6 +28399,7 @@ cad.sled({height(출발하는 높이 m) → 멈추는 거리, 안 넣으면 spac
 cad.treadle({solve('F' 밟는 힘|'b' 발 쪽 길이|'m' 공이 무게), pestleArm(받침점에서 공이까지 m), footArm(받침점에서 발까지 m), pestle(공이 kg), wanted(원하는 찧는 에너지 J → 공이 무게), lift(공이를 드는 높이 m), diameter(몸채 지름 mm), density(kg/m³), pivotHeight(m), axle(굴대 지름 mm), friction, people, body(한 사람 kg), share(발에 싣는 %), rest(초), tip(공이 끝 지름 mm), depth(곡식이 눌리는 깊이 mm), impact, strength(MPa), safety, maxStep(m), minEnergy(J), maxPower(W), save}) → {force(N), available, footArm, pestle, beamMass, angle(°), footDrop, energy(J), speed(m/s), upTime, downTime, perMinute, power(W), pound(N), pressure(MPa), stress(MPa), pivotImpulse, percussion, armRange, arms, pestles, checks, ok}  디딜방아   cad.treadles() → 저장한 계산
 cad.carousel({solve('F' 힘과 모터|'N' 도는 빠르기|'t' 출발 시간), deck(회전판 지름 m), radius(축에서 말까지 m), horses, horseLength(m), rpm, lean(원하는 기울기 ° → 도는 빠르기), startTime(초), crank(mm), rod(mm), cycles, phase('wave'|'alt'|'same'), seat(m), sitting(m), canopy(m), deckMass(kg), horseMass(kg), rider(kg), friction, bearing(mm), area(m²), efficiency(%), power(W), motorRpm, pillar(mm), wall(mm), strength(MPa), safety, base(m), tipSafety, maxLean(°), minLoad(g), maxSpeed(m/s), maxStart(m/s²), save}) → {rpm, startTime, lean, minLoad, maxLoad, speed, rimSpeed, stroke, perMinute, inertia, liftTorque, startTorque, runPower, startPower, ratio, sideForce, moment, stress, fit, speeds, radii, checks, ok}  회전목마   cad.carousels() → 저장한 계산
 cad.soapBubble({wand(채 안지름 mm), diameter(원하는 방울 지름 mm → 채 크기), measured(잰 수명 초 → 흘러내리는 시간), rim(테 굵기 mm), hold(테에 머무는 %), glycerin(무게 %), thickener(점성 배수), surfaceTension(mN/m), film(처음 막 µm), burst(터지는 막 nm), temperature(°C), humidity(%), wind(m/s), blow(부는 빠르기 m/s), drain(흘러내리는 시간 초), height(m), life(바라는 수명 초), count(바라는 방울 수), cup(통 입구 mm), save}) → {diameter, wand, life, count, blowNeeded(m/s), drain, pressure(Pa), mass(mg), fallSpeed, fallTime, viscosity(mPa·s), filmTemperature, evaporation(nm/s), glycerinFit(%), wands, humidities, checks, ok}  비눗방울   cad.soapBubbles() → 저장한 계산
+cad.bowling({solve('P' 공이 가는 길|'A' 포켓 출발 각|'B' 포켓 출발 판), hand('R'|'L'), speed(놓을 때 km/h), revs(rpm), rotation(회전축이 돌아간 각 °), tilt(회전축이 선 각 °), board(출발하는 판 1~39), angle(출발 각 °, + = 판 번호가 커지는 쪽), oil(기름 길이 m), oilFriction, dryFriction, mass(kg), diameter(mm), gyration(회전 반지름 mm), target(목표 핀 앞 판), tolerance(± 판), minEntry(°), minSpeed(km/h), save}) → {board, angle, pinBoard, entry(°), roll(m), breakBoard, breakDistance(m), speed(km/h), rpm, time(초), energy(J), lost(J), margin(mm), aim(°), speeds, oils, checks, ok}  볼링   cad.bowlings() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -29888,6 +30005,8 @@ function scriptAPI(logf) {
     carousels(list) { return calcList('mry', 'carousels', list); },
     soapBubble(o) { sync(); const r = sblCalcScript(o); if (o.save) stale = true; return r; }, // 비눗방울: 지름과 터질 때까지의 시간
     soapBubbles(list) { return calcList('sbl', 'soapBubbles', list); },
+    bowling(o) { sync(); const r = bwlCalcScript(o); if (o.save) stale = true; return r; }, // 볼링: 공이 휘는 길과 들어가는 각
+    bowlings(list) { return calcList('bwl', 'bowlings', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -33954,6 +34073,7 @@ function command(c) {
     case 'ddlcalc': return openCalc(CALC.ddl);
     case 'mrycalc': return openCalc(CALC.mry);
     case 'bubblecalc': return openCalc(CALC.sbl);
+    case 'bowlcalc': return openCalc(CALC.bwl);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
