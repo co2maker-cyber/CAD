@@ -26196,6 +26196,132 @@ function mryCalcScript(o) {
   const { k, c } = calcScript(CALC.mry, 'carousel', o), r = cRd, row = x => x.r ? { lean: r(x.r.lean), power: r(x.r.Pst), ok: x.r.ok } : { ok: null };
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), rpm: r(c.N), startTime: r(c.ta), lean: r(c.lean), minLoad: r(c.low), maxLoad: r(c.load), speed: r(c.v), rimSpeed: r(c.rim), stroke: r(c.stroke), perMinute: r(c.per), inertia: r(c.I), liftTorque: r(c.Tl), startTorque: r(c.Tst), runPower: r(c.Prun), startPower: r(c.Pst), ratio: r(c.ratio), sideForce: r(c.side), moment: r(c.Mo), stress: r(c.sig / 1e6), fit: c.fit ? r(c.fit.N) : null, speeds: c.speeds.map(x => ({ rpm: r(x.a), ...row(x) })), radii: c.radii.map(x => ({ radius: r(x.a), ...row(x) })) };
 }
+// ---------------------------------------------------------------- 비눗방울 계산 (방울 크기와 터질 때까지의 시간, 계산 창 틀 CALC)
+// state.bubbles = [{name, goal, w, Dw, tm, tr, hold, gl, th, sig, h0, T, RH, u, v, tau, hb, H, t1, n1, cup}] — 숫자 칸은 변수 수식 가능
+// 방울은 채 너비의 원기둥 모양 공기 줄기가 끊겨 생긴다고 봄(레일리-플라토, D = 1.89 w). 막 두께 h는 흘러내림 h/τ와 증발로 줄고 hb에서 터짐. 안에서는 m·s·Pa·kg
+const SBL_GOAL = [['D', '방울과 수명'], ['W', '채의 크기'], ['M', '잰 수명 맞추기']];
+const SBL_DEF = { goal: 'D', w: 40, Dw: 100, tm: 20, tr: 3, hold: 50, gl: 5, th: 1, sig: 30, h0: 2, T: 20, RH: 50, u: 0.5, v: 4, tau: 8, hb: 100, H: 1.5, t1: 15, n1: 5, cup: 70 };
+const SBL_K = 1.89, SBL_MAX = 3600, SBL_DV = 2.5e-5, SBL_NU = 1.5e-5, SBL_GAM = 0.662; // 방울÷채, 셈하는 가장 긴 시간, 수증기 확산, 공기 동점성, 건습계 상수(hPa/K)
+function sblMu(gl, T) { // 글리세린 물의 점성 (mPa·s, Cheng 2008). gl은 무게 비율
+  const mw = 1.790 * Math.exp((-1230 - T) * T / (36100 + 360 * T)), mg = 12100 * Math.exp((-1233 + T) * T / (9900 + 70 * T)), a = 0.705 - 0.0017 * T, b = (4.9 + 0.036 * T) * a ** 2.5, al = 1 - gl + a * b * gl * (1 - gl) / (a * gl + b * (1 - gl));
+  return mw ** al * mg ** (1 - al);
+}
+function sblIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), g = k.goal, q = { goal: g };
+  if (g === 'W') q.Dw = pos('Dw', '원하는 방울 지름 (mm)', 1000) / 1e3; else q.w = pos('w', '채의 안지름 (mm)', 500) / 1e3;
+  if (g === 'M') q.tm = pos('tm', '재 본 수명 (초)', 600);
+  q.tr = pos('tr', '채 테의 굵기 (mm)', 20) / 1e3; q.hold = N('hold', '테에 비눗물이 머무는 정도 (%)', 0, 200) / 100; q.gl = N('gl', '글리세린 (무게 %)', 0, 80) / 100; q.th = N('th', '증점제로 끈끈해지는 배수', 1, 100);
+  q.sig = pos('sig', '표면 장력 (mN/m)', 73) / 1e3; q.h0 = pos('h0', '처음 막 두께 (µm)', 20) * 1e-6; q.hb = pos('hb', '터지는 막 두께 (nm)', 2000) * 1e-9; if (q.hb >= q.h0) throw new Error('터지는 막 두께가 처음 막 두께보다 얇아야 합니다');
+  q.T = N('T', '기온 (°C)', 0, 45); q.RH = N('RH', '공기의 습도 (%)', 0, 100) / 100; q.u = N('u', '방울 둘레의 바람 (m/s)', 0, 20); q.v = pos('v', '채에 부는 빠르기 (m/s)', 50);
+  if (g !== 'M') q.tau = pos('tau', '막이 흘러내리는 시간 (초)', 1000);
+  q.H = pos('H', '방울을 날리는 높이 (m)', 100); q.t1 = pos('t1', '바라는 수명 (초)', 600); q.n1 = cInt(k, 'n1', '한 번 적셔 바라는 방울 수', 1, 1000); q.cup = pos('cup', '비눗물 통 입구 지름 (mm)', 1000) / 1e3;
+  if (q.w == null) q.w = q.Dw / SBL_K;
+  q.D = SBL_K * q.w; q.rho = 1 / (q.gl / 1261 + (1 - q.gl) / 998); q.mu = sblMu(q.gl, q.T) * q.th; q.phi = Math.min(0.99, q.gl * q.rho / 1261 + 0.01); q.rhoa = 101325 / (287.05 * (q.T + 273.15)); q.pv = q.RH * hygW(q.T);
+  return q;
+}
+function sblAir(q, h, n) { // 막 두께 h 가운데 마르지 않는 몫 n: 물의 활동도, 막 온도, 증발 속도(m/s)
+  const nw = Math.max(0, h - n) / 18.07, a = nw / (nw + n / 73), Ts = hmkRoot(t => a * hygW(t) + SBL_GAM * (t - q.T) - q.pv, q.T - 45, q.T + 45);
+  const Sh = 2 + 0.6 * Math.sqrt(q.u * q.D / SBL_NU) * Math.cbrt(0.6), dc = a * hygW(Ts) * 100 / (461.5 * (Ts + 273.15)) - q.pv * 100 / (461.5 * (q.T + 273.15));
+  return { a, Ts, e: Sh * SBL_DV / q.D * dc / 1000 };
+}
+const sblTau = (q, tau) => tau * (q.mu / 1.002) * (q.D / 0.07); // 끈끈할수록, 클수록 오래 흘러내림
+function sblRun(q, tau, path) { // → {life(초, 넘으면 Infinity), pts([초, m])}
+  // 마르지 않는 몫은 n = n0·e^(−t/τ) 그대로이고, 물의 몫 r = (h−n)/n만 증발로 바뀜 (dr/dt = −e/n). 마른 끝에서 흔들리지 않게 지수 중점법
+  const T = sblTau(q, tau), n0 = q.phi * q.h0, evap = r => sblAir(q, 1 + r, 1).e; let r = 1 / q.phi - 1, h = q.h0, t = 0; const pts = path ? [[0, h]] : null;
+  while (t < SBL_MAX) {
+    const e0 = evap(r), dt = Math.min(0.02 * h / (h / T + Math.abs(e0)), Math.max(T / 20, t / 100), 10, Math.max(0.05, 0.04 * (r + 0.02) * n0 * Math.exp(-t / T) / Math.max(1e-30, Math.abs(e0))), SBL_MAX - t), n = n0 * Math.exp(-(t + dt / 2) / T);
+    const rm = Math.max(0, r - e0 / n0 / Math.exp(-t / T) * Math.min(dt / 2, 0.2 * (1 + r) * n / Math.max(1e-30, Math.abs(e0)))), em = evap(rm), dr = 1e-4 * (1 + rm), lam = Math.max(0, (evap(rm + dr) - em) / dr / n), f = lam * dt > 1e-8 ? -Math.expm1(-lam * dt) / lam : dt;
+    r = Math.max(0, r - (em / n + lam * (r - rm)) * f);
+    const h1 = n0 * Math.exp(-(t + dt) / T) * (1 + r);
+    if (h1 <= q.hb) { const t1 = t + dt * (h - q.hb) / (h - h1); if (path) pts.push([t1, q.hb]); return { life: t1, pts }; }
+    h = h1; t += dt; if (path) pts.push([t, h]);
+  }
+  return { life: Infinity, pts };
+}
+function sblFall(q) { // 식은 방울이 가라앉는 빠르기: 막의 무게 = 공기 저항
+  const m = q.rho * Math.PI * q.D ** 2 * q.h0, cd = v => { const Re = Math.max(1e-9, v * q.D / SBL_NU); return 24 / Re * (1 + 0.15 * Re ** 0.687) + 0.42 / (1 + 42500 * Re ** -1.16); };
+  return { m, v: hmkRoot(v => 0.5 * q.rhoa * v * v * cd(v) * Math.PI * q.D ** 2 / 4 - m * MT_G, 0, 100) };
+}
+const sblVmin = q => Math.sqrt(16 * q.sig / (q.rhoa * q.w)); // 막을 반원보다 부풀리는 데 드는 빠르기
+const sblCount = q => Math.floor(q.hold * Math.PI * q.w * Math.PI * q.tr ** 2 / 4 / (Math.PI * q.D ** 2 * q.h0));
+const sblColor = h => h > 1.5e-6 ? '색이 거의 없는 두꺼운 막' : h > 7e-7 ? '옅은 분홍·초록 띠' : h > 2e-7 ? '또렷한 무지개빛' : h > 1e-7 ? '은빛·누런빛' : '거의 안 보이는 검은 막';
+const SBL_W = [10, 20, 30, 40, 60, 80, 100, 150], SBL_RH = [20, 35, 50, 65, 80, 90];
+function sblAt(q) { return { D: q.D, vmin: sblVmin(q), count: sblCount(q), life: sblRun(q, q.tau).life }; }
+function sblCalc(k) {
+  const q = sblIn(k);
+  if (q.goal === 'M') {
+    const L = x => sblRun(q, Math.exp(x)).life, lo = Math.log(0.01), hi = Math.log(1e5);
+    if (L(lo) > q.tm) throw new Error('재 본 수명이 너무 짧습니다 — 터지는 막 두께나 처음 막 두께를 확인하세요'); if (L(hi) < q.tm) throw new Error('증발만으로도 그보다 먼저 터집니다 — 습도·바람이나 막 두께를 확인하세요');
+    let a = lo, b = hi; for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (L(m) < q.tm) a = m; else b = m; } q.tau = Math.exp((a + b) / 2);
+  }
+  const run = sblRun(q, q.tau, true), life = run.life, vmin = sblVmin(q), count = sblCount(q), air = sblAir(q, q.h0, q.phi * q.h0), fall = sblFall(q), mid = isFinite(life) ? life / 2 : SBL_MAX;
+  const hm = run.pts.find(p => p[0] >= mid) || run.pts.at(-1);
+  const row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim + 1e-9 : val >= lim * (1 - 1e-9) });
+  const rows = [row('blow', q.v, vmin, 'm/s'), row('life', life, q.t1, 's'), row('count', count, q.n1, ''), row('cup', q.w + 2 * q.tr, q.cup, 'mm', true)];
+  const near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6 * v), v].sort((a, b) => a - b), w = q.w * 1e3, rh = q.RH * 100;
+  const wands = near(SBL_W, w).map(x => ({ x, on: x === w, r: sblAt({ ...q, w: x / 1e3, D: SBL_K * x / 1e3 }) }));
+  const hums = near(SBL_RH, rh).map(x => { const z = { ...q, RH: x / 100, pv: x / 100 * hygW(q.T) }, a = sblAir(z, z.h0, z.phi * z.h0); return { x, on: x === rh, Ts: a.Ts, e: a.e, life: sblRun(z, z.tau).life }; });
+  const ok = rows.every(r => r.ok);
+  return { q, rows, ok, life, vmin, count, air, fall, pts: run.pts, hm: hm[1], wands, hums, fit: ok || life >= q.t1 || q.goal === 'M' ? null : sblFit(q) };
+}
+function sblFit(q) { // 바라는 수명을 채우는 가장 적은 글리세린 (1 % 걸음, 40 %까지). 없으면 null
+  for (let g = Math.floor(q.gl * 100) + 1; g <= 40; g++) { const x = g / 100, rho = 1 / (x / 1261 + (1 - x) / 998), z = { ...q, gl: x, rho, mu: sblMu(x, q.T) * q.th, phi: x * rho / 1261 + 0.01 }, L = sblRun(z, z.tau).life; if (L >= q.t1) return { gl: g, life: L }; }
+  return null;
+}
+const sblS = t => isFinite(t) ? `${bjF(t)} s` : '> 3600 s', sblMm = v => `${bjF(v * 1e3)} mm`;
+function sblToSketch(k) { // 방울 채의 본 1:1 (mm): 손잡이가 달린 테와 안 구멍, 옆에 방울 크기의 원
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const c = sblCalc(k), { q } = c, bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1);
+  const r = q.w * 500, R = r + q.tr * 1e3, hw = Math.min(5, R * 0.6), L = R + 120, yj = -Math.sqrt(R * R - hw * hw), Dr = q.D * 500, x0 = (bb ? bb.x1 + 20 : 0) + R, P = (x, y) => ({ x: +(x0 + x).toFixed(4), y: +y.toFixed(4) });
+  const out = { type: 'pline', closed: true, layer: lo, pts: [P(-hw, yj), P(-hw, -L), P(hw, -L), { ...P(hw, yj), b: +Math.tan((2 * Math.PI - 2 * Math.asin(hw / R)) / 4).toFixed(8) }] };
+  return D.addEnts([out, { type: 'circle', c: P(0, 0), r: +r.toFixed(4), layer: lo }, { type: 'circle', c: P(R + 20 + Dr, 0), r: +Dr.toFixed(4), layer: lh }]);
+}
+function sblSVG(c) { // 시간에 따라 얇아지는 막 (세로는 로그)
+  const { q } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`, thin = d => `<path class="shB" stroke-dasharray="none" d="${d}"/>`;
+  const end = c.pts.at(-1)[0], tm = Math.max(end, q.t1) * 1.05, lo = Math.log(q.hb * 0.7), hi = Math.log(Math.max(q.h0, ...c.pts.map(p => p[1])) * 1.2), X = t => n(70 + 540 * t / tm), Y = h => n(20 + 210 * (hi - Math.log(h)) / (hi - lo)), um = h => h >= 1e-6 ? `${bjF(h * 1e6)} µm` : `${bjF(h * 1e9)} nm`;
+  return `<div class="shg"><figure><figcaption><span>시간에 따라 얇아지는 막 (세로는 로그 눈금)</span><br><span>점선: 터지는 두께와 바라는 수명</span></figcaption><svg viewBox="0 0 640 262" translate="no" aria-hidden="true" id="sblFig">${thin('M70 20V230H610')}<path class="shB" d="M70 ${Y(q.hb)}H610M${X(q.t1)} 20V230"/>`
+    + `<path class="shL" d="M${c.pts.map(p => `${X(p[0])} ${Y(p[1])}`).join('L')}"/><circle class="shD" cx="${X(end)}" cy="${Y(c.pts.at(-1)[1])}" r="4"/>${tx(64, Y(q.h0) + 4, um(q.h0), 'end')}${tx(64, Y(q.hb) + 4, um(q.hb), 'end')}${tx(70, 248, '0 s', 'start')}${tx(X(q.t1), 248, sblS(q.t1))}${tx(610, 16, sblS(c.life), 'end')}</svg></figure></div>`;
+}
+const SBL_AH = ['채의 안지름 (mm)', '방울 지름 (mm)', '필요한 부는 빠르기 (m/s)', '터질 때까지 (초)', '한 번 적신 방울 수'], SBL_BH = ['공기의 습도 (%)', '막의 온도 (°C)', '증발로 얇아지는 빠르기 (nm/s)', '터질 때까지 (초)'];
+const sblT = t => isFinite(t) ? bjF(t) : '> 3600', sblAR = x => [bjF(x.x), bjF(x.r.D * 1e3), bjF(x.r.vmin), sblT(x.r.life), String(x.r.count)], sblBR = x => [bjF(x.x), bjF(x.Ts), bjF(x.e * 1e9), sblT(x.life)];
+CALC.sbl = {
+  key: 'bubbles', pre: 'SB', def: SBL_DEF, blank: new Set(), sel: { goal: SBL_GOAL }, calc: sblCalc, title: '비눗방울 계산', csv: 'draftline-bubble.csv', i: 0, msg: '',
+  words: ['계산할 방울', '방울 계산 추가', '방울 이름', '이 방울 계산 지우기', '방울 채의 크기와 비눗물, 날씨로 비눗방울의 지름과 터질 때까지의 시간을 계산합니다. [방울 계산 추가]를 누르세요.'],
+  checks: { blow: '부는 빠르기가 막을 부풀리기에 넉넉한지', life: '바라는 만큼 오래 가는지', count: '한 번 적셔 방울이 넉넉히 나오는지', cup: '채가 비눗물 통에 들어가는지' },
+  acts: [['방울 채를 스케치로', k => { sblToSketch(k); closeSheet(); regen(); flash('방울 채의 본을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = sblCalc({ ...k, goal: was }); k.w = +(c.q.w * 1e3).toFixed(3); k.Dw = +(c.q.D * 1e3).toFixed(3); k.tau = +c.q.tau.toPrecision(4); if (isFinite(c.life)) k.tm = +Math.min(600, c.life).toFixed(2); } catch (_) {} }, // 구할 값을 바꾸면 지금 모습에서 이어 감
+  form(k) {
+    const g = k.goal; return [['채와 비눗물', [['goal', '비눗방울에서 구할 값', SBL_GOAL], g === 'W' ? ['Dw', '원하는 방울 지름 (mm)'] : ['w', '채의 안지름 (mm)'], ...(g === 'M' ? [['tm', '재 본 수명 (초)']] : []), ['tr', '채 테의 굵기 (mm)'], ['hold', '테에 비눗물이 머무는 정도 (%)'], ['gl', '글리세린 (무게 %)'], ['th', '증점제로 끈끈해지는 배수'], ['sig', '표면 장력 (mN/m)'], ['h0', '처음 막 두께 (µm)']]],
+      ['날씨와 부는 법', [['T', '기온 (°C)'], ['RH', '공기의 습도 (%)'], ['u', '방울 둘레의 바람 (m/s)'], ['v', '채에 부는 빠르기 (m/s)'], ...(g === 'M' ? [] : [['tau', '막이 흘러내리는 시간 (초)']]), ['hb', '터지는 막 두께 (nm)'], ['H', '방울을 날리는 높이 (m)']]],
+      ['바라는 값', [['t1', '바라는 수명 (초)'], ['n1', '한 번 적셔 바라는 방울 수'], ['cup', '비눗물 통 입구 지름 (mm)']]]];
+  },
+  main(k, c) { const L = [['방울 지름', sblMm(c.q.D)], ['채의 안지름', sblMm(c.q.w)], ['터질 때까지', sblS(c.life)], ['한 번 적신 방울 수', String(c.count)], ['필요한 부는 빠르기', `${bjF(c.vmin)} m/s`]]; return k.goal === 'W' ? [L[1], L[0], ...L.slice(2)] : k.goal === 'M' ? [['막이 흘러내리는 시간', `${bjF(c.q.tau)} s`], ...L] : L; },
+  info(k, c) {
+    const { q, fall } = c, tf = q.H / fall.v; return [['방울 속의 남는 압력', `${bjF(8 * q.sig / q.D)} Pa`], ['막에 든 비눗물', `${bjF(fall.m * 1e6)} mg`], ['식은 방울이 가라앉는 빠르기', `${bjF(fall.v)} m/s`], ['땅에 닿기까지', `${bjF(tf)} s`], ['비눗물의 점성', `${bjF(q.mu)} mPa·s`], ['막의 온도', `${bjF(c.air.Ts)} °C`], ['처음 증발로 얇아지는 빠르기', `${bjF(c.air.e * 1e9)} nm/s`], ['이 방울이 흘러내리는 시간', `${bjF(sblTau(q, q.tau))} s`], ['수명 가운데 때의 막 두께', `${bjF(c.hm * 1e9)} nm`]];
+  },
+  out(k, c) {
+    const { q, fit: u } = c, E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, U = (r, v) => !isFinite(v) ? sblS(v) : r.u === 'mm' ? sblMm(v) : r.u ? `${bjF(v)} ${r.u}` : bjF(v), bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L, n = t => `<th style="text-align:right">${t}</th>`;
+    return `<p class="hint" id="sblMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>방울 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td><td class="n">${U(r, r.val)}</td><td class="n">${r.le ? '≤' : '≥'} ${U(r, r.lim)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (u ? `<p class="hint" id="cBest">${cIt('수명을 채우는 글리세린', `${u.gl} %`)} · ${cIt('이때 터질 때까지', sblS(u.life))} <button class="btn" id="cUse">알맞은 글리세린으로 정하기</button></p>` : c.life < q.t1 ? `<p class="hint" id="cBest">글리세린만 늘려서는 바라는 수명에 닿지 않습니다 — 습한 날이나 바람 없는 곳을 고르거나 증점제를 넣으세요.</p>` : '')
+      + (q.H / c.fall.v < c.life ? E('sblGnd', '터지기 전에 땅에 닿습니다 — 더 높은 곳에서 날리거나 바람에 실으세요.') : '') + `<p class="hint" id="sblColor"><span>수명 가운데 때의 막 색</span> <b>${sblColor(c.hm)}</b></p>`
+      + sblSVG(c) + wnTb('sblA', SBL_AH, c.wands.map(x => bold(x, sblAR(x)))) + wnTb('sblB', SBL_BH, c.hums.map(x => bold(x, sblBR(x))));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, F = v => isFinite(v) ? bjF(v) : '> 3600', tb = (H, L) => `\n\n${H.map(s).join(',')}\n` + L.join('\n');
+    return '\ufeff방울 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => { const m = r.u === 'mm' ? 1000 : 1; return [s(this.checks[r.id]), F(r.val * m), F(r.lim * m), r.u, r.ok ? '합격' : '불합격'].join(','); }).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c), ['수명 가운데 때의 막 색', sblColor(c.hm)]].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(SBL_AH, c.wands.map(x => sblAR(x).join(','))) + tb(SBL_BH, c.hums.map(x => sblBR(x).join(',')));
+  },
+  use(k) { const u = sblCalc(k).fit; if (u) k.gl = u.gl; },
+  hint: () => ['방울 지름은 채 너비의 공기 줄기가 고르게 끊긴다고 보고 채 안지름의 1.89배로 어림합니다. 부는 방법에 따라 실제 크기는 이보다 작거나 크게 나옵니다.', '막은 액이 아래로 흘러내리고 겉에서 마르면서 얇아집니다. 흘러내리는 시간은 물만 한 점성, 지름 70 mm 방울에서의 값이고 끈끈할수록, 클수록 길게 봅니다. 비눗물마다 크게 다르니 방울 수명을 몇 번 재서 [잰 수명 맞추기]로 정하면 가장 잘 맞습니다.', '글리세린은 물을 붙잡아 마르는 것을 늦춥니다. 먼지·손·풀잎에 닿아 터지는 것, 막이 흔들려 갑자기 터지는 것은 셈하지 않습니다. 처음 막 두께와 터지는 막 두께는 흔한 어림값입니다.', '비눗물을 마시거나 눈에 넣지 않게 하세요. 방울이 터진 자리의 바닥은 미끄러울 수 있습니다.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.sbl.args = { wand: 'w', diameter: 'Dw', measured: 'tm', rim: 'tr', hold: 'hold', glycerin: 'gl', thickener: 'th', surfaceTension: 'sig', film: 'h0', burst: 'hb', temperature: 'T', humidity: 'RH', wind: 'u', blow: 'v', drain: 'tau', height: 'H', life: 't1', count: 'n1', cup: 'cup' };
+CALC.sbl.fix = (q, bad, o) => {
+  const h = p => o[p] != null; if (h('diameter') && h('wand')) bad('diameter — wand와 함께 쓸 수 없습니다'); if (h('measured') && h('drain')) bad('measured — drain과 함께 쓸 수 없습니다'); if (h('measured') && h('diameter')) bad('measured — diameter와 함께 쓸 수 없습니다');
+  q.goal = h('measured') ? 'M' : h('diameter') ? 'W' : 'D';
+};
+function sblCalcScript(o) {
+  const { k, c } = calcScript(CALC.sbl, 'soapBubble', o), r = cRd, { q } = c, t = v => isFinite(v) ? r(v) : 'infinite';
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: t(x.val), limit: r(x.lim), ok: x.ok }])), diameter: r(q.D * 1e3), wand: r(q.w * 1e3), life: t(c.life), count: c.count, blowNeeded: r(c.vmin), drain: r(q.tau), pressure: r(8 * q.sig / q.D), mass: r(c.fall.m * 1e6), fallSpeed: r(c.fall.v), fallTime: r(q.H / c.fall.v), viscosity: r(q.mu), filmTemperature: r(c.air.Ts), evaporation: r(c.air.e * 1e9), glycerinFit: c.fit ? c.fit.gl : null, wands: c.wands.map(x => ({ wand: r(x.x), diameter: r(x.r.D * 1e3), life: t(x.r.life), count: x.r.count })), humidities: c.hums.map(x => ({ humidity: r(x.x), filmTemperature: r(x.Ts), evaporation: r(x.e * 1e9), life: t(x.life) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -28156,6 +28282,7 @@ cad.hygrometer({dry(마른 온도계 °C), wet(젖은 온도계 °C) 또는 humi
 cad.sled({height(출발하는 높이 m) → 멈추는 거리, 안 넣으면 space에서 가장 높은 자리, stopped(잰 멈춘 거리 m, height와 함께 → 눈의 마찰), angle(비탈의 각 °), bend(아래 굽이의 반지름 m), runoutAngle(아래 바닥이 오르는 각 °), push(밀어 주는 빠르기 km/h), snow('ice'|'pack'|'fresh'|'wet') 또는 friction, runoutSnow('same'|'ice'|'pack'|'fresh'|'wet'|'straw') 또는 runoutFriction, mass(kg), sledMass(kg), dragArea(m²), temp(°C), space(장애물까지 빈 자리 m), margin(남겨 둘 거리 m), maxSpeed(km/h), maxLoad(배), save}) → {height, friction, stop(m), speed(km/h), bottomSpeed, time(초), slopeTime, slopeLength, load(배), left(남는 거리 m), hitSpeed(부딪힐 때 km/h), terminal, slidesBack, maxHeight(모두 통과하는 높이), heights, frictions, checks, ok}  썰매   cad.sleds() → 저장한 계산
 cad.treadle({solve('F' 밟는 힘|'b' 발 쪽 길이|'m' 공이 무게), pestleArm(받침점에서 공이까지 m), footArm(받침점에서 발까지 m), pestle(공이 kg), wanted(원하는 찧는 에너지 J → 공이 무게), lift(공이를 드는 높이 m), diameter(몸채 지름 mm), density(kg/m³), pivotHeight(m), axle(굴대 지름 mm), friction, people, body(한 사람 kg), share(발에 싣는 %), rest(초), tip(공이 끝 지름 mm), depth(곡식이 눌리는 깊이 mm), impact, strength(MPa), safety, maxStep(m), minEnergy(J), maxPower(W), save}) → {force(N), available, footArm, pestle, beamMass, angle(°), footDrop, energy(J), speed(m/s), upTime, downTime, perMinute, power(W), pound(N), pressure(MPa), stress(MPa), pivotImpulse, percussion, armRange, arms, pestles, checks, ok}  디딜방아   cad.treadles() → 저장한 계산
 cad.carousel({solve('F' 힘과 모터|'N' 도는 빠르기|'t' 출발 시간), deck(회전판 지름 m), radius(축에서 말까지 m), horses, horseLength(m), rpm, lean(원하는 기울기 ° → 도는 빠르기), startTime(초), crank(mm), rod(mm), cycles, phase('wave'|'alt'|'same'), seat(m), sitting(m), canopy(m), deckMass(kg), horseMass(kg), rider(kg), friction, bearing(mm), area(m²), efficiency(%), power(W), motorRpm, pillar(mm), wall(mm), strength(MPa), safety, base(m), tipSafety, maxLean(°), minLoad(g), maxSpeed(m/s), maxStart(m/s²), save}) → {rpm, startTime, lean, minLoad, maxLoad, speed, rimSpeed, stroke, perMinute, inertia, liftTorque, startTorque, runPower, startPower, ratio, sideForce, moment, stress, fit, speeds, radii, checks, ok}  회전목마   cad.carousels() → 저장한 계산
+cad.soapBubble({wand(채 안지름 mm), diameter(원하는 방울 지름 mm → 채 크기), measured(잰 수명 초 → 흘러내리는 시간), rim(테 굵기 mm), hold(테에 머무는 %), glycerin(무게 %), thickener(점성 배수), surfaceTension(mN/m), film(처음 막 µm), burst(터지는 막 nm), temperature(°C), humidity(%), wind(m/s), blow(부는 빠르기 m/s), drain(흘러내리는 시간 초), height(m), life(바라는 수명 초), count(바라는 방울 수), cup(통 입구 mm), save}) → {diameter, wand, life, count, blowNeeded(m/s), drain, pressure(Pa), mass(mg), fallSpeed, fallTime, viscosity(mPa·s), filmTemperature, evaporation(nm/s), glycerinFit(%), wands, humidities, checks, ok}  비눗방울   cad.soapBubbles() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -29759,6 +29886,8 @@ function scriptAPI(logf) {
     treadles(list) { return calcList('ddl', 'treadles', list); },
     carousel(o) { sync(); const r = mryCalcScript(o); if (o.save) stale = true; return r; }, // 회전목마: 타는 사람의 힘과 모터
     carousels(list) { return calcList('mry', 'carousels', list); },
+    soapBubble(o) { sync(); const r = sblCalcScript(o); if (o.save) stale = true; return r; }, // 비눗방울: 지름과 터질 때까지의 시간
+    soapBubbles(list) { return calcList('sbl', 'soapBubbles', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -33824,6 +33953,7 @@ function command(c) {
     case 'sledcalc': return openCalc(CALC.sld);
     case 'ddlcalc': return openCalc(CALC.ddl);
     case 'mrycalc': return openCalc(CALC.mry);
+    case 'bubblecalc': return openCalc(CALC.sbl);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
