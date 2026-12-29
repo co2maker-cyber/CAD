@@ -26832,6 +26832,165 @@ function habCalcScript(o) {
   const { k, c } = calcScript(CALC.hab, 'hotAir', o), r = cRd, { q, r: z } = c, t = x => x.r ? { lift: r(x.r.F), weight: r(x.r.W), burn: r(x.r.burn) } : {};
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), diameter: r(q.D), temperature: r(q.Ti), volume: r(z.s.V), area: r(z.s.A), height: r(z.s.H), lift: r(z.F), weight: r(z.W), ratio: r(z.ratio), heatLoss: r(z.heat), burn: r(z.burn), minutes: r(z.mins), ceiling: r(z.ceil), airDensity: r(z.rhoA), hotDensity: r(z.rhoI), fit: c.fit, temperatures: c.temps.map(x => ({ temperature: r(x.x), ...t(x) })), sizes: c.sizes.map(x => ({ diameter: r(x.x), ...t(x) })) };
 }
+// ---------------------------------------------------------------- 새총 계산 (고무줄의 에너지로 빠르기와 거리, 계산 창 틀 CALC)
+// state.slingshots = [{name, goal, shape, mat, width, thick, od, id, strands, L0, D, fork, G, Jm, eff, rho, ball, dia, pouch, vw, angle, h0, target, want, lmax, Fmax, reach}] — 숫자 칸은 변수 수식 가능
+// 고무줄 두 팔이 (±fork/2, 0)에서 주머니 (0, D)까지. 늘임 비 λ = √(D² + (fork/2)²)/L0, 겐트 고무 식 σ = G(λ − λ⁻²)/(1 − (I1 − 3)/Jm). 길이 mm, 힘 N, G MPa, 질량 g
+const SLG_GOAL = [['S', '빠르기와 거리'], ['x', '당길 길이'], ['L', '고무줄 길이']];
+const SLG_SHAPE = [['flat', '납작한 띠'], ['tube', '둥근 관']];
+// [이름, G(MPa), Jm, 되돌려 주는 몫(%), 밀도(kg/m³)] — 대표값
+const SLG_MATS = { latex: ['라텍스 고무', 0.4, 45, 75, 950], gum: ['천연고무 관', 0.45, 40, 70, 960], silicone: ['실리콘 고무', 0.3, 30, 80, 1100], office: ['사무용 고무 밴드', 0.5, 35, 60, 1000], custom: ['값을 직접 넣기', 0.4, 45, 75, 950] };
+const SLG_DEF = { goal: 'S', shape: 'flat', mat: 'latex', width: 20, thick: 0.6, od: 6, id: 3, strands: 1, L0: 200, D: 750, fork: 90, G: 0.4, Jm: 45, eff: 75, rho: 950, ball: 3.5, dia: 9.5, pouch: 1, vw: 60, angle: 30, h0: 1.5, target: 10, want: 50, lmax: 5, Fmax: 80, reach: 800 };
+function slgIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), g = k.goal, q = { goal: g, shape: k.shape };
+  if (k.shape === 'tube') { q.od = pos('od', '관 바깥지름 (mm)', 50); q.id = N('id', '관 안지름 (mm)', 0, 49); if (!(q.id < q.od)) throw new Error('관 안지름은 바깥지름보다 작아야 합니다'); }
+  else { q.width = pos('width', '띠 너비 (mm)', 100); q.thick = pos('thick', '띠 두께 (mm)', 5); }
+  q.strands = cInt(k, 'strands', '팔 하나의 고무줄 수', 1, 8);
+  if (g !== 'L') q.L0 = pos('L0', '늘리기 전 고무줄 길이 (mm)', 1000); if (g !== 'x') q.D = pos('D', '당긴 거리 (mm)', 3000);
+  if (g !== 'S') q.vw = pos('vw', '원하는 빠르기 (m/s)', 300);
+  q.fork = N('fork', '포크 폭 (mm)', 40, 300); q.G = pos('G', '고무의 전단 탄성 (MPa)', 5); q.Jm = N('Jm', '고무가 늘어나는 한계 Jm', 5, 200); q.eff = N('eff', '고무가 돌려주는 에너지 (%)', 10, 100); q.rho = N('rho', '고무 밀도 (kg/m³)', 500, 2000);
+  q.ball = pos('ball', '구슬 질량 (g)', 500); q.dia = pos('dia', '구슬 지름 (mm)', 100); q.pouch = N('pouch', '주머니 질량 (g)', 0, 100);
+  q.angle = N('angle', '위로 쏘는 각 (°)', 0, 80); q.h0 = N('h0', '쏘는 손의 높이 (m)', 0, 100); q.target = pos('target', '표적까지 거리 (m)', 200); q.want = N('want', '바라는 날아가는 거리 (m)', 0, 1000);
+  q.lmax = N('lmax', '늘임 비의 한계 (배)', 1.5, 8); q.Fmax = pos('Fmax', '당길 수 있는 힘 (N)', 1000); q.reach = pos('reach', '팔을 뻗어 당기는 길이 (mm)', 3000);
+  return q;
+}
+const slgArea = q => q.shape === 'tube' ? Math.PI / 4 * (q.od * q.od - q.id * q.id) : q.width * q.thick;
+const slgJ = (q, l) => l * l + 2 / l - 3;
+const slgW = (q, l) => l > 1 ? -q.G * q.Jm / 2 * Math.log(1 - slgJ(q, l) / q.Jm) : 0; // 부피당 에너지 N/mm²
+const slgS = (q, l) => l > 1 ? q.G * (l - 1 / (l * l)) / (1 - slgJ(q, l) / q.Jm) : 0; // 원래 단면에 대한 응력
+function slgLock(q) { let lo = 1, hi = 20; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (slgJ(q, m) < q.Jm * 0.999) lo = m; else hi = m; } return lo; }
+const slgStretch = q => Math.hypot(q.D, q.fork / 2) / q.L0;
+function slgRun(q) { // q.D, q.L0이 정해진 한 번의 셈
+  const a = q.fork / 2, L = Math.hypot(q.D, a), l = L / q.L0;
+  if (!(l > 1)) throw new Error('당겨도 고무줄이 늘어나지 않습니다 — 당긴 거리를 늘리거나 고무줄을 줄이세요');
+  if (l >= slgLock(q)) throw new Error('고무가 그만큼 늘어날 수 없습니다 — 고무줄을 늘리거나 덜 당기세요');
+  const A = slgArea(q), n = 2 * q.strands, vol = n * A * q.L0;
+  const E = vol * (slgW(q, l) - slgW(q, a / q.L0)) / 1000, F = n * A * slgS(q, l) * q.D / L, mb = vol * q.rho * 1e-6, meff = q.ball + q.pouch + mb / 3;
+  const v = Math.sqrt(2 * q.eff / 100 * E / (meff / 1000));
+  return { L, l, A, E, F, mb, v, KE: q.ball / 2000 * v * v, share: q.ball / meff * q.eff / 100 };
+}
+function slgFly(v, deg, h0, m, dia, stopX) { // 공기 저항(Cd 0.47)이 있는 구슬의 길, RK4. stopX가 있으면 그 거리에서 멈춤
+  const k = 0.5 * 1.2 * 0.47 * Math.PI * (dia / 2000) ** 2 / (m / 1000), acc = (vx, vy) => { const s = Math.hypot(vx, vy); return [-k * s * vx, -MT_G - k * s * vy]; };
+  let x = 0, y = h0, vx = v * Math.cos(deg * Math.PI / 180), vy = v * Math.sin(deg * Math.PI / 180), t = 0, top = h0; const pts = [[0, h0]];
+  for (let i = 0; i < 200000; i++) {
+    const dt = Math.min(0.005, 0.02 / (k * Math.hypot(vx, vy) + 1e-9));
+    const a1 = acc(vx, vy), v2 = [vx + a1[0] * dt / 2, vy + a1[1] * dt / 2], a2 = acc(...v2), v3 = [vx + a2[0] * dt / 2, vy + a2[1] * dt / 2], a3 = acc(...v3), v4 = [vx + a3[0] * dt, vy + a3[1] * dt], a4 = acc(...v4);
+    const nx = x + dt / 6 * (vx + 2 * v2[0] + 2 * v3[0] + v4[0]), ny = y + dt / 6 * (vy + 2 * v2[1] + 2 * v3[1] + v4[1]), nvx = vx + dt / 6 * (a1[0] + 2 * a2[0] + 2 * a3[0] + a4[0]), nvy = vy + dt / 6 * (a1[1] + 2 * a2[1] + 2 * a3[1] + a4[1]);
+    const end = stopX != null ? (nx >= stopX ? (stopX - x) / (nx - x) : null) : (ny <= 0 && nvy < 0 ? y / (y - ny) : null);
+    if (end != null) { const at = (p, c) => p + end * (c - p); pts.push([at(x, nx), at(y, ny)]); return { x: at(x, nx), y: at(y, ny), t: t + end * dt, top, speed: Math.hypot(at(vx, nvx), at(vy, nvy)), pts }; }
+    x = nx; y = ny; vx = nvx; vy = nvy; t += dt; if (y > top) top = y; if (i % 20 === 19) pts.push([x, y]);
+    if (stopX != null && (vx < 0.5 || t > 30)) return null;
+  }
+  return null;
+}
+function slgBest(v, h0, m, dia) { // 가장 멀리 가는 각
+  const f = d => slgFly(v, d, h0, m, dia).x, g = 0.6180339887; let a = 0, b = 60, c = b - g * (b - a), d = a + g * (b - a), fc = f(c), fd = f(d);
+  for (let i = 0; i < 24; i++) { if (fc > fd) { b = d; d = c; fd = fc; c = b - g * (b - a); fc = f(c); } else { a = c; c = d; fc = fd; d = a + g * (b - a); fd = f(d); } }
+  return { angle: (a + b) / 2, range: Math.max(fc, fd) };
+}
+const slgV = q => { try { return slgRun(q).v; } catch (_) { return null; } };
+function slgSolveD(q) { // 원하는 빠르기를 내는 당긴 거리
+  const a = q.fork / 2, top = 0.9999 * slgLock(q) * q.L0; if (!(top > a)) return null;
+  let lo = Math.sqrt(Math.max(0, q.L0 * q.L0 - a * a)), hi = Math.sqrt(top * top - a * a);
+  if (!(slgV({ ...q, D: hi }) >= q.vw)) return null;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (slgV({ ...q, D: m }) >= q.vw) hi = m; else lo = m; }
+  return hi;
+}
+function slgSolveL(q) { // 원하는 빠르기를 내는 가장 긴 고무줄
+  const L = Math.hypot(q.D, q.fork / 2), min = L / (0.999 * slgLock(q)); let prev = L;
+  for (let i = 1; i <= 400; i++) {
+    const L0 = L - (L - min) * i / 400;
+    if (slgV({ ...q, L0 }) >= q.vw) { let lo = L0, hi = prev; for (let j = 0; j < 50; j++) { const m = (lo + hi) / 2; if (slgV({ ...q, L0: m }) >= q.vw) lo = m; else hi = m; } return lo; }
+    prev = L0;
+  }
+  return null;
+}
+const SLG_DS = [0.6, 0.7, 0.8, 0.9, 1.1, 1.2], SLG_MS = [0.5, 0.75, 1.5, 2, 3, 5];
+function slgCalc(k) {
+  const q = slgIn(k);
+  if (q.goal === 'x') { const d = slgSolveD(q); if (d == null) throw new Error('이 고무줄로는 원하는 빠르기를 낼 수 없습니다 — 고무줄을 굵게 하거나 길게 하세요'); q.D = d; }
+  if (q.goal === 'L') { const l = slgSolveL(q); if (l == null) throw new Error('이 당긴 거리로는 원하는 빠르기를 낼 수 없습니다 — 더 당기거나 고무줄을 굵게 하세요'); q.L0 = l; }
+  const r = slgRun(q), fly = slgFly(r.v, q.angle, q.h0, q.ball, q.dia), best = slgBest(r.v, q.h0, q.ball, q.dia), aim = slgFly(r.v, 0, q.h0, q.ball, q.dia, q.target);
+  const row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim + 1e-6 : val >= lim - 1e-6 });
+  const rows = [row('stretch', r.l, q.lmax, '×', true), row('force', r.F, q.Fmax, 'N', true), row('reach', q.D, q.reach, 'mm', true), row('range', fly.x, q.want, 'm')];
+  // 늘임·힘·팔 길이를 모두 지키는 가장 긴 당긴 거리
+  let fit = null;
+  if (q.goal === 'S' && !(rows[0].ok && rows[1].ok && rows[2].ok)) {
+    const a = q.fork / 2, ok = D => { try { const z = slgRun({ ...q, D }); return z.l <= q.lmax && z.F <= q.Fmax && D <= q.reach; } catch (_) { return false; } };
+    let lo = Math.floor(Math.sqrt(Math.max(0, q.L0 * q.L0 - a * a))) + 1, hi = Math.floor(q.reach);
+    if (ok(lo)) { while (hi - lo > 1) { const m = (lo + hi) >> 1; if (ok(m)) lo = m; else hi = m; } fit = ok(hi) ? hi : lo; }
+  }
+  const near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6), v].sort((a, b) => a - b);
+  const one = z => { try { const p = slgRun(z), f = slgFly(p.v, z.angle, z.h0, z.ball, z.dia), t = slgFly(p.v, 0, z.h0, z.ball, z.dia, z.target); return { ...p, range: f.x, drop: t ? z.h0 - t.y : null }; } catch (_) { return null; } };
+  const draws = near(SLG_DS.map(f => Math.round(q.D * f)), q.D).map(x => ({ x, on: x === q.D, r: one({ ...q, D: x }) }));
+  const balls = near(SLG_MS.map(f => +(q.ball * f).toPrecision(3)), q.ball).map(x => { const dia = q.dia * Math.cbrt(x / q.ball); return { x, on: x === q.ball, dia, r: one({ ...q, ball: x, dia }) }; });
+  return { q, r, fly, best, aim, rows, ok: rows.every(x => x.ok), draws, balls, fit };
+}
+function slgToSketch(k) { // 실제 크기(mm): 새총 틀, 고무줄 2 × 가닥 수(묶는 여유 20 mm씩), 주머니
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const { q } = slgCalc(k), bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), m = v => +v.toFixed(2);
+  const aw = Math.min(20, q.fork * 0.25), W = q.fork / 2, H = Math.max(70, q.fork * 0.9), y1 = 110, hw = 15, x0 = (bb ? bb.x1 + 50 : 0) + W + aw / 2;
+  const half = [[hw, 0], [hw, y1], [W + aw / 2, y1 + H * 0.55], [W + aw / 2, y1 + H], [W - aw / 2, y1 + H], [W - aw / 2, y1 + H * 0.6], [q.fork * 0.15, y1 + H * 0.2]];
+  const fork = [...half.map(([x, y]) => ({ x: m(x0 + x), y: m(y) })), ...half.slice().reverse().map(([x, y]) => ({ x: m(x0 - x), y: m(y) }))];
+  const box = (x, y, w, h, layer) => ({ type: 'pline', closed: true, layer, pts: [{ x: m(x), y: m(y) }, { x: m(x + w), y: m(y) }, { x: m(x + w), y: m(y + h) }, { x: m(x), y: m(y + h) }] });
+  const bw = q.shape === 'tube' ? q.od : q.width, len = q.L0 + 40, gx = x0 + W + aw / 2 + 30, E = [{ type: 'pline', closed: true, layer: lo, pts: fork }];
+  for (let i = 0; i < 2 * q.strands; i++) { const y = i * (bw + 8); E.push(box(gx, y, len, bw, lo)); for (const x of [gx + 20, gx + len - 20]) E.push({ type: 'line', layer: lh, a: { x: m(x), y: m(y) }, b: { x: m(x), y: m(y + bw) } }); }
+  const py = 2 * q.strands * (bw + 8) + 10, ph = Math.max(20, q.dia + 12), pw = Math.max(55, q.dia * 3 + 25);
+  E.push(box(gx, py, pw, ph, lo)); for (const x of [gx + 6, gx + pw - 6]) E.push({ type: 'circle', layer: lo, c: { x: m(x), y: m(py + ph / 2) }, r: 3 });
+  return D.addEnts(E);
+}
+function slgSVG(c) { // 당기는 힘 곡선과 날아가는 길
+  const { q, r } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`;
+  const F = []; for (let i = 0; i <= 60; i++) { const d = q.D * i / 60; let f = 0; try { f = slgRun({ ...q, D: d }).F; } catch (_) {} F.push([d, f]); }
+  const fm = Math.max(r.F, 1e-9), X = d => 40 + d / q.D * 560, Y = f => 160 - f / fm * 135;
+  const P = c.fly.pts, xm = Math.max(c.fly.x, q.target, 1e-9), ym = Math.max(c.fly.top, q.h0, 1e-9), S = Math.min(560 / xm, 140 / ym), x2 = x => 40 + x * S, y2 = y => 165 - y * S;
+  return `<div class="shg"><figure><figcaption><span>당긴 거리와 당기는 힘</span></figcaption><svg viewBox="0 0 640 190" translate="no" aria-hidden="true" id="slgFig"><path class="shB" d="M40 20V160H610"/><path class="shL" fill="none" d="M${F.map(([d, f]) => `${n(X(d))} ${n(Y(f))}`).join('L')}"/>${tx(44, 18, `${bjF(r.F)} N`, 'start')}${tx(600, 178, `${bjF(q.D)} mm`)}</svg></figure>`
+    + `<figure><figcaption><span>구슬이 날아가는 길</span></figcaption><svg viewBox="0 0 640 190" translate="no" aria-hidden="true" id="slgFly"><path class="shB" d="M20 165H620M${n(x2(q.target))} 165v-10"/><path class="shL" fill="none" d="M${P.map(([x, y]) => `${n(x2(x))} ${n(y2(y))}`).join('L')}"/>${tx(x2(c.fly.x), 182, `${bjF(c.fly.x)} m`, c.fly.x > xm / 2 ? 'end' : 'start')}${tx(x2(q.target), 150, `${bjF(q.target)} m`)}</svg></figure></div>`;
+}
+const SLG_AH = ['당긴 거리 (mm)', '늘임 비 (배)', '당기는 힘 (N)', '쏘는 빠르기 (m/s)', '날아가는 거리 (m)'], SLG_BH = ['구슬 질량 (g)', '구슬 지름 (mm)', '쏘는 빠르기 (m/s)', '구슬의 에너지 (J)', '날아가는 거리 (m)', '표적에서 떨어진 양 (m)'];
+const slgN = v => v == null ? '–' : v === Infinity ? '∞' : String(+v.toPrecision(4));
+const slgAR = x => [slgN(x.x), slgN(x.r && x.r.l), slgN(x.r && x.r.F), slgN(x.r && x.r.v), slgN(x.r && x.r.range)], slgBR = x => [slgN(x.x), slgN(x.dia), slgN(x.r && x.r.v), slgN(x.r && x.r.KE), slgN(x.r && x.r.range), slgN(x.r && x.r.drop)];
+CALC.slg = {
+  key: 'slingshots', pre: 'SS', def: SLG_DEF, blank: new Set(), sel: { goal: SLG_GOAL, shape: SLG_SHAPE, mat: Object.entries(SLG_MATS).map(([v, m]) => [v, m[0]]) }, calc: slgCalc, title: '새총 계산', csv: 'draftline-slingshot.csv', i: 0, msg: '',
+  words: ['계산할 새총', '새총 계산 추가', '새총 이름', '이 새총 계산 지우기', '고무줄의 굵기와 길이, 당긴 거리로 당기는 힘과 쏘는 빠르기, 날아가는 거리를 셈합니다. [새총 계산 추가]를 누르세요.'],
+  checks: { stretch: '고무줄을 너무 늘리지 않는지', force: '당기는 힘이 감당할 만한지', reach: '팔을 뻗어 당길 수 있는 길이인지', range: '바라는 거리까지 날아가는지' },
+  acts: [['새총 본을 스케치로', k => { slgToSketch(k); closeSheet(); regen(); setView(); flash('새총 틀과 고무줄·주머니 본을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) {
+    if (f === 'mat' && k.mat !== 'custom') { const m = SLG_MATS[k.mat]; k.G = m[1]; k.Jm = m[2]; k.eff = m[3]; k.rho = m[4]; }
+    if (['G', 'Jm', 'eff', 'rho'].includes(f)) k.mat = 'custom';
+    if (f === 'goal') { try { const c = slgCalc({ ...k, goal: was }); k.D = +c.q.D.toFixed(1); k.L0 = +c.q.L0.toFixed(1); k.vw = +c.r.v.toFixed(2); } catch (_) {} }
+  },
+  form(k) {
+    const g = k.goal;
+    return [['새총 고무줄', [['goal', '새총에서 구할 값', SLG_GOAL], ['mat', '고무의 종류', this.sel.mat], ['shape', '고무줄 모양', SLG_SHAPE], ...(k.shape === 'tube' ? [['od', '관 바깥지름 (mm)'], ['id', '관 안지름 (mm)']] : [['width', '띠 너비 (mm)'], ['thick', '띠 두께 (mm)']]), ['strands', '팔 하나의 고무줄 수'], ...(g === 'L' ? [] : [['L0', '늘리기 전 고무줄 길이 (mm)']]), ...(g === 'x' ? [] : [['D', '당긴 거리 (mm)']]), ...(g === 'S' ? [] : [['vw', '원하는 빠르기 (m/s)']]), ['fork', '포크 폭 (mm)']]],
+      ['구슬과 쏘기', [['ball', '구슬 질량 (g)'], ['dia', '구슬 지름 (mm)'], ['pouch', '주머니 질량 (g)'], ['angle', '위로 쏘는 각 (°)'], ['h0', '쏘는 손의 높이 (m)'], ['target', '표적까지 거리 (m)'], ['want', '바라는 날아가는 거리 (m)']]],
+      ['고무 성질과 한계', [['G', '고무의 전단 탄성 (MPa)'], ['Jm', '고무가 늘어나는 한계 Jm'], ['eff', '고무가 돌려주는 에너지 (%)'], ['rho', '고무 밀도 (kg/m³)'], ['lmax', '늘임 비의 한계 (배)'], ['Fmax', '당길 수 있는 힘 (N)'], ['reach', '팔을 뻗어 당기는 길이 (mm)']]]];
+  },
+  main(k, c) {
+    const { q, r } = c, L = [['쏘는 빠르기', `${slgN(r.v)} m/s`], ['당기는 힘', `${slgN(r.F)} N`], ['날아가는 거리', `${slgN(c.fly.x)} m`], ['늘임 비', `${slgN(r.l)} ×`]];
+    return k.goal === 'x' ? [['필요한 당긴 거리', `${slgN(q.D)} mm`], ...L] : k.goal === 'L' ? [['필요한 고무줄 길이', `${slgN(q.L0)} mm`], ...L] : L;
+  },
+  info(k, c) {
+    const { q, r } = c; return [['고무줄 단면 넓이', `${slgN(r.A)} mm²`], ['고무줄 전체 질량', `${slgN(r.mb)} g`], ['모은 에너지', `${slgN(r.E)} J`], ['구슬의 에너지', `${slgN(r.KE)} J`], ['구슬이 받는 몫', `${slgN(r.share * 100)} %`], ['날아가는 시간', `${slgN(c.fly.t)} s`], ['가장 높은 곳', `${slgN(c.fly.top)} m`], ['떨어질 때 빠르기', `${slgN(c.fly.speed)} m/s`], ['가장 멀리 가는 각', `${slgN(c.best.angle)} °`], ['그 각의 거리', `${slgN(c.best.range)} m`], ['수평으로 쏠 때 표적에서 떨어진 양', c.aim ? `${slgN(q.h0 - c.aim.y)} m` : '–']];
+  },
+  out(k, c) {
+    const U = (x, v) => `${slgN(v)} ${x.u}`, bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L;
+    return `<p class="hint" id="slgMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>새총 검사</th><th style="text-align:right">계산값</th><th style="text-align:right">한계값</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(x => `<tr data-row="${x.id}"><td>${this.checks[x.id]}</td><td class="n">${U(x, x.val)}</td><td class="n">${x.le ? '≤' : '≥'} ${U(x, x.lim)}</td><td>${cVd(x.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.fit != null ? `<p class="hint" id="cBest">${cIt('한계 안에서 가장 긴 당긴 거리', `${slgN(c.fit)} mm`)} <button class="btn" id="cUse">이 거리로 정하기</button></p>` : '')
+      + slgSVG(c) + wnTb('slgA', SLG_AH, c.draws.map(x => bold(x, slgAR(x)))) + wnTb('slgB', SLG_BH, c.balls.map(x => bold(x, slgBR(x))));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, tb = (H, L) => `\n\n${H.map(s).join(',')}\n` + L.join('\n');
+    return '\ufeff새총 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(x => [s(this.checks[x.id]), slgN(x.val), slgN(x.lim), x.u, x.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(SLG_AH, c.draws.map(x => slgAR(x).join(','))) + tb(SLG_BH, c.balls.map(x => slgBR(x).join(',')));
+  },
+  use(k) { const c = slgCalc(k); if (c.fit != null) k.D = c.fit; },
+  hint: () => ['고무줄은 포크 끝에서 주머니까지 곧게 뻗은 두 팔로 보고, 겐트 고무 식으로 늘이는 힘을 셈합니다. 고무의 성질과 돌려주는 에너지는 대표값이라 고무와 온도에 따라 크게 다릅니다. 실제 고무줄의 힘을 저울로 재어 전단 탄성을 맞추세요.', '사람이나 동물을 향해 쏘지 말고, 보안경을 쓰고, 고무줄이 갈라졌는지 쏘기 전에 살피세요. 새총을 가지고 다니거나 쏘는 것이 법으로 제한되는 곳이 있습니다.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.slg.args = { solve: 'goal', shape: 'shape', material: 'mat', width: 'width', thickness: 'thick', outer: 'od', inner: 'id', strands: 'strands', length: 'L0', draw: 'D', fork: 'fork', speed: 'vw', G: 'G', Jm: 'Jm', efficiency: 'eff', density: 'rho', mass: 'ball', diameter: 'dia', pouch: 'pouch', angle: 'angle', height: 'h0', target: 'target', wanted: 'want', maxStretch: 'lmax', maxForce: 'Fmax', reach: 'reach' };
+CALC.slg.fix = (q, bad) => { if (['G', 'Jm', 'eff', 'rho'].some(p => p in q)) q.mat = 'custom'; if (q.mat && q.mat !== 'custom') { const m = SLG_MATS[q.mat]; Object.assign(q, { G: m[1], Jm: m[2], eff: m[3], rho: m[4] }); } };
+function slgCalcScript(o) {
+  const { k, c } = calcScript(CALC.slg, 'slingshot', o), r = cRd, { q, r: z } = c, t = x => x.r ? { speed: r(x.r.v), force: r(x.r.F), range: r(x.r.range) } : {};
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), draw: r(q.D), length: r(q.L0), stretch: r(z.l), force: r(z.F), energy: r(z.E), bandMass: r(z.mb), speed: r(z.v), ballEnergy: r(z.KE), range: r(c.fly.x), time: r(c.fly.t), maxHeight: r(c.fly.top), landingSpeed: r(c.fly.speed), bestAngle: r(c.best.angle), bestRange: r(c.best.range), drop: c.aim ? r(q.h0 - c.aim.y) : null, fit: c.fit, draws: c.draws.map(x => ({ draw: x.x, ...t(x) })), balls: c.balls.map(x => ({ mass: x.x, ...t(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -28797,6 +28956,7 @@ cad.soapBubble({wand(채 안지름 mm), diameter(원하는 방울 지름 mm → 
 cad.bowling({solve('P' 공이 가는 길|'A' 포켓 출발 각|'B' 포켓 출발 판), hand('R'|'L'), speed(놓을 때 km/h), revs(rpm), rotation(회전축이 돌아간 각 °), tilt(회전축이 선 각 °), board(출발하는 판 1~39), angle(출발 각 °, + = 판 번호가 커지는 쪽), oil(기름 길이 m), oilFriction, dryFriction, mass(kg), diameter(mm), gyration(회전 반지름 mm), target(목표 핀 앞 판), tolerance(± 판), minEntry(°), minSpeed(km/h), save}) → {board, angle, pinBoard, entry(°), roll(m), breakBoard, breakDistance(m), speed(km/h), rpm, time(초), energy(J), lost(J), margin(mm), aim(°), speeds, oils, checks, ok}  볼링   cad.bowlings() → 저장한 계산
 cad.distiller({solve('Q' 증류량|'P' 필요한 히터 출력|'L' 필요한 응축관 길이), cooling('bucket'|'air'|'fan'), material('cu'|'ss'|'al'|'gl'|'si'), power(W), efficiency(%), wanted(L/h), water(냄비에 넣는 L), collect(받을 L), keep(남길 L), potDiameter, potHeight(mm), loss(W/m²K), start(°C), tube(바깥지름 mm), wall(mm), length(응축관 m), coil(코일 지름 mm), coolant(°C), tank(L), flow(L/min), wind(m/s), margin, maxCoolant(°C), maxVapor(m/s), price(원/kWh), save}) → {power, rate(L/h), heatTime, distillTime(초), heatLoss, vaporHeat, length, perMeter, capacity, inside, outside, coolant, minFlow(L/min), turns, coilHeight, vapor, concentration, energy(kWh), cost, fit(m), powers, lengths, checks, ok}  증류수 장치 (물만)   cad.distillers() → 저장한 계산
 cad.hotAir({solve('L' 뜨는 힘|'T' 필요한 공기 온도|'D' 필요한 지름), diameter, mouth(m), cone(아래 원뿔 기울기 °), temperature(안 공기 °C), ambient(°C), altitude(이륙하는 곳 m), fabric(g/m²), basket, tank, fuel(kg), people, person, cargo(kg), loss(W/m²K), margin, maxTemperature(°C), climb(오르려는 m), minutes, gores, save}) → {diameter, temperature, volume, area, height, lift, weight, ratio, heatLoss, burn(kg/h), minutes, ceiling, airDensity, hotDensity, fit(°C), temperatures, sizes, checks, ok}  열기구   cad.hotAirs() → 저장한 계산
+cad.slingshot({solve('S' 빠르기와 거리|'x' 당길 길이|'L' 고무줄 길이), shape('flat'|'tube'), material('latex'|'gum'|'silicone'|'office'), width, thickness(띠 mm), outer, inner(관 mm), strands(팔 하나의 가닥 수), length(늘리기 전 mm), draw(당긴 거리 mm), fork(포크 폭 mm), speed(원하는 m/s), G(MPa), Jm, efficiency(%), density(kg/m³), mass(구슬 g), diameter(mm), pouch(g), angle(°), height(m), target(m), wanted(바라는 거리 m), maxStretch, maxForce(N), reach(mm), save}) → {draw, length, stretch, force, energy, speed, range, time, maxHeight, bestAngle, bestRange, drop, fit, draws, balls, checks, ok}
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -30418,6 +30578,8 @@ function scriptAPI(logf) {
     distillers(list) { return calcList('still', 'distillers', list); },
     hotAir(o) { sync(); const r = habCalcScript(o); if (o.save) stale = true; return r; }, // 열기구: 뜨는 힘과 필요한 온도·크기
     hotAirs(list) { return calcList('hab', 'hotAirs', list); },
+    slingshot(o) { sync(); const r = slgCalcScript(o); if (o.save) stale = true; return r; }, // 새총: 당기는 힘·쏘는 빠르기·거리
+    slingshots(list) { return calcList('slg', 'slingshots', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -34488,6 +34650,7 @@ function command(c) {
     case 'bowlcalc': return openCalc(CALC.bwl);
     case 'stillcalc': return openCalc(CALC.still);
     case 'hotaircalc': return openCalc(CALC.hab);
+    case 'slingshotcalc': return openCalc(CALC.slg);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
