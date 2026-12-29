@@ -26602,6 +26602,124 @@ function bwlCalcScript(o) {
   const { k, c } = calcScript(CALC.bwl, 'bowling', o), r = cRd, { q, r: z } = c, row = x => ({ board: x.r ? r(x.r.board) : null, entry: x.r ? r(x.r.entry) : null, roll: x.r && x.r.roll != null ? r(x.r.roll) : null, aim: x.aim == null ? null : r(x.aim) });
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), board: r(q.board), angle: r(q.ang * 180 / Math.PI), pinBoard: r(z.board), entry: r(z.entry), roll: z.roll == null ? null : r(z.roll), breakBoard: r(z.low), breakDistance: r(z.lowX), speed: r(z.v * 3.6), rpm: r(z.rpm), time: r(z.t), energy: r(z.E), lost: r(z.E0 - z.E), margin: r(z.margin * 1000), aim: c.aim == null ? null : r(c.aim), speeds: c.speeds.map(x => ({ speed: r(x.x), ...row(x) })), oils: c.oils.map(x => ({ oil: r(x.x), ...row(x) })) };
 }
+// ---------------------------------------------------------------- 증류 계산 (냄비와 코일 응축관으로 만드는 증류수, 계산 창 틀 CALC)
+// state.stills = [{name, goal, cool, mat, P, eff, want, pot, take, keep, D, H, loss, T0, do, t, len, Dc, Tc, tank, flow, wind, margin, tmax, vmax, price}] — 숫자 칸은 변수 수식 가능
+// 물만 다룸, 1기압(끓는점 100 °C). 관 안 = 수평에 가까운 관의 막 응축(Chato), 관 벽 = 원통 전도, 관 바깥 = 수평 원통의 자연 대류(Churchill·Chu)나 옆바람(Churchill·Bernstein). 길이 m, 열 W
+const STL_GOAL = [['Q', '증류량 셈'], ['P', '필요한 히터 출력'], ['L', '필요한 응축관 길이']], STL_COOL = [['bucket', '물통에 담근 코일'], ['air', '바람 없는 공기'], ['fan', '선풍기 바람']];
+const STL_MAT = [['cu', '구리 관'], ['ss', '스테인리스 관'], ['al', '알루미늄 관'], ['gl', '유리 관'], ['si', '실리콘 고무 관']], STL_K = { cu: 390, ss: 16, al: 205, gl: 1.1, si: 0.2 };
+const STL_DEF = { goal: 'Q', cool: 'bucket', mat: 'cu', P: 1000, eff: 85, want: 1, pot: 5, take: 4, keep: 0.5, D: 220, H: 180, loss: 8, T0: 20, do: 10, t: 1, len: 3, Dc: 180, Tc: 20, tank: 20, flow: 1, wind: 3, margin: 1.3, tmax: 50, vmax: 30, price: 150 };
+const STL_HFG = 2257000, STL_CP = 4186, STL_RHOV = 0.598, STL_RHOL = 958;
+function stlFluid(air, T) { // 막 온도의 물성 {k W/mK, nu m²/s, Pr, beta 1/K} — 표 사이를 곧게 이음
+  const x = Math.max(0, Math.min(100, T)) / 20, i = Math.min(4, Math.floor(x)), f = x - i, at = L => L[i] + (L[i + 1] - L[i]) * f;
+  if (air) return { k: at([0.0243, 0.0257, 0.0271, 0.0285, 0.0299, 0.0314]), nu: at([13.3, 15.1, 16.9, 18.9, 20.9, 23.1]) * 1e-6, Pr: 0.71, beta: 1 / (273.15 + T) };
+  return { k: at([0.561, 0.598, 0.631, 0.654, 0.670, 0.679]), nu: at([1.787, 1.004, 0.658, 0.475, 0.365, 0.294]) * 1e-6, Pr: at([13.4, 7.0, 4.34, 2.99, 2.22, 1.75]), beta: Math.max(0.05, at([0.07, 0.21, 0.385, 0.523, 0.643, 0.75])) * 1e-3 };
+}
+function stlOut(q, Tc, dT) { // 관 바깥 열전달 계수 W/m²K (바깥 벽이 둘레보다 dT K 높음)
+  const air = q.cool !== 'bucket', p = stlFluid(air, Tc + dT / 2), Do = q.do / 1000;
+  if (q.cool === 'fan') { const Re = q.wind * Do / p.nu; return (0.3 + 0.62 * Math.sqrt(Re) * Math.cbrt(p.Pr) / Math.pow(1 + Math.pow(0.4 / p.Pr, 2 / 3), 0.25) * Math.pow(1 + Math.pow(Re / 282000, 5 / 8), 4 / 5)) * p.k / Do; }
+  const Ra = 9.81 * p.beta * dT * Do ** 3 / (p.nu * p.nu / p.Pr); return (0.6 + 0.387 * Math.pow(Ra, 1 / 6) / Math.pow(1 + Math.pow(0.559 / p.Pr, 9 / 16), 8 / 27)) ** 2 * p.k / Do;
+}
+function stlPerM(q, Tc) { // 둘레 온도 Tc에서 관 1 m가 응축시키는 열 {Q W/m, dTi, dTw, dTo, hi, ho}
+  const dT = 100 - Tc, Do = q.do / 1000, Di = (q.do - 2 * q.t) / 1000; if (!(dT > 0.5)) return { Q: 0, dTi: 0, dTw: 0, dTo: 0, hi: 0, ho: 0 };
+  const C = 0.555 * Math.pow(9.81 * STL_RHOL * (STL_RHOL - STL_RHOV) * 0.679 ** 3 * (STL_HFG + 0.375 * 4217 * 10) / (2.82e-4 * Di), 0.25);
+  const parts = Q => {
+    const dTi = Math.pow(Q / (C * Math.PI * Di), 4 / 3), dTw = Q * Math.log(Do / Di) / (2 * Math.PI * STL_K[q.mat]);
+    let a = 0, b = dT; for (let i = 0; i < 50; i++) { const m = (a + b) / 2; if (stlOut(q, Tc, m) * Math.PI * Do * m < Q) a = m; else b = m; } const dTo = (a + b) / 2;
+    return { Q, dTi, dTw, dTo, hi: Q / (Math.PI * Di * dTi), ho: Q / (Math.PI * Do * dTo), full: Q / (Math.PI * Do * dTo) <= 0 || stlOut(q, Tc, dT) * Math.PI * Do * dT <= Q };
+  };
+  let lo = 0, hi = C * Math.PI * Di * Math.pow(dT, 0.75);
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2, p = parts(m); if (p.full || p.dTi + p.dTw + p.dTo > dT) hi = m; else lo = m; }
+  return parts((lo + hi) / 2);
+}
+function stlIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), g = k.goal, q = { goal: g, cool: k.cool, mat: k.mat };
+  q.eff = pos('eff', '히터 열이 냄비에 들어가는 비율 (%)', 100); if (g === 'P') q.want = pos('want', '바라는 증류량 (L/h)', 100); else q.P = pos('P', '히터 출력 (W)', 1e5);
+  q.pot = pos('pot', '냄비에 넣는 물 (L)', 1000); q.take = pos('take', '받을 증류수 (L)', 1000); q.keep = N('keep', '냄비에 남길 물 (L)', 0, 1000);
+  q.D = pos('D', '증류 냄비 지름 (mm)', 3000); q.H = pos('H', '증류 냄비 높이 (mm)', 3000); q.loss = N('loss', '냄비 겉의 열손실 계수 (W/m²K)', 0, 100); q.T0 = N('T0', '방과 물의 처음 온도 (°C)', 0, 60);
+  q.do = pos('do', '응축관 바깥지름 (mm)', 100); q.t = pos('t', '응축관 벽 두께 (mm)', 20); if (!(q.do - 2 * q.t >= 2)) throw new Error('응축관 안지름이 2 mm보다 작습니다 — 벽 두께를 줄이세요');
+  if (g !== 'L') q.len = pos('len', '응축관 길이 (m)', 1000); q.Dc = pos('Dc', '응축관 코일 지름 (mm)', 3000);
+  q.Tc = N('Tc', '냉각수·공기 온도 (°C)', 0, 90); if (q.cool === 'bucket') { q.tank = pos('tank', '냉각 물통의 물 (L)', 10000); q.flow = N('flow', '냉각수를 흘리는 양 (L/min)', 0, 1000); q.tmax = pos('tmax', '냉각수 한도 온도 (°C)', 99); } if (q.cool === 'fan') q.wind = pos('wind', '선풍기 바람 빠르기 (m/s)', 30);
+  q.margin = cNum(k, 'margin', '필요한 응축 여유 (배)', 1, 10); q.vmax = pos('vmax', '관 속 증기 빠르기 한도 (m/s)', 300); q.price = N('price', '전기 값 (원/kWh)', 0, 1e5);
+  if (!(q.take <= q.pot)) throw new Error('받을 증류수가 냄비에 넣는 물보다 많습니다');
+  return q;
+}
+function stlRun(q) { // q.P, q.len이 정해진 한 번의 증류. q.goal L이면 len을 여유에 맞춤
+  const Di = (q.do - 2 * q.t) / 1000, D = q.D / 1000, A = Math.PI * D * q.H / 1000 + Math.PI * D * D / 4, Pin = q.P * q.eff / 100, Ql = q.loss * A * (100 - q.T0), Qv = Pin - Ql;
+  if (!(Qv > 0)) throw new Error('히터 열이 냄비에서 새는 열을 넘지 못해 증류되지 않습니다 — 출력을 높이거나 냄비를 감싸세요');
+  const rate = Qv / STL_HFG * 3600, tHeat = q.pot * STL_CP * (100 - q.T0) / (Pin - Ql / 2), tDist = q.take / rate * 3600;
+  let Tc = q.Tc, endTc = null, need = null;
+  if (q.cool === 'bucket') { if (q.flow > 0) Tc = q.Tc + Qv / (q.flow / 60 * STL_CP); else Tc = q.Tc + Qv * tDist / (q.tank * STL_CP); Tc = Math.min(Tc, 100); endTc = Tc; need = q.Tc < q.tmax ? Qv / (STL_CP * (q.tmax - q.Tc)) * 60 : null; }
+  const m = stlPerM(q, Math.min(Tc, 100)), len = q.len != null ? q.len : m.Q > 0 ? q.margin * Qv / m.Q : null;
+  if (len == null) throw new Error('냉각수가 끓는점에 가까워져 응축할 수 없습니다 — 냉각수를 흘리거나 물통을 늘리세요');
+  const cap = m.Q * len, vel = Qv / STL_HFG / STL_RHOV / (Math.PI * Di * Di / 4), kWh = q.P * (tHeat + tDist) / 3.6e6;
+  return { Qv, Ql, Pin, rate, tHeat, tDist, total: tHeat + tDist, Tc, endTc, need, m, len, cap, ratio: cap / Qv, vel, kWh, cost: kWh * q.price, costL: kWh * q.price / q.take, conc: q.pot > q.take ? q.pot / (q.pot - q.take) : Infinity, turns: len / (Math.PI * q.Dc / 1000), coilH: len / (Math.PI * q.Dc / 1000) * q.do * 1.5, warm: q.cool === 'bucket' && !q.flow && q.Tc < q.tmax ? q.tank * STL_CP * (q.tmax - q.Tc) / Qv : null };
+}
+const STL_PW = [500, 800, 1000, 1500, 2000, 3000], STL_LN = [1, 2, 3, 4, 6, 8];
+const stlTry = q => { try { return stlRun(q); } catch (_) { return null; } };
+function stlCalc(k) {
+  const q = stlIn(k);
+  if (q.goal === 'P') { const A = Math.PI * q.D / 1000 * q.H / 1000 + Math.PI * (q.D / 1000) ** 2 / 4; q.P = (q.want / 3600 * STL_HFG + q.loss * A * (100 - q.T0)) / (q.eff / 100); }
+  const r = stlRun(q); if (q.len == null) q.len = r.len;
+  const row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim + 1e-6 : val >= lim - 1e-6 });
+  const rows = [row('condense', r.ratio, q.margin, '×'), ...(q.cool === 'bucket' ? [row('water', r.Tc, q.tmax, '°C', true)] : []), row('vapor', r.vel, q.vmax, 'm/s', true), row('dry', q.pot - q.take, q.keep, 'L')];
+  const near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6), v].sort((a, b) => a - b);
+  const powers = near(STL_PW, q.P).map(x => ({ x, on: x === q.P, r: stlTry({ ...q, P: x }) })), lens = near(STL_LN, q.len).map(x => ({ x, on: x === q.len, r: stlTry({ ...q, len: x }) }));
+  const fit = rows[0].ok || !(r.m.Q > 0) ? null : q.margin * r.Qv / r.m.Q;
+  return { q, r, rows, ok: rows.every(x => x.ok), powers, lens, fit: fit == null ? null : Math.ceil(fit * 100) / 100 };
+}
+function stlToSketch(k) { // 1:1 (mm): 냄비 옆모습과 응축 코일의 세로 단면
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const { q, r } = stlCalc(k), bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1);
+  const x0 = bb ? bb.x1 + 100 : 0, pitch = q.do * 1.5, n = Math.max(1, Math.min(200, Math.round(r.turns))), cx = x0 + q.D + 100 + q.Dc / 2, line = (ax, ay, bx, by, layer) => ({ type: 'line', a: { x: +ax.toFixed(3), y: +ay.toFixed(3) }, b: { x: +bx.toFixed(3), y: +by.toFixed(3) }, layer });
+  const box = (a, b, w, h, layer) => [line(a, b, a + w, b, layer), line(a + w, b, a + w, b + h, layer), line(a + w, b + h, a, b + h, layer), line(a, b + h, a, b, layer)];
+  const coil = []; for (let i = 0; i < n; i++) for (const s of [-1, 1]) coil.push({ type: 'circle', c: { x: +(cx + s * q.Dc / 2).toFixed(3), y: +((i + 0.5) * pitch + (s > 0 ? pitch / 2 : 0)).toFixed(3) }, r: +(q.do / 2).toFixed(3), layer: lo });
+  const W = q.Dc + 4 * q.do, Ht = (n + 1) * pitch;
+  return D.addEnts([...box(x0, 0, q.D, q.H, lo), ...coil, line(cx, 0, cx, Ht, lh), ...box(cx - W / 2, -q.do, W, Ht + 2 * q.do, lh)]);
+}
+function stlSVG(c) { // 시간에 따른 냄비 온도와 받은 증류수
+  const { q, r } = c, n = v => +v.toFixed(1), T = r.total, X = t => n(50 + 540 * t / T), YT = v => n(190 - 160 * v / 100), YL = v => n(190 - 160 * v / q.take), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`;
+  return `<div class="shg"><figure><figcaption><span>시간에 따른 냄비 온도와 받은 증류수</span><br><span>실선: 온도, 점선: 증류수</span></figcaption><svg viewBox="0 0 640 220" translate="no" aria-hidden="true" id="stlFig"><path class="shB" stroke-dasharray="none" d="M50 20V190H590V20"/><path class="shL" d="M50 ${YT(q.T0)}L${X(r.tHeat)} ${YT(100)}L590 ${YT(100)}"/><path class="shB" d="M50 190H${X(r.tHeat)}L590 ${YL(q.take)}"/>${tx(44, YT(100) + 4, '100 °C', 'end')}${tx(596, YL(q.take) + 4, `${bjF(q.take)} L`, 'start')}${tx(50, 208, '0', 'start')}${tx(X(r.tHeat), 208, `${bjF(r.tHeat / 60)} min`)}${tx(590, 208, `${bjF(T / 60)} min`, 'end')}</svg></figure></div>`;
+}
+const STL_AH = ['히터 출력 (W)', '증류량 (L/h)', '가열 시간 (분)', '응축 여유 (배)'], STL_BH = ['응축관 길이 (m)', '응축할 수 있는 열 (W)', '응축 여유 (배)', '냄비 증기 열 (W)'];
+const stlN = v => v == null ? '–' : v === Infinity ? '∞' : String(+v.toPrecision(4));
+const stlAR = x => [stlN(x.x), stlN(x.r && x.r.rate), stlN(x.r && x.r.tHeat / 60), stlN(x.r && x.r.ratio)], stlBR = x => [stlN(x.x), stlN(x.r && x.r.cap), stlN(x.r && x.r.ratio), stlN(x.r && x.r.Qv)];
+CALC.still = {
+  key: 'stills', pre: 'ST', def: STL_DEF, blank: new Set(), sel: { goal: STL_GOAL, cool: STL_COOL, mat: STL_MAT }, calc: stlCalc, title: '증류 계산', csv: 'draftline-distiller.csv', i: 0, msg: '',
+  words: ['계산할 증류기', '증류 계산 추가', '증류기 이름', '이 증류 계산 지우기', '냄비에서 물을 끓여 코일 응축관으로 받는 증류수 장치의 증류량과 응축관 길이를 셈합니다. [증류 계산 추가]를 누르세요.'],
+  checks: { condense: '응축관이 증기를 다 식히는지', water: '냉각수가 너무 뜨거워지지 않는지', vapor: '관 속 증기가 너무 빠르지 않은지', dry: '냄비에 물이 남는지' },
+  acts: [['증류기를 스케치로', k => { stlToSketch(k); closeSheet(); regen(); setView(); flash('냄비와 응축 코일의 단면을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = stlCalc({ ...k, goal: was }); k.P = +c.q.P.toFixed(1); k.len = +c.r.len.toFixed(2); k.want = +c.r.rate.toFixed(3); } catch (_) {} }, // 구할 값을 바꾸면 지금 모습에서 이어 감
+  form(k) {
+    const g = k.goal, b = k.cool === 'bucket';
+    return [['냄비와 히터', [['goal', '증류에서 구할 값', STL_GOAL], ...(g === 'P' ? [['want', '바라는 증류량 (L/h)']] : [['P', '히터 출력 (W)']]), ['eff', '히터 열이 냄비에 들어가는 비율 (%)'], ['pot', '냄비에 넣는 물 (L)'], ['take', '받을 증류수 (L)'], ['keep', '냄비에 남길 물 (L)'], ['D', '증류 냄비 지름 (mm)'], ['H', '증류 냄비 높이 (mm)'], ['loss', '냄비 겉의 열손실 계수 (W/m²K)'], ['T0', '방과 물의 처음 온도 (°C)']]],
+      ['응축관과 식히기', [['cool', '응축관 식히는 방법', STL_COOL], ['mat', '응축관 재질', STL_MAT], ['do', '응축관 바깥지름 (mm)'], ['t', '응축관 벽 두께 (mm)'], ...(g === 'L' ? [] : [['len', '응축관 길이 (m)']]), ['Dc', '응축관 코일 지름 (mm)'], ['Tc', '냉각수·공기 온도 (°C)'], ...(b ? [['tank', '냉각 물통의 물 (L)'], ['flow', '냉각수를 흘리는 양 (L/min)']] : k.cool === 'fan' ? [['wind', '선풍기 바람 빠르기 (m/s)']] : [])]],
+      ['바라는 조건', [['margin', '필요한 응축 여유 (배)'], ...(b ? [['tmax', '냉각수 한도 온도 (°C)']] : []), ['vmax', '관 속 증기 빠르기 한도 (m/s)'], ['price', '전기 값 (원/kWh)']]]];
+  },
+  main(k, c) {
+    const { q, r } = c, L = [['한 시간 증류량', `${stlN(r.rate)} L`], ['가열 시간', `${stlN(r.tHeat / 60)} min`], ['전체 시간', `${stlN(r.total / 60)} min`], ['응축 여유', `${stlN(r.ratio)}`]];
+    return k.goal === 'P' ? [['필요한 히터 출력', `${stlN(q.P)} W`], ...L] : k.goal === 'L' ? [['필요한 응축관 길이', `${stlN(r.len)} m`], ...L] : L;
+  },
+  info(k, c) {
+    const { q, r } = c; return [['냄비 겉으로 새는 열', `${stlN(r.Ql)} W`], ['관 1 m가 식히는 열', `${stlN(r.m.Q)} W`], ['관 안 벽의 열전달 계수', `${stlN(r.m.hi)} W/m²K`], ['관 바깥의 열전달 계수', `${stlN(r.m.ho)} W/m²K`], ['코일 감는 수', stlN(r.turns)], ['코일 높이', `${stlN(r.coilH)} mm`], ['증기 빠르기', `${stlN(r.vel)} m/s`], ['남은 물의 진해지는 배수', stlN(r.conc)], ['쓰는 전기', `${stlN(r.kWh)} kWh`], ['증류수 1 L 전기 값 (원)', stlN(r.costL)], ...(q.cool === 'bucket' ? [['냉각수 온도', `${stlN(r.Tc)} °C`], ['한도를 지키는 냉각수 흐름', r.need == null ? '–' : `${stlN(r.need)} L/min`], ...(r.warm == null ? [] : [['고인 물이 한도에 닿는 시간', `${stlN(r.warm / 60)} min`]])] : [])];
+  },
+  out(k, c) {
+    const U = (x, v) => `${stlN(v)} ${x.u}`, bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L;
+    return `<p class="hint" id="stlMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>증류 검사</th><th style="text-align:right">계산값</th><th style="text-align:right">한계값</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(x => `<tr data-row="${x.id}"><td>${this.checks[x.id]}</td><td class="n">${U(x, x.val)}</td><td class="n">${x.le ? '≤' : '≥'} ${U(x, x.lim)}</td><td>${cVd(x.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.fit != null && k.goal !== 'L' ? `<p class="hint" id="cBest">${cIt('여유를 맞추는 응축관 길이', `${stlN(c.fit)} m`)} <button class="btn" id="cUse">이 길이로 정하기</button></p>` : '')
+      + stlSVG(c) + wnTb('stlA', STL_AH, c.powers.map(x => bold(x, stlAR(x)))) + wnTb('stlB', STL_BH, c.lens.map(x => bold(x, stlBR(x))));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, tb = (H, L) => `\n\n${H.map(s).join(',')}\n` + L.join('\n');
+    return '\ufeff증류 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(x => [s(this.checks[x.id]), stlN(x.val), stlN(x.lim), x.u, x.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(STL_AH, c.powers.map(x => stlAR(x).join(','))) + tb(STL_BH, c.lens.map(x => stlBR(x).join(',')));
+  },
+  use(k) { const c = stlCalc(k); if (c.fit != null && k.goal !== 'L') k.len = c.fit; },
+  hint: () => ['물만 다루며 1기압에서 100 °C에 끓는 것으로 봅니다. 술처럼 섞인 액체의 증류는 셈하지 않습니다. 열전달 계수는 매끈한 관의 식으로 어림한 값이라 실제와 30% 넘게 다를 수 있으니 응축 여유를 두고, 만든 뒤에는 증기가 새어 나오는지 확인하세요.', '응축관은 증기가 들어가는 쪽이 높고 물이 나오는 쪽이 낮아야 하며, 끝은 막지 말고 열어 두세요. 막힌 관을 가열하면 터집니다. 빈 냄비를 가열하지 말고 자리를 뜨지 마세요.', '증류수에는 물과 함께 날아가는 성분이 남을 수 있습니다. 마시는 물로 쓰려면 수질 검사를 받으세요.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.still.args = { solve: 'goal', cooling: 'cool', material: 'mat', power: 'P', efficiency: 'eff', wanted: 'want', water: 'pot', collect: 'take', keep: 'keep', potDiameter: 'D', potHeight: 'H', loss: 'loss', start: 'T0', tube: 'do', wall: 't', length: 'len', coil: 'Dc', coolant: 'Tc', tank: 'tank', flow: 'flow', wind: 'wind', margin: 'margin', maxCoolant: 'tmax', maxVapor: 'vmax', price: 'price' };
+function stlCalcScript(o) {
+  const { k, c } = calcScript(CALC.still, 'distiller', o), r = cRd, { q, r: z } = c, t = x => x.r ? { rate: r(x.r.rate), capacity: r(x.r.cap), ratio: r(x.r.ratio) } : {};
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), power: r(q.P), rate: r(z.rate), heatTime: r(z.tHeat), distillTime: r(z.tDist), heatLoss: r(z.Ql), vaporHeat: r(z.Qv), length: r(z.len), perMeter: r(z.m.Q), capacity: r(z.cap), inside: r(z.m.hi), outside: r(z.m.ho), coolant: r(z.Tc), minFlow: r(z.need), turns: r(z.turns), coilHeight: r(z.coilH), vapor: r(z.vel), concentration: r(z.conc), energy: r(z.kWh), cost: r(z.cost), fit: c.fit, powers: c.powers.map(x => ({ power: r(x.x), ...t(x) })), lengths: c.lens.map(x => ({ length: r(x.x), ...t(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -28565,6 +28683,7 @@ cad.treadle({solve('F' 밟는 힘|'b' 발 쪽 길이|'m' 공이 무게), pestleA
 cad.carousel({solve('F' 힘과 모터|'N' 도는 빠르기|'t' 출발 시간), deck(회전판 지름 m), radius(축에서 말까지 m), horses, horseLength(m), rpm, lean(원하는 기울기 ° → 도는 빠르기), startTime(초), crank(mm), rod(mm), cycles, phase('wave'|'alt'|'same'), seat(m), sitting(m), canopy(m), deckMass(kg), horseMass(kg), rider(kg), friction, bearing(mm), area(m²), efficiency(%), power(W), motorRpm, pillar(mm), wall(mm), strength(MPa), safety, base(m), tipSafety, maxLean(°), minLoad(g), maxSpeed(m/s), maxStart(m/s²), save}) → {rpm, startTime, lean, minLoad, maxLoad, speed, rimSpeed, stroke, perMinute, inertia, liftTorque, startTorque, runPower, startPower, ratio, sideForce, moment, stress, fit, speeds, radii, checks, ok}  회전목마   cad.carousels() → 저장한 계산
 cad.soapBubble({wand(채 안지름 mm), diameter(원하는 방울 지름 mm → 채 크기), measured(잰 수명 초 → 흘러내리는 시간), rim(테 굵기 mm), hold(테에 머무는 %), glycerin(무게 %), thickener(점성 배수), surfaceTension(mN/m), film(처음 막 µm), burst(터지는 막 nm), temperature(°C), humidity(%), wind(m/s), blow(부는 빠르기 m/s), drain(흘러내리는 시간 초), height(m), life(바라는 수명 초), count(바라는 방울 수), cup(통 입구 mm), save}) → {diameter, wand, life, count, blowNeeded(m/s), drain, pressure(Pa), mass(mg), fallSpeed, fallTime, viscosity(mPa·s), filmTemperature, evaporation(nm/s), glycerinFit(%), wands, humidities, checks, ok}  비눗방울   cad.soapBubbles() → 저장한 계산
 cad.bowling({solve('P' 공이 가는 길|'A' 포켓 출발 각|'B' 포켓 출발 판), hand('R'|'L'), speed(놓을 때 km/h), revs(rpm), rotation(회전축이 돌아간 각 °), tilt(회전축이 선 각 °), board(출발하는 판 1~39), angle(출발 각 °, + = 판 번호가 커지는 쪽), oil(기름 길이 m), oilFriction, dryFriction, mass(kg), diameter(mm), gyration(회전 반지름 mm), target(목표 핀 앞 판), tolerance(± 판), minEntry(°), minSpeed(km/h), save}) → {board, angle, pinBoard, entry(°), roll(m), breakBoard, breakDistance(m), speed(km/h), rpm, time(초), energy(J), lost(J), margin(mm), aim(°), speeds, oils, checks, ok}  볼링   cad.bowlings() → 저장한 계산
+cad.distiller({solve('Q' 증류량|'P' 필요한 히터 출력|'L' 필요한 응축관 길이), cooling('bucket'|'air'|'fan'), material('cu'|'ss'|'al'|'gl'|'si'), power(W), efficiency(%), wanted(L/h), water(냄비에 넣는 L), collect(받을 L), keep(남길 L), potDiameter, potHeight(mm), loss(W/m²K), start(°C), tube(바깥지름 mm), wall(mm), length(응축관 m), coil(코일 지름 mm), coolant(°C), tank(L), flow(L/min), wind(m/s), margin, maxCoolant(°C), maxVapor(m/s), price(원/kWh), save}) → {power, rate(L/h), heatTime, distillTime(초), heatLoss, vaporHeat, length, perMeter, capacity, inside, outside, coolant, minFlow(L/min), turns, coilHeight, vapor, concentration, energy(kWh), cost, fit(m), powers, lengths, checks, ok}  증류수 장치 (물만)   cad.distillers() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -30182,6 +30301,8 @@ function scriptAPI(logf) {
     soapBubbles(list) { return calcList('sbl', 'soapBubbles', list); },
     bowling(o) { sync(); const r = bwlCalcScript(o); if (o.save) stale = true; return r; }, // 볼링: 공이 휘는 길과 들어가는 각
     bowlings(list) { return calcList('bwl', 'bowlings', list); },
+    distiller(o) { sync(); const r = stlCalcScript(o); if (o.save) stale = true; return r; }, // 증류: 증류수 장치의 증류량과 응축관
+    distillers(list) { return calcList('still', 'distillers', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -34250,6 +34371,7 @@ function command(c) {
     case 'mrycalc': return openCalc(CALC.mry);
     case 'bubblecalc': return openCalc(CALC.sbl);
     case 'bowlcalc': return openCalc(CALC.bwl);
+    case 'stillcalc': return openCalc(CALC.still);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
