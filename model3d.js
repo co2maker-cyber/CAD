@@ -26720,6 +26720,118 @@ function stlCalcScript(o) {
   const { k, c } = calcScript(CALC.still, 'distiller', o), r = cRd, { q, r: z } = c, t = x => x.r ? { rate: r(x.r.rate), capacity: r(x.r.cap), ratio: r(x.r.ratio) } : {};
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), power: r(q.P), rate: r(z.rate), heatTime: r(z.tHeat), distillTime: r(z.tDist), heatLoss: r(z.Ql), vaporHeat: r(z.Qv), length: r(z.len), perMeter: r(z.m.Q), capacity: r(z.cap), inside: r(z.m.hi), outside: r(z.m.ho), coolant: r(z.Tc), minFlow: r(z.need), turns: r(z.turns), coilHeight: r(z.coilH), vapor: r(z.vel), concentration: r(z.conc), energy: r(z.kWh), cost: r(z.cost), fit: c.fit, powers: c.powers.map(x => ({ power: r(x.x), ...t(x) })), lengths: c.lens.map(x => ({ length: r(x.x), ...t(x) })) };
 }
+// ---------------------------------------------------------------- 열기구 계산 (뜨는 힘·공기 온도·풍선 크기·연료, 계산 창 틀 CALC)
+// state.hotairs = [{name, goal, D, mouth, alpha, Ti, Ta, h0, fab, basket, tank, fuel, people, person, cargo, U, margin, Tmax, alt, mins, gores}] — 숫자 칸은 변수 수식 가능
+// 풍선 = 위는 구, 아래는 구에 접하는 원뿔(아가리에서 끝남). 뜨는 힘 = (바깥 공기 밀도 − 안 공기 밀도)·V. 표준 대기 기압, 기온은 1 km에 6.5 °C씩 낮아짐. 길이 m, 무게 kg
+const HAB_GOAL = [['L', '뜨는 힘'], ['T', '필요한 공기 온도'], ['D', '필요한 풍선 지름']];
+const HAB_DEF = { goal: 'L', D: 18, mouth: 4, alpha: 35, Ti: 100, Ta: 15, h0: 100, fab: 90, basket: 150, tank: 60, fuel: 80, people: 3, person: 75, cargo: 0, U: 8, margin: 1.15, Tmax: 120, alt: 500, mins: 60, gores: 16 };
+const HAB_LHV = 46.35e6, HAB_R = 287.05;
+const habP = h => 101325 * Math.pow(1 - 0.0065 * h / 288.15, 5.2559), habRho = (p, T) => p / (HAB_R * (T + 273.15));
+function habShape(D, mouth, alpha) { // {V, A, H, a, r1, h, slant}
+  const R = D / 2, rm = mouth / 2, al = alpha * Math.PI / 180, a = R * Math.sin(al), r1 = R * Math.cos(al), h = (r1 - rm) / Math.tan(al), slant = (r1 - rm) / Math.sin(al);
+  return { R, rm, al, a, r1, h, slant, V: Math.PI * (R * R * (R + a) - (R ** 3 + a ** 3) / 3) + Math.PI * h / 3 * (r1 * r1 + r1 * rm + rm * rm), A: 2 * Math.PI * R * (R + a) + Math.PI * (r1 + rm) * slant, H: R + a + h };
+}
+function habIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), g = k.goal, q = { goal: g };
+  if (g !== 'D') q.D = pos('D', '풍선 지름 (m)', 100); q.mouth = pos('mouth', '아가리 지름 (m)', 50); q.alpha = N('alpha', '아래 원뿔의 기울기 (°)', 10, 70);
+  if (g !== 'T') q.Ti = N('Ti', '풍선 안 공기 온도 (°C)', -30, 250); q.Ta = N('Ta', '이륙하는 곳 기온 (°C)', -30, 50); q.h0 = N('h0', '이륙하는 곳 높이 (m)', 0, 5000);
+  q.fab = N('fab', '천 무게 (g/m²)', 0, 2000); q.basket = N('basket', '바구니와 버너 무게 (kg)', 0, 5000); q.tank = N('tank', '빈 연료통 무게 (kg)', 0, 5000); q.fuel = N('fuel', '싣는 프로판 (kg)', 0, 5000);
+  q.people = N('people', '타는 사람 수', 0, 100); q.person = N('person', '한 사람 무게 (kg)', 0, 300); q.cargo = N('cargo', '그 밖의 짐 (kg)', 0, 1e5);
+  q.U = pos('U', '천의 열손실 계수 (W/m²K)', 100); q.margin = N('margin', '필요한 뜨는 힘 여유 (배)', 1, 5); q.Tmax = pos('Tmax', '천이 견디는 온도 (°C)', 400); q.alt = N('alt', '오르려는 높이 (m)', 0, 10000); q.mins = N('mins', '바라는 비행 시간 (분)', 0, 1e4);
+  q.gores = N('gores', '천 조각 수', 4, 64); if (q.gores !== Math.round(q.gores)) throw new Error('천 조각 수는 정수로 넣으세요');
+  return q;
+}
+const habLoad = (q, A) => A * q.fab / 1000 + q.basket + q.tank + q.fuel + q.people * q.person + q.cargo;
+const habAmb = (q, z) => q.Ta - 0.0065 * (z - q.h0); // 높이 z에서의 기온
+const habLift = (q, V, Ti, z) => (habRho(habP(z), habAmb(q, z)) - habRho(habP(z), Ti)) * V;
+function habRun(q) { // q.D, q.Ti가 정해진 한 번의 셈
+  if (!(q.mouth < q.D * Math.cos(q.alpha * Math.PI / 180))) throw new Error('아가리가 풍선에 비해 너무 큽니다 — 아가리 지름을 줄이세요');
+  const s = habShape(q.D, q.mouth, q.alpha), W = habLoad(q, s.A), F = habLift(q, s.V, q.Ti, q.h0), pay = F - (W - q.cargo), heat = Math.max(0, q.U * s.A * (q.Ti - q.Ta)), burn = heat / HAB_LHV * 3600;
+  let ceil = null; const E = W * (1 - 1e-9); if (F >= E) { let lo = q.h0, hi = 20000; if (habLift(q, s.V, q.Ti, hi) >= E) ceil = hi; else { for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (habLift(q, s.V, q.Ti, m) >= E) lo = m; else hi = m; } ceil = lo; } }
+  return { s, W, F, pay, ratio: W > 0 ? F / W : Infinity, heat, burn, mins: burn > 0 ? q.fuel / burn * 60 : Infinity, ceil, rhoA: habRho(habP(q.h0), q.Ta), rhoI: habRho(habP(q.h0), q.Ti), acc: (F - W) / (W + habRho(habP(q.h0), q.Ti) * s.V) * MT_G };
+}
+function habSolveT(q) { // 여유를 맞추는 안 공기 온도. 없으면 null
+  const s = habShape(q.D, q.mouth, q.alpha), need = q.margin * habLoad(q, s.A), rhoA = habRho(habP(q.h0), q.Ta), ri = rhoA - need / s.V;
+  return ri > 0 ? habP(q.h0) / (HAB_R * ri) - 273.15 : null;
+}
+function habSolveD(q) { // 여유를 맞추는 지름. 없으면 null
+  const f = D => { const s = habShape(D, q.mouth, q.alpha); return habLift(q, s.V, q.Ti, q.h0) - q.margin * habLoad(q, s.A); };
+  let lo = q.mouth / Math.cos(q.alpha * Math.PI / 180) * 1.0001, hi = 100; if (!(f(hi) >= 0)) return null; if (f(lo) >= 0) return lo;
+  for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (f(m) >= 0) hi = m; else lo = m; }
+  return hi;
+}
+const HAB_T = [60, 70, 80, 90, 100, 110, 120], HAB_K = [0.7, 0.8, 0.9, 1.1, 1.2, 1.3];
+const habTry = q => { try { return habRun(q); } catch (_) { return null; } };
+function habCalc(k) {
+  const q = habIn(k);
+  if (q.goal === 'T') { if (!(q.mouth < q.D * Math.cos(q.alpha * Math.PI / 180))) throw new Error('아가리가 풍선에 비해 너무 큽니다 — 아가리 지름을 줄이세요'); const t = habSolveT(q); if (t == null || t > 1000) throw new Error('공기를 아무리 데워도 이 풍선은 뜨지 못합니다 — 지름을 키우거나 무게를 줄이세요'); q.Ti = t; }
+  if (q.goal === 'D') { if (!(q.Ti > q.Ta)) throw new Error('안 공기가 바깥보다 뜨거워야 뜹니다 — 풍선 안 공기 온도를 올리세요'); const d = habSolveD(q); if (d == null) throw new Error('지름 100 m로도 뜨지 못합니다 — 온도를 올리거나 무게를 줄이세요'); q.D = d; }
+  const r = habRun(q);
+  const row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim + 1e-6 : val >= lim - 1e-6 });
+  const rows = [row('lift', r.ratio, q.margin, '×'), row('temp', q.Ti, q.Tmax, '°C', true), row('time', r.mins, q.mins, 'min'), row('ceil', r.ceil == null ? 0 : r.ceil, q.alt, 'm')];
+  const near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6), v].sort((a, b) => a - b);
+  const temps = near(HAB_T, q.Ti).map(x => ({ x, on: x === q.Ti, r: habTry({ ...q, Ti: x }) })), sizes = near(HAB_K.map(f => +(q.D * f).toFixed(2)), q.D).map(x => ({ x, on: x === q.D, r: habTry({ ...q, D: x }) }));
+  const needT = habSolveT(q);
+  return { q, r, rows, ok: rows.every(x => x.ok), temps, sizes, fit: rows[0].ok || needT == null || needT > q.Tmax ? null : Math.ceil(needT * 10) / 10 };
+}
+function habProfile(q, n) { // 꼭대기부터 아가리까지 [{s: 곡면을 따라 잰 길이, r: 반지름, z: 아가리에서 높이}]
+  const p = habShape(q.D, q.mouth, q.alpha), arc = p.R * (Math.PI / 2 + p.al), L = [];
+  for (let i = 0; i <= n; i++) { const t = i / n * (Math.PI / 2 + p.al); L.push({ s: p.R * t, r: p.R * Math.sin(t), z: p.h + p.a + p.R * Math.cos(t) }); }
+  L.push({ s: arc + p.slant, r: p.rm, z: 0 }); return L;
+}
+function habToSketch(k) { // 실제 크기(mm): 옆모습 윤곽과 천 조각 하나의 본 (시접 없음)
+  if (propLocked()) throw new Error(PROP_LOCK_MSG); const { q } = habCalc(k), P = habProfile(q, 48), bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), m = v => +(v * 1000).toFixed(2);
+  const x0 = (bb ? bb.x1 + 1000 : 0) + m(q.D / 2), gx = x0 + m(q.D / 2 + Math.PI * q.D / q.gores) + 1000, top = P.at(-1).s;
+  const side = [...P.map(p => ({ x: x0 + m(p.r), y: m(p.z) })), ...P.slice(1).reverse().map(p => ({ x: x0 - m(p.r), y: m(p.z) }))];
+  const half = p => Math.PI * p.r / q.gores, gore = [...P.map(p => ({ x: gx + m(half(p)), y: m(top - p.s) })), ...P.slice(1).reverse().map(p => ({ x: gx - m(half(p)), y: m(top - p.s) }))];
+  return D.addEnts([{ type: 'pline', closed: true, layer: lo, pts: side }, { type: 'pline', closed: true, layer: lo, pts: gore }, { type: 'line', a: { x: gx, y: 0 }, b: { x: gx, y: m(top) }, layer: lh }]);
+}
+function habSVG(c) { // 옆모습
+  const { q, r } = c, P = habProfile(q, 40), H = r.s.H, S = 180 / Math.max(H, q.D), n = v => +v.toFixed(1), cx = 320, y = z => n(200 - z * S), tx = (x, yy, s, a = 'middle') => `<text x="${n(x)}" y="${n(yy)}" text-anchor="${a}">${esc(s)}</text>`;
+  const L = [...P.map(p => `${n(cx + p.r * S)} ${y(p.z)}`), ...P.slice(1).reverse().map(p => `${n(cx - p.r * S)} ${y(p.z)}`)];
+  return `<div class="shg"><figure><figcaption><span>풍선 옆모습</span></figcaption><svg viewBox="0 0 640 230" translate="no" aria-hidden="true" id="habFig"><path class="shL" d="M${L.join('L')}Z"/><path class="shB" d="M${n(cx - q.D / 2 * S)} ${y(r.s.h + r.s.a)}H${n(cx + q.D / 2 * S)}"/>${tx(cx, y(r.s.h + r.s.a) - 5, `⌀ ${bjF(q.D)} m`)}${tx(cx + q.D / 2 * S + 8, y(H / 2), `${bjF(H)} m`, 'start')}${tx(cx, 222, `⌀ ${bjF(q.mouth)} m`)}</svg></figure></div>`;
+}
+const HAB_AH = ['공기 온도 (°C)', '뜨는 힘 (kg)', '사람을 뺀 여유 (kg)', '연료 소비 (kg/h)'], HAB_BH = ['풍선 지름 (m)', '부피 (m³)', '뜨는 힘 (kg)', '전체 무게 (kg)'];
+const habN = v => v == null ? '–' : v === Infinity ? '∞' : String(+v.toPrecision(4));
+const habAR = (x, q) => [habN(x.x), habN(x.r && x.r.F), habN(x.r && x.r.F - x.r.W), habN(x.r && x.r.burn)], habBR = x => [habN(x.x), habN(x.r && x.r.s.V), habN(x.r && x.r.F), habN(x.r && x.r.W)];
+CALC.hab = {
+  key: 'hotairs', pre: 'HA', def: HAB_DEF, blank: new Set(), sel: { goal: HAB_GOAL }, calc: habCalc, title: '열기구 계산', csv: 'draftline-balloon.csv', i: 0, msg: '',
+  words: ['계산할 열기구', '열기구 계산 추가', '열기구 이름', '이 열기구 계산 지우기', '풍선 크기와 안 공기 온도로 뜨는 힘, 필요한 온도나 크기, 연료가 버티는 시간을 셈합니다. [열기구 계산 추가]를 누르세요.'],
+  checks: { lift: '뜨는 힘이 무게보다 넉넉한지', temp: '안 공기 온도를 천이 견디는지', time: '연료가 비행 시간만큼 가는지', ceil: '오르려는 높이까지 가는지' },
+  acts: [['천 본을 스케치로', k => { habToSketch(k); closeSheet(); regen(); setView(); flash('풍선 옆모습과 천 조각 본을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = habCalc({ ...k, goal: was }); k.D = +c.q.D.toFixed(3); k.Ti = +c.q.Ti.toFixed(2); } catch (_) {} },
+  form(k) {
+    const g = k.goal;
+    return [['열기구 풍선', [['goal', '열기구에서 구할 값', HAB_GOAL], ...(g === 'D' ? [] : [['D', '풍선 지름 (m)']]), ['mouth', '아가리 지름 (m)'], ['alpha', '아래 원뿔의 기울기 (°)'], ...(g === 'T' ? [] : [['Ti', '풍선 안 공기 온도 (°C)']]), ['fab', '천 무게 (g/m²)'], ['gores', '천 조각 수']]],
+      ['싣는 무게', [['basket', '바구니와 버너 무게 (kg)'], ['tank', '빈 연료통 무게 (kg)'], ['fuel', '싣는 프로판 (kg)'], ['people', '타는 사람 수'], ['person', '한 사람 무게 (kg)'], ['cargo', '그 밖의 짐 (kg)']]],
+      ['날씨와 조건', [['Ta', '이륙하는 곳 기온 (°C)'], ['h0', '이륙하는 곳 높이 (m)'], ['U', '천의 열손실 계수 (W/m²K)'], ['margin', '필요한 뜨는 힘 여유 (배)'], ['Tmax', '천이 견디는 온도 (°C)'], ['alt', '오르려는 높이 (m)'], ['mins', '바라는 비행 시간 (분)']]]];
+  },
+  main(k, c) {
+    const { q, r } = c, L = [['뜨는 힘', `${habN(r.F)} kg`], ['전체 무게', `${habN(r.W)} kg`], ['더 실을 수 있는 무게', `${habN(r.F / q.margin - r.W)} kg`], ['비행 시간', `${habN(r.mins)} min`]];
+    return k.goal === 'T' ? [['필요한 안 공기 온도', `${habN(q.Ti)} °C`], ...L] : k.goal === 'D' ? [['필요한 풍선 지름', `${habN(q.D)} m`], ...L] : L;
+  },
+  info(k, c) {
+    const { q, r } = c; return [['풍선 부피', `${habN(r.s.V)} m³`], ['천 넓이', `${habN(r.s.A)} m²`], ['천 무게 합', `${habN(r.s.A * q.fab / 1000)} kg`], ['풍선 높이', `${habN(r.s.H)} m`], ['바깥 공기 밀도', `${habN(r.rhoA)} kg/m³`], ['안 공기 밀도', `${habN(r.rhoI)} kg/m³`], ['천으로 새는 열', `${habN(r.heat / 1000)} kW`], ['프로판 소비', `${habN(r.burn)} kg/h`], ['오를 수 있는 높이', r.ceil == null ? '–' : `${habN(r.ceil)} m`], ['뜰 때 처음 가속도', r.acc > 0 ? `${habN(r.acc)} m/s²` : '–'], ['천 조각 가장 넓은 폭', `${habN(Math.PI * q.D / q.gores)} m`], ['천 조각 길이', `${habN(habProfile(q, 2).at(-1).s)} m`]];
+  },
+  out(k, c) {
+    const U = (x, v) => `${habN(v)} ${x.u}`, bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L;
+    return `<p class="hint" id="habMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>열기구 검사</th><th style="text-align:right">계산값</th><th style="text-align:right">한계값</th><th>목표 판정</th></tr></thead><tbody>${c.rows.map(x => `<tr data-row="${x.id}"><td>${this.checks[x.id]}</td><td class="n">${U(x, x.val)}</td><td class="n">${x.le ? '≤' : '≥'} ${U(x, x.lim)}</td><td>${cVd(x.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.fit != null && k.goal === 'L' ? `<p class="hint" id="cBest">${cIt('여유를 맞추는 안 공기 온도', `${habN(c.fit)} °C`)} <button class="btn" id="cUse">이 온도로 정하기</button></p>` : '')
+      + habSVG(c) + wnTb('habA', HAB_AH, c.temps.map(x => bold(x, habAR(x, c.q)))) + wnTb('habB', HAB_BH, c.sizes.map(x => bold(x, habBR(x))));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, tb = (H, L) => `\n\n${H.map(s).join(',')}\n` + L.join('\n');
+    return '\ufeff열기구 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(x => [s(this.checks[x.id]), habN(x.val), habN(x.lim), x.u, x.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(HAB_AH, c.temps.map(x => habAR(x, c.q).join(','))) + tb(HAB_BH, c.sizes.map(x => habBR(x).join(',')));
+  },
+  use(k) { const c = habCalc(k); if (c.fit != null && k.goal === 'L') k.Ti = c.fit; },
+  hint: () => ['풍선은 위가 구이고 아래가 구에 접하는 원뿔인 모양으로 봅니다. 안 공기는 온도가 고른 것으로 보며, 실제로는 꼭대기가 더 뜨거우니 천 온도에 여유를 두세요. 연료 시간은 떠 있는 동안 새는 열만 셈한 값이라 오를 때 더 드는 연료와 남겨 둘 연료는 따로 잡아야 합니다.', '천 조각 본에는 시접이 없습니다. 이 계산은 열기구의 설계 검토나 인증을 대신하지 않으며, 사람이 타는 열기구는 검사와 조종 자격, 비행 허가가 필요합니다. 불을 단 풍등 날리기는 화재 위험 때문에 곳에 따라 금지됩니다.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.hab.args = { solve: 'goal', diameter: 'D', mouth: 'mouth', cone: 'alpha', temperature: 'Ti', ambient: 'Ta', altitude: 'h0', fabric: 'fab', basket: 'basket', tank: 'tank', fuel: 'fuel', people: 'people', person: 'person', cargo: 'cargo', loss: 'U', margin: 'margin', maxTemperature: 'Tmax', climb: 'alt', minutes: 'mins', gores: 'gores' };
+function habCalcScript(o) {
+  const { k, c } = calcScript(CALC.hab, 'hotAir', o), r = cRd, { q, r: z } = c, t = x => x.r ? { lift: r(x.r.F), weight: r(x.r.W), burn: r(x.r.burn) } : {};
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), diameter: r(q.D), temperature: r(q.Ti), volume: r(z.s.V), area: r(z.s.A), height: r(z.s.H), lift: r(z.F), weight: r(z.W), ratio: r(z.ratio), heatLoss: r(z.heat), burn: r(z.burn), minutes: r(z.mins), ceiling: r(z.ceil), airDensity: r(z.rhoA), hotDensity: r(z.rhoI), fit: c.fit, temperatures: c.temps.map(x => ({ temperature: r(x.x), ...t(x) })), sizes: c.sizes.map(x => ({ diameter: r(x.x), ...t(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -28684,6 +28796,7 @@ cad.carousel({solve('F' 힘과 모터|'N' 도는 빠르기|'t' 출발 시간), d
 cad.soapBubble({wand(채 안지름 mm), diameter(원하는 방울 지름 mm → 채 크기), measured(잰 수명 초 → 흘러내리는 시간), rim(테 굵기 mm), hold(테에 머무는 %), glycerin(무게 %), thickener(점성 배수), surfaceTension(mN/m), film(처음 막 µm), burst(터지는 막 nm), temperature(°C), humidity(%), wind(m/s), blow(부는 빠르기 m/s), drain(흘러내리는 시간 초), height(m), life(바라는 수명 초), count(바라는 방울 수), cup(통 입구 mm), save}) → {diameter, wand, life, count, blowNeeded(m/s), drain, pressure(Pa), mass(mg), fallSpeed, fallTime, viscosity(mPa·s), filmTemperature, evaporation(nm/s), glycerinFit(%), wands, humidities, checks, ok}  비눗방울   cad.soapBubbles() → 저장한 계산
 cad.bowling({solve('P' 공이 가는 길|'A' 포켓 출발 각|'B' 포켓 출발 판), hand('R'|'L'), speed(놓을 때 km/h), revs(rpm), rotation(회전축이 돌아간 각 °), tilt(회전축이 선 각 °), board(출발하는 판 1~39), angle(출발 각 °, + = 판 번호가 커지는 쪽), oil(기름 길이 m), oilFriction, dryFriction, mass(kg), diameter(mm), gyration(회전 반지름 mm), target(목표 핀 앞 판), tolerance(± 판), minEntry(°), minSpeed(km/h), save}) → {board, angle, pinBoard, entry(°), roll(m), breakBoard, breakDistance(m), speed(km/h), rpm, time(초), energy(J), lost(J), margin(mm), aim(°), speeds, oils, checks, ok}  볼링   cad.bowlings() → 저장한 계산
 cad.distiller({solve('Q' 증류량|'P' 필요한 히터 출력|'L' 필요한 응축관 길이), cooling('bucket'|'air'|'fan'), material('cu'|'ss'|'al'|'gl'|'si'), power(W), efficiency(%), wanted(L/h), water(냄비에 넣는 L), collect(받을 L), keep(남길 L), potDiameter, potHeight(mm), loss(W/m²K), start(°C), tube(바깥지름 mm), wall(mm), length(응축관 m), coil(코일 지름 mm), coolant(°C), tank(L), flow(L/min), wind(m/s), margin, maxCoolant(°C), maxVapor(m/s), price(원/kWh), save}) → {power, rate(L/h), heatTime, distillTime(초), heatLoss, vaporHeat, length, perMeter, capacity, inside, outside, coolant, minFlow(L/min), turns, coilHeight, vapor, concentration, energy(kWh), cost, fit(m), powers, lengths, checks, ok}  증류수 장치 (물만)   cad.distillers() → 저장한 계산
+cad.hotAir({solve('L' 뜨는 힘|'T' 필요한 공기 온도|'D' 필요한 지름), diameter, mouth(m), cone(아래 원뿔 기울기 °), temperature(안 공기 °C), ambient(°C), altitude(이륙하는 곳 m), fabric(g/m²), basket, tank, fuel(kg), people, person, cargo(kg), loss(W/m²K), margin, maxTemperature(°C), climb(오르려는 m), minutes, gores, save}) → {diameter, temperature, volume, area, height, lift, weight, ratio, heatLoss, burn(kg/h), minutes, ceiling, airDensity, hotDensity, fit(°C), temperatures, sizes, checks, ok}  열기구   cad.hotAirs() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -30303,6 +30416,8 @@ function scriptAPI(logf) {
     bowlings(list) { return calcList('bwl', 'bowlings', list); },
     distiller(o) { sync(); const r = stlCalcScript(o); if (o.save) stale = true; return r; }, // 증류: 증류수 장치의 증류량과 응축관
     distillers(list) { return calcList('still', 'distillers', list); },
+    hotAir(o) { sync(); const r = habCalcScript(o); if (o.save) stale = true; return r; }, // 열기구: 뜨는 힘과 필요한 온도·크기
+    hotAirs(list) { return calcList('hab', 'hotAirs', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -34372,6 +34487,7 @@ function command(c) {
     case 'bubblecalc': return openCalc(CALC.sbl);
     case 'bowlcalc': return openCalc(CALC.bwl);
     case 'stillcalc': return openCalc(CALC.still);
+    case 'hotaircalc': return openCalc(CALC.hab);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
