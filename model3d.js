@@ -21136,8 +21136,8 @@ const calcName = C => { let i = 1; while ((state[C.key] || []).some(k => k.name 
 function calcSet(C, fn) { checkpoint(); const L = state[C.key] ||= []; fn(L); if (!L.length) delete state[C.key]; persist(); }
 const cLim = (v, u) => v == null ? '–' : v === Infinity ? '∞' : `${bjF(v)} ${u}`, cVd = o => o == null ? '–' : o ? '<b class="stok">합격</b>' : '<b class="stke">불합격</b>';
 function calcHTML(C) {
-  const L = state[C.key] || []; C.i = Math.max(0, Math.min(C.i, L.length - 1)); const k = L[C.i], W = C.words, ex = ' autocomplete="off" spellcheck="false"', msg = C.msg ? `<p class="hint err" id="cMsg">${esc(C.msg)}</p>` : '';
-  let h = `<div class="row stkh">${L.length ? `<label>${W[0]} <select id="cSel" translate="no">${L.map((q, i) => `<option value="${i}" ${i === C.i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}<button class="btn${L.length ? '' : ' primary'}" id="cNew">${W[1]}</button>${k ? `<label>${W[2]} <input data-c="name" value="${esc(k.name)}"${ex}></label><button class="btn" id="cDel">${W[3]}</button>` : ''}</div>`;
+  const saved = (state[C.key] || []).length, L = saved ? state[C.key] : C.draft ? [C.draft] : []; C.i = Math.max(0, Math.min(C.i, L.length - 1)); const k = L[C.i], W = C.words, ex = ' autocomplete="off" spellcheck="false"', msg = C.msg ? `<p class="hint err" id="cMsg">${esc(C.msg)}</p>` : '';
+  let h = `<div class="row stkh">${L.length ? `<label>${W[0]} <select id="cSel" translate="no">${L.map((q, i) => `<option value="${i}" ${i === C.i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}<button class="btn${L.length ? '' : ' primary'}" id="cNew">${W[1]}</button>${k ? `<label>${W[2]} <input data-c="name" value="${esc(k.name)}"${ex}></label><button class="btn" id="cReset" title="이 계산의 값을 처음 값으로 되돌립니다">처음 값으로</button>${saved ? `<button class="btn" id="cDel">${W[3]}</button>` : ''}` : ''}</div>`;
   if (!k) return h + `<p class="hint">${W[4]}</p>` + msg;
   const cHint = typeof C.hint === 'function' ? C.hint(k) : C.hint; let c = null, err = ''; try { c = C.calc(k); } catch (e) { err = String(e && e.message || e); }
   C.form(k).forEach(([t, F], i) => {
@@ -21154,24 +21154,44 @@ function calcCSV(C, k) {
   const c = C.calc(k), q = s => `"${String(s).replace(/"/g, '""')}"`, F = v => v == null ? '' : v === Infinity ? '∞' : bjF(v);
   return '\ufeff강도 검사,계산값,한계값,단위,안전율,필요한 안전율,목표 판정\n' + c.rows.map(r => [C.checks[r.id][0], F(r.val), F(r.lim), C.checks[r.id][1], F(r.s), r.need, r.ok == null ? '' : r.ok ? '합격' : '불합격'].join(',')).join('\n') + '\n\n' + [[C.words[2], k.name], ...C.info(k, c)].map(([a, b]) => `${a},${q(b)}`).join('\n');
 }
+// 계산 창 맨 위 요약: 통과 여부, 실패한 검사, 주요 값, 고치기 단추 (본문 내용을 옮겨 적음)
+function calcSummary(body) {
+  const res = body.querySelector('#cRes'), err = body.querySelector('#cErr, #cMsg'); if (!res && !err) return;
+  const box = document.createElement('div'), el = (t, cls, text) => { const e = document.createElement(t); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const bad = res ? [...res.querySelectorAll('tbody tr')].filter(tr => tr.querySelector('.stke')) : [], state_ = err ? 'err' : bad.length ? 'bad' : 'ok';
+  box.id = 'cSum'; box.className = 'csum ' + state_; box.setAttribute('role', 'status');
+  if (err) box.append(el('b', '', '입력을 확인하세요'), el('span', '', err.textContent));
+  else if (bad.length) {
+    box.append(el('b', '', `통과하지 못한 검사 ${bad.length}개`));
+    for (const tr of bad) { const b = el('button', 'cbad', tr.cells[0].textContent); b.type = 'button'; b.onclick = () => tr.scrollIntoView({ block: 'center' }); box.append(b); }
+  } else box.append(el('b', '', '모든 검사 통과'));
+  const main = !err && body.querySelector('p[id$="Main"]'); if (main) { const p = el('p', 'cmain'); p.innerHTML = main.innerHTML; box.append(p); }
+  const fix = !err && body.querySelector('#cUse'); if (fix) { const b = el('button', 'btn primary', fix.textContent); b.type = 'button'; b.id = 'cSumUse'; b.onclick = () => fix.click(); box.append(b); }
+  const at = body.querySelector('.bjh') || body.firstElementChild; body.insertBefore(box, at);
+}
 function openCalc(C) {
   if (editing) { flash('먼저 편집 중인 피처를 확인하거나 취소하세요'); return; }
-  const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) ? (act.id ? '#' + act.id : act.dataset.c ? `[data-c="${act.dataset.c}"]` : '') : '', top = xsheet.hidden ? 0 : body.scrollTop, cur = () => state[C.key][C.i], fail = e => { C.msg = String(e && e.message || e); };
-  openSheet(C.title, calcHTML(C), (state[C.key] || []).length ? [['CSV 복사·저장', () => { let s; try { s = calcCSV(C, cur()); } catch (e) { fail(e); openCalc(C); return; } closeSheet(); D.openText(C.title + ' CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', s, C.csv); }], ...(C.acts || []).map(([l, fn]) => [l, () => { C.msg = ''; try { fn(cur()); } catch (e) { fail(e); openCalc(C); } }, true])] : []);
+  const body = $('#xsBody'), act = document.activeElement, key = !xsheet.hidden && act && body.contains(act) ? (act.id ? '#' + act.id : act.dataset.c ? `[data-c="${act.dataset.c}"]` : '') : '', top = xsheet.hidden ? 0 : body.scrollTop, cur = () => state[C.key]?.[C.i] || C.draft, fail = e => { C.msg = String(e && e.message || e); };
+  // 저장한 계산이 없으면 기본값 초안을 바로 보여 주고, 값을 바꾸거나 동작을 누를 때 저장
+  C.draft = null; if (!(state[C.key] || []).length) C.draft = calcClean(C, [{ ...(C.init ? C.init() : {}), name: calcName(C) }])[0];
+  const save = fn => calcSet(C, L => { if (!L.length && C.draft) { L.push(C.draft); C.i = 0; } C.draft = null; fn(L); });
+  openSheet(C.title, calcHTML(C), cur() ? [['CSV 복사·저장', () => { let s; try { s = calcCSV(C, cur()); } catch (e) { fail(e); openCalc(C); return; } closeSheet(); D.openText(C.title + ' CSV', '엑셀이나 구글 시트에 붙여넣거나 .csv로 저장하세요.', s, C.csv); }], ...(C.acts || []).map(([l, fn]) => [l, () => { C.msg = ''; try { if (C.draft) save(() => {}); fn(cur()); } catch (e) { fail(e); openCalc(C); } }, true])] : []);
   body.scrollTop = top; if (key) { const el = body.querySelector(key); if (el) { el.focus(); if (el.select) el.select(); } }
   const again = () => setTimeout(() => { if (!xsheet.hidden && body.querySelector('#cNew')) openCalc(C); }, 0), on = (id, fn) => { const el = body.querySelector(id); if (el) el.onclick = () => { C.msg = ''; try { fn(); } catch (e) { fail(e); } if (!xsheet.hidden) openCalc(C); }; };
-  on('#cNew', () => { if ((state[C.key] || []).length >= CALC_MAX) throw new Error(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); calcSet(C, L => { L.push(calcClean(C, [{ ...(C.init ? C.init() : {}), name: calcName(C) }])[0]); C.i = L.length - 1; }); });
-  on('#cDel', () => calcSet(C, L => L.splice(C.i, 1)));
-  on('#cRead', () => { const v = C.read([...selSet]); calcSet(C, () => { const k = cur(), old = { ...k }; Object.assign(k, v); if (C.moved) C.moved(k, old); }); });
-  on('#cUse', () => calcSet(C, () => C.use(cur())));
-  for (const b of body.querySelectorAll('[data-cim]')) b.onclick = () => { C.msg = ''; calcSet(C, () => Object.assign(cur(), C.imp[+b.dataset.cim].v)); openCalc(C); };
-  on('#cMake', () => { const mk = C.make || springMake; if (!C.make) springFeat(cur()); checkpoint(); const id = mk(cur(), f => { const q = { ...f, id: state.nextFid++ }; insertFeat(q); return q; }); closeSheet(); const L = [].concat(id); selSet = new Set(L); selBody = L.at(-1); persist(); regen(); setView(); flash(C.made || '계산한 치수로 스프링을 만들었습니다'); });
+  on('#cNew', () => { if ((state[C.key] || []).length >= CALC_MAX) throw new Error(`계산은 ${CALC_MAX}개까지 저장할 수 있습니다`); save(L => { L.push(calcClean(C, [{ ...(C.init ? C.init() : {}), name: calcName(C) }])[0]); C.i = L.length - 1; }); });
+  on('#cDel', () => save(L => L.splice(C.i, 1)));
+  on('#cRead', () => { const v = C.read([...selSet]); save(() => { const k = cur(), old = { ...k }; Object.assign(k, v); if (C.moved) C.moved(k, old); }); });
+  on('#cUse', () => save(() => C.use(cur())));
+  for (const b of body.querySelectorAll('[data-cim]')) b.onclick = () => { C.msg = ''; save(() => Object.assign(cur(), C.imp[+b.dataset.cim].v)); openCalc(C); };
+  on('#cMake', () => { if (C.draft) save(() => {}); const mk = C.make || springMake; if (!C.make) springFeat(cur()); checkpoint(); const id = mk(cur(), f => { const q = { ...f, id: state.nextFid++ }; insertFeat(q); return q; }); closeSheet(); const L = [].concat(id); selSet = new Set(L); selBody = L.at(-1); persist(); regen(); setView(); flash(C.made || '계산한 치수로 스프링을 만들었습니다'); });
+  on('#cReset', () => save(() => { const k = cur(), d = calcClean(C, [{ ...(C.init ? C.init() : {}), name: k.name }])[0]; for (const p in k) delete k[p]; Object.assign(k, d); }));
+  calcSummary(body);
   const sel = body.querySelector('#cSel'); if (sel) sel.onchange = () => { C.i = +sel.value; C.msg = ''; again(); };
   for (const el of body.querySelectorAll('[data-c]')) {
     el.onchange = () => {
       const f = el.dataset.c, k = cur(); C.msg = '';
-      if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) C.msg = '계산 이름이 비어 있습니다'; else if (state[C.key].some(q => q !== k && q.name === n)) C.msg = '같은 이름의 계산이 이미 있습니다'; else calcSet(C, () => { k.name = n; }); }
-      else calcSet(C, () => { const was = k[f]; if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f] || C.ids && C.ids.has(f)) k[f] = el.value; else if (C.raw && C.raw[f]) k[f] = C.raw[f](el.value) || (C.blank.has(f) ? '' : C.def[f]); else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } if (C.changed) C.changed(k, f, was); });
+      if (f === 'name') { const n = el.value.trim().slice(0, 40); if (!n) C.msg = '계산 이름이 비어 있습니다'; else if ((state[C.key] || []).some(q => q !== k && q.name === n)) C.msg = '같은 이름의 계산이 이미 있습니다'; else save(() => { k.name = n; }); }
+      else save(() => { const was = k[f]; if (typeof C.def[f] === 'boolean') k[f] = el.checked; else if (C.sel[f] || C.ids && C.ids.has(f)) k[f] = el.value; else if (C.raw && C.raw[f]) k[f] = C.raw[f](el.value) || (C.blank.has(f) ? '' : C.def[f]); else { const v = stkStr(el.value); k[f] = v === '' && !C.blank.has(f) ? C.def[f] : v; } if (C.changed) C.changed(k, f, was); });
       again();
     };
     el.onkeydown = e => { if (e.key === 'Enter' && el.tagName === 'INPUT' && el.type !== 'checkbox') { e.preventDefault(); el.blur(); } };

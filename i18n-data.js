@@ -18289,4 +18289,9 @@ window.DL_I18N = {"· 두 번째 선 선택":["· Select second line","· 2本�
 "기계 부품 만들기":["Machine part makers", "機械部品を作る", "机械零件制作"],
 "작품 만들기":["Projects", "作品を作る", "作品制作"],
 "생활 소품과 놀이 만들기":["Household items and toys", "生活小物と遊び道具を作る", "生活小物与玩具制作"],
+"이 계산의 값을 처음 값으로 되돌립니다":["Reset this calculation to its starting values", "この計算の値を初期値に戻します", "将此计算的值恢复为初始值"],
+"처음 값으로":["Reset values", "初期値に戻す", "恢复初始值"],
+"입력을 확인하세요":["Check the inputs", "入力を確認してください", "请检查输入"],
+"통과하지 못한 검사 {n}개":["{n} check(s) not passed", "未合格の検査 {n}件", "{n} 项检查未通过"],
+"모든 검사 통과":["All checks passed", "すべての検査に合格", "全部检查通过"],
 "{n}개":["{n}","{n}個","{n}个"]};
