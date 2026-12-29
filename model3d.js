@@ -26058,6 +26058,144 @@ function ddlCalcScript(o) {
   const { k, c } = calcScript(CALC.ddl, 'treadle', o), r = cRd, or = v => v == null ? null : r(v), row = x => x.r ? { force: r(x.r.F), energy: r(x.r.E), rate: or(x.r.rate), ok: x.r.ok } : { ok: null };
   return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: or(x.val), limit: r(x.lim), ok: x.ok }])), force: r(c.F), available: r(c.q.Fp), footArm: r(c.b), pestle: r(c.mp), beamMass: r(c.mb), angle: r(c.th / DEG), footDrop: r(c.drop), energy: r(c.E), speed: r(c.v), upTime: or(c.up), downTime: r(c.down), perMinute: or(c.rate), power: or(c.power), pound: r(c.Fi), pressure: r(c.press / 1e6), stress: r(c.sig / 1e6), pivotImpulse: r(c.hit), percussion: r(c.cop), armRange: c.fit ? [c.fit.lo, c.fit.hi] : null, arms: c.arms.map(x => ({ footArm: r(x.a), ...row(x) })), pestles: c.pestles.map(x => ({ pestle: r(x.a), ...row(x) })) };
 }
+// ---------------------------------------------------------------- 회전목마 계산 (타는 사람이 받는 힘·모터·오르내리는 말, 계산 창 틀 CALC)
+// state.carousels = [{name, goal, D, r, n, Lh, N, lean, ta, e, l, k, ph, hs, sit, Hc, M, mh, m, mu, rb, A, eta, Pm, nm, dp, tp, st, sf, Rb, tf, lmax, gmin, vmax, amax}] — 숫자 칸은 변수 수식 가능
+// 말의 안장 높이는 크랭크-로드 식, 크랭크는 회전판 한 바퀴에 k번 돈다. 안에서는 m·kg·N·rad·s
+const MRY_GOAL = [['F', '힘과 모터 구하기'], ['N', '빠르기 구하기'], ['t', '출발 시간 구하기']];
+const MRY_PH = [['wave', '물결 박자'], ['alt', '엇갈린 박자'], ['same', '같은 박자']];
+const MRY_DEF = { goal: 'F', D: 5, r: 2, n: 10, Lh: 0.9, N: 5, lean: 4, ta: 15, e: 120, l: 600, k: 3, ph: 'wave', hs: 0.7, sit: 0.9, Hc: 2.4, M: 600, mh: 20, m: 40, mu: 0.02, rb: 150, A: 0.4, eta: 60, Pm: 750, nm: 1400, dp: 140, tp: 5, st: 235, sf: 3, Rb: 2, tf: 1.5, lmax: 10, gmin: 0.8, vmax: 3, amax: 0.3 };
+function mryIn(k) {
+  const N = (p, l, lo, hi) => cNum(k, p, l, lo, hi), pos = (p, l, hi) => cNum(k, p, l, 0, hi, true), g = k.goal;
+  const q = { goal: g, ph: k.ph, D: pos('D', '회전판 지름 (m)', 40), r: pos('r', '도는 축에서 말까지 (m)', 20), n: cInt(k, 'n', '말의 수', 2, 60), Lh: pos('Lh', '말 한 마리의 길이 (m)', 5) };
+  if (g !== 'N') q.N = pos('N', '1분에 도는 바퀴 수 (rpm)', 60); else q.lean = pos('lean', '원하는 몸의 기울기 (°)', 45);
+  if (g !== 't') q.ta = pos('ta', '다 빨라지는 데 걸리는 시간 (초)', 600);
+  q.e = pos('e', '크랭크 팔 길이 (mm)', 1000) / 1e3; q.l = pos('l', '커넥팅 로드 길이 (mm)', 5000) / 1e3; q.k = cInt(k, 'k', '한 바퀴에 오르내리는 번수', 0, 12);
+  q.hs = pos('hs', '가장 낮은 안장 높이 (m)', 3); q.sit = pos('sit', '앉은 사람의 키 (m)', 2); q.Hc = pos('Hc', '지붕 아래 높이 (m)', 10);
+  q.M = pos('M', '회전판과 지붕의 무게 (kg)', 1e5); q.mh = pos('mh', '말 한 마리의 무게 (kg)', 500); q.m = pos('m', '타는 사람 한 명의 몸무게 (kg)', 200);
+  q.mu = N('mu', '베어링의 마찰 계수', 0, 1); q.rb = pos('rb', '베어링 반지름 (mm)', 3000) / 1e3; q.A = N('A', '말 하나의 바람 받는 넓이 (m²)', 0, 10); q.eta = pos('eta', '구동 장치의 효율 (%)', 100) / 100;
+  q.Pm = pos('Pm', '모터 출력 (W)', 1e6); q.nm = pos('nm', '모터 회전수 (rpm)', 1e5);
+  q.dp = pos('dp', '가운데 기둥 지름 (mm)', 2000) / 1e3; q.tp = pos('tp', '기둥 벽 두께 (mm)', 500) / 1e3; q.st = pos('st', '기둥이 견디는 응력 (MPa)', 2000) * 1e6; q.sf = pos('sf', '기둥의 필요한 안전율', 100); q.Rb = pos('Rb', '받침의 반지름 (m)', 20); q.tf = pos('tf', '넘어짐의 필요한 안전율', 100);
+  q.lmax = pos('lmax', '몸의 기울기 한도 (°)', 45); q.gmin = N('gmin', '가장 가벼워질 때의 한도 (g)', 0, 1); q.vmax = pos('vmax', '가장자리 빠르기 한도 (m/s)', 30); q.amax = pos('amax', '출발 가속도 한도 (m/s²)', 5);
+  if (q.r > q.D / 2) throw new Error('말이 회전판 밖에 있습니다 — 도는 축에서 말까지의 거리를 줄이세요');
+  if (q.l < 1.2 * q.e) throw new Error('커넥팅 로드가 크랭크 팔에 견주어 너무 짧습니다');
+  if (q.tp >= q.dp / 2) throw new Error('기둥 벽 두께가 반지름보다 큽니다');
+  return q;
+}
+function mryCrank(e, l, t) { // 크랭크 각 t에서 안장 높이 y와 각에 대한 1·2차 미분
+  const s = Math.sin(t), c = Math.cos(t), u = Math.sqrt(l * l - e * e * s * s);
+  return [e * c + u, -e * s - e * e * s * c / u, -e * c - e * e * Math.cos(2 * t) / u - e ** 4 * s * s * c * c / u ** 3];
+}
+const mryPhase = (ph, i, n) => ph === 'wave' ? 2 * Math.PI * i / n : ph === 'alt' ? Math.PI * i : 0;
+function mryLift(q, w) { // 말을 들어 올리는 데 드는 가장 큰 토크 (모두 탄 때와 이웃한 절반만 탄 때)
+  if (!q.k) return 0;
+  const n = q.n, half = Math.floor(n / 2), S = 180; let best = 0;
+  for (let i = 0; i < S; i++) {
+    const t = 2 * Math.PI * i / S, horse = [], rider = [];
+    for (let j = 0; j < n; j++) { const [, y1, y2] = mryCrank(q.e, q.l, t + mryPhase(q.ph, j, n)), f = (MT_G + y2 * (q.k * w) ** 2) * y1 * q.k; horse.push(q.mh * f); rider.push(q.m * f); }
+    const base = horse.reduce((a, b) => a + b, 0); best = Math.max(best, base + rider.reduce((a, b) => a + b, 0));
+    for (let s = 0; s < n; s++) { let v = base; for (let j = 0; j < half; j++) v += rider[(s + j) % n]; best = Math.max(best, v); }
+  }
+  return best;
+}
+function mryEval(q, N, ta) {
+  const g = MT_G, w = N * Math.PI / 30, ah = w * w * q.r, n = q.n;
+  let lean = 0, low = Infinity, high = 0, load = 0;
+  const cyc = []; for (let i = 0; i <= 72; i++) {
+    const t = 2 * Math.PI * i / 72, [y, , y2] = mryCrank(q.e, q.l, t), av = y2 * (q.k * w) ** 2, v = g + av;
+    cyc.push({ t, y: y - (q.l - q.e), g: Math.hypot(v, ah) / g });
+    lean = Math.max(lean, Math.atan2(ah, v) / DEG); low = Math.min(low, v / g); high = Math.max(high, v / g); load = Math.max(load, Math.hypot(v, ah) / g);
+  }
+  const rim = w * q.D / 2, at = w / ta * q.r, mAll = q.M + n * (q.mh + q.m), I = q.M * (q.D / 2) ** 2 / 2 + n * (q.mh + q.m) * q.r ** 2;
+  const Tf = q.mu * mAll * g * q.rb, Td = n * 0.5 * 1.2 * 1.1 * q.A * (w * q.r) ** 2 * q.r, Tl = mryLift(q, w), Trun = Tf + Td + Tl, Tst = I * w / ta + Trun, Prun = Trun * w / q.eta, Pst = Tst * w / q.eta;
+  const half = Math.floor(n / 2), S = Math.sin(Math.PI * half / n) / Math.sin(Math.PI / n), side = q.m * ah * S, H = q.hs + q.e + 0.3, Mo = q.m * g * q.r * S + side * H;
+  const Z = Math.PI * (q.dp ** 4 - (q.dp - 2 * q.tp) ** 4) / (32 * q.dp), sig = Mo / Z, sp = q.st / sig, tip = (q.M + n * q.mh + half * q.m) * g * q.Rb / Mo;
+  const top = q.hs + 2 * q.e + q.sit, arc = 2 * Math.PI * q.r / n;
+  const row = (id, val, lim, u, le) => ({ id, val, lim, u, le, ok: le ? val <= lim * (1 + 1e-9) : val >= lim * (1 - 1e-9) });
+  const rows = [row('lean', lean, q.lmax, '°', true), row('light', low, q.gmin, 'g'), row('rim', rim, q.vmax, 'm/s', true), row('start', at, q.amax, 'm/s²', true), row('head', top, q.Hc, 'm', true), row('space', arc, q.Lh + 0.15, 'm'), row('pillar', sp, q.sf, ''), row('tip', tip, q.tf, ''), row('power', Pst, q.Pm, 'W', true)];
+  return { N, ta, w, ah, lean, low, high, load, rim, at, v: w * q.r, I, mAll, Tf, Td, Tl, Trun, Tst, Prun, Pst, ratio: q.nm / N, S, side, Mo, sig, sp, tip, top, arc, stroke: 2 * q.e, per: q.k * N, cyc, rows, ok: rows.every(r => r.ok) };
+}
+const mryTry = (q, N, ta) => { try { return mryEval(q, N, ta); } catch (_) { return null; } };
+const MRY_N = [2, 3, 4, 5, 6, 8, 10, 12], MRY_R = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+function mryCalc(k) {
+  const q = mryIn(k); let { N, ta } = q;
+  if (q.goal === 'N') { N = Math.sqrt(MT_G * Math.tan(q.lean * DEG) / q.r) * 30 / Math.PI; if (N > 60) throw new Error('원하는 기울기를 내려면 1분에 60바퀴 넘게 돌아야 합니다 — 기울기를 줄이세요'); }
+  if (q.goal === 't') {
+    const e = mryEval(q, N, 1), free = q.Pm * q.eta / e.w - e.Trun;
+    if (!(free > 0)) throw new Error('모터 출력이 작아 그 빠르기로 돌릴 수 없습니다 — 모터를 키우거나 천천히 돌리세요');
+    ta = e.I * e.w / free;
+  }
+  const c = mryEval(q, N, ta), near = (L, v) => [...L.filter(x => Math.abs(x - v) > 1e-6 * v), v].sort((x, y) => x - y);
+  c.speeds = near(MRY_N, N).map(x => ({ a: x, on: x === N, r: mryTry(q, x, ta) }));
+  c.radii = near(MRY_R.map(x => +(x * q.D / 2).toFixed(3)), q.r).map(x => ({ a: x, on: x === q.r, r: mryTry({ ...q, r: x }, N, ta) }));
+  let fit = null; if (!c.ok) for (let i = Math.floor(N * 10 - 1e-9); i >= 1; i--) { const t = mryTry(q, i / 10, q.goal === 't' ? Math.max(ta, 1) : ta); if (t && t.ok) { fit = { N: i / 10, ta: q.goal === 't' ? Math.max(ta, 1) : ta }; break; } }
+  return { q, ...c, fit };
+}
+const mryM = v => `${bjF(v)} m`, mryW = v => `${bjF(v)} W`;
+function mryToSketch(k) { // 옆에서 본 모습 1:1 (mm): 땅, 받침, 기둥, 회전판, 지붕, 가장 낮고 높은 안장
+  if (propLocked()) throw new Error(PROP_LOCK_MSG);
+  const c = mryCalc(k), { q } = c, bb = entBox(D.getEnts()), lo = D.ensureLayer('외형선', 'solid', 0), lh = D.ensureLayer('숨은선', 'dash', 1), deck = 0.3, half = Math.max(q.D / 2, q.Rb), x0 = (bb ? bb.x1 / 1e3 + 0.5 : 0) + half;
+  const P = (x, y) => ({ x: +((x0 + x) * 1e3).toFixed(4), y: +(y * 1e3).toFixed(4) }), ln = (a, b, layer = lo) => ({ type: 'line', a, b, layer });
+  const box = (x1, y1, x2, y2, layer = lo) => ({ type: 'pline', closed: true, layer, pts: [P(x1, y1), P(x2, y1), P(x2, y2), P(x1, y2)] });
+  const E = [ln(P(-half - 0.3, 0), P(half + 0.3, 0)), box(-q.Rb, 0, q.Rb, 0.1), box(-q.dp / 2, 0.1, q.dp / 2, deck + q.Hc), box(-q.D / 2, deck - 0.1, q.D / 2, deck), ln(P(-q.D / 2, deck + q.Hc), P(q.D / 2, deck + q.Hc))];
+  for (const x of [-q.r, q.r]) { E.push(ln(P(x, deck), P(x, deck + q.Hc))); E.push({ type: 'circle', c: P(x, deck + q.hs), r: 100, layer: lo }); E.push({ type: 'circle', c: P(x, deck + q.hs + 2 * q.e), r: 100, layer: lh }); }
+  return D.addEnts(E);
+}
+function mrySVG(c) {
+  const { q } = c, n = v => +v.toFixed(1), tx = (x, y, s, a = 'middle') => `<text x="${n(x)}" y="${n(y)}" text-anchor="${a}">${esc(s)}</text>`;
+  const R = 100, cx = 120, cy = 120, z = R / (q.D / 2), thin = d => `<path class="shB" stroke-dasharray="none" d="${d}"/>`;
+  let dots = ''; for (let i = 0; i < q.n; i++) { const a = 2 * Math.PI * i / q.n; dots += `<circle class="shD" cx="${n(cx + q.r * z * Math.cos(a))}" cy="${n(cy + q.r * z * Math.sin(a))}" r="4"/>`; }
+  const gx = 300, gw = 300, ys = c.cyc.map(p => p.y), gs = c.cyc.map(p => p.g), y1 = Math.max(...ys) || 1, g0 = Math.min(...gs), g1 = Math.max(...gs), span = Math.max(g1 - g0, 1e-9);
+  const path = (f) => c.cyc.map((p, i) => `${i ? 'L' : 'M'}${n(gx + gw * i / 72)} ${n(f(p))}`).join('');
+  return `<div class="shg"><figure><figcaption><span>위에서 본 회전판</span> · <span>오른쪽은 크랭크 한 바퀴 동안의 안장 높이(실선)와 몸에 걸리는 힘(점선)</span></figcaption><svg viewBox="0 0 640 260" translate="no" aria-hidden="true" id="mryFig">`
+    + `<circle class="shS" cx="${cx}" cy="${cy}" r="${R}"/><circle class="shD" cx="${cx}" cy="${cy}" r="3"/>${dots}${tx(cx, 245, `${bjF(c.N)} rpm`)}`
+    + thin(`M${gx} 40V200H${gx + gw}`) + `<path class="shL" fill="none" d="${path(p => 200 - 150 * p.y / y1)}"/><path class="shB" fill="none" d="${path(p => 190 - 130 * (p.g - g0) / span)}"/>`
+    + tx(gx - 4, 54, `${bjF(c.stroke * 1e3)} mm`, 'end') + tx(gx + gw, 220, `${bjF(g0)} ~ ${bjF(g1)} g`, 'end') + `</svg></figure></div>`;
+}
+const MRY_NH = ['1분에 도는 바퀴 수 (rpm)', '몸의 기울기 (°)', '가장 가벼울 때 (g)', '가장자리 빠르기 (m/s)', '출발할 때 모터 (W)'], MRY_RH = ['축에서 말까지 (m)', '몸의 기울기 (°)', '말의 빠르기 (m/s)', '말 사이 둘레 (m)', '기둥의 안전율'];
+const mryNR = x => [bjF(x.a), ...(x.r ? [bjF(x.r.lean), bjF(x.r.low), bjF(x.r.rim), bjF(x.r.Pst)] : Array(4).fill('–'))], mryRR = x => [bjF(x.a), ...(x.r ? [bjF(x.r.lean), bjF(x.r.v), bjF(x.r.arc), bjF(x.r.sp)] : Array(4).fill('–'))];
+CALC.mry = {
+  key: 'carousels', pre: 'MR', def: MRY_DEF, blank: new Set(), sel: { goal: MRY_GOAL, ph: MRY_PH }, calc: mryCalc, title: '회전목마 계산', csv: 'draftline-carousel.csv', i: 0, msg: '',
+  words: ['계산할 회전목마', '회전목마 계산 추가', '회전목마 이름', '이 회전목마 계산 지우기', '도는 빠르기에서 타는 사람이 받는 힘, 필요한 모터, 오르내리는 말의 움직임을 계산합니다. [회전목마 계산 추가]를 누르세요.'],
+  checks: { lean: '안장에서 몸이 바깥으로 기우는 각', light: '말이 내려갈 때 몸이 가벼워지는 정도', rim: '타고 내리는 가장자리의 빠르기', start: '출발할 때 밀리는 가속도', head: '가장 높이 올라간 사람의 머리', space: '말 사이의 간격', pillar: '한쪽에만 탔을 때 기둥의 안전율', tip: '한쪽에만 탔을 때 넘어짐의 안전율', power: '출발할 때 필요한 모터 출력' },
+  acts: [['회전목마 옆모습 넣기', k => { mryToSketch(k); closeSheet(); regen(); flash('회전목마 옆모습을 스케치에 넣었습니다'); }]],
+  changed(k, f, was) { if (f !== 'goal') return; try { const c = mryCalc({ ...k, goal: was }); k.N = +c.N.toFixed(4); k.ta = +c.ta.toFixed(4); k.lean = +(Math.atan(c.ah / MT_G) / DEG).toFixed(4); } catch (_) {} },
+  form(k) {
+    const g = k.goal; return [['회전판과 말', [['goal', '회전목마에서 구할 값', MRY_GOAL], ['D', '회전판 지름 (m)'], ['r', '도는 축에서 말까지 (m)'], ['n', '말의 수'], ['Lh', '말 한 마리의 길이 (m)'], g !== 'N' ? ['N', '1분에 도는 바퀴 수 (rpm)'] : ['lean', '원하는 몸의 기울기 (°)'], ...(g !== 't' ? [['ta', '다 빨라지는 데 걸리는 시간 (초)']] : [])]],
+      ['오르내리는 말', [['e', '크랭크 팔 길이 (mm)'], ['l', '커넥팅 로드 길이 (mm)'], ['k', '한 바퀴에 오르내리는 번수'], ['ph', '이웃한 말의 박자', MRY_PH], ['hs', '가장 낮은 안장 높이 (m)'], ['sit', '앉은 사람의 키 (m)'], ['Hc', '지붕 아래 높이 (m)']]],
+      ['무게와 구동', [['M', '회전판과 지붕의 무게 (kg)'], ['mh', '말 한 마리의 무게 (kg)'], ['m', '타는 사람 한 명의 몸무게 (kg)'], ['mu', '베어링의 마찰 계수'], ['rb', '베어링 반지름 (mm)'], ['A', '말 하나의 바람 받는 넓이 (m²)'], ['eta', '구동 장치의 효율 (%)'], ['Pm', '모터 출력 (W)'], ['nm', '모터 회전수 (rpm)']]],
+      ['기둥과 검사 한도', [['dp', '가운데 기둥 지름 (mm)'], ['tp', '기둥 벽 두께 (mm)'], ['st', '기둥이 견디는 응력 (MPa)'], ['sf', '기둥의 필요한 안전율'], ['Rb', '받침의 반지름 (m)'], ['tf', '넘어짐의 필요한 안전율'], ['lmax', '몸의 기울기 한도 (°)'], ['gmin', '가장 가벼워질 때의 한도 (g)'], ['vmax', '가장자리 빠르기 한도 (m/s)'], ['amax', '출발 가속도 한도 (m/s²)']]]];
+  },
+  main(k, c) {
+    const L = [['1분에 도는 바퀴 수', `${bjF(c.N)} rpm`], ['몸의 기울기', `${bjF(c.lean)}°`], ['출발할 때 모터 출력', mryW(c.Pst)], ['다 빨라지는 시간', `${bjF(c.ta)} s`], ['감속비', bjF(c.ratio)]];
+    return k.goal === 't' ? [L[3], L[0], L[1], L[2], L[4]] : L;
+  },
+  info(k, c) {
+    return [['한 바퀴 도는 데 걸리는 시간', `${bjF(60 / c.N)} s`], ['말의 빠르기', `${bjF(c.v)} m/s`], ['바깥으로 당기는 가속도', `${bjF(c.ah / MT_G)} g`], ['몸에 걸리는 가장 큰 힘', `${bjF(c.load)} g`], ['안장이 오르내리는 거리', mryM(c.stroke)], ['1분에 오르내리는 번수', bjF(c.per)], ['돌리는 무게의 관성', `${bjF(c.I)} kg·m²`], ['베어링 마찰 토크', `${bjF(c.Tf)} N·m`], ['바람 저항 토크', `${bjF(c.Td)} N·m`], ['말을 드는 가장 큰 토크', `${bjF(c.Tl)} N·m`], ['출발할 때 토크', `${bjF(c.Tst)} N·m`], ['계속 돌 때 모터 출력', mryW(c.Prun)], ['한쪽에만 탔을 때 옆 힘', `${bjF(c.side)} N`], ['기둥 밑의 모멘트', `${bjF(c.Mo / 1e3)} kN·m`], ['기둥의 휨 응력', `${bjF(c.sig / 1e6)} MPa`], ['가장 높은 머리 높이', mryM(c.top)]];
+  },
+  out(k, c) {
+    const { fit: u } = c, E = (id, s) => `<p class="hint err" id="${id}">${s}</p>`, U = (r, v) => r.u === '°' ? `${bjF(v)}°` : r.u ? `${bjF(v)} ${r.u}` : bjS(v), bold = (x, L) => x.on ? [`<b>${L[0]}</b>`, ...L.slice(1)] : L, n = t => `<th style="text-align:right">${t}</th>`;
+    return `<p class="hint" id="mryMain">${this.main(k, c).map(([a, b], i) => i ? cIt(a, b) : `<b>${cIt(a, b)}</b>`).join(' · ')}</p>`
+      + `<div class="cfgwrap"><table class="xtable" id="cRes"><thead><tr><th>회전목마 검사</th>${n('계산값')}${n('한계값')}<th>목표 판정</th></tr></thead><tbody>${c.rows.map(r => `<tr data-row="${r.id}"><td>${this.checks[r.id]}</td><td class="n">${U(r, r.val)}</td><td class="n">${r.le ? '≤' : '≥'} ${U(r, r.lim)}</td><td>${cVd(r.ok)}</td></tr>`).join('')}</tbody></table></div>`
+      + (c.ok ? '' : u ? `<p class="hint" id="cBest">${cIt('모두 통과하는 가장 빠른 회전', `${bjF(u.N)} rpm`)} <button class="btn" id="cUse">알맞은 빠르기로 정하기</button></p>` : `<p class="hint" id="cBest">도는 빠르기만 낮추어서는 모두 통과하지 않습니다 — 치수나 기둥, 모터를 바꾸어 보세요.</p>`)
+      + (c.low <= 0 ? E('mryFly', '말이 내려갈 때 몸이 안장에서 뜹니다.') : '') + E('mrySafe', '사람이 타는 놀이 기구는 법에 따른 설계 검토와 검사를 받아야 합니다. 이 계산만 믿고 사람을 태우지 마세요.')
+      + mrySVG(c) + wnTb('mryN', MRY_NH, c.speeds.map(x => bold(x, mryNR(x))), c.speeds.map(x => cVd(x.r ? x.r.ok : null))) + wnTb('mryR', MRY_RH, c.radii.map(x => bold(x, mryRR(x))), c.radii.map(x => cVd(x.r ? x.r.ok : null)));
+  },
+  csvOf(k, c) {
+    const s = v => `"${String(v).replace(/"/g, '""')}"`, o = x => x == null ? '' : x ? '합격' : '불합격', tb = (H, L) => `\n\n${H.map(s).join(',')},목표 판정\n` + L.join('\n');
+    return '\ufeff회전목마 검사,계산값,한계값,단위,목표 판정\n' + c.rows.map(r => [s(this.checks[r.id]), bjF(r.val), bjF(r.lim), r.u, o(r.ok)].join(',')).join('\n') + '\n\n' + [[this.words[2], k.name], ...this.main(k, c), ...this.info(k, c)].map(([a, b]) => `${s(a)},${s(b)}`).join('\n') + tb(MRY_NH, c.speeds.map(x => [...mryNR(x), o(x.r && x.r.ok)].join(','))) + tb(MRY_RH, c.radii.map(x => [...mryRR(x), o(x.r && x.r.ok)].join(',')));
+  },
+  use(k) { const u = mryCalc(k).fit; if (u) Object.assign(k, { goal: 'F', N: u.N, ta: +u.ta.toFixed(4) }); },
+  hint: () => ['회전목마는 회전판이 돌면서 말이 위아래로 움직이는 놀이 기구입니다. 말은 지붕 속 크랭크 축에 매달려 있고, 크랭크는 회전판이 한 바퀴 돌 때 정한 번수만큼 돕니다.', '몸의 기울기는 원심력과 무게를 합한 힘이 연직에서 벗어난 각입니다. 오르내림은 크랭크와 커넥팅 로드의 움직임 그대로 셈하며, 내려가기 시작할 때 몸이 가벼워집니다.', '모터는 출발할 때의 관성, 베어링 마찰, 말에 닿는 바람, 말을 드는 토크를 모두 더해 셈합니다. 말을 드는 토크는 모두 탄 때와 이웃한 절반만 탄 때 가운데 큰 값입니다.', '기둥은 이웃한 절반에만 사람이 탄 때의 휨만 보고, 용접과 볼트, 피로, 크랭크 축, 바깥에서 부는 바람, 지진은 보지 않습니다. 마찰 계수와 바람 받는 넓이, 효율은 흔한 어림입니다.'].map(s => `<p class="hint">${s}</p>`).join(''),
+};
+CALC.mry.args = { solve: 'goal', deck: 'D', radius: 'r', horses: 'n', horseLength: 'Lh', rpm: 'N', lean: 'lean', startTime: 'ta', crank: 'e', rod: 'l', cycles: 'k', phase: 'ph', seat: 'hs', sitting: 'sit', canopy: 'Hc', deckMass: 'M', horseMass: 'mh', rider: 'm', friction: 'mu', bearing: 'rb', area: 'A', efficiency: 'eta', power: 'Pm', motorRpm: 'nm', pillar: 'dp', wall: 'tp', strength: 'st', safety: 'sf', base: 'Rb', tipSafety: 'tf', maxLean: 'lmax', minLoad: 'gmin', maxSpeed: 'vmax', maxStart: 'amax' };
+CALC.mry.fix = (q, bad, o) => {
+  if (o.solve == null) q.goal = o.lean != null ? 'N' : 'F';
+  if (q.goal === 'N' && o.rpm != null) bad('rpm — lean과 함께 쓸 수 없습니다'); if (q.goal !== 'N' && o.lean != null) bad('lean — solve N과 함께 쓰세요'); if (q.goal === 't' && o.startTime != null) bad('startTime — solve t와 함께 쓸 수 없습니다');
+};
+function mryCalcScript(o) {
+  const { k, c } = calcScript(CALC.mry, 'carousel', o), r = cRd, row = x => x.r ? { lean: r(x.r.lean), power: r(x.r.Pst), ok: x.r.ok } : { ok: null };
+  return { name: k.name, ok: c.ok, checks: Object.fromEntries(c.rows.map(x => [x.id, { value: r(x.val), limit: r(x.lim), ok: x.ok }])), rpm: r(c.N), startTime: r(c.ta), lean: r(c.lean), minLoad: r(c.low), maxLoad: r(c.load), speed: r(c.v), rimSpeed: r(c.rim), stroke: r(c.stroke), perMinute: r(c.per), inertia: r(c.I), liftTorque: r(c.Tl), startTorque: r(c.Tst), runPower: r(c.Prun), startPower: r(c.Pst), ratio: r(c.ratio), sideForce: r(c.side), moment: r(c.Mo), stress: r(c.sig / 1e6), fit: c.fit ? r(c.fit.N) : null, speeds: c.speeds.map(x => ({ rpm: r(x.a), ...row(x) })), radii: c.radii.map(x => ({ radius: r(x.a), ...row(x) })) };
+}
 // ---------------------------------------------------------------- 접시·판 스프링 계산 (힘·응력·피로·겹쳐 쌓기, 계산 창 틀 CALC)
 // state.flatsprings = [{name, kind, De, Di, t, h0, n, i, s1, s2, mu, dr, Fw, sup, L, b, tl, nl, nf, a, F1, F2, ym, ca, nip, mat, E, nu, rho, sy, su, sf, rep, se}] — 숫자 칸은 변수 수식 가능
 // 접시: 알멘·라슬로 식(DIN 2092), 받침 평면 없는 판. 판: 긴 판(직사각형)과 점점 짧아지는 판(삼각형)이 함께 휘는 식. 길이 mm, 힘 N, 응력 MPa
@@ -28017,6 +28155,7 @@ cad.fountain({height(바라는 물 높이 m), nozzles(노즐 수), d(구멍 지�
 cad.hygrometer({dry(마른 온도계 °C), wet(젖은 온도계 °C) 또는 humidity(방의 습도 %) → 젖은 온도계 눈금, vent('fan'|'still'|'calm'), accuracy(온도계 오차 °C), altitude(m) 또는 pressure(hPa), outside(바깥 기온 °C), outsideHumidity(%), wall('old'|'mid'|'new'|'g1'|'g2'|'g3') 또는 U(W/m²K), insulation(덧댄 단열재 mm), lambda(W/m·K), place('open'|'corner'|'furn'|'closet'), maxSurface(벽 표면의 습도 한계 %), low, high(바라는 습도 %), volume(방 m³), save}) → {humidity, humidityRange, wet, dewPoint, frostPoint, vaporPressure(hPa), pressure, water(g/m³), mixingRatio(g/kg), surface(벽 표면 °C), surfaceHumidity, maxHumidity(이 벽에서 견디는 습도), waterInRoom(g), waterChange(g, 음수 = 뺄 물), aired(환기했을 때 습도), insulation(통과하는 두께), differences, outsides, checks, ok}  습도계   cad.hygrometers() → 저장한 계산
 cad.sled({height(출발하는 높이 m) → 멈추는 거리, 안 넣으면 space에서 가장 높은 자리, stopped(잰 멈춘 거리 m, height와 함께 → 눈의 마찰), angle(비탈의 각 °), bend(아래 굽이의 반지름 m), runoutAngle(아래 바닥이 오르는 각 °), push(밀어 주는 빠르기 km/h), snow('ice'|'pack'|'fresh'|'wet') 또는 friction, runoutSnow('same'|'ice'|'pack'|'fresh'|'wet'|'straw') 또는 runoutFriction, mass(kg), sledMass(kg), dragArea(m²), temp(°C), space(장애물까지 빈 자리 m), margin(남겨 둘 거리 m), maxSpeed(km/h), maxLoad(배), save}) → {height, friction, stop(m), speed(km/h), bottomSpeed, time(초), slopeTime, slopeLength, load(배), left(남는 거리 m), hitSpeed(부딪힐 때 km/h), terminal, slidesBack, maxHeight(모두 통과하는 높이), heights, frictions, checks, ok}  썰매   cad.sleds() → 저장한 계산
 cad.treadle({solve('F' 밟는 힘|'b' 발 쪽 길이|'m' 공이 무게), pestleArm(받침점에서 공이까지 m), footArm(받침점에서 발까지 m), pestle(공이 kg), wanted(원하는 찧는 에너지 J → 공이 무게), lift(공이를 드는 높이 m), diameter(몸채 지름 mm), density(kg/m³), pivotHeight(m), axle(굴대 지름 mm), friction, people, body(한 사람 kg), share(발에 싣는 %), rest(초), tip(공이 끝 지름 mm), depth(곡식이 눌리는 깊이 mm), impact, strength(MPa), safety, maxStep(m), minEnergy(J), maxPower(W), save}) → {force(N), available, footArm, pestle, beamMass, angle(°), footDrop, energy(J), speed(m/s), upTime, downTime, perMinute, power(W), pound(N), pressure(MPa), stress(MPa), pivotImpulse, percussion, armRange, arms, pestles, checks, ok}  디딜방아   cad.treadles() → 저장한 계산
+cad.carousel({solve('F' 힘과 모터|'N' 도는 빠르기|'t' 출발 시간), deck(회전판 지름 m), radius(축에서 말까지 m), horses, horseLength(m), rpm, lean(원하는 기울기 ° → 도는 빠르기), startTime(초), crank(mm), rod(mm), cycles, phase('wave'|'alt'|'same'), seat(m), sitting(m), canopy(m), deckMass(kg), horseMass(kg), rider(kg), friction, bearing(mm), area(m²), efficiency(%), power(W), motorRpm, pillar(mm), wall(mm), strength(MPa), safety, base(m), tipSafety, maxLean(°), minLoad(g), maxSpeed(m/s), maxStart(m/s²), save}) → {rpm, startTime, lean, minLoad, maxLoad, speed, rimSpeed, stroke, perMinute, inertia, liftTorque, startTorque, runPower, startPower, ratio, sideForce, moment, stress, fit, speeds, radii, checks, ok}  회전목마   cad.carousels() → 저장한 계산
 cad.guideCalc({mass(kg), cx, cy, cz(무게중심 mm), speed(mm/s), stroke(mm), accelTime(초), cycles(1분에 오가는 횟수), hang:'flat'|'wall'|'vert'|'ceil', Fx, Fy, Fz(N), px, py, pz(힘 자리 mm), both(돌아올 때도 힘), driveY, driveZ(mm), rails:1|2, blocks(레일 하나에), blockGap, railGap(mm), size:'m7'~'m15l'|'s15'~'s55l' 또는 C, C0(kN), MR, MP, MY(N·m), stiffness(N/µm), rollLength, railWidth(mm), type:'b50'|'b100'|'r100', loadFactor, life(시간), target(정적 안전율), maxSag(mm), friction, seal(N), 또는 bodies:[테이블과 짐], save}) → {lifeHours, lifeKm, needC(kN), maxLoad(N), pushForce, sag(mm), lift, blocks:[{x, y, radial, side, load, km}], best, checks, ok}  직선 안내   cad.guideCalcs() → 저장한 계산
 cad.magnetCalc({shape:'disc'|'block'|'ring', d, id(안지름), length, width, h(자석 두께 mm), grade:'n35'|'n38'|'n42'|'n45'|'n48'|'n52'|'n42sh'|'n35uh'|'smco'|'fer' 또는 Br(T)·tempCoef(%/°C)·maxTemp, temp(°C), to:'steel'|'magnet'|'repel', plate(철판 두께), gap, cover(덮는 벽 mm), count, use:'pull'|'slide', friction, mass(kg), force(N), target, 또는 bodies:[자석 모양 바디], make(자석 바디), into(자리를 팔 바디 id), place:'mag'|'top'|'bot', clear, extra, spacing(mm), save}) → {force(하나 N), hold, holdKg, plateFactor, needPlate, maxGap, needCount, surfaceField(T), magnetMass(g), best, checks, ok, body}  자석 붙는 힘·자석 자리   cad.magnetCalcs() → 저장한 계산
 cad.flatSpringCalc({kind:'disc', od, id, thick, cone(안쪽 높이 mm), parallel(같은 방향 겹침), series(번갈아 쌓은 묶음), s1, s2(쌓은 전체를 누른 거리 mm), friction, rod(끼울 봉 mm), needForce(N)   kind:'leaf': support:'simple'|'cant', length, width, leaf(한 장 두께 mm), leaves, full(긴 판 수), clamp(mm), F1, F2(N), maxSag, camber(mm), nip   공통: material:'crv'|'ck'|'sup9'|'ss'|'pb' 또는 E·nu·density·yield·tensile, target, repeat, fatigueLimit, 또는 bodies:[스프링], make, save}) → {rate, F1, F2, returnForce, flatForce, stress, sag, best, checks, ok, body}  접시·판 스프링   cad.flatSpringCalcs() → 저장한 계산
@@ -29618,6 +29757,8 @@ function scriptAPI(logf) {
     sleds(list) { return calcList('sld', 'sleds', list); },
     treadle(o) { sync(); const r = ddlCalcScript(o); if (o.save) stale = true; return r; }, // 디딜방아: 밟는 힘과 찧는 세기
     treadles(list) { return calcList('ddl', 'treadles', list); },
+    carousel(o) { sync(); const r = mryCalcScript(o); if (o.save) stale = true; return r; }, // 회전목마: 타는 사람의 힘과 모터
+    carousels(list) { return calcList('mry', 'carousels', list); },
     guideCalc(o) { sync(); const r = lgCalcScript(o); if (o.save) stale = true; return r; }, // 직선 안내: 블록 힘·수명·처짐
     guideCalcs(list) { return calcList('guide', 'guideCalcs', list); },
     magnetCalc(o) { sync(); const r = mgCalcScript(o, push); if (o.save || o.make || o.into != null) stale = true; return r; }, // 자석: 붙는 힘·알맞은 크기·자석 자리
@@ -33682,6 +33823,7 @@ function command(c) {
     case 'hygcalc': return openCalc(CALC.hyg);
     case 'sledcalc': return openCalc(CALC.sld);
     case 'ddlcalc': return openCalc(CALC.ddl);
+    case 'mrycalc': return openCalc(CALC.mry);
     case 'flatspring': return openCalc(CALC.fspr);
     case 'guidecalc': return openCalc(CALC.guide);
     case 'magnetcalc': return openCalc(CALC.magnet);
