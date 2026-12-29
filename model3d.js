@@ -21137,7 +21137,7 @@ function calcSet(C, fn) { checkpoint(); const L = state[C.key] ||= []; fn(L); if
 const cLim = (v, u) => v == null ? '–' : v === Infinity ? '∞' : `${bjF(v)} ${u}`, cVd = o => o == null ? '–' : o ? '<b class="stok">합격</b>' : '<b class="stke">불합격</b>';
 function calcHTML(C) {
   const L = state[C.key] || []; C.i = Math.max(0, Math.min(C.i, L.length - 1)); const k = L[C.i], W = C.words, ex = ' autocomplete="off" spellcheck="false"', msg = C.msg ? `<p class="hint err" id="cMsg">${esc(C.msg)}</p>` : '';
-  let h = `<div class="row stkh">${L.length ? `<label>${W[0]} <select id="cSel" translate="no">${L.map((q, i) => `<option value="${i}" ${i === C.i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}<button class="btn" id="cNew">${W[1]}</button>${k ? `<label>${W[2]} <input data-c="name" value="${esc(k.name)}"${ex}></label><button class="btn" id="cDel">${W[3]}</button>` : ''}</div>`;
+  let h = `<div class="row stkh">${L.length ? `<label>${W[0]} <select id="cSel" translate="no">${L.map((q, i) => `<option value="${i}" ${i === C.i ? 'selected' : ''}>${esc(q.name)}</option>`).join('')}</select></label>` : ''}<button class="btn${L.length ? '' : ' primary'}" id="cNew">${W[1]}</button>${k ? `<label>${W[2]} <input data-c="name" value="${esc(k.name)}"${ex}></label><button class="btn" id="cDel">${W[3]}</button>` : ''}</div>`;
   if (!k) return h + `<p class="hint">${W[4]}</p>` + msg;
   const cHint = typeof C.hint === 'function' ? C.hint(k) : C.hint; let c = null, err = ''; try { c = C.calc(k); } catch (e) { err = String(e && e.message || e); }
   C.form(k).forEach(([t, F], i) => {
